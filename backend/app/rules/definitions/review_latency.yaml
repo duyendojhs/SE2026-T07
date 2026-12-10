@@ -1,0 +1,21 @@
+# Threshold: median review latency over 48 hours across at least 5 PRs.
+# Latency is PR creation to first human review. Bump version on change.
+id: review_latency
+version: 1
+title: Median review latency exceeds 48 hours
+severity: warning
+scope: team
+when:
+  all:
+    - field: review_latency_hours
+      op: ">"
+      value: 48
+evidence:
+  - review_latency_hours
+  - review_latency_hours.n
+action: Review open pull requests within 48 hours.
+confidence: medium
+suppression:
+  field: review_latency_hours.n
+  min_value: 5
+falsification: Median review latency is 48 hours or fewer, or fewer than 5 PRs have a human review, at the same as_of.
