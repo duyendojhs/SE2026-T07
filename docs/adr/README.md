@@ -12,11 +12,11 @@ Architecture decisions for SE2026-T07. An ADR is superseded only by a newer ADR;
 | [ADR-006](ADR-006-postgresql.md) | PostgreSQL instead of graph DB | Accepted |
 | [ADR-008](ADR-008-audit-hash-chain.md) | Append-only audit hash chain | Accepted |
 | [ADR-009](ADR-009-no-individual-score.md) | No individual score/ranking | Accepted |
+| [ADR-011](ADR-011-pulse-pseudonymous.md) | Pulse: pseudonymous to server, anonymous to team | Accepted |
 | [ADR-013](ADR-013-consent-and-ai-flag.md) | Consent model + AI-flag unanimity gate | Accepted |
 
 Upcoming ADRs:
 
 - ADR-007 Simulator as DES — before S4.
 - ADR-010 Level 5 = field study + benchmark — before S5.
-- ADR-011 Pulse pseudonymity — before S4a.
 - ADR-012 Audit archive + checkpoint — before S5.
