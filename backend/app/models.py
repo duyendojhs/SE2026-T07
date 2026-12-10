@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from datetime import date as date_type
 from typing import Any
 
-from sqlalchemy import JSON, Column, DateTime, Index, String, UniqueConstraint
+from sqlalchemy import JSON, BigInteger, Column, DateTime, Index, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
@@ -41,11 +41,14 @@ class Tenant(SQLModel, table=True):
 
 class Installation(SQLModel, table=True):
     __tablename__ = "installations"
-    __table_args__ = (UniqueConstraint("installation_id"),)
+    __table_args__ = (
+        UniqueConstraint("installation_id"),
+        Index("ix_installations_installation_id", "installation_id"),
+    )
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     tenant_id: uuid.UUID = Field(foreign_key="tenants.id", index=True)
-    installation_id: int = Field(index=True)
+    installation_id: int = Field(sa_column=Column(BigInteger, nullable=False))
     account_login: str = Field(max_length=200)
     suspended: bool = Field(default=False)
     created_at: datetime = Field(default_factory=utcnow, sa_column=created_at_column())
@@ -63,7 +66,7 @@ class Repository(SQLModel, table=True):
     installation_id: uuid.UUID | None = Field(
         default=None, foreign_key="installations.id", index=True
     )
-    github_id: int
+    github_id: int = Field(sa_column=Column(BigInteger, nullable=False))
     full_name: str = Field(max_length=300)
     default_branch: str = Field(default="main", max_length=200)
     private: bool = Field(default=False)
@@ -83,7 +86,7 @@ class Member(SQLModel, table=True):
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     tenant_id: uuid.UUID = Field(foreign_key="tenants.id", index=True)
-    github_id: int
+    github_id: int = Field(sa_column=Column(BigInteger, nullable=False))
     login: str = Field(max_length=200)
     display_name: str | None = Field(default=None, max_length=200)
     role: str = Field(default="member", max_length=20)
@@ -140,7 +143,7 @@ class Issue(SQLModel, table=True):
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     tenant_id: uuid.UUID = Field(foreign_key="tenants.id", index=True)
     repo_id: uuid.UUID = Field(foreign_key="repositories.id", index=True)
-    github_id: int
+    github_id: int = Field(sa_column=Column(BigInteger, nullable=False))
     number: int
     title: str = Field(max_length=500)
     state: str = Field(max_length=20)
@@ -174,7 +177,7 @@ class PullRequest(SQLModel, table=True):
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     tenant_id: uuid.UUID = Field(foreign_key="tenants.id", index=True)
     repo_id: uuid.UUID = Field(foreign_key="repositories.id", index=True)
-    github_id: int
+    github_id: int = Field(sa_column=Column(BigInteger, nullable=False))
     number: int
     title: str = Field(max_length=500)
     state: str = Field(max_length=20)
@@ -208,7 +211,7 @@ class Review(SQLModel, table=True):
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     tenant_id: uuid.UUID = Field(foreign_key="tenants.id", index=True)
     pr_id: uuid.UUID = Field(foreign_key="pull_requests.id", index=True)
-    github_id: int
+    github_id: int = Field(sa_column=Column(BigInteger, nullable=False))
     reviewer_login: str | None = Field(default=None, max_length=200)
     state: str = Field(max_length=50)
     submitted_at: datetime | None = Field(
@@ -232,7 +235,7 @@ class Comment(SQLModel, table=True):
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     tenant_id: uuid.UUID = Field(foreign_key="tenants.id", index=True)
     repo_id: uuid.UUID = Field(foreign_key="repositories.id", index=True)
-    github_id: int
+    github_id: int = Field(sa_column=Column(BigInteger, nullable=False))
     parent_type: str = Field(max_length=20)
     parent_id: int
     author_login: str | None = Field(default=None, max_length=200)

@@ -88,24 +88,32 @@ class BackfillService:
 
         try:
             issue_numbers = self._ingest_issues(since)
+            self.session.commit()
         except Exception as exc:  # noqa: BLE001 - isolate partial failures
+            self.session.rollback()
             self.errors.append(f"issues: {type(exc).__name__}")
 
         try:
             pr_numbers = self._ingest_pull_requests(since)
+            self.session.commit()
         except Exception as exc:  # noqa: BLE001 - isolate partial failures
+            self.session.rollback()
             self.errors.append(f"pull_requests: {type(exc).__name__}")
 
         for number in sorted(issue_numbers | pr_numbers):
             try:
                 self._ingest_reviews(number) if number in pr_numbers else None
                 self._ingest_comments(number)
+                self.session.commit()
             except Exception as exc:  # noqa: BLE001 - isolate partial failures
+                self.session.rollback()
                 self.errors.append(f"comments/reviews {number}: {type(exc).__name__}")
 
         try:
             self._ingest_commits(since)
+            self.session.commit()
         except Exception as exc:  # noqa: BLE001 - isolate partial failures
+            self.session.rollback()
             self.errors.append(f"commits: {type(exc).__name__}")
 
         self.repo.last_synced_at = utcnow()
