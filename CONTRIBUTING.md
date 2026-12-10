@@ -25,4 +25,7 @@
 - Commits: Conventional Commits, imperative, English. Reference the issue: `docs(spec): add use cases (#21)`.
 - PR: link the issue (`Closes #21`), state scope and what is out of scope.
 - Merge: 1 approval from a non-author + CI green. `main` is protected; no direct pushes.
+- PR size: soft cap ~400 changed lines (same threshold as the Review-depth rule). AI-generated code does not exempt a PR from this cap: split large work into stacked PRs instead of one giant PR.
+- Stacked PRs under squash merges: merge the base PR first, let GitHub retarget the child to `main`, and wait for CI on the new base before approving/merging the child. Rebase the child with `git rebase --onto main <old-base> <child-branch>` — a plain rebase replays commits that squash already landed and reports false conflicts. Never merge a child into an intermediate branch.
+- Squash note for metrics: squash leaves one commit per PR on `main`, so commit-based metrics and `commit.ai_coauthored` must be computed from per-PR commits (`/pulls/{n}/commits`), not from squash commits. See #101.
 - Labels and milestones are mandatory on issues/PRs. See `docs/traceability.md` for FR mapping.

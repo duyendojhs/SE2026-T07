@@ -1,5 +1,8 @@
 # GitHub Project Coach (SE2026-T07)
 
+[![CI](https://github.com/duyendojhs/SE2026-T07/actions/workflows/ci.yml/badge.svg)](https://github.com/duyendojhs/SE2026-T07/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 An AI-augmented engineering analytics platform designed to detect student collaboration bottlenecks, monitor project velocity, and generate weekly progress summaries using explainable rules and metadata telemetry.
 
 ## Team Entropy
@@ -12,7 +15,7 @@ An AI-augmented engineering analytics platform designed to detect student collab
 ## Repository Structure
 
 - `backend/` — FastAPI services, rate-limited GitHub client, rule engine, and audit logs.
-- `frontend/` — Next.js 14 dashboard skeleton; dashboard features start in S3.
+- `frontend/` — Next.js 16 skeleton (App Router); dashboard features are tracked in S3 issues.
 - `docs/` — build contract, requirements, architecture, ADRs, and traceability (see Documentation below).
 - `.ai/` — AI agent directives (`AGENTS.md`).
 
@@ -42,6 +45,59 @@ Stop:
 docker compose down
 ```
 
+## Demo runbook
+
+Start everything (PostgreSQL, Redis, backend, worker, web):
+
+```bash
+docker compose up -d --build
+docker compose ps   # backend/web should turn healthy
+```
+
+| Service | URL |
+|---|---|
+| Web (Next.js skeleton) | http://localhost:3000 |
+| Backend API | http://localhost:8000/health |
+
+Login and install flow (requires the GitHub App values in `.env`, see
+`.env.example`):
+
+1. Open `http://localhost:8000/api/v1/auth/github/login` and authorize the App.
+2. Verify the session at `http://localhost:8000/api/v1/me`.
+3. Open `http://localhost:8000/api/v1/auth/github/install`, install the App
+   on this repository only. GitHub redirects to the install callback, which
+   stores the installation and repository.
+4. Confirm at `GET /api/v1/tenants/se2026-t07/repos` (`sync_status: pending`),
+   then trigger the first sync from the browser console on the backend origin:
+
+   ```js
+   fetch('/api/v1/tenants/se2026-t07/repos/<repo_id>/sync', {method: 'POST'})
+     .then(r => r.text()).then(console.log)
+   ```
+
+5. Re-check the repos endpoint: `sync_status` should be `ready` with
+   `last_synced_at` set. Verify the audit chain at
+   `GET /api/v1/tenants/se2026-t07/audit/verify`.
+
+Live webhooks in local development: GitHub cannot reach `localhost`, so
+point the App webhook URL at a forwarding channel (e.g. smee.io) and run
+`smee-client --url <channel> --target http://localhost:8000/api/v1/webhooks/github`.
+The backend verifies the signature with `GITHUB_WEBHOOK_SECRET`; the worker
+(`worker` service) then processes the stored event asynchronously.
+
+Stop everything: `docker compose down` (add `-v` to also drop the database volume).
+
+Troubleshooting:
+
+- `503` on login/install/sync: a required GitHub App setting is missing in
+  `.env` (app id, private key path, client id/secret, webhook secret, slug).
+- Webhook deliveries return `401`: the App webhook secret does not match
+  `GITHUB_WEBHOOK_SECRET`.
+- Worker not processing: check `docker compose logs worker`; events fall
+  back to inline processing when Redis is unreachable, so the API stays up.
+- Backend container must pass its healthcheck before worker/web start
+  (compose `depends_on`); inspect with `docker compose logs backend`.
+
 ### Backend local
 
 ```bash
@@ -66,13 +122,28 @@ npm install
 npm run dev
 ```
 
-## Current Sprint
+## Status & Implemented
 
-**S1** — GitHub OAuth/App auth, tenant-scoped schema and migration, 90-day
-metadata backfill, webhook intake, append-only audit hash chain, and offline
-tests. ADR-006 and ADR-008 are accepted.
+Live-verified on this repository (2026-12-10): GitHub App installed, OAuth
+login, 90-day backfill (57 issues, 42 PRs, 379 PR files, 34 reviews,
+54 comments, 28 commits at last sync), audit chain verifies. See
+[`docs/field-study.md`](docs/field-study.md) for the descriptive snapshot
+and its limits.
 
-S1 endpoints:
+Implemented modules:
+
+- Auth + GitHub App installation (verified installation ownership), tenant-scoped schema (multi-tenant by `tenant_id`)
+- Metadata ingestion: backfill + webhook intake with signature verification and delivery dedupe; PR objects filtered out of the issues endpoint (#37)
+- Async webhook processing via ARQ worker with inline fallback (#38)
+- GraphQL PR file metadata (`pr_files`: path/additions/deletions only, never patch) (#61)
+- AI-signal schema gated by unanimous consent (ADR-013) (#49)
+- Audit: canonical-JSON hashes, per-tenant checkpoint anchor files, verify endpoint (#58)
+- Agreements + intervention ledger with before/after effect endpoint (#66)
+- Pulse: pseudonymous submissions, n≥3-suppressed aggregates, Perception Gap (#67)
+- Retention sweep (daily cron): raw/pulse/aggregate expiry, findings soft-delete, login anonymization; audit rows never purged (#70)
+- Deploy: full compose stack (postgres, redis, backend, worker, web) + demo runbook (#59)
+
+Key endpoints:
 
 ```text
 GET  /health
@@ -85,6 +156,13 @@ GET  /api/v1/tenants/{slug}/repos
 POST /api/v1/tenants/{slug}/repos/{repo_id}/sync
 GET  /api/v1/tenants/{slug}/audit
 GET  /api/v1/tenants/{slug}/audit/verify
+POST /api/v1/tenants/{slug}/agreements        (owner; audited)
+GET  /api/v1/tenants/{slug}/agreements
+POST /api/v1/tenants/{slug}/interventions    (owner/member; audited)
+GET  /api/v1/tenants/{slug}/interventions/{id}/effect
+POST /api/v1/tenants/{slug}/pulse/responses  (respondent key never returned)
+GET  /api/v1/tenants/{slug}/pulse/aggregate
+GET  /api/v1/tenants/{slug}/pulse/perception-gap
 POST /api/v1/webhooks/github
 ```
 
@@ -96,10 +174,15 @@ POST /api/v1/webhooks/github
 - [`docs/02-architecture/architecture.md`](docs/02-architecture/architecture.md) — C4 context/container, module map (current vs target), dependency rules.
 - [`docs/02-architecture/data-model.md`](docs/02-architecture/data-model.md) — ERD matching `backend/app/models.py`, field allowlist/denylist, retention, tenant isolation.
 - [`docs/02-architecture/sequences.md`](docs/02-architecture/sequences.md) — install-verify, backfill-and-strip, webhook idempotency, audit verify.
-- [`docs/adr/`](docs/adr/README.md) — architecture decision records (ADR-001…009).
+- [`docs/adr/`](docs/adr/README.md) — architecture decision records (ADR-001…013).
 - [`docs/traceability.md`](docs/traceability.md) — FR ↔ module ↔ test ↔ acceptance matrix.
+- [`docs/field-study.md`](docs/field-study.md) — descriptive field study on this repository (snapshot 2026-12-10).
 - [`docs/BUILD-CONTRACT.md`](docs/BUILD-CONTRACT.md) — invariants (I-01…I-14) and decision register; synced copy, do not edit directly.
 
 ## Privacy Boundary
 
 The system processes GitHub collaboration metadata only. It never reads or stores source code, diffs, patches, blobs, comment bodies, or commit bodies. Findings are team- or module-level; individual scoring and ranking are out of scope.
+
+## License
+
+MIT — see [`LICENSE`](LICENSE). Copyright (c) 2026 SE2026-T07 — Entropy.

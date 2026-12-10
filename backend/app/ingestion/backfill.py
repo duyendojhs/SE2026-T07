@@ -27,6 +27,7 @@ from app.models import (
     Comment,
     Commit,
     Issue,
+    PrFile,
     PullRequest,
     RawEvent,
     Repository,
@@ -63,6 +64,7 @@ class BackfillService:
         self.counts: dict[str, int] = {
             "issues": 0,
             "pull_requests": 0,
+            "pr_files": 0,
             "reviews": 0,
             "comments": 0,
             "commits": 0,
@@ -99,6 +101,14 @@ class BackfillService:
         except Exception as exc:  # noqa: BLE001 - isolate partial failures
             self.session.rollback()
             self.errors.append(f"pull_requests: {type(exc).__name__}")
+
+        for number in sorted(pr_numbers):
+            try:
+                self._ingest_pr_files(number)
+                self.session.commit()
+            except Exception as exc:  # noqa: BLE001 - isolate partial failures
+                self.session.rollback()
+                self.errors.append(f"pr_files {number}: {type(exc).__name__}")
 
         for number in sorted(issue_numbers | pr_numbers):
             try:
@@ -182,6 +192,43 @@ class BackfillService:
             self._audit("pull_requests", len(page))
         self._touch_cursor("pull_requests")
         return numbers
+
+    def _ingest_pr_files(self, number: int) -> None:
+        """Store GraphQL file metadata (path + churn) for one PR.
+
+        Clients without GraphQL support skip silently: file paths are an
+        optional enrichment (FR-26), never a sync blocker.
+        """
+        fetch = getattr(self.client, "pull_request_files", None)
+        if fetch is None:
+            return
+        pr = self._get_pr(number)
+        if pr is None:
+            return
+        files = fetch(self.repo.full_name, number)
+        for item in files:
+            path = str(item.get("path") or "")[:1024]
+            if not path:
+                continue
+            data = {
+                "tenant_id": self.tenant_id,
+                "repo_id": self.repo.id,
+                "pr_id": pr.id,
+                "path": path,
+                "additions": int(item.get("additions") or 0),
+                "deletions": int(item.get("deletions") or 0),
+            }
+            _upsert(
+                self.session,
+                PrFile,
+                PrFile.pr_id == pr.id,
+                PrFile.path == path,
+                data=data,
+            )
+            self.counts["pr_files"] += 1
+        self._store_raw_event(
+            "backfill.pull_request_file", {"number": number, "files": files}
+        )
 
     def _ingest_reviews(self, number: int) -> None:
         for page in self.client.paginate(
