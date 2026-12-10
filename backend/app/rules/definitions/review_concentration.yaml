@@ -1,0 +1,22 @@
+# Threshold: review concentration HHI >= 0.5 over at least 5 human reviews.
+# Bot reviewers are excluded by the metrics layer. Bump version on change.
+id: review_concentration
+version: 1
+title: Review load is concentrated on too few reviewers
+severity: warning
+scope: team
+when:
+  all:
+    - field: review_concentration_hhi
+      op: ">="
+      value: 0.5
+evidence:
+  - review_concentration_hhi
+  - review_concentration_hhi.n
+  - review_concentration_hhi.meta.bot_reviews_excluded
+action: Redistribute review load across the team.
+confidence: medium
+suppression:
+  field: review_concentration_hhi.n
+  min_value: 5
+falsification: HHI is below 0.5, or total human reviews is below 5 at the same as_of.

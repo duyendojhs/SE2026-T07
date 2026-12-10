@@ -1,0 +1,19 @@
+# Threshold: stale_pr_count > 0. Staleness window is 14 days of explicit
+# last activity from the metrics layer (I-12). Bump version on change.
+id: stale_pr
+version: 1
+title: Stale open pull requests
+severity: warning
+scope: team
+when:
+  all:
+    - field: stale_pr_count
+      op: ">"
+      value: 0
+evidence:
+  - stale_pr_count
+  - stale_pr_count.n
+  - stale_pr_count.meta.stale_after_days
+action: Review stale pull requests with their authors.
+confidence: medium
+falsification: stale_pr_count is 0 at the same as_of.
