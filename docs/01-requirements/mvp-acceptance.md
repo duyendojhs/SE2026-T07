@@ -1,49 +1,49 @@
 # MVP Acceptance — GitHub Project Coach (SE2026-T07)
 
-**Status:** acceptance criteria cho MVP bắt buộc + tách riêng nhóm Should. Giá trị đề không quy định được ghi **TBD**, không tự bịa số.
-**Related:** [`product-brief.md`](product-brief.md) · [`use-cases.md`](use-cases.md) · [`../../docs/BUILD-CONTRACT.md`](../BUILD-CONTRACT.md) · [`../traceability.md`](../traceability.md)
+**Status:** acceptance criteria for the mandatory MVP, with the Should group tracked separately. Values the assignment does not set are marked **TBD** — never invented.
+**Related:** [`product-brief.md`](product-brief.md) · [`use-cases.md`](use-cases.md) · [`../BUILD-CONTRACT.md`](../BUILD-CONTRACT.md) · [`../traceability.md`](../traceability.md)
 
-## 1. MVP được coi là xong khi
+## 1. Done means
 
-Một build chạy được trong Docker Compose, cài GitHub App thật (hoặc video + mock khi chưa có credential), và thỏa cả 11 năng lực ở §6 của [`product-brief.md`](product-brief.md), với bằng chứng ở bảng §2 dưới đây. Tính năng mock/fixture không thay thế được bằng chứng live-install ở tiêu chí 1.
+One build running in Docker Compose, with the GitHub App installed for real (or video + mocks when no credential exists), satisfying all 11 capabilities in §6 of [`product-brief.md`](product-brief.md), with the evidence in §2 below. Mocks do not replace the live-install evidence in criterion 1.
 
-## 2. Tiêu chí đạt và bằng chứng
+## 2. Criteria and evidence
 
-| # | Tiêu chí | Bằng chứng kiểm chứng | FR |
+| # | Criterion | Verifiable evidence | FR |
 |---|---|---|---|
-| 1 | Cài App và ingest được repo T07 | App cài thật hoặc video + mock; 90 ngày metadata (cấu hình được) | FR-02, FR-03 |
-| 2 | Dashboard trả lời 3 câu ≤ 30 s | 5 người thử, ≥ 4/5 trả lời đúng theo facts — **ngưỡng số đề không quy định: TBD trước sprint S3** | FR-09 |
-| 3 | Rule chạy offline, có test | Bộ test rule: khớp → finding, không khớp → không finding, edge case | FR-07, FR-13 |
-| 4 | Finding giải thích được | Có `rule_id`, `rule_version`, evidence link, confidence, "điều gì làm kết luận sai" | FR-08 |
-| 5 | Contribution map đối xứng | Ma trận người × PR mở/review/issue đóng/commit (cột commit có thể ẩn); không điểm/rank; có consent | FR-16 |
-| 6 | Báo cáo tiến độ | Issue đóng/mở theo tuần, PR merge theo tuần, % milestone (ẩn khi milestone rỗng) | FR-24 |
-| 7 | Weekly summary có citation | 20 eval case; chạy model thật ít nhất một lần; không đạt ngưỡng thì tắt LLM, chỉ dùng template; có validator + fallback | FR-10, FR-11 |
-| 8 | Privacy chứng minh được | Test: không có `patch`, `diff`, `body`, `diff_hunk` trong DB/log | FR-11, FR-13 |
-| 9 | Audit verify được | Sửa/xoá entry → verify fail; checkpoint ngoài DB lệch → fail | FR-11, FR-19 |
-| 10 | Rate-limit an toàn | Test 403/429, `Retry-After`, không retry 401/404 | FR-12 |
-| 11 | API mocks đầy đủ | Fixture cho issue, PR, review, commit, webhook, PR-trong-issues, body, `diff_hunk` | FR-13 |
-| 12 | Privacy statement công khai | `PRIVACY.md` + trang `/privacy` + consent/rút consent + mô tả cờ AI | FR-11 |
+| 1 | App installed, T07 repo ingested | Real install or video + mock; 90 days metadata (configurable) | FR-02, FR-03 |
+| 2 | Dashboard answers 3 questions in ≤ 30 s | 5 testers, ≥ 4/5 answer correctly from facts — **threshold not set by the assignment: TBD before S3** | FR-09 |
+| 3 | Rules run offline with tests | Rule test suite: match → finding, no-match → no finding, edge cases | FR-07, FR-13 |
+| 4 | Findings are explainable | `rule_id`, `rule_version`, evidence link, confidence, falsification condition | FR-08 |
+| 5 | Contribution map is symmetric | Person x opened-PR/review/closed-issue/commit matrix (commit column may hide); no score/rank; consent enforced | FR-16 |
+| 6 | Progress report exists | Issues closed/opened per week, PRs merged per week, % milestone (hidden when empty) | FR-24 |
+| 7 | Weekly summary is cited | 20 eval cases; at least one real-model run; below threshold → LLM off, template only; validator + fallback | FR-10, FR-11 |
+| 8 | Privacy is provable | Tests: no `patch`, `diff`, `body`, `diff_hunk` in DB/logs | FR-11, FR-13 |
+| 9 | Audit verifies | Edit/delete an entry → verify fails; external checkpoint mismatch → fails | FR-11, FR-19 |
+| 10 | Rate limiting is safe | Tests for 403/429, `Retry-After`, no retry on 401/404 | FR-12 |
+| 11 | API mocks are complete | Fixtures: issue, PR, review, commit, webhook, PR-in-issues, body, `diff_hunk` | FR-13 |
+| 12 | Privacy statement is public | `PRIVACY.md` + `/privacy` page + consent/withdrawal + AI-flag disclosure | FR-11 |
 
-## 3. Nhóm Should (không chặn MVP)
+## 3. Should group (does not block MVP)
 
-| # | Tiêu chí | Bằng chứng |
+| # | Criterion | Evidence |
 |---|---|---|
-| 13 | Review depth | Fixture PR 500 dòng, approve sau 3 phút, 0 comment, **không dấu hiệu AI** → vẫn tạo finding (rule độc lập); thêm trailer AI → finding có chú thích; PR cùng cỡ nhưng 4 comment → không finding |
-| 14 | Readiness map | Fixture 3 module × 4 thành viên; module 1 người chạm, 0 review, có PR AI → finding cấp module; map đối xứng, không điểm |
-| 15 | Tắt cờ AI | Thiếu consent (c) hoặc workspace tắt cờ → không có `pr.ai_signal`; rule review quá nhanh vẫn chạy không kèm chú thích; metric/contribution map vẫn hoạt động |
+| 13 | Review depth | Fixture: 500-line PR, approved after 3 min, 0 comments, **no AI signal** → finding still created (rule independent of flag); add AI trailer → finding annotated; same size with 4 comments → no finding |
+| 14 | Readiness map | Fixture: 3 modules x 4 members; single-touch, unreviewed module with an AI-flagged PR → module-level finding; map symmetric, score-free |
+| 15 | AI flag off | Missing consent (c) or workspace flag off → no `pr.ai_signal`; fast-review rule still runs without annotation; metrics and map unaffected |
 
-## 4. Nguyên tắc hiển thị số liệu (áp cho mọi tiêu chí trên)
+## 4. Metric display rules (all criteria)
 
-- Luôn hiển thị `n` cạnh metric; `n < 5` không báo %, chỉ "tín hiệu yếu"; median CI chỉ dùng khi `n ≥ 6`.
-- PR chưa merge bị censored, không tính cycle time = 0.
-- Mọi metric có `as_of` và tái lập được với cùng dữ liệu + cùng `as_of`.
-- Thiếu dữ liệu → empty state "chưa đủ dữ liệu", không hiển thị số 0 giả.
+- Always show `n` next to a metric. n < 5: no percentages, "weak signal" only. Median CI only at n ≥ 6.
+- Unmerged PRs are censored. Cycle time is never 0 for them.
+- Every metric carries `as_of` and reproduces from the same data + `as_of`.
+- Insufficient data → "not enough data" empty state. Never a fake zero.
 
-## 5. Câu hỏi còn mở (TBD, chốt trước sprint tương ứng)
+## 5. Open questions (TBD, decide before the stated sprint)
 
-| Câu hỏi | Chốt ở |
+| Question | Decide by |
 |---|---|
-| Ngưỡng % trả lời đúng cho kiểm thử dashboard (tiêu chí 2) | Trước S3, cả nhóm thống nhất |
-| Ngưỡng faithfulness/citation cho LLM eval (mục tiêu ≥ 0,95 cần xác nhận lại) | Trước S3 |
-| Room/label retention job (raw event 30 ngày, aggregate 1 năm) đã có trong contract — job thực thi ở sprint nào | S4a |
-| Tên bảng `repositories`/`pr_reviews` trong code vs `repos`/`reviews` trong contract | Giữ code hiện tại, ghi mapping ở data-model |
+| Correct-answer threshold for the dashboard test (criterion 2) | Before S3, whole team |
+| LLM eval thresholds (faithfulness/citation targets) | Before S3 |
+| Room/label retention job (raw 30 days, aggregates 1 year) — exists in contract; execution sprint | S4a |
+| Table names `repositories`/`pr_reviews` in code vs `repos`/`reviews` in contract | Keep code; mapping documented in data-model |

@@ -1,9 +1,9 @@
 # Data Model — GitHub Project Coach (SE2026-T07)
 
-**Status:** khớp schema thật trong `backend/app/models.py` + migration `3ffc12e866fb_initial_s1_schema` tại thời điểm S1. Bảng chưa có trong code được đánh dấu riêng, không vẽ như đã tồn tại.
+**Status:** matches the live schema in `backend/app/models.py` + migration `3ffc12e866fb_initial_s1_schema` at S1. Tables not yet in code are listed separately — never drawn as existing.
 **Related:** [`architecture.md`](architecture.md) · [`../../docs/BUILD-CONTRACT.md`](../BUILD-CONTRACT.md) §4 · [`../../PRIVACY.md`](../../PRIVACY.md)
 
-## 1. ERD (schema hiện tại)
+## 1. ERD (current schema)
 
 ```mermaid
 erDiagram
@@ -135,52 +135,52 @@ erDiagram
   }
 ```
 
-Bảng phụ không vẽ quan hệ ở trên: `raw_events` (payload đã lọc + `payload_hash`), `sync_cursors` (cursor/ETag resume backfill), `processed_deliveries` (PK `delivery_id`, dedupe webhook), `metrics_daily`, `agreements`, `interventions`, `pulse_responses`, `summaries`.
+Supporting tables without drawn relations: `raw_events` (filtered payload + `payload_hash`), `sync_cursors` (backfill resume cursor/ETag), `processed_deliveries` (PK `delivery_id`, webhook dedupe), `metrics_daily`, `agreements`, `interventions`, `pulse_responses`, `summaries`.
 
-## 2. Mapping tên bảng
+## 2. Table-name mapping
 
-| Contract/guide | Code (`__tablename__`) | Ghi chú |
+| Contract/guide | Code (`__tablename__`) | Note |
 |---|---|---|
-| `repos` | `repositories` | Giữ code hiện tại |
-| `reviews` | `pr_reviews` | Giữ code hiện tại |
+| `repos` | `repositories` | Keep current code |
+| `reviews` | `pr_reviews` | Keep current code |
 
-## 3. Field được lưu / cấm lưu
+## 3. Stored vs forbidden fields
 
-**Cấm lưu tuyệt đối:** `patch`, `diff`, `blob`, `file_content`, `raw_content`, `body`, `body_html`, `body_text`, `comment_body`, `commit_body`, `diff_hunk`, toàn bộ `commit.message` trong cột lưu trữ, `respondent_key` trong API response.
+**Never store:** `patch`, `diff`, `blob`, `file_content`, `raw_content`, `body`, `body_html`, `body_text`, `comment_body`, `commit_body`, `diff_hunk`, full `commit.message` in storage columns, `respondent_key` in API responses.
 
-**Chỉ xử lý tạm thời rồi bỏ:** commit message (chỉ giữ `message_subject` ≤ 200 ký tự và boolean `commit.ai_coauthored` khi có trailer), body của issue/PR/comment (chỉ giữ `body_length`, `has_code_block`). `strip_payload()` chạy trước DB và trước log; hai giá trị dẫn xuất được tính **trước** khi strip.
+**Process transiently, then discard:** commit messages (keep only `message_subject` ≤ 200 chars and boolean `commit.ai_coauthored` when a trailer exists), issue/PR/comment bodies (keep only `body_length`, `has_code_block`). `strip_payload()` runs before DB and before logs; derived values are computed **before** stripping.
 
-| Nhóm | Lưu | Không lưu |
+| Group | Stored | Never stored |
 |---|---|---|
 | Issue | ID, number, title, state, author, assignees, labels, timestamps | `body` |
 | Pull request | ID, number, title, state, size (`additions`/`deletions`/`changed_files`), base/head SHA, draft/merged timestamps | `body`, `patch`, `diff` |
-| Review | State, reviewer, submitted_at | Nội dung review, `diff_hunk` |
-| Comment | `body_length`, `has_code_block`, parent ref | Nội dung comment |
+| Review | State, reviewer, submitted_at | Review content, `diff_hunk` |
+| Comment | `body_length`, `has_code_block`, parent ref | Comment content |
 | Commit | SHA, timestamp, `message_subject`, `ai_coauthored` | Body/trailer/diff |
-| Finding | `rule_id`, `rule_version`, `severity`, `confidence`, `priority_score`, `evidence_json`, `metrics_json`, `dedupe_key` | Login/email người bị nêu; finding cấp cá nhân |
-| Audit | `actor_hash` pseudonymous, action, resource, hash chain | Login/email trong audit |
+| Finding | `rule_id`, `rule_version`, `severity`, `confidence`, `priority_score`, `evidence_json`, `metrics_json`, `dedupe_key` | Login/email of any person; person-level findings |
+| Audit | Pseudonymous `actor_hash`, action, resource, hash chain | Login/email in audit |
 
 ## 4. Tenant isolation
 
-- Mọi bảng nghiệp vụ có `tenant_id` (trừ bảng global như `processed_deliveries` dùng làm PK dedupe toàn cục theo delivery).
-- `tenant_id` resolve từ session + URL; không tin giá trị client gửi.
-- Test bắt buộc: hai tenant không thấy dữ liệu của nhau. **Trạng thái hiện tại: mới có test phía repo list (Một phần, NFR-12)** — mở rộng test cho issue/PR/review/finding/audit ở S2.
+- Every business table carries `tenant_id` (except global tables such as `processed_deliveries`, used as a global dedupe PK).
+- `tenant_id` is resolved from session + URL; client-supplied values are never trusted.
+- Required test: two tenants cannot see each other's data. **Current state: only the repo list is covered (partial, NFR-12)** — extend to issue/PR/review/finding/audit in S2.
 
 ## 5. Retention
 
-| Dữ liệu | Thời hạn |
+| Data | Retention |
 |---|---|
-| Raw event | 30 ngày |
-| Issue/PR/review/commit metadata | 1 năm |
-| Metric, finding, summary | 1 năm |
-| Audit log | 1 năm, archive + checkpoint neo ngoài DB; không xoá lẻ entry |
-| Pulse response | 90 ngày, chỉ aggregate khi `n ≥ 3` |
-| Dữ liệu cá nhân khi có yêu cầu | Xoá/ẩn danh trong 24h, ghi audit |
+| Raw event | 30 days |
+| Issue/PR/review/commit metadata | 1 year |
+| Metric, finding, summary | 1 year |
+| Audit log | 1 year, archive + checkpoint anchored outside DB; never delete single entries |
+| Pulse response | 90 days, aggregate only at `n ≥ 3` |
+| Personal data on request | Deleted/anonymized within 24h, recorded in audit |
 
-## 6. Chưa có trong schema (không vẽ như đã có)
+## 6. Not in schema yet (never drawn as existing)
 
-| Bảng/cột | Khi nào thêm |
+| Table/column | Added when |
 |---|---|
-| `pr_files` (path/additions/deletions từng file trong PR) | S3, chỉ khi làm readiness map (FR-26) |
-| `findings.deleted_at` (soft delete) | S4a cùng retention |
-| Cột cờ AI `commit.ai_coauthored`, `pr.ai_signal` + `pr.ai_signal_reason` | Khi chốt consent (c) qua ADR-013; hiện chưa có cột |
+| `pr_files` (per-file path/additions/deletions) | S3, only if readiness map (FR-26) needs it |
+| `findings.deleted_at` (soft delete) | S4a, with retention |
+| AI-flag columns `commit.ai_coauthored`, `pr.ai_signal` + `pr.ai_signal_reason` | When consent (c) is locked via ADR-013; no columns today |

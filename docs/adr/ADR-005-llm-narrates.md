@@ -1,25 +1,25 @@
-# ADR-005 — LLM chỉ narrates, không computes
+# ADR-005 — LLM narrates only, never computes
 
-- **Trạng thái:** Accepted
-- **Ngày:** 2026-10-21
-- **Người quyết định:** SE2026-T07 — Entropy
+- **Status:** Accepted
+- **Date:** 2026-10-21
+- **Deciders:** SE2026-T07 — Entropy
 
-## Bối cảnh
+## Context
 
-LLM có thể viết summary dễ đọc nhưng không đáng tin để tự tính metric hoặc tự chọn finding. Sản phẩm cần số liệu kiểm chứng được và không được tạo cảm giác “AI bịa số”.
+An LLM writes readable summaries but cannot be trusted to compute metrics or select findings itself. The product needs verifiable numbers and must never create the impression that "the AI invented the numbers".
 
-## Quyết định
+## Decision
 
-- Metric, rule, priority và evidence do code deterministic tạo ra.
-- LLM chỉ nhận facts đã lọc và viết narrative.
-- Mọi câu summary có citation tới field/finding.
-- Validator kiểm tra số trong output khớp facts; nếu không, fallback template không dùng LLM.
-- Nếu thiếu dữ liệu, LLM phải refusal theo mẫu, không suy đoán.
-- Q&A trên facts là stretch S5, có endpoint/tool allowlist và eval riêng; không tính vào MVP.
+- Metrics, rules, priority, and evidence come from deterministic code.
+- The LLM receives filtered facts only and writes narrative.
+- Every summary sentence carries a citation to a field/finding.
+- A validator checks that numbers in the output match the facts; on mismatch, fall back to a template without the LLM.
+- On missing data, the LLM must refuse via template. Never guess.
+- Q&A on facts is a stretch goal for S5, with its own endpoint/tool allowlist and eval. It is not part of the MVP.
 
-## Hệ quả
+## Consequences
 
-- Chất lượng summary phụ thuộc chất lượng facts.
-- Cần LLM eval tối thiểu 20 case, gồm grounded, refusal, prompt injection và số bịa.
-- Có thể tắt LLM và vẫn có dashboard/summary dạng bullet.
-- Không dùng LLM để chấm điểm, xếp hạng hoặc đánh giá cá nhân.
+- Summary quality depends on fact quality.
+- Minimum 20 LLM eval cases required: grounded, refusal, prompt injection, invented numbers.
+- The LLM can be switched off; dashboard and bullet summaries still work.
+- The LLM is never used to score, rank, or evaluate people.

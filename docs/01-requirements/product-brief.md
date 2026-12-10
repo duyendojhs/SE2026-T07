@@ -1,110 +1,110 @@
 # Product Brief — GitHub Project Coach (SE2026-T07)
 
-**Topic:** AI-03 — GitHub Project Coach cho nhóm sinh viên
+**Topic:** AI-03 — GitHub Project Coach for student teams
 **Team:** SE2026-T07 — Entropy
-**Status:** bản đặc tả trong repo, đồng bộ từ Product Brief workspace v1.2 (2026-12-10). Nội dung kỹ thuật chi tiết nằm ở kế hoạch triển khai; file này trả lời "sản phẩm cần đạt được là gì".
+**Status:** in-repo specification, synced from workspace Product Brief v1.2 (2026-12-10). This file defines what the product must achieve; the detailed plan lives in the workspace.
 **Related:** [`mvp-acceptance.md`](mvp-acceptance.md) · [`use-cases.md`](use-cases.md) · [`../BUILD-CONTRACT.md`](../BUILD-CONTRACT.md) · [`../../PRIVACY.md`](../../PRIVACY.md) · [`../adr/`](../adr/README.md)
 
-> Nếu có mâu thuẫn với yêu cầu gốc của đề tài, yêu cầu gốc thắng. Invariants kỹ thuật không thể vi phạm nằm ở `docs/BUILD-CONTRACT.md` §2 (I-01…I-14); file này không thay thế chúng.
+> The original assignment wins on any conflict. Non-negotiable technical invariants live in `docs/BUILD-CONTRACT.md` §2 (I-01…I-14); this file does not replace them.
 
 ---
 
-## 1. Yêu cầu gốc của đề (AI-03)
+## 1. Original assignment (AI-03)
 
-| Trường | Giá trị |
+| Field | Value |
 |---|---|
-| Bài toán / mục tiêu | Công cụ đọc issue/PR/commit metadata của repo được cho phép và tạo báo cáo tiến độ, rủi ro collaboration, không tự động kết luận điểm |
-| MVP bắt buộc | GitHub OAuth/App; dashboard; stale issue/PR detection; contribution map; weekly summary; explainable rules |
-| Công nghệ gợi ý | GitHub API; Node/Python; PostgreSQL; optional LLM summary |
-| GitHub evidence bắt buộc | API mocks; rule tests; rate-limit handling; audit log; privacy statement |
-| Quy mô team | 3–5 sinh viên |
+| Problem / goal | Read issue/PR/commit metadata from authorized repos and produce progress reports and collaboration-risk signals, without auto-concluding scores |
+| Mandatory MVP | GitHub OAuth/App; dashboard; stale issue/PR detection; contribution map; weekly summary; explainable rules |
+| Suggested stack | GitHub API; Node/Python; PostgreSQL; optional LLM summary |
+| Mandatory GitHub evidence | API mocks; rule tests; rate-limit handling; audit log; privacy statement |
+| Team size | 3–5 students |
 
-## 2. Định vị một câu
+## 2. Positioning (one sentence)
 
-> **GitHub Project Coach giúp nhóm sinh viên nhìn thấy tiến độ, rủi ro cộng tác và mức độ phủ review — kể cả với code do AI viết — mà không biến nhóm thành đối tượng bị giám sát.**
+> **GitHub Project Coach helps student teams see progress, collaboration risk, and review coverage — including AI-assisted code — without turning the team into surveillance subjects.**
 
-## 3. Bài toán
+## 3. Problem
 
-Nhóm làm đồ án trên GitHub thường không biết PR nào đang "ngâm", issue nào bị bỏ quên, review đang dồn vào một hai người; báo cáo tiến độ dựa trên cảm giác thay vì dữ liệu. Khi dùng AI viết code, code được merge nhưng không ai trong nhóm thật sự hiểu để trả lời vấn đáp. Ngoài ra khó chứng minh công cụ theo dõi không đọc source code.
+Student teams on GitHub often cannot see which PRs are stalled, which issues are forgotten, or whether reviews concentrate on one or two people. Progress reports rely on feeling, not data. When AI writes code, code merges but nobody understands it well enough for the defense. Teams also lack proof that the tracking tool never reads source code.
 
-Sản phẩm đọc **metadata** của repo mà nhóm cấp quyền, tính chỉ số, phát hiện dấu hiệu tắc nghẽn, giải thích bằng dẫn chứng và đề xuất hành động.
+The product reads **metadata** from repos the team authorizes, computes metrics, detects bottlenecks, explains them with evidence, and recommends actions.
 
-## 4. Đối tượng
+## 4. Actors
 
-| Đối tượng | Nhu cầu | Quyền |
+| Actor | Need | Rights |
 |---|---|---|
-| Team lead | Cài App, quản trị workspace, xem sức khỏe nhóm | Quản trị: cài App, settings, xoá dữ liệu. **Không thấy thêm dữ liệu cá nhân** |
-| Member | Xem việc của mình, cảnh báo chung, contribution map của nhóm | Dashboard, finding, contribution map đối xứng; xoá/rút consent dữ liệu của mình |
-| Auditor / giảng viên | Kiểm tra hệ thống không lưu nội dung code | Chỉ xem trang Transparency nếu được cấp link |
+| Team lead | Install the App, administer the workspace, see team health | Administration only: install, settings, data deletion. **Sees no extra personal data** |
+| Member | Own work, shared warnings, team contribution map | Dashboard, findings, symmetric contribution map; delete/withdraw consent for own data |
+| Auditor / lecturer | Verify the system stores no code content | Transparency page only, if granted a link |
 
-Giảng viên **không phải người dùng sản phẩm**: không có dashboard giảng viên, không có điểm, không có bảng xếp hạng.
+Lecturers are **not product users**: no lecturer dashboard, no scores, no rankings.
 
-## 5. Sản phẩm không phải là gì
+## 5. The product is not
 
-- Không phải công cụ chấm điểm/xếp hạng thành viên.
-- Không phải dashboard giám sát của giảng viên.
-- Không phải Kanban, công cụ assign task hay chat nội bộ.
-- Không phải công cụ phát hiện code do AI viết để kỷ luật.
-- Không lưu diff, patch, blob, file content, nội dung issue/PR/comment. Nội dung văn bản (commit message, body) chỉ được **xử lý tạm thời trong bộ nhớ** để tạo metadata dẫn xuất rồi bỏ ngay — phải nói rõ điểm này trong privacy statement.
+- Not a scoring or member-ranking tool.
+- Not a lecturer surveillance dashboard.
+- Not Kanban, task assignment, or team chat.
+- Not an AI-code detector for discipline.
+- No storage of diffs, patches, blobs, file content, or issue/PR/comment bodies. Text (commit messages, bodies) is **processed transiently in memory** to derive metadata, then discarded — the privacy statement must say this plainly.
 
-## 6. MVP bắt buộc
+## 6. Mandatory MVP
 
-| # | Năng lực | Kết quả cần đạt | Ghi chú |
+| # | Capability | Required outcome | Notes |
 |---|---|---|---|
-| 1 | GitHub OAuth/App | Đăng nhập, cài App lên repo, lưu installation **sau khi kiểm chứng `installation_id` thuộc user** | Không dùng PAT, không fallback token dài hạn |
-| 2 | Ingest metadata | 90 ngày issue/PR/review/commit metadata + webhook cho event mới | Lọc PR khỏi kết quả endpoint issues để không đếm trùng |
-| 3 | Chỉ số cấp nhóm | Cycle time, review latency, WIP, stale, review concentration, throughput | Luôn hiển thị `n`; mẫu nhỏ gắn nhãn "tín hiệu yếu" |
-| 4 | Báo cáo tiến độ | Issue đóng/mở theo tuần, PR merge theo tuần, % hoàn thành milestone | Repo không dùng milestone thì chỉ báo throughput và ghi rõ |
-| 5 | Stale issue/PR detection | Phát hiện issue/PR quá lâu không hoạt động, có evidence link | Xem rule trong plan §8.6 |
-| 6 | Contribution map | Ma trận người × loại hoạt động; **đối xứng, không điểm, không xếp hạng** | Cột commit có thể ẩn khi dữ liệu không đáng tin |
-| 7 | Explainable rules | Rule YAML có ID, version, severity, evidence, confidence, action | Finding phải có "điều gì sẽ làm kết luận sai" |
-| 8 | Dashboard | 4 chỉ số chính + 3 việc nên làm + liên kết finding | p95 ≤ 1,5 s cache hit; ≤ 3 s cold |
-| 9 | Weekly summary | 3–5 gạch đầu dòng, mỗi ý có citation | Validator + fallback template khi LLM lỗi |
-| 10 | Audit + privacy statement | Audit log hash chain verify được; nêu rõ đọc gì/không đọc gì/lưu bao lâu | Canonical JSON; checkpoint neo ngoài DB |
-| 11 | Rate-limit handling | Đọc rate limit, backoff, tôn trọng `Retry-After`, không sập khi 403/429 | Có test offline với fixture 403/429 |
+| 1 | GitHub OAuth/App | Login, install App on a repo, store installation **only after verifying `installation_id` belongs to the user** | No PAT; no long-lived token fallback |
+| 2 | Metadata ingestion | 90 days of issue/PR/review/commit metadata + webhooks for new events | Filter PRs out of the issues endpoint to avoid double counting |
+| 3 | Team-level metrics | Cycle time, review latency, WIP, stale, review concentration, throughput | Always show `n`; small samples labeled "weak signal" |
+| 4 | Progress report | Issues closed/opened per week, PRs merged per week, milestone completion % | No milestones in repo → throughput only, stated explicitly |
+| 5 | Stale issue/PR detection | Detect long-inactive issues/PRs with evidence links | Rules in the detailed plan §8.6 |
+| 6 | Contribution map | Person x activity matrix; **symmetric, no score, no ranking** | Commit column may be hidden when data is unreliable |
+| 7 | Explainable rules | YAML rules with ID, version, severity, evidence, confidence, action | Every finding states what would falsify it |
+| 8 | Dashboard | 4 headline metrics + top-3 actions + finding links | p95 ≤ 1.5 s warm; ≤ 3 s cold |
+| 9 | Weekly summary | 3–5 bullets, every number cited | Validator + template fallback on LLM failure |
+| 10 | Audit + privacy statement | Verifiable hash-chain audit log; states what is read/not read, retention | Canonical JSON; checkpoint anchored outside the DB |
+| 11 | Rate-limit handling | Respect limits, backoff, `Retry-After`; survive 403/429 | Offline tests with 403/429 fixtures |
 
-## 7. Báo cáo tiến độ (bắt buộc theo đề)
+## 7. Progress report (mandatory in the assignment)
 
-| Chỉ số | Định nghĩa | Hiển thị |
+| Metric | Definition | Display |
 |---|---|---|
-| `issues_closed_per_week` | Số issue đóng trong tuần | Số tuyệt đối + `n`, so 4 tuần gần nhất |
-| `issues_opened_per_week` | Số issue mở mới trong tuần | Số tuyệt đối, cạnh số đóng |
-| `prs_merged_per_week` | Số PR merge trong tuần | Số tuyệt đối + `n` |
-| `milestone_completion` | Issue đóng / tổng issue của milestone | % + "x/y issue"; milestone rỗng thì ẩn |
-| `scope_change` | Issue thêm/bớt khỏi milestone trong tuần | Số tuyệt đối; cảnh báo nếu thay đổi lớn |
+| `issues_closed_per_week` | Issues closed in the week | Absolute count + `n`; compare last 4 weeks |
+| `issues_opened_per_week` | Issues opened in the week | Absolute count, next to closed |
+| `prs_merged_per_week` | PRs merged in the week | Absolute count + `n` |
+| `milestone_completion` | Closed / total issues in milestone | % + "x/y issues"; empty milestone hidden |
+| `scope_change` | Issues added/removed from milestone in the week | Absolute count; warn on large changes |
 
-Dự báo milestone (Monte Carlo, khoảng P50–P80) là **Should**, không thuộc MVP.
+Milestone forecasting (Monte Carlo, P50–P80 interval) is **Should**, not MVP.
 
-## 8. Tính năng khác biệt (Should — ngoài MVP)
+## 8. Differentiators (Should — outside MVP)
 
-| Tính năng | Ý tưởng | Điều kiện/giới hạn |
+| Feature | Idea | Conditions / limits |
 |---|---|---|
-| Review depth | Phát hiện PR lớn bị approve quá nhanh, 0 comment ("review đóng dấu") | Rule chạy độc lập với cờ AI; cờ AI (`pr.ai_signal`) chỉ là chú thích, chỉ bật khi đủ consent của mọi thành viên; mặc định PR ≥ 400 dòng, approve < 5 phút, 0 review comment |
-| Readiness map | Ma trận module × thành viên đã viết/review để chuẩn bị vấn đáp | Cần `pr_files`; không có file path thì hạ cấp tính năng, không lấy patch để bù |
-| Milestone forecast | Khoảng xác suất hoàn thành milestone (P50–P80) | Monte Carlo trên throughput; < 6 tuần dữ liệu chỉ báo "tín hiệu yếu" |
+| Review depth | Detect large PRs approved too fast with 0 comments (rubber-stamp review) | Rule runs independent of the AI flag; `pr.ai_signal` is annotation only, enabled only with full consent; defaults: PR ≥ 400 lines, approval < 5 min, 0 review comments |
+| Readiness map | Module x member matrix of who wrote/reviewed what, for defense prep | Needs `pr_files`; without file paths, downgrade the feature — never fetch patches to compensate |
+| Milestone forecast | Probability interval (P50–P80) for milestone completion | Monte Carlo on throughput; < 6 weeks of data = "weak signal" only |
 
-Cả ba đều là **Should**: MVP vẫn đạt khi chưa có. Chỉ nhận diện AI qua dấu hiệu tự khai (bot agent, tiền tố nhánh, trailer `Co-authored-by`); không phải công cụ phát hiện gian lận.
+All three are **Should**: MVP passes without them. AI is detected only via self-declared signals (bot agent, branch prefix, `Co-authored-by` trailer); this is not fraud detection.
 
-## 9. Ranh giới đạo đức, riêng tư, consent
+## 9. Ethics, privacy, consent bounds
 
-- Không finding/score/rank gắn với cá nhân; finding chỉ cấp team/module.
-- Không lưu source code, diff, patch, blob, body, `diff_hunk`.
-- Consent lưu phiên bản + timestamp + phạm vi; rút consent → xoá/ẩn danh dữ liệu cá nhân trong 24h, dòng trong contribution map bị ẩn. Cờ AI chỉ bật khi **tất cả** thành viên đồng ý.
-- Multi-tenant theo `tenant_id`; dữ liệu nhóm này không rò sang nhóm khác.
-- AI chỉ diễn giải facts đã kiểm duyệt; không tính số, không xếp hạng finding.
+- No person-level finding/score/rank. Findings stay at team/module level.
+- Never store source code, diff, patch, blob, body, `diff_hunk`.
+- Consent records version + timestamp + scope. Withdrawal → personal data deleted/anonymized within 24h; contribution-map row hidden. AI flag requires consent from **every** member.
+- Multi-tenant by `tenant_id`. One team's data never leaks to another.
+- AI only narrates audited facts. It never computes numbers or ranks findings.
 
-## 10. Tiêu chí đạt
+## 10. Acceptance
 
-Xem [`mvp-acceptance.md`](mvp-acceptance.md) — mỗi tiêu chí kèm bằng chứng kiểm chứng được. Sản phẩm đạt khi đủ 15 tiêu chí §10 của brief gốc (gồm cả 3 tiêu chí Should được tách bạch riêng).
+See [`mvp-acceptance.md`](mvp-acceptance.md) — each criterion carries verifiable evidence. The 3 Should criteria are tracked separately from the 12 MVP criteria.
 
-## 11. Tài liệu liên quan
+## 11. Related documents
 
-| Tài liệu | Vai trò |
+| Document | Role |
 |---|---|
-| `docs/BUILD-CONTRACT.md` | Invariants (I-01…I-14), decision register, acceptance tối thiểu — bản sao đồng bộ, không sửa trực tiếp tại đây |
-| `PRIVACY.md` | Chính sách riêng tư của repo |
-| `docs/adr/` | Quyết định kiến trúc (ADR-001…008; ADR-009 trong PR này) |
-| `docs/02-architecture/` | Kiến trúc, sơ đồ, data model (PR architecture) |
-| `docs/traceability.md` | Ma trận FR ↔ module ↔ test ↔ acceptance |
+| `docs/BUILD-CONTRACT.md` | Invariants (I-01…I-14), decision register, minimum acceptance. Synced copy; do not edit directly |
+| `PRIVACY.md` | Repo privacy policy |
+| `docs/adr/` | Architecture decisions (ADR-001…009) |
+| `docs/02-architecture/` | Architecture, diagrams, data model |
+| `docs/traceability.md` | FR ↔ module ↔ test ↔ acceptance matrix |
 
-> **Nguyên tắc cuối:** sản phẩm chỉ đọc metadata, không đọc code; không chấm điểm, không xếp hạng; mọi kết luận phải có dẫn chứng và nói rõ khi dữ liệu yếu.
+> **Final principle:** metadata only, never code; no scores, no rankings; every conclusion carries evidence and states when data is weak.
