@@ -1,0 +1,26 @@
+# Thresholds: >= 400 changed lines, first approval < 5 minutes, 0 review
+# comments. AI signal is annotation only and never gates this rule
+# (ADR-013). Bump version on change.
+id: review_too_fast
+version: 1
+title: Large pull request approved too fast with no review comments
+severity: warning
+scope: team
+when:
+  all:
+    - field: pr_changed_lines
+      op: ">="
+      value: 400
+    - field: first_approval_minutes
+      op: "<"
+      value: 5
+    - field: review_comment_count
+      op: "=="
+      value: 0
+evidence:
+  - pr_changed_lines
+  - first_approval_minutes
+  - review_comment_count
+action: Re-review this pull request with the team. Inference limit - self-declared signals only, not fraud detection.
+confidence: low
+falsification: Changed lines below 400, first approval at or after 5 minutes, or at least 1 review comment.
