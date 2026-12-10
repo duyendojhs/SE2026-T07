@@ -2,7 +2,7 @@
 
 **Related:** [`architecture.md`](architecture.md) · [`data-model.md`](data-model.md) · [`../01-requirements/use-cases.md`](../01-requirements/use-cases.md)
 
-## 1. UC-02 — Cài GitHub App (verify installation_id)
+## 1. UC-02 — Install GitHub App (verify installation_id)
 
 ```mermaid
 sequenceDiagram
@@ -11,24 +11,24 @@ sequenceDiagram
   participant API as FastAPI auth/
   participant GH as GitHub API
   participant DB as PostgreSQL
-  Lead->>Web: Mo trang ket noi repo
+  Lead->>Web: Open connect-repo page
   Web->>API: GET /auth/github/install
-  API-->>Lead: Redirect sang GitHub App (setup_url)
-  Lead->>GH: Cai App tren repo duoc chon
-  GH-->>API: Callback kem installation_id (setup_action=install)
-  API->>GH: GET /user/installations (token cua user)
-  alt installation_id khong thuoc user
-    GH-->>API: Khong co installation nay
-    API-->>Lead: 403/400 - khong tao tenant/repo
-  else installation_id hop le
-    API->>DB: Luu Installation + Repository gan tenant_id
-    API-->>Lead: Hien thi repo da cap quyen, sync_status=pending
+  API-->>Lead: Redirect to GitHub App (setup_url)
+  Lead->>GH: Install App on selected repo
+  GH-->>API: Callback with installation_id (setup_action=install)
+  API->>GH: GET /user/installations (user token)
+  alt installation_id does not belong to user
+    GH-->>API: No such installation for this user
+    API-->>Lead: 403/400 - create no tenant/repo
+  else installation_id is valid
+    API->>DB: Store Installation + Repository under tenant_id
+    API-->>Lead: Show authorized repo, sync_status=pending
   end
 ```
 
-Điểm an toàn: không tin `installation_id` trên URL; chỉ lưu sau khi GitHub xác nhận installation thuộc user hiện tại. Chưa có credential GitHub App → sync trả `503`, không fallback PAT.
+Security point: never trust the `installation_id` on the setup URL. Store it only after GitHub confirms it belongs to the current user. Without GitHub App credentials, sync returns `503` — never a PAT fallback.
 
-## 2. UC-03a — Backfill 90 ngày + strip trước DB/log
+## 2. UC-03a — 90-day backfill + strip before DB/log
 
 ```mermaid
 sequenceDiagram
@@ -40,24 +40,24 @@ sequenceDiagram
   participant DB as PostgreSQL
   Lead->>API: POST /tenants/{slug}/repos/{id}/sync
   API->>CL: backfill(repo, days=BACKFILL_DAYS, cursor)
-  loop Tung trang (ETag/cursor, rate budget)
+  loop Per page (ETag/cursor, rate budget)
     CL->>GH: GET issues / pulls / reviews / commits
-    GH-->>CL: Payload co the chua patch/diff/body/diff_hunk
-    CL->>NM: Chuyen payload
-    NM->>NM: Tinh message_subject, body_length, has_code_block truoc
-    NM->>NM: strip_payload() - bo field cam
-    alt La PR nam trong ket qua issues endpoint
-      NM->>DB: Khong luu vao issues (tranh dem trung)
-    else metadata hop le
+    GH-->>CL: Payload may contain patch/diff/body/diff_hunk
+    CL->>NM: Hand over payload
+    NM->>NM: Compute message_subject, body_length, has_code_block first
+    NM->>NM: strip_payload() - drop forbidden keys
+    alt PR object inside issues endpoint results
+      NM->>DB: Do not store in issues (avoid double counting)
+    else valid metadata
       NM->>DB: Upsert issues/pull_requests/pr_reviews/commits
     end
   end
-  CL-->>API: 403/429 -> backoff theo Retry-After, khong retry 401/404
-  API->>DB: Cap nhat sync_cursor, last_synced_at
-  API-->>Lead: sync_status + so luong da ingest
+  CL-->>API: 403/429 -> backoff per Retry-After, never retry 401/404
+  API->>DB: Update sync_cursor, last_synced_at
+  API-->>Lead: sync_status + ingested counts
 ```
 
-## 3. UC-03b — Webhook idempotent
+## 3. UC-03b — Idempotent webhook
 
 ```mermaid
 sequenceDiagram
@@ -65,18 +65,18 @@ sequenceDiagram
   participant WH as POST /webhooks/github
   participant DB as PostgreSQL
   participant Q as Queue/ingestion
-  GH->>WH: Event kem X-Hub-Signature-256 + X-GitHub-Delivery
-  WH->>WH: Verify chu ky HMAC
-  alt Chu ky sai
-    WH-->>GH: 401 - khong xu ly
-  else Chu ky dung
+  GH->>WH: Event with X-Hub-Signature-256 + X-GitHub-Delivery
+  WH->>WH: Verify HMAC signature
+  alt Bad signature
+    WH-->>GH: 401 - do not process
+  else Signature valid
     WH->>DB: INSERT processed_deliveries(delivery_id)
-    alt delivery_id da ton tai
-      DB-->>WH: Trung lap
-      WH-->>GH: 200 - bo qua (idempotent)
-    else Moi
+    alt delivery_id already exists
+      DB-->>WH: Duplicate
+      WH-->>GH: 200 - discarded (idempotent)
+    else New delivery
       WH-->>GH: 202 Accepted
-      WH->>Q: Xu ly bat dong bo (normalize + strip nhu backfill)
+      WH->>Q: Process asynchronously (normalize + strip as in backfill)
     end
   end
 ```
@@ -85,8 +85,8 @@ sequenceDiagram
 
 ```text
 entry[n] = H( canonical_json(entry) || prev_hash = entry[n-1].entry_hash )
-verify:    duyet toan chuoi theo tenant -> sap/xoa entry bat ky -> FAIL
-           doi chieu checkpoint neo ngoai DB  -> lech           -> FAIL
+verify:    walk the full chain per tenant -> any edited/deleted entry -> FAIL
+           compare against the checkpoint anchored outside the DB -> mismatch -> FAIL
 ```
 
-Trạng thái hiện tại: chain + `/audit/verify` đã có (S1); canonical JSON và checkpoint neo ngoài DB là phần còn thiếu trước S5 (xem `docs/traceability.md` mục FR-11/FR-19).
+Current state: chain + `/audit/verify` exist (S1); canonical JSON and the external checkpoint anchor are still missing before S5 (see `docs/traceability.md`, FR-11/FR-19).

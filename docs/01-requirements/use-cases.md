@@ -1,16 +1,16 @@
 # Use Cases — GitHub Project Coach (SE2026-T07)
 
-**Status:** đặc tả use case cho SRS; module `metrics/`, `rules/`, frontend dashboard thuộc sprint S2/S3 (xem trạng thái từng UC).
+**Status:** use-case specification for the SRS. `metrics/`, `rules/`, and the frontend dashboard land in S2/S3 (see per-UC status).
 **Related:** [`product-brief.md`](product-brief.md) · [`mvp-acceptance.md`](mvp-acceptance.md) · [`../02-architecture/architecture.md`](../02-architecture/architecture.md) · [`../adr/ADR-009-no-individual-score.md`](../adr/ADR-009-no-individual-score.md)
 
 ## 1. Actors
 
-| Actor | Mô tả |
+| Actor | Description |
 |---|---|
-| Team lead | Cài GitHub App, quản trị workspace; không có quyền xem dữ liệu cá nhân thêm |
-| Member | Xem dashboard/finding/contribution map; quản lý consent của mình |
-| GitHub App / GitHub API | Nguồn metadata + webhook; không cấp nội dung code |
-| LLM provider (tùy chọn) | Chỉ diễn giải facts đã kiểm duyệt; có mock thay thế |
+| Team lead | Installs the GitHub App, administers the workspace; sees no extra personal data |
+| Member | Views dashboard/finding/contribution map; manages own consent |
+| GitHub App / GitHub API | Metadata source + webhook; never grants code content |
+| LLM provider (optional) | Narrates audited facts only; a mock can replace it |
 
 ## 2. Use Case Diagram
 
@@ -21,15 +21,15 @@ flowchart LR
   GH([GitHub App / API])
   LLM([LLM provider - optional])
   subgraph COACH[GitHub Project Coach]
-    UC1([UC-01 Dang nhap OAuth])
-    UC2([UC-02 Cai App va chon repo])
-    UC3([UC-03 Dong bo metadata])
-    UC4([UC-04 Xem dashboard va finding])
-    UC5([UC-05 Xem contribution map])
-    UC6([UC-06 Xem bao cao tien do])
-    UC7([UC-07 Xem weekly summary])
-    UC8([UC-08 Quan ly/rut consent])
-    UC9([UC-09 Kiem chung audit])
+    UC1([UC-01 OAuth login])
+    UC2([UC-02 Install App, select repo])
+    UC3([UC-03 Sync metadata])
+    UC4([UC-04 View dashboard & findings])
+    UC5([UC-05 View contribution map])
+    UC6([UC-06 View progress report])
+    UC7([UC-07 View weekly summary])
+    UC8([UC-08 Manage / withdraw consent])
+    UC9([UC-09 Verify audit])
   end
   MEM --- UC1
   LEAD --- UC1
@@ -38,10 +38,10 @@ flowchart LR
   GH --- UC3
   MEM --- UC4
   MEM --- UC5
-  UC5 -. "doi xung cho moi member" .-> MEM
+  UC5 -. "symmetric for every member" .-> MEM
   MEM --- UC6
   MEM --- UC7
-  LLM -. "chi nhan facts da loc" .-> UC7
+  LLM -. "receives filtered facts only" .-> UC7
   MEM --- UC8
   LEAD --- UC8
   MEM --- UC9
@@ -49,64 +49,64 @@ flowchart LR
   UC3 --> UC4
 ```
 
-## 3. Danh sách use case
+## 3. Use case list
 
-| ID | Tên | Actor | FR | Trạng thái |
+| ID | Name | Actor | FR | Status |
 |---|---|---|---|---|
-| UC-01 | Đăng nhập GitHub OAuth | Lead, Member | FR-01 | Đã có (S1) |
-| UC-02 | Cài GitHub App, chọn repo | Lead | FR-02 | Một phần — code + test offline; live install chưa xác nhận |
-| UC-03 | Đồng bộ metadata (backfill + webhook) | Hệ thống / Lead bấm sync | FR-03, FR-04, FR-05 | Đã có (S1) |
-| UC-04 | Xem dashboard và finding | Member, Lead | FR-08, FR-09 | Sẽ làm (S2 API, S3 UI) |
-| UC-05 | Xem contribution map | Member, Lead | FR-16 | Sẽ làm (S2–S3) |
-| UC-06 | Xem báo cáo tiến độ | Member, Lead | FR-24 | Sẽ làm (S2 backend, S3 UI) |
-| UC-07 | Xem weekly summary | Member, Lead | FR-10 | Sẽ làm (S3) |
-| UC-08 | Quản lý / rút consent | Member | FR-11 | Một phần — PRIVACY.md có; luồng rút consent trên web chưa |
-| UC-09 | Kiểm chứng audit & transparency | Lead, Member | FR-19 | Một phần — `/audit/verify` đã có |
+| UC-01 | GitHub OAuth login | Lead, Member | FR-01 | Done (S1) |
+| UC-02 | Install GitHub App, select repo | Lead | FR-02 | Partial — code + offline tests; live install unconfirmed |
+| UC-03 | Sync metadata (backfill + webhook) | System / Lead on demand | FR-03, FR-04, FR-05 | Done (S1) |
+| UC-04 | View dashboard and findings | Member, Lead | FR-08, FR-09 | Planned (S2 API, S3 UI) |
+| UC-05 | View contribution map | Member, Lead | FR-16 | Planned (S2–S3) |
+| UC-06 | View progress report | Member, Lead | FR-24 | Planned (S2 backend, S3 UI) |
+| UC-07 | View weekly summary | Member, Lead | FR-10 | Planned (S3) |
+| UC-08 | Manage / withdraw consent | Member | FR-11 | Partial — PRIVACY.md exists; web withdrawal flow missing |
+| UC-09 | Verify audit and transparency | Lead, Member | FR-19 | Partial — `/audit/verify` exists |
 
-## 4. Chi tiết các UC cốt lõi
+## 4. Core use cases
 
-### UC-02 — Cài GitHub App và chọn repo
+### UC-02 — Install GitHub App and select repo
 
-- **Precondition:** user đã đăng nhập OAuth (UC-01).
-- **Main flow:** lead cài App trên repo → GitHub chuyển về setup URL kèm `installation_id` → hệ thống gọi `GET /user/installations` bằng token của user và **chỉ lưu khi installation thuộc user hiện tại** → tạo/gắn repo vào tenant → hiển thị repo đã cấp quyền.
-- **Alternative:** `installation_id` trên URL không thuộc user (bị giả mạo) → từ chối `403`/`400`, không tạo tenant/repo. Chưa có credential GitHub App → endpoint sync trả `503`, **không fallback sang PAT**.
-- **Postcondition:** repo có trong workspace, `sync_status = pending`, chưa có dữ liệu nào bịa.
+- **Precondition:** user is OAuth-logged in (UC-01).
+- **Main flow:** lead installs the App on a repo → GitHub redirects to the setup URL with `installation_id` → the system calls `GET /user/installations` with the **user's** token and stores the installation **only if it belongs to that user** → repo is attached to the tenant → authorized repos are listed.
+- **Alternative:** `installation_id` on the URL does not belong to the user (forged) → reject with `403`/`400`, create no tenant/repo. No GitHub App credential configured → sync returns `503`; **never fall back to a PAT**.
+- **Postcondition:** repo exists in the workspace with `sync_status = pending`; no fabricated data.
 
-### UC-03 — Đồng bộ metadata
+### UC-03 — Sync metadata
 
-- **Main flow:** backfill 90 ngày (cấu hình `BACKFILL_DAYS`, có cursor resume) qua GitHub client có rate-limit/retry → `strip_payload()` loại field cấm **trước DB và trước log** → normalizer lưu issue/PR/review/commit; object có key `pull_request` không vào bảng issues → webhook xử lý bất đồng bộ, dedupe theo `delivery_id` (PK `processed_deliveries`), trả `202` ngay.
-- **Alternative:** sai `X-Hub-Signature-256` → `401`, không xử lý. Cùng delivery gửi 2 lần → chỉ xử lý 1 lần. Rate limit 403/429 → backoff/`Retry-After`. Payload chứa `patch`/`diff`/`body`/`diff_hunk` → các key bị bỏ, tính `body_length`/`has_code_block` và `message_subject` (≤ 200 ký tự) **trước** khi strip.
-- **Postcondition:** DB chỉ chứa metadata đã lọc; cursor/`last_synced_at` cập nhật; audit ghi lại thao tác.
+- **Main flow:** 90-day backfill (configurable `BACKFILL_DAYS`, resumable cursor) through the rate-limited GitHub client → `strip_payload()` removes forbidden fields **before DB and before logs** → normalizer stores issues/PRs/reviews/commits; objects carrying `pull_request` never enter the issues table → webhooks processed asynchronously, deduped by `delivery_id` (PK `processed_deliveries`), `202` returned immediately.
+- **Alternative:** wrong `X-Hub-Signature-256` → `401`, no processing. Duplicate delivery → processed once. 403/429 → backoff/`Retry-After`. Payloads with `patch`/`diff`/`body`/`diff_hunk` → keys dropped; `body_length`/`has_code_block` and `message_subject` (≤ 200 chars) computed **before** stripping.
+- **Postcondition:** DB holds filtered metadata only; cursor and `last_synced_at` updated; audit records the operation.
 
-### UC-04 — Xem dashboard và finding
+### UC-04 — View dashboard and findings
 
-- **Precondition:** repo đã sync (UC-03).
-- **Main flow:** mở dashboard → thấy 4 KPI (PR chờ review, issue stale, % milestone, review concentration), biểu đồ tiến độ, 3 việc nên làm → chọn finding → xem `rule_id`/`rule_version`, evidence link, confidence và mục "điều gì làm kết luận sai" → acknowledge finding nếu đã xử lý.
-- **Alternative:** chưa đủ dữ liệu → empty state "chưa đủ dữ liệu", không số 0 giả; `n` nhỏ → nhãn "tín hiệu yếu".
-- **Giới hạn:** finding chỉ cấp team/module; tiêu đề không nêu tên cá nhân (xem ADR-009).
+- **Precondition:** repo synced (UC-03).
+- **Main flow:** open dashboard → 4 KPIs (PRs awaiting review, stale issues, milestone %, review concentration), progress chart, top-3 actions → open a finding → inspect `rule_id`/`rule_version`, evidence links, confidence, and the "what would falsify this" note → acknowledge when handled.
+- **Alternative:** insufficient data → "not enough data" empty state, never fake zeroes; small `n` → "weak signal" label.
+- **Bound:** findings stay at team/module level; titles never name a person (ADR-009).
 
 ### UC-05 — Contribution map
 
-- **Main flow:** mở map → ma trận người × hoạt động (PR mở, review, issue đóng, commit); hai thành viên bất kỳ thấy **cùng dữ liệu, cùng mức chi tiết**; lead không có chế độ xem riêng.
-- **Alternative:** cột commit ẩn khi dữ liệu không đáng tin (default branch/squash/email mismatch); thành viên rút consent → dòng của người đó bị ẩn.
-- **Postcondition:** không có điểm tổng, không xếp hạng, không sắp xếp theo tổng hoạt động.
+- **Main flow:** open the map → person x activity matrix (PRs opened, reviews, issues closed, commits); any two members see **the same data at the same depth**; no lead-only view.
+- **Alternative:** commit column hidden with a note when data is unreliable (default-branch-only, squash merges, email mismatch); a member who withdrew consent disappears from the map.
+- **Postcondition:** no total score, no ranking, no sorting by total activity.
 
-### UC-06 — Báo cáo tiến độ
+### UC-06 — Progress report
 
-- **Main flow:** xem issue đóng/mở theo tuần, PR merge theo tuần, % hoàn thành milestone dạng "x/y issue", cảnh báo `scope_change`.
-- **Alternative:** repo không dùng milestone → chỉ throughput + ghi rõ; milestone rỗng → ẩn %, không chia cho 0.
+- **Main flow:** issues closed/opened per week, PRs merged per week, milestone completion as "x/y issues", `scope_change` warnings.
+- **Alternative:** repo without milestones → throughput only, stated explicitly; empty milestone → percentage hidden, never divide by zero.
 
 ### UC-07 — Weekly summary
 
-- **Main flow:** hệ thống tạo facts JSON từ metric/finding → LLM (hoặc mock) diễn giải thành 3–5 gạch đầu dòng, **mọi câu có số phải có citation** được validator kiểm khớp facts → hiển thị kèm nguồn.
-- **Alternative:** thiếu facts → refusal, không sinh summary; LLM lỗi → fallback template cố định; số không khớp facts → bản nháp bị chặn.
+- **Main flow:** the system builds a facts JSON from metrics/findings → LLM (or mock) narrates 3–5 bullets; **every sentence containing a number must carry a citation**, checked by the validator against the facts.
+- **Alternative:** missing facts → refusal, no summary generated; LLM failure → fixed template fallback; a number that does not match facts → draft rejected.
 
-### UC-08 — Quản lý / rút consent
+### UC-08 — Manage / withdraw consent
 
-- **Main flow:** member xem phạm vi consent hiện tại (ingest metadata, hiển thị trong contribution map đối xứng, cờ AI) → rút một phần/toàn bộ → dữ liệu cá nhân bị xoá/ẩn danh trong 24h và ghi audit.
-- **Alternative:** thiếu consent cờ AI (c) của bất kỳ thành viên nào → workspace tự tắt cờ AI; dashboard cấp team vẫn hoạt động.
+- **Main flow:** member reviews current consent scope (metadata ingestion, symmetric map display, AI flag) → withdraws part or all → personal data deleted/anonymized within 24h, recorded in audit.
+- **Alternative:** consent (c) missing from any member → workspace disables the AI flag automatically; the team dashboard keeps working.
 
-### UC-09 — Kiểm chứng audit
+### UC-09 — Verify audit
 
-- **Main flow:** mở Transparency/audit/action → `GET /tenants/{slug}/audit/verify` duyệt hash chain; sửa/xoá entry → verify fail; checkpoint neo ngoài DB lệch → fail.
-- **Giới hạn:** audit chỉ chứa `actor_hash` pseudonymous, không login/email.
+- **Main flow:** open Transparency/audit → `GET /tenants/{slug}/audit/verify` walks the hash chain; edited/deleted entry → verification fails; external checkpoint mismatch → fails.
+- **Bound:** audit holds `actor_hash` (pseudonymous) only — no login or email.
