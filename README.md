@@ -42,6 +42,59 @@ Stop:
 docker compose down
 ```
 
+## Demo runbook
+
+Start everything (PostgreSQL, Redis, backend, worker, web):
+
+```bash
+docker compose up -d --build
+docker compose ps   # backend/web should turn healthy
+```
+
+| Service | URL |
+|---|---|
+| Web (Next.js skeleton) | http://localhost:3000 |
+| Backend API | http://localhost:8000/health |
+
+Login and install flow (requires the GitHub App values in `.env`, see
+`.env.example`):
+
+1. Open `http://localhost:8000/api/v1/auth/github/login` and authorize the App.
+2. Verify the session at `http://localhost:8000/api/v1/me`.
+3. Open `http://localhost:8000/api/v1/auth/github/install`, install the App
+   on this repository only. GitHub redirects to the install callback, which
+   stores the installation and repository.
+4. Confirm at `GET /api/v1/tenants/se2026-t07/repos` (`sync_status: pending`),
+   then trigger the first sync from the browser console on the backend origin:
+
+   ```js
+   fetch('/api/v1/tenants/se2026-t07/repos/<repo_id>/sync', {method: 'POST'})
+     .then(r => r.text()).then(console.log)
+   ```
+
+5. Re-check the repos endpoint: `sync_status` should be `ready` with
+   `last_synced_at` set. Verify the audit chain at
+   `GET /api/v1/tenants/se2026-t07/audit/verify`.
+
+Live webhooks in local development: GitHub cannot reach `localhost`, so
+point the App webhook URL at a forwarding channel (e.g. smee.io) and run
+`smee-client --url <channel> --target http://localhost:8000/api/v1/webhooks/github`.
+The backend verifies the signature with `GITHUB_WEBHOOK_SECRET`; the worker
+(`worker` service) then processes the stored event asynchronously.
+
+Stop everything: `docker compose down` (add `-v` to also drop the database volume).
+
+Troubleshooting:
+
+- `503` on login/install/sync: a required GitHub App setting is missing in
+  `.env` (app id, private key path, client id/secret, webhook secret, slug).
+- Webhook deliveries return `401`: the App webhook secret does not match
+  `GITHUB_WEBHOOK_SECRET`.
+- Worker not processing: check `docker compose logs worker`; events fall
+  back to inline processing when Redis is unreachable, so the API stays up.
+- Backend container must pass its healthcheck before worker/web start
+  (compose `depends_on`); inspect with `docker compose logs backend`.
+
 ### Backend local
 
 ```bash
