@@ -3,7 +3,17 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import auth, coaching, contribution_map, findings, health, pulse, tenants, webhooks
+from app.api import (
+    auth,
+    coaching,
+    collaboration_graph,
+    contribution_map,
+    findings,
+    health,
+    pulse,
+    tenants,
+    webhooks,
+)
 from app.core.config import settings
 
 app = FastAPI(
@@ -26,5 +36,6 @@ app.include_router(tenants.router)
 app.include_router(coaching.router)
 app.include_router(findings.router)
 app.include_router(contribution_map.router)
+app.include_router(collaboration_graph.router)
 app.include_router(pulse.router)
 app.include_router(webhooks.router)
