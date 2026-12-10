@@ -8,6 +8,7 @@ from app.api import (
     coaching,
     collaboration_graph,
     contribution_map,
+    exports,
     findings,
     health,
     pulse,
@@ -39,5 +40,6 @@ app.include_router(findings.router)
 app.include_router(contribution_map.router)
 app.include_router(collaboration_graph.router)
 app.include_router(readiness.router)
+app.include_router(exports.router)
 app.include_router(pulse.router)
 app.include_router(webhooks.router)
