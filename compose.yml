@@ -89,5 +89,15 @@ services:
       backend:
         condition: service_healthy
 
+  web:
+    build:
+      context: ./frontend
+    container_name: se2026_web
+    ports:
+      - "3000:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+
 volumes:
   postgres_data:
