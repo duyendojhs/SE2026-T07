@@ -84,8 +84,11 @@ jobs:
       - name: Apply migrations
         run: alembic upgrade head
 
+      - name: Privacy & Allowlist Tests (offline)
+        run: pytest tests/test_fixtures_privacy.py tests/test_allowlist.py tests/test_normalizer.py -q
+
       - name: Pytest
-        run: pytest
+        run: pytest --cov=app --cov-fail-under=70 -q
 
   frontend:
     name: Frontend Build
