@@ -1,0 +1,178 @@
+"""Readiness matrix builder (FR-26, issue #62).
+
+Module x member matrix of who authored and reviewed what, from
+`pr_files` paths and review metadata only. Symmetric and score-free
+(ADR-009). With no file paths the feature is disabled cleanly: no
+modules, no findings, and never a patch-content fallback.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from app.graph.service import module_of_path
+from app.metrics.service import is_bot
+
+
+@dataclass(frozen=True)
+class PrFileFact:
+    pr_number: int
+    path: str
+    author_login: str
+
+
+@dataclass(frozen=True)
+class PrReviewFact:
+    pr_number: int
+    reviewer_login: str
+
+
+@dataclass(frozen=True)
+class ModuleActivity:
+    authors: frozenset[str] = frozenset()
+    authored_prs: Mapping[str, int] = field(default_factory=dict)
+    reviewed_counts: Mapping[str, int] = field(default_factory=dict)
+    review_count: int = 0
+    pr_count: int = 0
+
+    @property
+    def author_count(self) -> int:
+        return len(self.authors)
+
+
+def build_readiness_matrix(
+    files: Sequence[PrFileFact],
+    reviews: Sequence[PrReviewFact],
+    member_logins: Sequence[str],
+) -> dict[str, Any]:
+    """Return {enabled, modules: {module: ModuleActivity}}.
+
+    `enabled` is False when no file paths are available. Bot logins
+    are excluded from member cells and review counts.
+    """
+    if not files:
+        return {"enabled": False, "modules": {}}
+    members = {login for login in member_logins if not is_bot(login)}
+
+    modules_by_pr: dict[int, set[str]] = {}
+    authored: dict[str, dict[str, set[int]]] = {}
+    for file_fact in files:
+        if is_bot(file_fact.author_login):
+            continue
+        module = module_of_path(file_fact.path)
+        modules_by_pr.setdefault(file_fact.pr_number, set()).add(module)
+        authored.setdefault(module, {}).setdefault(file_fact.author_login, set()).add(
+            file_fact.pr_number
+        )
+
+    reviewed: dict[str, dict[str, int]] = {}
+    review_totals: dict[str, int] = {}
+    for review in reviews:
+        if is_bot(review.reviewer_login):
+            continue
+        for module in modules_by_pr.get(review.pr_number, set()):
+            review_totals[module] = review_totals.get(module, 0) + 1
+            if review.reviewer_login in members:
+                cell = reviewed.setdefault(module, {})
+                cell[review.reviewer_login] = cell.get(review.reviewer_login, 0) + 1
+
+    pr_counts: dict[str, set[int]] = {}
+    for pr_number, module_set in modules_by_pr.items():
+        for module in module_set:
+            pr_counts.setdefault(module, set()).add(pr_number)
+
+    modules: dict[str, ModuleActivity] = {}
+    for module in sorted({*authored, *pr_counts}):
+        author_cells = authored.get(module, {})
+        modules[module] = ModuleActivity(
+            authors=frozenset(author_cells.keys()),
+            authored_prs={login: len(prs) for login, prs in sorted(author_cells.items())},
+            reviewed_counts=dict(sorted(reviewed.get(module, {}).items())),
+            review_count=review_totals.get(module, 0),
+            pr_count=len(pr_counts.get(module, set())),
+        )
+    return {"enabled": True, "modules": modules}
+
+
+def matrix_to_dict(matrix: Mapping[str, Any], member_logins: Sequence[str]) -> dict[str, Any]:
+    if not matrix.get("enabled"):
+        return {"enabled": False, "modules": []}
+    modules: list[dict[str, Any]] = []
+    for module, activity in sorted(matrix["modules"].items()):
+        cells = {
+            login: {
+                "authored_prs": activity.authored_prs.get(login, 0),
+                "reviewed": activity.reviewed_counts.get(login, 0),
+            }
+            for login in sorted(member_logins)
+            if not is_bot(login)
+        }
+        modules.append(
+            {
+                "module": module,
+                "author_count": activity.author_count,
+                "review_count": activity.review_count,
+                "pr_count": activity.pr_count,
+                "members": cells,
+            }
+        )
+    return {"enabled": True, "modules": modules}
+
+
+def module_facts(activity: ModuleActivity) -> dict[str, Any]:
+    return {
+        "module_author_count": activity.author_count,
+        "module_review_count": activity.review_count,
+        "module_pr_count": activity.pr_count,
+    }
+
+
+def coverage_risk_modules(matrix: Mapping[str, Any]) -> list[str]:
+    if not matrix.get("enabled"):
+        return []
+    return [
+        module
+        for module, activity in sorted(matrix["modules"].items())
+        if activity.author_count == 1 and activity.review_count == 0
+    ]
+
+
+def evaluate_coverage_risks(
+    rule: Any,
+    matrix: Mapping[str, Any],
+    ai_reason_by_module: Mapping[str, str] | None = None,
+    *,
+    ai_flag_enabled: bool = False,
+) -> list[dict[str, Any]]:
+    """Evaluate `module_coverage_risk` per module. Disabled matrix -> no findings."""
+    from app.rules.engine import evaluate_rule
+
+    if not matrix.get("enabled"):
+        return []
+    reasons = ai_reason_by_module or {}
+    payloads: list[dict[str, Any]] = []
+    for module in coverage_risk_modules(matrix):
+        activity: ModuleActivity = matrix["modules"][module]
+        finding = evaluate_rule(rule, module_facts(activity), scope_entity=module)
+        if finding is None:
+            continue
+        payload = finding.to_dict()
+        payload["module"] = module
+        payload["ai_annotation"] = (
+            reasons.get(module) if ai_flag_enabled and module in reasons else None
+        )
+        payloads.append(payload)
+    return payloads
+
+
+def files_from_rows(
+    rows: Iterable[tuple[int, str, str | None]],
+) -> list[PrFileFact]:
+    """Build file facts from (pr_number, path, author_login) rows."""
+    return [
+        PrFileFact(pr_number=number, path=path, author_login=author)
+        for number, path, author in rows
+        if author is not None
+    ]
