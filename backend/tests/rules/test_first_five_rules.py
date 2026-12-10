@@ -44,7 +44,7 @@ def test_five_rules_registered_with_falsification() -> None:
     assert first_five.issubset({rule.id for rule in rules})
     assert all(rule.version == 1 for rule in rules)
     assert all(rule.evidence and rule.falsification for rule in rules)
-    assert all(rule.scope == "team" for rule in rules)
+    assert all(rule.scope == "team" for rule in rules if rule.id in first_five)
 
 
 def test_stale_pr_fires_and_carries_evidence() -> None:
