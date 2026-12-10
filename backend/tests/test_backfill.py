@@ -9,6 +9,7 @@ from app.models import (
     Commit,
     Installation,
     Issue,
+    PrFile,
     PullRequest,
     RawEvent,
     Repository,
@@ -20,6 +21,14 @@ from app.models import (
 class FakeGitHubClient:
     def __init__(self, *, fail_reviews: bool = False) -> None:
         self.fail_reviews = fail_reviews
+
+    def pull_request_files(self, full_name: str, number: int) -> list[dict[str, object]]:
+        if number == 12:
+            return [
+                {"path": "backend/app/main.py", "additions": 10, "deletions": 2},
+                {"path": "backend/tests/test_x.py", "additions": 5, "deletions": 0},
+            ]
+        return []
 
     def paginate(
         self, path: str, *, params: dict[str, Any] | None = None
@@ -154,12 +163,14 @@ def test_backfill_is_idempotent_and_metadata_only(session: Session) -> None:
     assert first.counts == {
         "issues": 1,
         "pull_requests": 1,
+        "pr_files": 2,
         "reviews": 1,
         "comments": 2,
         "commits": 1,
     }
     assert len(session.exec(select(Issue)).all()) == 1
     assert len(session.exec(select(PullRequest)).all()) == 1
+    assert len(session.exec(select(PrFile)).all()) == 2
     assert len(session.exec(select(Review)).all()) == 1
     assert len(session.exec(select(Comment)).all()) == 2
     assert len(session.exec(select(Commit)).all()) == 1
@@ -180,6 +191,7 @@ def test_backfill_is_idempotent_and_metadata_only(session: Session) -> None:
     assert second.status == "ready"
     assert len(session.exec(select(Issue)).all()) == 1
     assert len(session.exec(select(PullRequest)).all()) == 1
+    assert len(session.exec(select(PrFile)).all()) == 2
     assert len(session.exec(select(Review)).all()) == 1
     assert len(session.exec(select(Comment)).all()) == 2
     assert len(session.exec(select(Commit)).all()) == 1

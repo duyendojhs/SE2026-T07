@@ -1,7 +1,12 @@
+import json
+from pathlib import Path
+
+import pytest
 from sqlalchemy import text
 from sqlmodel import Session, select
 
 from app.audit.service import AuditService
+from app.core.config import settings
 from app.models import AuditCheckpoint, Tenant
 
 
@@ -85,4 +90,65 @@ def test_missing_audit_entry_breaks_the_chain(session: Session) -> None:
 
     assert result["valid"] is False
     assert result["reason"] in {"prev_hash mismatch", "checkpoint entry is missing"}
+
+
+def test_request_hash_is_canonical_regardless_of_key_order() -> None:
+    service = AuditService(secret="test-secret")
+    left = service.request_hash({"b": 1, "a": {"y": 2, "x": 3}, "c": [1, 2]})
+    right = service.request_hash({"c": [1, 2], "a": {"x": 3, "y": 2}, "b": 1})
+    assert left == right
+
+
+def _append_one(session: Session, slug: str) -> tuple[AuditService, Tenant]:
+    tenant = Tenant(slug=slug, name=slug)
+    session.add(tenant)
+    session.commit()
+    service = AuditService(secret="test-secret")
+    service.append(
+        session,
+        tenant_id=tenant.id,
+        actor_id="system:test",
+        action="github.backfill",
+        resource="repo",
+    )
+    session.commit()
+    return service, tenant
+
+
+def test_checkpoint_anchor_written_and_verified(
+    session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "audit_checkpoint_path", str(tmp_path))
+    service, tenant = _append_one(session, "anchor-ok")
+
+    anchor_file = tmp_path / f"{tenant.id}.json"
+    assert anchor_file.exists()
+    anchor = json.loads(anchor_file.read_text(encoding="utf-8"))
+    checkpoint = session.exec(select(AuditCheckpoint)).one()
+    assert anchor["hash"] == checkpoint.hash
+    assert anchor["checkpoint_id"] == str(checkpoint.id)
+
+    result = service.verify(session, tenant_id=tenant.id)
+    assert result["valid"] is True
+    assert result["anchor"] == "verified"
+
+
+def test_anchor_tamper_and_loss_are_detected(
+    session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "audit_checkpoint_path", str(tmp_path))
+    service, tenant = _append_one(session, "anchor-tamper")
+    anchor_file = tmp_path / f"{tenant.id}.json"
+
+    anchor = json.loads(anchor_file.read_text(encoding="utf-8"))
+    anchor["hash"] = "f" * 64
+    anchor_file.write_text(json.dumps(anchor), encoding="utf-8")
+    tampered = service.verify(session, tenant_id=tenant.id)
+    assert tampered["valid"] is False
+    assert tampered["reason"] == "checkpoint anchor mismatch"
+
+    anchor_file.unlink()
+    missing = service.verify(session, tenant_id=tenant.id)
+    assert missing["valid"] is False
+    assert missing["reason"] == "checkpoint anchor missing"
 

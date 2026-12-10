@@ -43,7 +43,7 @@
 | API mocks | `backend/tests/fixtures/github_metadata.json`, `httpx.MockTransport` | Partial — per-edge-case fixtures still needed |
 | Rule tests | `backend/tests/rules/` | Planned — directory exists, no tests yet |
 | Rate-limit handling | `github/client.py` | Done — `test_rate_limit.py` (403/`Retry-After`, exhaustion) |
-| Audit log | `audit/service.py` | Partial — canonical JSON + external checkpoint before S5 |
+| Audit log | `audit/service.py` | Done — canonical JSON hashes + external checkpoint anchor (`AUDIT_CHECKPOINT_PATH`) |
 | Privacy statement | `PRIVACY.md` | Partial — web `/privacy` page missing |
 
 ## 3. ADR coverage
@@ -58,7 +58,7 @@
 ## 4. Partial items to close next sprint
 
 1. FR-05: filter `pull_request` objects out of `issues` + dedupe test.
-2. FR-11/FR-19: canonical JSON for the hash chain + external checkpoint + `/privacy` page.
+2. FR-11/FR-19: `/privacy` page still missing (hash-chain canonicalisation + external checkpoint anchor done via #58).
 3. FR-13: rule tests in `backend/tests/rules/` when the rule engine lands (FR-07).
 4. FR-02: confirm live installation with a real App credential (or record `[PLANNED]` with video if blocked).
 5. NFR-12: extend tenant-isolation tests from the repo list to every `tenant_id` table.

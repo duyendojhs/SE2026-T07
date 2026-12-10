@@ -7,6 +7,7 @@ import hmac
 import json
 import uuid
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, cast
 
 from sqlalchemy import event
@@ -30,7 +31,14 @@ def _utc_iso(timestamp: datetime) -> str:
 
 
 def _canonical_json(value: Any) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
+    """Canonical JSON: sorted keys, compact separators, ASCII-escaped.
+
+    The same logical payload must hash identically regardless of key
+    insertion order or producer, so request hashes stay verifiable.
+    """
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str
+    )
 
 
 def entry_digest(
@@ -70,6 +78,35 @@ class AuditService:
         if payload is None:
             return hashlib.sha256(b"").hexdigest()
         return hashlib.sha256(_canonical_json(payload).encode("utf-8")).hexdigest()
+
+    def _anchor_file(self, tenant_id: uuid.UUID) -> Path | None:
+        """Per-tenant anchor file inside AUDIT_CHECKPOINT_PATH, if configured."""
+        raw = settings.audit_checkpoint_path
+        if not raw:
+            return None
+        return Path(raw) / f"{tenant_id}.json"
+
+    def _write_anchor(self, checkpoint: AuditCheckpoint) -> None:
+        """Write the external anchor for a new checkpoint (atomic replace).
+
+        Note: written at flush time inside the caller's transaction. If that
+        transaction later rolls back, the anchor can lead the DB by one
+        checkpoint; verification then reports an anchor mismatch instead of
+        silently trusting the DB — the safe direction for tamper evidence.
+        """
+        path = self._anchor_file(checkpoint.tenant_id)
+        if path is None:
+            return
+        payload = {
+            "tenant_id": str(checkpoint.tenant_id),
+            "checkpoint_id": str(checkpoint.id),
+            "upto_entry_id": str(checkpoint.upto_entry_id),
+            "hash": checkpoint.hash,
+        }
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(_canonical_json(payload), encoding="utf-8")
+        tmp.replace(path)
 
     def append(
         self,
@@ -148,7 +185,36 @@ class AuditService:
         )
         session.add(checkpoint)
         session.flush()
+        self._write_anchor(checkpoint)
         return checkpoint
+
+    def _verify_anchor(
+        self, tenant_id: uuid.UUID, latest_checkpoint: AuditCheckpoint
+    ) -> str | None:
+        """Compare the DB checkpoint with the external anchor file.
+
+        Returns None when anchoring is not configured or matches;
+        otherwise a failure reason. A missing/unreadable anchor fails
+        verification when checkpoints exist: silently ignoring a deleted
+        anchor would defeat the tamper evidence it exists to provide.
+        """
+        path = self._anchor_file(tenant_id)
+        if path is None:
+            return None
+        if not path.exists():
+            return "checkpoint anchor missing"
+        try:
+            anchor = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return "checkpoint anchor unreadable"
+        if (
+            anchor.get("tenant_id") != str(tenant_id)
+            or anchor.get("checkpoint_id") != str(latest_checkpoint.id)
+            or anchor.get("upto_entry_id") != str(latest_checkpoint.upto_entry_id)
+            or anchor.get("hash") != latest_checkpoint.hash
+        ):
+            return "checkpoint anchor mismatch"
+        return None
 
     def verify(self, session: Session, *, tenant_id: uuid.UUID) -> dict[str, Any]:
         entries = session.exec(
@@ -222,11 +288,21 @@ class AuditService:
                 }
             prev_hash = entry.entry_hash
 
+        anchor_reason = self._verify_anchor(tenant_id, latest_checkpoint)
+        if anchor_reason is not None:
+            return {
+                "valid": False,
+                "checked_entries": 0,
+                "checkpoint_id": str(latest_checkpoint.id),
+                "reason": anchor_reason,
+            }
+
         return {
             "valid": True,
             "checked_entries": len(entries),
             "checkpoint_id": str(latest_checkpoint.id),
             "reason": "chain and checkpoint verified",
+            "anchor": "verified" if self._anchor_file(tenant_id) else "not_configured",
         }
 
 
