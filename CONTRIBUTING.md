@@ -13,6 +13,12 @@
 - No hedging words ("maybe", "perhaps", "it seems"). State the problem and the required change.
 - Review comments name file + line + evidence. Mark optional points `non-blocking`.
 
+## Work log (mandatory)
+
+- Comment progress on the **issue** while working: start (plan + branch), each material checkpoint (what landed, what failed), and verification evidence (tests/CI output summary).
+- Link the PR on the issue as soon as it opens. Never close an issue silently: the closing comment states what shipped, where (PR/commit), and how it was verified.
+- The issue timeline is the audit trail. If it is not written there, it did not happen.
+
 ## Workflow
 
 - Branch: `feat/<scope>`, `fix/<scope>`, `docs/<scope>`, `test/<scope>`, `ci/<scope>`.
