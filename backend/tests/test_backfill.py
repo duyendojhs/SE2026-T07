@@ -37,7 +37,23 @@ class FakeGitHubClient:
                     "labels": [{"name": "bug"}],
                     "created_at": "2026-10-01T00:00:00Z",
                     "updated_at": "2026-10-02T00:00:00Z",
-                }
+                },
+                {
+                    # Same PR as the pulls page below (id 2001, number 12),
+                    # sighted through the issues endpoint. The empty
+                    # `pull_request` dict pins the key-presence check:
+                    # a truthiness filter would store this as an issue.
+                    "id": 2001,
+                    "number": 12,
+                    "title": "PR",
+                    "state": "closed",
+                    "pull_request": {},
+                    "user": {"login": "alice"},
+                    "assignees": [],
+                    "labels": [],
+                    "created_at": "2026-10-01T00:00:00Z",
+                    "updated_at": "2026-10-03T00:00:00Z",
+                },
             ]
         elif path.endswith("/pulls"):
             yield [

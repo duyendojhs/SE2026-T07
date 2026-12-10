@@ -21,6 +21,15 @@ def parse_timestamp(value: Any, *, fallback: datetime | None = None) -> datetime
     return parsed.astimezone(UTC)
 
 
+def is_pull_request_payload(payload: dict[str, Any]) -> bool:
+    """GitHub marks PRs inside the issues endpoint with a `pull_request` key.
+
+    Key presence is the signal (not truthiness): the value may be an empty
+    dict in stripped fixtures.
+    """
+    return "pull_request" in payload
+
+
 def _login(value: Any) -> str | None:
     if isinstance(value, dict):
         login = value.get("login")
@@ -44,6 +53,8 @@ def normalize_repository(
 def normalize_issue(
     payload: dict[str, Any], *, tenant_id: uuid.UUID, repo_id: uuid.UUID
 ) -> dict[str, Any]:
+    if is_pull_request_payload(payload):
+        raise ValueError("pull request payload must use normalize_pull_request, not normalize_issue")
     return {
         "tenant_id": tenant_id,
         "repo_id": repo_id,
