@@ -1,104 +1,98 @@
 # SE2026-T07 — BUILD CONTRACT
 
-**Đề tài:** AI-03 — GitHub Project Coach cho nhóm sinh viên  
-**Nhóm:** SE2026-T07 — Entropy  
-**Phiên bản:** 1.2 — 2026-10-25  
-**Trạng thái:** Frozen cùng guide v2.0 sau Batch 6.1; là contract ngắn cho Build, không thay thế guide chi tiết.
+**Topic:** AI-03 — GitHub Project Coach for student teams
+**Team:** SE2026-T07 — Entropy
+**Version:** 1.2 — 2026-10-25
+**Status:** frozen together with guide v2.0 after Batch 6.1; the short contract for Build work. It does not replace the detailed guide.
+**Note:** this English version was translated from the frozen Vietnamese master for the English-only GitHub rule. On any conflict, the frozen master wins until it is re-synced.
 
 ---
 
-## 0. Cách dùng
+## 0. How to use
 
-Build phải đọc theo thứ tự:
+Build reads in this order:
 
-1. `D:\SE\docs\04-implementation\SE2026_T07-Implementation-Guide.md` — thiết kế chi tiết.
-2. File này — invariants, quyết định đã chốt, gate và acceptance checks.
+1. Implementation Guide v2.0 — detailed design.
+2. This file — invariants, locked decisions, gates, acceptance checks.
 
-Quy tắc:
+Rules:
 
-- Làm **một sprint mỗi lần**.
-- Không sửa guide, `PRIVACY.md`, `.ai/AGENTS.md` nếu task không ghi rõ.
-- Trước khi code: in checklist việc sẽ làm.
-- Sau khi code: chạy acceptance checks liên quan.
-- Nếu guide và contract mâu thuẫn: **dừng, báo, không tự chọn**.
-
----
-
-## 1. Biên sản phẩm
-
-- Một workspace cho **một nhóm**; schema multi-tenant theo `tenant_id`.
-- Không dashboard cho giảng viên/cả lớp.
-- Không so sánh chéo nhóm.
-- Không chấm điểm, xếp hạng, hoặc tạo finding cấp cá nhân.
-- Chỉ đọc metadata GitHub; **không đọc source code**.
-- Không Kanban/task management, không mobile/CLI, không tự động ghi vào repo.
-- Sản phẩm hướng mức 4–5:
-  - rule engine explainable,
-  - graph cộng tác,
-  - closed-loop,
-  - simulator,
-  - field study,
-  - benchmark,
-  - privacy/audit.
+- One sprint at a time.
+- Do not edit the guide, `PRIVACY.md`, or `.ai/AGENTS.md` unless the task says so.
+- Before coding: print the work checklist.
+- After coding: run the relevant acceptance checks.
+- Guide vs contract conflict: **stop, report, never pick a side yourself**.
 
 ---
 
-## 2. Invariants — không được vi phạm
+## 1. Product boundary
+
+- One workspace per **team**; multi-tenant schema by `tenant_id`.
+- No lecturer or whole-class dashboard.
+- No cross-team comparison.
+- No scoring, ranking, or person-level findings.
+- Metadata only; **never read source code**.
+- No Kanban/task management, no mobile/CLI clients, no automatic writes to the repo.
+- Target level 4–5: explainable rule engine, collaboration graph, closed loop, simulator, field study, benchmark, privacy/audit.
+
+---
+
+## 2. Invariants — never violate
 
 | ID | Invariant |
 |---|---|
-| **I-01** | Metadata-only: không đọc/lưu `patch`, `diff`, `blob`, file content, source code. |
-| **I-02** | Không lưu comment body; chỉ `body_length`, `has_code_block`, và link GitHub nếu cần. |
-| **I-03** | Không lưu commit body/footer. `commit.message` chỉ đọc transient; chỉ lưu dòng đầu thành `message_subject` (tối đa 200 ký tự). |
-| **I-04** | Không finding/score/ranking cấp cá nhân. Finding chỉ cấp team hoặc module. Không có `silent_member`. |
-| **I-05** | Multi-tenant: mọi bảng nghiệp vụ có `tenant_id`; mọi query lọc theo tenant. |
-| **I-06** | Pulse: **pseudonymous với server, anonymous với team**; chỉ lưu `respondent_key = HMAC(member_id + week_start + salt)`; API không bao giờ trả `respondent_key`. |
-| **I-07** | Pulse chỉ aggregate khi `n ≥ 3`; không ghép pulse với dữ liệu từng người. |
-| **I-08** | AI chỉ narrates từ facts; không tự tính số; có citation, validator, refusal khi thiếu dữ liệu. |
-| **I-09** | Không dùng PAT fallback. Chỉ GitHub App; permission tối thiểu. |
-| **I-10** | Audit là append-only hash chain; không xoá entry giữa chuỗi; retention dùng checkpoint + archive. |
-| **I-11** | Không log payload, token, `Authorization`, comment body, `patch`, hoặc response body lỗi. |
-| **I-12** | Không hard-code tenant; không dùng `updated_at` làm stale signal. |
-| **I-13** | Không đếm bot account là member. |
-| **I-14** | PR chưa merge không có cycle time 0; phải censored. |
+| **I-01** | Metadata-only: never read/store `patch`, `diff`, `blob`, file content, source code. |
+| **I-02** | Never store comment bodies; only `body_length`, `has_code_block`, and a GitHub link if needed. |
+| **I-03** | Never store commit body/footer. `commit.message` is transient only; store the first line as `message_subject` (max 200 chars). |
+| **I-04** | No person-level finding/score/ranking. Findings are team- or module-level. No `silent_member`. |
+| **I-05** | Multi-tenant: every business table has `tenant_id`; every query filters by tenant. |
+| **I-06** | Pulse: pseudonymous to the server, anonymous to the team; store only `respondent_key = HMAC(member_id + week_start + salt)`; the API never returns `respondent_key`. |
+| **I-07** | Pulse aggregates only at `n ≥ 3`; never join pulse data to individual records. |
+| **I-08** | AI narrates from facts only; never computes numbers; citations, validator, refusal on missing data. |
+| **I-09** | No PAT fallback. GitHub App only, minimum permissions. |
+| **I-10** | Audit is an append-only hash chain; never delete mid-chain entries; retention uses checkpoint + archive. |
+| **I-11** | Never log payloads, tokens, `Authorization`, comment bodies, `patch`, or error response bodies. |
+| **I-12** | No hard-coded tenant; `updated_at` is never a stale signal. |
+| **I-13** | Bot accounts never count as members. |
+| **I-14** | Unmerged PRs have no cycle time of 0; they are censored. |
 
 ---
 
 ## 3. Decision register
 
-| ID | Quyết định | Acceptance tối thiểu |
+| ID | Decision | Minimum acceptance |
 |---|---|---|
-| **D-01** | Modular monolith: FastAPI + PostgreSQL 16 + Redis/ARQ + Next.js 14. Không microservices. | `docker compose up` chạy; CI xanh. |
-| **D-02** | Một workspace = một team; mọi bảng có `tenant_id`. | Không query nào thiếu tenant filter. |
-| **D-03** | Field allowlist; `strip_payload()` trước DB/log. | Payload có `patch`/`diff`/`body` không vào DB. |
-| **D-04** | `EXTRACT_ONLY_FIELDS = {"commit.message"}`; chỉ lưu `message_subject`. | Test commit body không vào DB. |
-| **D-05** | Comment endpoint chỉ lấy metadata; không lấy `body`. | DB không có cột `comment_body`/`body`. |
-| **D-06** | Rule DSL YAML; rule phải có `id`, `version`, `severity`, `scope`, `when`, `evidence`, `action`, `confidence`. | Rule test offline; finding có evidence. |
-| **D-07** | `priority_score` deterministic; AI không xếp hạng finding. | Cùng facts → cùng score. |
-| **D-08** | AI chỉ narrates; prompt có allowlist facts; output có citation; validator từ chối số không có nguồn. | LLM eval 20 case; refusal case pass. |
-| **D-09** | Q&A trên facts là **Stretch S5**, không tính MVP; endpoint/tool allowlist riêng. | Nếu làm: prompt-injection test + eval riêng. |
-| **D-10** | Repo Replay là **Could S5**; không đọc code; timeline metadata. | Nếu làm: không có diff/patch. |
-| **D-11** | Pulse 3 câu/tuần; pseudonymous với server, anonymous với team; `n ≥ 3`. | API không trả `respondent_key`; UI không hiện danh tính. |
-| **D-12** | Perception Gap: `flow_score = 1 - min(cycle_time_p50 / target_cycle, 1)`; `collab_score = 1 - review_load_hhi`; `composite = 0.5*flow + 0.5*collab`. | `target_cycle` lấy từ agreement; nếu chưa có, median baseline 6 tuần; ghi rõ. |
-| **D-13** | Closed-loop: baseline 6 tuần + 3 tuần tiền cứu; can thiệp bắt đầu S3. Pre/post 3 tuần nếu đủ dữ liệu. | Báo cáo median + bootstrap CI; n < 5 không báo %. |
-| **D-14** | Field study fallback: nếu T07 `< 4 tuần dữ liệu` hoặc `< 3 PR đã merge` → bỏ pre/post định lượng; chỉ phỏng vấn + pulse + benchmark. | Báo cáo ghi rõ "không đủ dữ liệu để đánh giá hiệu quả". |
-| **D-15** | Nếu đủ dữ liệu, chỉ gọi ITS khi có `≥ 8 điểm tuần` và `≥ 3 điểm sau can thiệp`; nếu không, chỉ pre/post + qualitative. | Không gọi ITS khi thiếu điểm. |
-| **D-16** | Simulator là DES rời rạc, không ML prediction; backtest 7–9 chỉ khi chưa can thiệp. Nếu can thiệp từ S3: holdout fit 1–4, dự đoán 5–6, hoặc synthetic. | Báo MAPE + CI + caveat. |
-| **D-17** | Benchmark 60 synthetic team = 7 archetype × 8 + 4 mixed edge (1 noisy, 1 missing-data, 1 bot-heavy, 1 revert-heavy). | Seed cố định; manifest; ground truth; chạy offline. |
-| **D-18** | Audit hash chain per tenant + checkpoint + archive; `actor_hash`, không lưu login/email. | Verify chain; test audit không chứa login/email. |
-| **D-19** | Retention: audit không có `deleted_at`; chỉ archive + checkpoint. Finding dùng `status`/`deleted_at`. | Không xoá entry giữa chuỗi. |
-| **D-20** | GitHub App; permission tối thiểu; rate-limit handling; ETag/cursor; không PAT fallback. | Rate-limit test; backfill idempotent. |
-| **D-21** | ADR sequencing: S0 cần 001–005; 006/008 trước S1; 009 trước S2; 007/011 trước S4; 010/012 trước S5. | Checklist ADR khớp sprint. |
-| **D-22** | T07 repo hiện chỉ là scaffolding; field study phải chấp nhận N nhỏ và fallback. | Không overclaim kết quả. |
+| **D-01** | Modular monolith: FastAPI + PostgreSQL 16 + Redis/ARQ + Next.js 14. No microservices. | `docker compose up` works; CI green. |
+| **D-02** | One workspace = one team; every table has `tenant_id`. | No query without a tenant filter. |
+| **D-03** | Field allowlist; `strip_payload()` before DB/log. | Payloads with `patch`/`diff`/`body` never reach the DB. |
+| **D-04** | `EXTRACT_ONLY_FIELDS = {"commit.message"}`; store `message_subject` only. | Test: commit body never enters the DB. |
+| **D-05** | Comment endpoint takes metadata only; never `body`. | DB has no `comment_body`/`body` columns. |
+| **D-06** | YAML rule DSL; every rule carries `id`, `version`, `severity`, `scope`, `when`, `evidence`, `action`, `confidence`. | Offline rule tests; findings carry evidence. |
+| **D-07** | Deterministic `priority_score`; the LLM never ranks findings. | Same facts → same score. |
+| **D-08** | AI narrates only; allowlisted facts in prompts; citations in output; validator rejects unsourced numbers. | 20-case LLM eval; refusal case passes. |
+| **D-09** | Q&A on facts is Stretch S5, not MVP; separate endpoint/tool allowlist. | If built: prompt-injection tests + separate eval. |
+| **D-10** | Repo Replay is Could S5; metadata timeline; never reads code. | If built: no diff/patch. |
+| **D-11** | Weekly 3-question pulse; pseudonymous to server, anonymous to team; `n ≥ 3`. | API never returns `respondent_key`; UI never shows identity. |
+| **D-12** | Perception Gap: `flow_score = 1 - min(cycle_time_p50 / target_cycle, 1)`; `collab_score = 1 - review_load_hhi`; `composite = 0.5*flow + 0.5*collab`. | `target_cycle` from the agreement; otherwise 6-week median baseline, stated explicitly. |
+| **D-13** | Closed loop: 6-week baseline + 3-week pre-intervention; interventions start S3. Pre/post 3 weeks when data suffices. | Median + bootstrap CI report; no % below n=5. |
+| **D-14** | Field-study fallback: T07 with < 4 weeks of data or < 3 merged PRs → no quantitative pre/post; interviews + pulse + benchmark only. | Report states "insufficient data to judge effectiveness". |
+| **D-15** | ITS only with ≥ 8 weekly points and ≥ 3 post-intervention points; otherwise pre/post + qualitative. | Never run ITS on insufficient points. |
+| **D-16** | Simulator is a discrete-event simulation, not ML prediction; backtest at weeks 7–9 only pre-intervention. With S3 intervention: holdout fit 1–4, predict 5–6, or synthetic. | Report MAPE + CI + caveats. |
+| **D-17** | Benchmark: 60 synthetic teams = 7 archetypes x 8 + 4 mixed edge (1 noisy, 1 missing-data, 1 bot-heavy, 1 revert-heavy). | Fixed seeds; manifest; ground truth; offline runs. |
+| **D-18** | Per-tenant audit hash chain + checkpoint + archive; `actor_hash`, never login/email. | Chain verification; audit tests contain no login/email. |
+| **D-19** | Retention: audit has no `deleted_at`; archive + checkpoint only. Findings use `status`/`deleted_at`. | Never delete mid-chain entries. |
+| **D-20** | GitHub App; minimum permissions; rate-limit handling; ETag/cursor; no PAT fallback. | Rate-limit tests; idempotent backfill. |
+| **D-21** | ADR sequencing: S0 needs 001–005; 006/008 before S1; 009 before S2; 007/011 before S4; 010/012 before S5. | ADR checklist matches sprints. |
+| **D-22** | The T07 repo is scaffolding today; the field study must accept small N and the fallback. | Never overclaim results. |
 
 ---
 
-## 4. Data model guardrails
+## 4. Data-model guardrails
 
-### Bảng bắt buộc
+### Required tables
 
 - `tenants`
-- `members` (không lưu login trong finding/audit)
+- `members` (no login stored in findings/audit)
 - `repos`
 - `pull_requests`
 - `issues`
@@ -113,22 +107,22 @@ Quy tắc:
 - `audit_logs`
 - `audit_checkpoints`
 
-### Cấm
+### Forbidden
 
 - `patch`, `diff`, `blob`, `file_content`, `raw_content`
 - `comment_body`
 - `commit_body`
-- `commit.message` trong cột lưu trữ
-- `respondent_key` trong API response
-- Bảng finding/score cấp cá nhân
-- Query không có `tenant_id`
+- `commit.message` in storage columns
+- `respondent_key` in API responses
+- Person-level finding/score tables
+- Queries without `tenant_id`
 
 ### Audit
 
-- `audit_logs` có `prev_hash`, `entry_hash`, `actor_hash`, `timestamp`, `tenant_id`.
-- Không có `deleted_at`.
-- Retention job chỉ archive + ghi checkpoint; không xoá entry giữa chuỗi.
-- Verify từ checkpoint gần nhất; nếu checkpoint mất → `valid=unknown`, không báo `valid=true`.
+- `audit_logs` carries `prev_hash`, `entry_hash`, `actor_hash`, `timestamp`, `tenant_id`.
+- No `deleted_at`.
+- Retention jobs only archive + write checkpoints; never delete mid-chain entries.
+- Verify from the latest checkpoint; missing checkpoint → `valid=unknown`, never `valid=true`.
 
 ---
 
@@ -136,221 +130,201 @@ Quy tắc:
 
 ### Rule engine
 
-- DSL YAML versioned.
-- Facts là deterministic; rule không truy cập DB trực tiếp.
-- Finding có:
+- Versioned YAML DSL.
+- Facts are deterministic; rules never access the DB directly.
+- Every finding carries:
   - `rule_id`, `version`
   - `severity`
-  - `scope`: `team` hoặc `module`
-  - `evidence`: field path + giá trị
+  - `scope`: `team` or `module`
+  - `evidence`: field path + value
   - `action`
   - `confidence`
-  - `priority_score` deterministic
-- Không rule nào tạo finding gắn tên cá nhân.
-- `module_coverage_risk` chỉ chạy nếu repo trả file path; nếu không, skip.
-- `deadline_crunch` chỉ chạy nếu có milestone; nếu không, skip.
+  - deterministic `priority_score`
+- No rule creates a finding naming a person.
+- `module_coverage_risk` runs only when the repo returns file paths; otherwise skip.
+- `deadline_crunch` runs only with milestones; otherwise skip.
 
 ### AI
 
-- LLM chỉ viết narrative từ facts đã cho.
-- Không để LLM tính metric, priority, hoặc chọn finding.
-- Prompt injection guard:
-  - facts là JSON có schema;
-  - không đưa raw comment/commit body;
-  - output phải cite field.
+- The LLM writes narrative from given facts only.
+- The LLM never computes metrics, priority, or finding selection.
+- Prompt-injection guard:
+  - facts are schema-validated JSON;
+  - never pass raw comment/commit bodies;
+  - output must cite fields.
 - Validator:
-  - số trong output phải khớp facts;
-  - nếu thiếu dữ liệu → refusal template;
-  - nếu vi phạm → fallback template không dùng LLM.
-- LLM eval tối thiểu 20 case, gồm:
-  - grounded summary,
-  - refusal,
-  - prompt injection,
-  - số bịa.
+  - numbers in output must match facts;
+  - missing data → refusal template;
+  - violation → non-LLM template fallback.
+- Minimum LLM eval: 20 cases covering grounded summary, refusal, prompt injection, invented numbers.
 
 ---
 
 ## 6. Sprint gates
 
-| Sprint | Tuần | Mục tiêu | Gate bắt buộc | Fallback hợp lệ |
+| Sprint | Weeks | Goal | Mandatory gate | Valid fallback |
 |---|---|---|---|---|
-| **S0** | 1 | Docs, ADR, skeleton, compose, CI, fixtures | `docker compose up`; CI xanh; ADR-001..005 | Không |
-| **S1** | 2–3 | Auth + GitHub App + backfill + DB + audit | App cài lên T07; ingest 90 ngày; `/health`; rate-limit test; ADR-006/008 xong | Nếu GitHub App bị chặn: mock data + video backup; **không PAT** |
-| **S2** | 4–5 | Metrics + 5 rule + findings API + tests | Rule tests offline; dashboard đọc findings; ADR-009 xong | Ít rule hơn 5 nếu data thiếu; ghi rõ |
-| **S3** | 6–7 | Dashboard + graph + weekly summary grounded + deploy T07 | 3 màn demo; LLM eval 20 case; bắt đầu dùng thật tuần 7 | Nếu graph thiếu file path: chỉ graph review/co-change |
-| **S4** | 8 | Agreements + intervention + pulse + simulator | Before/after **sơ bộ** (2 tuần post) **hoặc fallback §18.5**; backtest (hoặc synthetic); pulse tuần 7–9; ADR-007/011 xong | Nếu `< 4 tuần` hoặc `< 3 PR`: bỏ pre/post định lượng |
-| **S5** | 9–10 | Benchmark + field study + Replay/Q&A nếu kịp + polish | 60 synthetic team; phỏng vấn; **đủ 3 tuần post hoặc fallback §18.5**; báo cáo; ADR-010/012 xong | Replay/Q&A cắt nếu S3–S4 chưa xanh |
+| **S0** | 1 | Docs, ADRs, skeleton, compose, CI, fixtures | `docker compose up`; CI green; ADR-001..005 | None |
+| **S1** | 2–3 | Auth + GitHub App + backfill + DB + audit | App installed on T07; 90-day ingest; `/health`; rate-limit test; ADR-006/008 done | App blocked → mock data + video backup; **never PAT** |
+| **S2** | 4–5 | Metrics + 5 rules + findings API + tests | Offline rule tests; dashboard reads findings; ADR-009 done | Fewer than 5 rules if data is short; stated |
+| **S3** | 6–7 | Dashboard + graph + grounded weekly summary + deploy T07 | 3 demo screens; 20-case LLM eval; real use from week 7 | Graph without file paths → review/co-change graph only |
+| **S4** | 8 | Agreements + intervention + pulse + simulator | Preliminary before/after (2 post weeks) **or fallback §18.5**; backtest (or synthetic); pulse weeks 7–9; ADR-007/011 done | < 4 weeks or < 3 PRs → no quantitative pre/post |
+| **S5** | 9–10 | Benchmark + field study + Replay/Q&A if time + polish | 60 synthetic teams; interviews; **3 full post weeks or fallback §18.5**; report; ADR-010/012 done | Cut Replay/Q&A if S3–S4 not green |
 
-### Definition of Done chung
+### Definition of Done (all sprints)
 
-- CI xanh.
-- Không có P0/P1 mở.
-- Test privacy/tenant/audit pass.
-- Không thêm dependency lớn nếu chưa có ADR.
-- Không sửa guide/PRIVACY/AGENTS ngoài task.
-- README/docs cập nhật cho sprint.
+- CI green.
+- No open P0/P1.
+- Privacy/tenant/audit tests pass.
+- No new large dependency without an ADR.
+- No guide/PRIVACY/AGENTS edits outside the task.
+- README/docs updated for the sprint.
 
 ---
 
-## 7. Field study fallback — chi tiết
+## 7. Field-study fallback — detail
 
-### Khi nào fallback
+### When it triggers
 
-Kích hoạt nếu **một trong hai**:
+Either condition:
 
-- T07 có `< 4 tuần dữ liệu`, hoặc
-- T07 có `< 3 PR đã merge`.
+- T07 has < 4 weeks of data, or
+- T07 has < 3 merged PRs.
 
-### Khi fallback
+### What fallback means
 
-- Bỏ pre/post định lượng.
-- Không báo % hiệu quả.
-- Chỉ dùng:
-  - phỏng vấn bán cấu trúc,
-  - pulse aggregate,
-  - benchmark synthetic,
-  - quan sát qualitative.
-- Báo cáo ghi rõ:
+- No quantitative pre/post.
+- No effectiveness percentages.
+- Only: semi-structured interviews, aggregate pulse, synthetic benchmark, qualitative observation.
+- The report states:
 
-> "Không đủ dữ liệu để đánh giá hiệu quả; kết quả chỉ mang tính mô tả."
+> "Insufficient data to judge effectiveness; results are descriptive only."
 
-### Khi đủ dữ liệu
+### When data suffices
 
-- Pre/post 3 tuần; median + bootstrap CI.
-- `n < 5` → không báo %.
-- ITS chỉ khi `≥ 8 điểm tuần` và `≥ 3 điểm sau can thiệp`.
-- Không kết luận nhân quả.
-- Ghi rõ N=1, reflexivity, Hawthorne, deadline/exam confounders.
+- 3-week pre/post; median + bootstrap CI.
+- `n < 5` → no percentages.
+- ITS only at `≥ 8 weekly points` and `≥ 3 post-intervention points`.
+- No causal claims.
+- State N=1, reflexivity, Hawthorne effect, deadline/exam confounders.
 
 ---
 
 ## 8. Benchmark
 
-- 60 team:
-  - 7 archetype × 8 = 56,
-  - 4 mixed edge: 1 noisy, 1 missing-data, 1 bot-heavy, 1 revert-heavy.
-- Seed cố định; ghi `benchmark/manifest.json`.
-- Ground truth từ generator, không từ LLM.
-- Chạy offline; không gọi GitHub.
-- Metrics:
-  - precision/recall/F1 theo rule,
-  - false positive rate,
-  - calibration nếu có confidence.
-- Không dùng benchmark để chấm điểm sinh viên.
+- 60 teams: 7 archetypes x 8 = 56, plus 4 mixed edge teams (1 noisy, 1 missing-data, 1 bot-heavy, 1 revert-heavy).
+- Fixed seeds; record `benchmark/manifest.json`.
+- Ground truth comes from the generator, never from an LLM.
+- Run offline; no GitHub calls.
+- Metrics: per-rule precision/recall/F1, false-positive rate, calibration where confidence exists.
+- Never use the benchmark to grade students.
 
 ---
 
 ## 9. Acceptance checks
 
-### Trước khi merge
+### Before merge
 
 ```text
-[ ] Không có silent_member / individual_score / leaderboard trong code.
-[ ] Không có cột patch, diff, blob, comment_body, commit_body.
-[ ] Mọi bảng nghiệp vụ có tenant_id.
-[ ] API không trả respondent_key.
-[ ] Audit chain verify được; test không chứa login/email.
-[ ] Log redaction test: patch, token, Authorization, comment body.
-[ ] Rate-limit test: 403/429 có backoff, không loop.
-[ ] Rule test offline: facts → finding + evidence.
-[ ] LLM eval 20 case: grounded/refusal/injection.
-[ ] Benchmark chạy offline; manifest + seed.
+[ ] No silent_member / individual_score / leaderboard in code.
+[ ] No patch, diff, blob, comment_body, commit_body columns.
+[ ] Every business table has tenant_id.
+[ ] API never returns respondent_key.
+[ ] Audit chain verifies; tests contain no login/email.
+[ ] Log-redaction test: patch, token, Authorization, comment body.
+[ ] Rate-limit test: 403/429 backoff, no loops.
+[ ] Offline rule test: facts → finding + evidence.
+[ ] 20-case LLM eval: grounded/refusal/injection.
+[ ] Benchmark runs offline; manifest + seed recorded.
 ```
 
-### Trước khi demo
+### Before demo
 
 ```text
-[ ] 3 màn hình: overview, finding/evidence, graph hoặc weekly summary.
-[ ] Mỗi finding có evidence + action + citation.
-[ ] Không có số liệu cá nhân trên dashboard.
-[ ] Pulse chỉ aggregate khi n ≥ 3.
-[ ] Audit verify hiển thị đúng.
+[ ] 3 screens: overview, finding/evidence, graph or weekly summary.
+[ ] Every finding has evidence + action + citation.
+[ ] No personal metrics on the dashboard.
+[ ] Pulse aggregates only at n ≥ 3.
+[ ] Audit verification displays correctly.
 ```
 
 ---
 
 ## 10. Build protocol
 
-### Trước khi code
+### Before coding
 
-1. Đọc guide + contract.
-2. Xác định sprint.
-3. In checklist:
-   - file sẽ tạo/sửa,
-   - test sẽ viết,
-   - acceptance sẽ chạy.
-4. Nếu thiếu quyết định: dừng, hỏi.
+1. Read the guide + this contract.
+2. Identify the sprint.
+3. Print the checklist: files to create/edit, tests to write, acceptance checks to run.
+4. Missing decision → stop and ask.
 
-### Trong khi code
+### While coding
 
-- Không sửa file ngoài phạm vi sprint.
-- Không đổi schema ngoài migration.
-- Không thêm package nếu chưa có lý do.
-- Commit nhỏ; message rõ.
+- Touch nothing outside the sprint scope.
+- No schema changes outside migrations.
+- No new packages without a reason.
+- Small commits; clear messages.
 
-### Sau khi code
+### After coding
 
-1. Chạy test.
-2. Chạy acceptance checks.
-3. In diff tóm tắt.
-4. Ghi rõ:
-   - đã xong gì,
-   - chưa xong gì,
-   - rủi ro,
-   - bước tiếp theo.
+1. Run tests.
+2. Run acceptance checks.
+3. Print a short diff summary.
+4. State: done, not done, risks, next steps.
 
 ---
 
-## 11. Prompt mẫu cho Build
+## 11. Sample Build prompt
 
 ```text
-Bạn là Build. Trước khi làm:
+You are Build. Before starting:
 
-1. Đọc:
-   - D:\SE\docs\04-implementation\SE2026_T07-Implementation-Guide.md (v2.0)
+1. Read:
+   - Implementation Guide v2.0 (workspace)
    - BUILD-CONTRACT.md
 
-2. Chỉ làm đúng sprint được giao.
+2. Work only on the assigned sprint.
 
-3. Không sửa guide/PRIVACY/AGENTS nếu task không ghi rõ.
+3. Do not edit the guide/PRIVACY/AGENTS unless the task says so.
 
-4. Trước khi code:
-   - in checklist file sẽ sửa/tạo,
-   - in test sẽ viết,
-   - in acceptance sẽ chạy.
+4. Before coding:
+   - print the checklist of files to edit/create,
+   - print the tests you will write,
+   - print the acceptance checks you will run.
 
-5. Sau khi code:
-   - chạy test,
-   - chạy acceptance checks,
-   - in diff tóm tắt.
+5. After coding:
+   - run tests,
+   - run acceptance checks,
+   - print a short diff summary.
 
-6. Nếu guide và contract mâu thuẫn:
-   - dừng,
-   - báo rõ mâu thuẫn,
-   - không tự diễn giải.
+6. Guide vs contract conflict:
+   - stop,
+   - report the conflict clearly,
+   - never interpret it yourself.
 ```
 
 ---
 
-## 12. Freeze status — đã đóng
+## 12. Freeze status — closed
 
-Guide v2.0 (2026-10-25) và `PRIVACY.md` đã đồng bộ với contract:
+Guide v2.0 (2026-10-25) and `PRIVACY.md` are synced with this contract:
 
-- S4/S5 gate đã có fallback §18.5.
-- §18.5 analysis đã có fallback.
-- §13.2 backtest đã có điều kiện holdout/synthetic.
-- §1.7 mức 4, §12.3 ITS/pre-post và §18.5 ngưỡng dữ liệu đã được làm rõ.
-- `PRIVACY.md` dùng `items` thay vì `answers`.
+- S4/S5 gates carry the §18.5 fallback.
+- §18.5 analysis carries its fallback.
+- §13.2 backtest carries holdout/synthetic conditions.
+- §1.7 level 4, §12.3 ITS/pre-post, and §18.5 data thresholds are clarified.
+- `PRIVACY.md` uses `items` instead of `answers`.
 
-Guide v2.0 là bản freeze. Mọi thay đổi sau freeze phải có ADR mới và cập nhật contract.
+Guide v2.0 is frozen. Any post-freeze change needs a new ADR and a contract update.
 
 ---
 
-## 13. Nguyên tắc cuối
+## 13. Final principles
 
-- Không thêm tính năng ngoài plan.
-- Không biến dashboard thành công cụ giám sát cá nhân.
-- Không overclaim từ dữ liệu N nhỏ.
-- Không giấu lỗi mô hình.
-- Không dùng "AI" nếu không có eval.
-- Không sửa guide để hợp thức hoá code; nếu code sai, sửa code.
+- Add no feature outside the plan.
+- Never turn the dashboard into a personal-surveillance tool.
+- Never overclaim from small-N data.
+- Never hide model errors.
+- Never claim "AI" without an eval.
+- Never edit the guide to legitimize code; if the code is wrong, fix the code.
