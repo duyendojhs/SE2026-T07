@@ -4,9 +4,8 @@ on:
   push:
     branches:
       - main
+  # Run on PRs targeting any base branch (incl. stacked PRs), not only main.
   pull_request:
-    branches:
-      - main
 
 jobs:
   governance-audit:
@@ -29,6 +28,10 @@ jobs:
           test -f docs/adr/ADR-005-llm-narrates.md || { echo "ERROR: ADR-005 is missing"; exit 1; }
           test -f docs/adr/ADR-006-postgresql.md || { echo "ERROR: ADR-006 is missing"; exit 1; }
           test -f docs/adr/ADR-008-audit-hash-chain.md || { echo "ERROR: ADR-008 is missing"; exit 1; }
+          test -f docs/adr/ADR-009-no-individual-score.md || { echo "ERROR: ADR-009 is missing"; exit 1; }
+          test -f docs/01-requirements/product-brief.md || { echo "ERROR: product brief is missing"; exit 1; }
+          test -f docs/02-architecture/architecture.md || { echo "ERROR: architecture doc is missing"; exit 1; }
+          test -f docs/traceability.md || { echo "ERROR: traceability matrix is missing"; exit 1; }
           test -d backend/tests/mocks || { echo "ERROR: backend/tests/mocks is missing"; exit 1; }
           test -d backend/tests/rules || { echo "ERROR: backend/tests/rules is missing"; exit 1; }
           echo "All structural and governance validations passed successfully."
