@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     cookie_secure: bool = False
 
     audit_hmac_secret: str = "dev-only-change-me-32-bytes-minimum"
+    audit_checkpoint_path: str | None = None
     backfill_days: int = 90
     github_reserve_requests: int = 100
 
