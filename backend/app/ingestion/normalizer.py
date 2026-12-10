@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.github.allowed_endpoints import comment_metadata, commit_subject
+from app.ingestion.ai_signal import derive_commit_ai_coauthored, derive_pr_ai_signal
 
 
 def parse_timestamp(value: Any, *, fallback: datetime | None = None) -> datetime:
@@ -88,6 +89,7 @@ def normalize_pull_request(
     state = "merged" if merged_at else str(payload.get("state") or "open")
     base = payload.get("base") or {}
     head = payload.get("head") or {}
+    ai_signal, ai_signal_reason = derive_pr_ai_signal(payload)
     return {
         "tenant_id": tenant_id,
         "repo_id": repo_id,
@@ -111,6 +113,8 @@ def normalize_pull_request(
         "merge_commit_sha": (
             str(payload["merge_commit_sha"]) if payload.get("merge_commit_sha") else None
         ),
+        "ai_signal": ai_signal,
+        "ai_signal_reason": ai_signal_reason,
     }
 
 
@@ -177,4 +181,5 @@ def normalize_commit(
             commit_author.get("date") or payload.get("created_at")
         ),
         "message_subject": commit_subject(payload),
+        "ai_coauthored": derive_commit_ai_coauthored(payload),
     }

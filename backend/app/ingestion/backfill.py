@@ -14,6 +14,7 @@ from sqlmodel import Session, select
 from app.audit.service import AuditService
 from app.core.config import settings
 from app.github.allowed_endpoints import strip_payload
+from app.ingestion.ai_signal import ai_flag_enabled
 from app.ingestion.normalizer import (
     is_pull_request_payload,
     normalize_comment,
@@ -67,6 +68,13 @@ class BackfillService:
             "commits": 0,
         }
         self.errors: list[str] = []
+        self._ai_flag: bool | None = None
+
+    def _ai_enabled(self) -> bool:
+        """ADR-013 gate, evaluated once per run (unanimous consent (c))."""
+        if self._ai_flag is None:
+            self._ai_flag = ai_flag_enabled(self.session, self.tenant_id)
+        return self._ai_flag
 
     def run(self, *, days: int | None = None) -> BackfillResult:
         since = utcnow() - timedelta(days=days or settings.backfill_days)
@@ -156,6 +164,9 @@ class BackfillService:
                 data = normalize_pull_request(
                     item, tenant_id=self.tenant_id, repo_id=self.repo.id
                 )
+                if not self._ai_enabled():
+                    data["ai_signal"] = False
+                    data["ai_signal_reason"] = None
                 self._upsert_pull_request(data)
                 numbers.add(data["number"])
                 self.counts["pull_requests"] += 1
@@ -202,11 +213,33 @@ class BackfillService:
         ):
             for item in page:
                 data = normalize_commit(item, tenant_id=self.tenant_id, repo_id=self.repo.id)
+                if not self._ai_enabled():
+                    data["ai_coauthored"] = False
                 self._upsert_commit(data)
+                if data["ai_coauthored"]:
+                    self._apply_trailer_signal(data["sha"])
                 self.counts["commits"] += 1
                 self._store_raw_event("backfill.commit", item)
             self._audit("commits", len(page))
         self._touch_cursor("commits")
+
+    def _apply_trailer_signal(self, sha: str) -> None:
+        """A head commit with a Co-authored-by trailer flags its PR.
+
+        Existing bot/branch_prefix reasons win (stronger evidence);
+        trailer only fills PRs with no signal yet.
+        """
+        pr = self.session.exec(
+            select(PullRequest).where(
+                PullRequest.repo_id == self.repo.id,
+                PullRequest.head_sha == sha,
+            )
+        ).first()
+        if pr is not None and not pr.ai_signal:
+            pr.ai_signal = True
+            pr.ai_signal_reason = "trailer"
+            self.session.add(pr)
+            self.session.flush()
 
     def _upsert_issue(self, data: dict[str, Any]) -> Issue:
         return _upsert(
