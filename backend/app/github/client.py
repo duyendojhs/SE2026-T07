@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 
 from app.core.config import settings
-from app.github.allowed_endpoints import assert_allowed
+from app.github.allowed_endpoints import assert_allowed, strip_payload
 from app.github.app_auth import GitHubAPIError
 
 
@@ -81,6 +81,7 @@ class GitHubClient:
         *,
         params: dict[str, Any] | None = None,
         etag: str | None = None,
+        json_body: Any | None = None,
     ) -> httpx.Response:
         assert_allowed(path)
         headers: dict[str, str] = {}
@@ -96,6 +97,7 @@ class GitHubClient:
                 path,
                 params=params,
                 headers=headers,
+                json=json_body,
             )
             self._apply_rate_headers(response)
 
@@ -181,6 +183,54 @@ class GitHubClient:
                 return
             yield [item for item in items if isinstance(item, dict)]
             next_path = _next_link(response.headers.get("Link"))
+
+    def pull_request_files(self, full_name: str, number: int) -> list[dict[str, Any]]:
+        """List PR changed files via GraphQL: path/additions/deletions only.
+
+        The GraphQL schema exposes no patch/diff fields on files, and the
+        REST `/pulls/{n}/files` endpoint stays banned. Nodes are still run
+        through `strip_payload` as defense in depth.
+        """
+        owner, _, name = full_name.partition("/")
+        query = """
+        query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
+          repository(owner: $owner, name: $name) {
+            pullRequest(number: $number) {
+              files(first: 100, after: $cursor) {
+                nodes { path additions deletions }
+                pageInfo { hasNextPage endCursor }
+              }
+            }
+          }
+        }
+        """
+        files: list[dict[str, Any]] = []
+        cursor: str | None = None
+        while True:
+            response = self.request(
+                "POST",
+                "/graphql",
+                json_body={
+                    "query": query,
+                    "variables": {
+                        "owner": owner,
+                        "name": name,
+                        "number": number,
+                        "cursor": cursor,
+                    },
+                },
+            )
+            payload = response.json()
+            if payload.get("errors"):
+                raise GitHubAPIError(502, "GitHub GraphQL request failed")
+            connection = payload["data"]["repository"]["pullRequest"]["files"]
+            clean, _ = strip_payload(connection.get("nodes") or [])
+            files.extend(clean)
+            page_info = connection.get("pageInfo") or {}
+            if not page_info.get("hasNextPage"):
+                break
+            cursor = page_info.get("endCursor")
+        return files
 
     def close(self) -> None:
         self.client.close()

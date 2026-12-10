@@ -14,6 +14,7 @@ _ALLOWED_PATTERNS = (
     re.compile(r"^/repos/[^/]+/[^/]+/pulls/\d+/reviews$"),
     re.compile(r"^/repos/[^/]+/[^/]+/commits$"),
     re.compile(r"^/repos/[^/]+/[^/]+/collaborators$"),
+    re.compile(r"^/graphql$"),
     re.compile(r"^/installation/repositories$"),
     re.compile(r"^/app/installations/\d+$"),
     re.compile(r"^/user$"),
