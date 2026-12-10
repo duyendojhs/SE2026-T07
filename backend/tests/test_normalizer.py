@@ -1,6 +1,9 @@
 import uuid
 
+import pytest
+
 from app.ingestion.normalizer import (
+    is_pull_request_payload,
     normalize_comment,
     normalize_commit,
     normalize_issue,
@@ -34,6 +37,21 @@ def test_issue_normalisation_keeps_metadata_only() -> None:
     assert data["assignee_logins"] == ["bob"]
     assert data["labels"] == ["bug"]
     assert "body" not in data
+
+
+def test_is_pull_request_payload_uses_key_presence() -> None:
+    assert is_pull_request_payload({"id": 1, "pull_request": {"url": "https://example.invalid"}})
+    assert is_pull_request_payload({"id": 1, "pull_request": {}})
+    assert not is_pull_request_payload({"id": 1, "title": "plain issue"})
+
+
+def test_normalize_issue_rejects_pull_request_payload() -> None:
+    with pytest.raises(ValueError, match="pull request payload"):
+        normalize_issue(
+            {"id": 2001, "number": 12, "title": "PR", "pull_request": {}},
+            tenant_id=uuid.uuid4(),
+            repo_id=uuid.uuid4(),
+        )
 
 
 def test_pull_request_normalisation_detects_merged_state() -> None:

@@ -15,6 +15,7 @@ from app.audit.service import AuditService
 from app.core.config import settings
 from app.github.allowed_endpoints import strip_payload
 from app.ingestion.normalizer import (
+    is_pull_request_payload,
     normalize_comment,
     normalize_commit,
     normalize_issue,
@@ -126,7 +127,7 @@ class BackfillService:
             },
         ):
             for item in page:
-                if item.get("pull_request"):
+                if is_pull_request_payload(item):
                     continue
                 data = normalize_issue(item, tenant_id=self.tenant_id, repo_id=self.repo.id)
                 self._upsert_issue(data)
