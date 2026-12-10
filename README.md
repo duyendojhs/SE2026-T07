@@ -13,7 +13,7 @@ An AI-augmented engineering analytics platform designed to detect student collab
 
 - `backend/` — FastAPI services, rate-limited GitHub client, rule engine, and audit logs.
 - `frontend/` — Next.js 14 dashboard skeleton; dashboard features start in S3.
-- `docs/` — build contract, architecture decisions, and technical specifications.
+- `docs/` — build contract, requirements, architecture, ADRs, and traceability (see Documentation below).
 - `.ai/` — AI agent directives (`AGENTS.md`).
 
 ## Quick Start
@@ -81,6 +81,18 @@ GET  /api/v1/tenants/{slug}/audit
 GET  /api/v1/tenants/{slug}/audit/verify
 POST /api/v1/webhooks/github
 ```
+
+## Documentation
+
+- [`docs/01-requirements/product-brief.md`](docs/01-requirements/product-brief.md) — problem, positioning, MVP scope, ethics/consent boundaries.
+- [`docs/01-requirements/mvp-acceptance.md`](docs/01-requirements/mvp-acceptance.md) — acceptance criteria with verifiable evidence (plus open TBDs).
+- [`docs/01-requirements/use-cases.md`](docs/01-requirements/use-cases.md) — UC-01…09 with actor diagram (Mermaid).
+- [`docs/02-architecture/architecture.md`](docs/02-architecture/architecture.md) — C4 context/container, module map (current vs target), dependency rules.
+- [`docs/02-architecture/data-model.md`](docs/02-architecture/data-model.md) — ERD matching `backend/app/models.py`, field allowlist/denylist, retention, tenant isolation.
+- [`docs/02-architecture/sequences.md`](docs/02-architecture/sequences.md) — install-verify, backfill-and-strip, webhook idempotency, audit verify.
+- [`docs/adr/`](docs/adr/README.md) — architecture decision records (ADR-001…009).
+- [`docs/traceability.md`](docs/traceability.md) — FR ↔ module ↔ test ↔ acceptance matrix.
+- [`docs/BUILD-CONTRACT.md`](docs/BUILD-CONTRACT.md) — invariants (I-01…I-14) and decision register; synced copy, do not edit directly.
 
 ## Privacy Boundary
 
