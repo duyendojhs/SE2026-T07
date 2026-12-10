@@ -1,28 +1,28 @@
-# ADR-003 — Metadata-only và field allowlist
+# ADR-003 — Metadata-only and field allowlist
 
-- **Trạng thái:** Accepted
-- **Ngày:** 2026-10-21
-- **Người quyết định:** SE2026-T07 — Entropy
+- **Status:** Accepted
+- **Date:** 2026-10-21
+- **Deciders:** SE2026-T07 — Entropy
 
-## Bối cảnh
+## Context
 
-Sản phẩm phân tích quy trình cộng tác, không cần đọc source code. Việc lưu code, diff, patch hoặc nội dung comment/commit body tạo rủi ro privacy và vượt quá phạm vi đồ án.
+The product analyses collaboration process. It does not need source code. Storing code, diffs, patches, or comment/commit bodies creates privacy risk and exceeds the project scope.
 
-## Quyết định
+## Decision
 
-- Chỉ đọc metadata qua GitHub API.
-- Dùng allowlist trường trước khi ghi DB/log.
-- Không đọc/lưu:
+- Read metadata only through the GitHub API.
+- Apply a field allowlist before any DB write or log line.
+- Never read or store:
   - `patch`, `diff`, `blob`, file content;
-  - comment body;
-  - commit body/footer.
-- `commit.message` chỉ đọc transient để lấy dòng đầu thành `message_subject` (tối đa 200 ký tự).
-- Comment chỉ lưu `body_length` và `has_code_block`.
-- `strip_payload()` chạy trước khi ghi DB và trước khi log.
+  - comment bodies;
+  - commit bodies/footers.
+- `commit.message` is read transiently only to extract the first line as `message_subject` (max 200 characters).
+- Comments store only `body_length` and `has_code_block`.
+- `strip_payload()` runs before DB writes and before logging.
 
-## Hệ quả
+## Consequences
 
-- Giảm rủi ro privacy và dung lượng lưu trữ.
-- Một số phân tích code-level bị loại bỏ có chủ đích.
-- Cần test fixture không chứa khóa bị cấm và test redaction log.
-- Nếu GitHub API không trả file path tách biệt, bỏ tính năng module-level thay vì lấy patch.
+- Lower privacy risk and storage volume.
+- Some code-level analysis is deliberately excluded.
+- Fixture tests must prove forbidden keys never persist; log-redaction tests are required.
+- If GitHub returns no separate file paths, drop module-level features instead of fetching patches.
