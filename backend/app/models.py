@@ -201,6 +201,21 @@ class PullRequest(SQLModel, table=True):
     ai_signal_reason: str | None = Field(default=None, max_length=20)
 
 
+class PrFile(SQLModel, table=True):
+    """One changed file in a PR (metadata only: path + churn, never content)."""
+
+    __tablename__ = "pr_files"
+    __table_args__ = (UniqueConstraint("pr_id", "path"),)
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    tenant_id: uuid.UUID = Field(foreign_key="tenants.id", index=True)
+    repo_id: uuid.UUID = Field(foreign_key="repositories.id", index=True)
+    pr_id: uuid.UUID = Field(foreign_key="pull_requests.id", index=True)
+    path: str = Field(max_length=1024)
+    additions: int = Field(default=0)
+    deletions: int = Field(default=0)
+
+
 class Review(SQLModel, table=True):
     __tablename__ = "pr_reviews"
     __table_args__ = (
