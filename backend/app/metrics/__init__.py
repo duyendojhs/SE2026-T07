@@ -1,5 +1,6 @@
 """Team and progress metrics (FR-06, FR-24, issue #39)."""
 
+from app.metrics.forecast import ForecastResult, forecast_milestone
 from app.metrics.service import (
     DEFAULT_STALE_AFTER_DAYS,
     DEFAULT_WEEKS,
@@ -28,11 +29,13 @@ __all__ = [
     "DEFAULT_STALE_AFTER_DAYS",
     "DEFAULT_WEEKS",
     "WEAK_SIGNAL_MIN_N",
+    "ForecastResult",
     "IssueFact",
     "MetricResult",
     "PrFact",
     "ReviewFact",
     "cycle_time_hours",
+    "forecast_milestone",
     "is_bot",
     "issues_closed_per_week",
     "issues_opened_per_week",
