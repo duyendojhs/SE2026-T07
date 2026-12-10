@@ -89,4 +89,4 @@ verify:    walk the full chain per tenant -> any edited/deleted entry -> FAIL
            compare against the checkpoint anchored outside the DB -> mismatch -> FAIL
 ```
 
-Current state: chain + `/audit/verify` exist (S1); canonical JSON and the external checkpoint anchor are still missing before S5 (see `docs/traceability.md`, FR-11/FR-19).
+Current state: chain + `/audit/verify` exist (S1); request/entry hashing uses canonical JSON, and checkpoints are anchored to per-tenant JSON files under `AUDIT_CHECKPOINT_PATH` — verify fails on a missing/mismatched anchor (see `docs/traceability.md`, FR-11/FR-19).
