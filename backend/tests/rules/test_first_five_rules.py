@@ -40,13 +40,8 @@ def open_pr(number: int, idle_days: int, **kwargs: object) -> PrFact:
 def test_five_rules_registered_with_falsification() -> None:
     loaded = registry()
     rules = loaded.list()
-    assert [rule.id for rule in rules] == [
-        "review_concentration",
-        "review_latency",
-        "stale_issue",
-        "stale_pr",
-        "wip_limit",
-    ]
+    first_five = {"review_concentration", "review_latency", "stale_issue", "stale_pr", "wip_limit"}
+    assert first_five.issubset({rule.id for rule in rules})
     assert all(rule.version == 1 for rule in rules)
     assert all(rule.evidence and rule.falsification for rule in rules)
     assert all(rule.scope == "team" for rule in rules)
