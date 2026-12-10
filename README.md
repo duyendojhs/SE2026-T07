@@ -24,6 +24,12 @@ An AI-augmented engineering analytics platform designed to detect student collab
 docker compose up -d --build
 ```
 
+This starts PostgreSQL, Redis, the backend API, and the ARQ worker
+(`worker` service) that asynchronously processes stored webhook events.
+The backend entrypoint applies Alembic migrations before serving; the
+worker intentionally skips migrations and starts after the backend is
+healthy.
+
 Backend health:
 
 ```text

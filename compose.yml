@@ -68,5 +68,26 @@ services:
       timeout: 5s
       retries: 5
 
+  worker:
+    build:
+      context: ./backend
+    container_name: se2026_worker
+    # Overrides the image CMD (entrypoint.sh runs migrations + uvicorn);
+    # the worker must not migrate, the backend entrypoint already did.
+    command: ["arq", "app.worker.WorkerSettings"]
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-coach_user}:${POSTGRES_PASSWORD:-coach_password}@postgres:5432/${POSTGRES_DB:-github_coach_db}
+      REDIS_URL: redis://redis:6379/0
+      SESSION_SECRET: ${SESSION_SECRET:-dev-only-change-me-32-bytes-minimum}
+      AUDIT_HMAC_SECRET: ${AUDIT_HMAC_SECRET:-dev-only-change-me-32-bytes-minimum}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+
 volumes:
   postgres_data:

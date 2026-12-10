@@ -13,6 +13,8 @@ from app.audit.service import AuditService
 from app.core.config import settings
 from app.github.allowed_endpoints import strip_payload
 from app.github.webhook import verify_signature
+from app.ingestion.processor import process_raw_event
+from app.ingestion.queue import enqueue_webhook_event
 from app.models import Installation, ProcessedDelivery, RawEvent, Repository
 
 router = APIRouter(prefix="/api/v1/webhooks", tags=["webhooks"])
@@ -84,4 +86,10 @@ async def github_webhook(
         request_payload={"delivery_id": x_github_delivery, "event": x_github_event},
     )
     session.commit()
+    # Async path: the worker normalizes the stored event. If Redis/the
+    # worker is unavailable (local dev without compose), process inline
+    # so the event is never silently dropped.
+    if not await enqueue_webhook_event(x_github_delivery):
+        process_raw_event(session, event)
+        session.commit()
     return {"status": "accepted"}
