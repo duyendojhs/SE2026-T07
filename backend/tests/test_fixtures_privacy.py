@@ -57,7 +57,7 @@ def test_adversarial_fixture_is_explicit_and_scrubbed_by_production_filter() -> 
     payload = json.loads(fixture.read_text(encoding="utf-8"))
     clean, stripped = strip_payload(payload)
 
-    assert stripped == 3
+    assert stripped == 18
     issue = clean["payload"]["issue"]
     assert not FORBIDDEN_KEYS.intersection(collect_keys(clean))
     assert "title" in issue
