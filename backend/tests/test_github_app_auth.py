@@ -1,10 +1,18 @@
+import json
+from pathlib import Path
+
 import httpx
 import jwt
+import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi.testclient import TestClient
+from sqlmodel import Session, select
 
 from app.auth.oauth import GitHubOAuth
+from app.auth.session import SessionData, create_session_token
 from app.github.app_auth import GitHubAppAuth
+from app.models import Installation
 
 
 def _rsa_keypair() -> tuple[str, str]:
@@ -76,4 +84,59 @@ def test_oauth_authorize_and_exchange() -> None:
     user = oauth.get_user(token)
 
     assert user["login"] == "alice"
+
+
+def test_install_callback_persists_active_and_suspended_installation_fixtures(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixtures_path = Path(__file__).parent / "mocks" / "installations_mock.json"
+    payloads = json.loads(fixtures_path.read_text(encoding="utf-8"))
+    installations = {item["id"]: item for item in payloads["installations"]}
+    calls: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path))
+        if request.url.path.endswith("/access_tokens"):
+            return httpx.Response(201, json={"token": "offline-installation-token"})
+        if request.url.path == "/installation/repositories":
+            return httpx.Response(200, json={"repositories": payloads["repositories"]})
+        installation_id = int(request.url.path.rsplit("/", 1)[-1])
+        return httpx.Response(200, json=installations[installation_id])
+
+    private_pem, _ = _rsa_keypair()
+
+    def fixture_app_auth() -> GitHubAppAuth:
+        return GitHubAppAuth(
+            app_id=123,
+            private_key=private_pem,
+            base_url="https://api.github.com",
+            transport=httpx.MockTransport(handler),
+        )
+
+    monkeypatch.setattr("app.api.auth.GitHubAppAuth", fixture_app_auth)
+    client.cookies.set(
+        "gpc_session",
+        create_session_token(SessionData(github_id=42, login="fixture-user", role="owner")),
+    )
+
+    for installation_id, expected_suspended in ((4201, False), (4202, True)):
+        response = client.get(
+            "/api/v1/auth/github/install/callback",
+            params={"installation_id": installation_id},
+            follow_redirects=False,
+        )
+        assert response.status_code in {302, 307}
+        installation = session.exec(
+            select(Installation).where(Installation.installation_id == installation_id)
+        ).one()
+        assert installation.suspended is expected_suspended
+
+    assert calls == [
+        ("GET", "/app/installations/4201"),
+        ("POST", "/app/installations/4201/access_tokens"),
+        ("GET", "/installation/repositories"),
+        ("GET", "/app/installations/4202"),
+        ("POST", "/app/installations/4202/access_tokens"),
+        ("GET", "/installation/repositories"),
+    ]
 

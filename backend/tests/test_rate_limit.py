@@ -1,9 +1,54 @@
+import json
+from pathlib import Path
+
 import httpx
 import pytest
 
 from app.github.allowed_endpoints import EndpointNotAllowed
 from app.github.app_auth import GitHubAPIError
 from app.github.client import GitHubClient
+
+
+def test_rate_limit_response_fixtures_are_offline_and_distinguishable() -> None:
+    fixtures_path = Path(__file__).parent / "mocks" / "rate_limit_responses_mock.json"
+    scenarios = json.loads(fixtures_path.read_text(encoding="utf-8"))
+
+    for name, expected_status, expected_remaining in (
+        ("permission_denied", 403, 45),
+        ("primary_rate_limit", 403, 0),
+        ("secondary_rate_limit", 429, 0),
+    ):
+        fixture = scenarios[name]
+        calls = 0
+
+        def handler(
+            request: httpx.Request,
+            scenario_name: str = name,
+            response_fixture: dict = fixture,
+        ) -> httpx.Response:
+            nonlocal calls
+            calls += 1
+            assert request.url.params["case"] == scenario_name
+            return httpx.Response(
+                response_fixture["status"],
+                headers=response_fixture["headers"],
+                json=response_fixture["json"],
+            )
+
+        client = GitHubClient(
+            token_provider=lambda: "offline-fixture-token",
+            base_url="https://api.github.com",
+            transport=httpx.MockTransport(handler),
+            sleep=lambda _: None,
+            max_retries=0,
+        )
+        with pytest.raises(GitHubAPIError) as exc_info:
+            client.get_json("/repos/example/project", params={"case": name})
+
+        assert exc_info.value.status_code == expected_status
+        assert client.remaining == expected_remaining
+        assert calls == 1
+        client.close()
 
 
 def test_rate_limit_retry_after_is_respected() -> None:

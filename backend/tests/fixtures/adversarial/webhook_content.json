@@ -1,0 +1,21 @@
+{
+  "event": "issues",
+  "delivery": "fixture-adversarial-content",
+  "payload": {
+    "action": "opened",
+    "installation": {"id": 777},
+    "repository": {"id": 888, "full_name": "duyendojhs/SE2026-T07"},
+    "issue": {
+      "id": 4999,
+      "number": 99,
+      "title": "Synthetic privacy test",
+      "body": "INVENTED_BODY_SENTINEL_7F31",
+      "patch": "INVENTED_PATCH_SENTINEL_3B92",
+      "diff_hunk": "INVENTED_DIFF_HUNK_SENTINEL_A815",
+      "state": "open",
+      "user": {"login": "fixture-member"},
+      "created_at": "2026-10-01T00:00:00Z",
+      "updated_at": "2026-10-01T00:00:00Z"
+    }
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "events": [
+    {
+      "event": "issues",
+      "delivery": "fixture-issues-opened",
+      "payload": {
+        "action": "opened",
+        "installation": {"id": 777},
+        "repository": {"id": 888, "full_name": "duyendojhs/SE2026-T07"},
+        "issue": {
+          "id": 4001,
+          "number": 9,
+          "title": "Synthetic webhook issue",
+          "state": "open",
+          "user": {"login": "fixture-member"},
+          "assignees": [],
+          "labels": [],
+          "created_at": "2026-10-01T00:00:00Z",
+          "updated_at": "2026-10-01T00:00:00Z",
+          "closed_at": null
+        }
+      }
+    },
+    {
+      "event": "pull_request",
+      "delivery": "fixture-pull-request-opened",
+      "payload": {
+        "action": "opened",
+        "installation": {"id": 777},
+        "repository": {"id": 888, "full_name": "duyendojhs/SE2026-T07"},
+        "pull_request": {
+          "id": 4002,
+          "number": 10,
+          "title": "Synthetic webhook pull request",
+          "state": "open",
+          "user": {"login": "fixture-member"},
+          "base": {"ref": "main"},
+          "head": {"ref": "fixture/branch", "sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"},
+          "created_at": "2026-10-01T00:00:00Z",
+          "updated_at": "2026-10-01T00:00:00Z"
+        }
+      }
+    }
+  ]
+}
