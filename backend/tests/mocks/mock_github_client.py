@@ -1,24 +1,29 @@
-"""Offline GitHub API client backed by synthetic metadata fixtures."""
+"""Fixture-backed GitHub client using the production client's offline transport."""
 
 from __future__ import annotations
 
 import json
 import re
 from collections.abc import Iterator
-from copy import deepcopy
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+
+import httpx
+
+from app.github.client import GitHubClient
 
 
 class MockGitHubClient:
-    """Return local fixture pages for supported GitHub REST endpoints.
+    """Serve synthetic fixture responses through ``httpx.MockTransport``.
 
-    The interface intentionally matches the ``paginate`` method used by
-    ``BackfillService``. No HTTP client or network transport is constructed.
+    The wrapper preserves the production ``GitHubClient`` interface and
+    allowlist. The transport has no network fallback; an unconfigured request
+    fails immediately.
     """
 
-    _REPOSITORY_ENDPOINT = re.compile(r"^/repos/[^/]+/[^/]+/(?P<resource>pulls|issues|commits)$")
+    _REPOSITORY_ENDPOINT = re.compile(
+        r"^/repos/[^/]+/[^/]+/(?P<resource>pulls|issues|commits)$"
+    )
     _REVIEWS_ENDPOINT = re.compile(
         r"^/repos/[^/]+/[^/]+/pulls/(?P<number>\d+)/reviews$"
     )
@@ -29,6 +34,44 @@ class MockGitHubClient:
         self._reviews = self._load_reviews(directory / "prs_mock.json")
         self._issues = self._load_list(directory / "issues_mock.json", "issues")
         self._commits = self._load_list(directory / "commits_mock.json", "commits")
+        self.requested_paths: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            path = request.url.path
+            self.requested_paths.append(path)
+            if request.method != "GET":
+                raise AssertionError(f"No offline fixture response configured for {request.method} {path}")
+
+            reviews_match = self._REVIEWS_ENDPOINT.fullmatch(path)
+            if reviews_match:
+                number = reviews_match.group("number")
+                if number not in self._reviews:
+                    raise AssertionError(
+                        f"No offline fixture response configured for {request.method} {path}"
+                    )
+                records = self._reviews[number]
+            else:
+                endpoint_match = self._REPOSITORY_ENDPOINT.fullmatch(path)
+                if endpoint_match is None:
+                    raise AssertionError(
+                        f"No offline fixture response configured for {request.method} {path}"
+                    )
+                resource = endpoint_match.group("resource")
+                records = {
+                    "pulls": self._pull_requests,
+                    "issues": self._issues,
+                    "commits": self._commits,
+                }[resource]
+
+            return httpx.Response(200, json=records)
+
+        self._client = GitHubClient(
+            token_provider=lambda: "offline-fixture-token",
+            base_url="https://api.github.com",
+            transport=httpx.MockTransport(handler),
+            sleep=lambda _: None,
+            max_retries=0,
+        )
 
     @staticmethod
     def _read_json(path: Path) -> dict[str, Any]:
@@ -39,8 +82,7 @@ class MockGitHubClient:
 
     @classmethod
     def _load_list(cls, path: Path, key: str) -> list[dict[str, Any]]:
-        payload = cls._read_json(path)
-        items = payload.get(key)
+        items = cls._read_json(path).get(key)
         if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
             raise ValueError(f"Fixture '{path.name}' must contain a list of objects at '{key}'")
         return items
@@ -62,26 +104,13 @@ class MockGitHubClient:
         path: str,
         *,
         params: dict[str, Any] | None = None,
+        etag: str | None = None,
     ) -> Iterator[list[dict[str, Any]]]:
-        """Yield one independent fixture page for a supported endpoint."""
+        """Yield fixture pages using the same pagination API as ``GitHubClient``."""
 
-        del params  # The synthetic fixtures are intentionally small and unpaginated.
-        endpoint = urlsplit(path).path.rstrip("/")
-        reviews_match = self._REVIEWS_ENDPOINT.fullmatch(endpoint)
-        if reviews_match:
-            records = self._reviews.get(reviews_match.group("number"), [])
-        else:
-            endpoint_match = self._REPOSITORY_ENDPOINT.fullmatch(endpoint)
-            if endpoint_match is None:
-                raise ValueError(f"Unsupported mock GitHub endpoint: {endpoint}")
-            resource = endpoint_match.group("resource")
-            records = {
-                "pulls": self._pull_requests,
-                "issues": self._issues,
-                "commits": self._commits,
-            }[resource]
-
-        yield deepcopy(records)
+        yield from self._client.paginate(path, params=params, etag=etag)
 
     def close(self) -> None:
-        """Match the real client's lifecycle method; there are no resources to close."""
+        """Close the underlying in-memory HTTP client."""
+
+        self._client.close()

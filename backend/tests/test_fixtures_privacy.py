@@ -5,18 +5,23 @@ from typing import Any
 FORBIDDEN_KEYS = {
     "patch",
     "diff",
+    "diff_hunk",
     "blob",
     "content",
     "raw_content",
     "file_content",
+    "encoded_content",
     "body",
     "commit_body",
     "comment_body",
     "authorization",
     "token",
     "access_token",
+    "refresh_token",
     "private_key",
     "client_secret",
+    "password",
+    "secret",
 }
 
 
@@ -26,7 +31,7 @@ def collect_keys(value: Any) -> set[str]:
     keys: set[str] = set()
     if isinstance(value, dict):
         for key, child in value.items():
-            keys.add(key)
+            keys.add(key.lower())
             keys.update(collect_keys(child))
     elif isinstance(value, list):
         for child in value:
