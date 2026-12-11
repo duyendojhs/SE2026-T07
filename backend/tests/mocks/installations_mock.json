@@ -1,0 +1,17 @@
+{
+  "installations": [
+    {
+      "id": 4201,
+      "account": {"login": "active-example"},
+      "suspended_at": null,
+      "suspended_by": null
+    },
+    {
+      "id": 4202,
+      "account": {"login": "suspended-example"},
+      "suspended_at": "2026-10-30T12:00:00Z",
+      "suspended_by": {"login": "example-admin"}
+    }
+  ],
+  "repositories": []
+}

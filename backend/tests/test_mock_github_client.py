@@ -5,6 +5,7 @@ import pytest
 from mocks.mock_github_client import MockGitHubClient
 
 from app.github.allowed_endpoints import EndpointNotAllowed
+from app.ingestion.normalizer import is_pull_request_payload
 
 REPOSITORY = "/repos/example/project"
 
@@ -33,6 +34,9 @@ def test_mock_client_retrieves_all_issue_6_fixture_types_offline() -> None:
         }
         assert any(issue["assignees"] for issue in issues)
         assert any(not issue["assignees"] for issue in issues)
+        embedded_pull_request = next(issue for issue in issues if "pull_request" in issue)
+        assert is_pull_request_payload(embedded_pull_request)
+        assert list(client.paginate(f"{REPOSITORY}/pulls/63/reviews")) == [[]]
         assert all("author" in commit and "commit" in commit for commit in commits)
         assert all("date" in commit["commit"]["author"] for commit in commits)
         assert all("message" not in commit["commit"] for commit in commits)
@@ -42,6 +46,7 @@ def test_mock_client_retrieves_all_issue_6_fixture_types_offline() -> None:
             f"{REPOSITORY}/commits",
             f"{REPOSITORY}/pulls/61/reviews",
             f"{REPOSITORY}/pulls/62/reviews",
+            f"{REPOSITORY}/pulls/63/reviews",
         ]
     finally:
         client.close()
