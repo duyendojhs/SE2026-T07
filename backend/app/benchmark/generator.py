@@ -128,7 +128,7 @@ def _generate_team(master_seed: int, team_id: str, archetype: str, index: int, e
                 "created_at": _stamp(WINDOW_START)} for i, login in enumerate(users + ([bot] if edge == "bot_heavy" else []))]
     consents = [{"id": _uid(f"{team_id}:consent:{m['id']}"), "tenant_id": tenant_id,
                  "member_id": m["id"], "scope_item": "ai_signal", "consent_version": 1,
-                 "granted_at": _stamp(WINDOW_START), "withdrawn_at": None} for m in members if not m["login"].endswith("[bot]")]
+                 "granted_at": _stamp(WINDOW_START), "withdrawn_at": None} for m in members if not str(m["login"]).endswith("[bot]")]
     repo = {"id": repo_id, "tenant_id": tenant_id, "github_id": 20000 + int(team_id[-3:]),
             "full_name": f"synthetic/{team_id}", "default_branch": "main", "private": False,
             "connected_at": _stamp(WINDOW_START), "last_synced_at": _stamp(AS_OF), "sync_status": "ready"}
@@ -146,7 +146,7 @@ def _generate_team(master_seed: int, team_id: str, archetype: str, index: int, e
         created = WINDOW_START + timedelta(days=issue_day)
         stale = "stale_issue" in targeted and n == 1
         closed = None if stale else created + timedelta(days=rng.randint(2, 20))
-        activity = created + timedelta(days=1) if closed else created + timedelta(days=21 if stale else 5)
+        activity: datetime | None = created + timedelta(days=1) if closed else created + timedelta(days=21 if stale else 5)
         if stale and index == 7:
             activity = AS_OF - timedelta(days=14)
         if edge == "missing_data" and n == 2:
@@ -207,14 +207,14 @@ def _generate_team(master_seed: int, team_id: str, archetype: str, index: int, e
         if module == "risk" and "module_coverage_risk" in targeted:
             injected_risk_modules.add(module)
         if large_fast:
-            injected_fast_pr_ids.add(pr["id"])
+            injected_fast_pr_ids.add(str(pr["id"]))
         if not ("module_coverage_risk" in targeted and n == 1):
             # Human reviews exist on ordinary work; special archetypes alter their distribution/timing.
             if "review_concentration" in targeted:
                 reviewers = [users[0] if index != 7 or n <= 4 else users[1]]
             else:
                 reviewers = [users[(n + j) % len(users)] for j in range(1, 3)]
-            delay = 72 if "review_latency" in targeted else rng.randint(2, 96) if edge == "noisy" else 12 + rng.randint(0, 18)
+            delay: float = 72 if "review_latency" in targeted else rng.randint(2, 96) if edge == "noisy" else 12 + rng.randint(0, 18)
             if index == 7 and "review_latency" in targeted:
                 delay = 48
             if edge == "missing_data" and n <= 6:
