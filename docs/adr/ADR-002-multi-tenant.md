@@ -1,24 +1,24 @@
-# ADR-002 — Multi-tenant theo `tenant_id`
+# ADR-002 — Multi-tenant by `tenant_id`
 
-- **Trạng thái:** Accepted
-- **Ngày:** 2026-10-21
-- **Người quyết định:** SE2026-T07 — Entropy
+- **Status:** Accepted
+- **Date:** 2026-10-21
+- **Deciders:** SE2026-T07 — Entropy
 
-## Bối cảnh
+## Context
 
-Sản phẩm chỉ phục vụ **một nhóm mỗi workspace**, nhưng vẫn cần cách ly dữ liệu giữa các nhóm nếu triển khai cho nhiều nhóm hoặc dùng chung hạ tầng. Không có dashboard cho giảng viên, không so sánh chéo nhóm.
+The product serves **one team per workspace**, but data must stay isolated between teams if several teams share the infrastructure. There is no lecturer dashboard and no cross-team comparison.
 
-## Quyết định
+## Decision
 
-- Mọi bảng nghiệp vụ có `tenant_id`.
-- Mọi query đọc/ghi đều lọc theo `tenant_id`.
-- `tenants` là bảng gốc; workspace được resolve từ slug.
-- Không có API trả dữ liệu tổng hợp cross-tenant.
-- Có thể bật PostgreSQL Row-Level Security sau, nhưng application-level filtering là bắt buộc ngay từ S1.
+- Every business table carries `tenant_id`.
+- Every read/write query filters by `tenant_id`.
+- `tenants` is the root table; the workspace is resolved from its slug.
+- No API returns cross-tenant aggregates.
+- PostgreSQL Row-Level Security may be enabled later; application-level filtering is mandatory from S1.
 
-## Hệ quả
+## Consequences
 
-- Tránh rò rỉ dữ liệu giữa các nhóm.
-- Tăng độ phức tạp nhẹ ở mọi query và test.
-- Phải có test cố định: query thiếu `tenant_id` phải fail.
-- Không hỗ trợ dashboard so sánh nhóm, kể cả khi có nhiều tenant.
+- No data leakage between teams.
+- Slightly higher query and test complexity everywhere.
+- Permanent test: a query missing `tenant_id` must fail.
+- No team-comparison dashboard, even with many tenants.

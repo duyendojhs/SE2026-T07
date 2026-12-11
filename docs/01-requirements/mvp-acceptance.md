@@ -1,0 +1,49 @@
+# MVP Acceptance — GitHub Project Coach (SE2026-T07)
+
+**Status:** acceptance criteria for the mandatory MVP, with the Should group tracked separately. Values the assignment does not set are marked **TBD** — never invented.
+**Related:** [`product-brief.md`](product-brief.md) · [`use-cases.md`](use-cases.md) · [`../BUILD-CONTRACT.md`](../BUILD-CONTRACT.md) · [`../traceability.md`](../traceability.md)
+
+## 1. Done means
+
+One build running in Docker Compose, with the GitHub App installed for real (or video + mocks when no credential exists), satisfying all 11 capabilities in §6 of [`product-brief.md`](product-brief.md), with the evidence in §2 below. Mocks do not replace the live-install evidence in criterion 1.
+
+## 2. Criteria and evidence
+
+| # | Criterion | Verifiable evidence | FR |
+|---|---|---|---|
+| 1 | App installed, T07 repo ingested | Real install or video + mock; 90 days metadata (configurable) | FR-02, FR-03 |
+| 2 | Dashboard answers 3 questions in ≤ 30 s | 5 testers, ≥ 4/5 answer correctly from facts — **threshold not set by the assignment: TBD before S3** | FR-09 |
+| 3 | Rules run offline with tests | Rule test suite: match → finding, no-match → no finding, edge cases | FR-07, FR-13 |
+| 4 | Findings are explainable | `rule_id`, `rule_version`, evidence link, confidence, falsification condition | FR-08 |
+| 5 | Contribution map is symmetric | Person x opened-PR/review/closed-issue/commit matrix (commit column may hide); no score/rank; consent enforced | FR-16 |
+| 6 | Progress report exists | Issues closed/opened per week, PRs merged per week, % milestone (hidden when empty) | FR-24 |
+| 7 | Weekly summary is cited | 20 eval cases; at least one real-model run; below threshold → LLM off, template only; validator + fallback | FR-10, FR-11 |
+| 8 | Privacy is provable | Tests: no `patch`, `diff`, `body`, `diff_hunk` in DB/logs | FR-11, FR-13 |
+| 9 | Audit verifies | Edit/delete an entry → verify fails; external checkpoint mismatch → fails | FR-11, FR-19 |
+| 10 | Rate limiting is safe | Tests for 403/429, `Retry-After`, no retry on 401/404 | FR-12 |
+| 11 | API mocks are complete | Fixtures: issue, PR, review, commit, webhook, PR-in-issues, body, `diff_hunk` | FR-13 |
+| 12 | Privacy statement is public | `PRIVACY.md` + `/privacy` page + consent/withdrawal + AI-flag disclosure | FR-11 |
+
+## 3. Should group (does not block MVP)
+
+| # | Criterion | Evidence |
+|---|---|---|
+| 13 | Review depth | Fixture: 500-line PR, approved after 3 min, 0 comments, **no AI signal** → finding still created (rule independent of flag); add AI trailer → finding annotated; same size with 4 comments → no finding |
+| 14 | Readiness map | Fixture: 3 modules x 4 members; single-touch, unreviewed module with an AI-flagged PR → module-level finding; map symmetric, score-free |
+| 15 | AI flag off | Missing consent (c) or workspace flag off → no `pr.ai_signal`; fast-review rule still runs without annotation; metrics and map unaffected |
+
+## 4. Metric display rules (all criteria)
+
+- Always show `n` next to a metric. n < 5: no percentages, "weak signal" only. Median CI only at n ≥ 6.
+- Unmerged PRs are censored. Cycle time is never 0 for them.
+- Every metric carries `as_of` and reproduces from the same data + `as_of`.
+- Insufficient data → "not enough data" empty state. Never a fake zero.
+
+## 5. Open questions (TBD, decide before the stated sprint)
+
+| Question | Decide by |
+|---|---|
+| Correct-answer threshold for the dashboard test (criterion 2) | Before S3, whole team |
+| LLM eval thresholds (faithfulness/citation targets) | Before S3 |
+| Room/label retention job (raw 30 days, aggregates 1 year) — exists in contract; execution sprint | S4a |
+| Table names `repositories`/`pr_reviews` in code vs `repos`/`reviews` in contract | Keep code; mapping documented in data-model |

@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from datetime import date as date_type
 from typing import Any
 
-from sqlalchemy import JSON, Column, DateTime, Index, String, UniqueConstraint
+from sqlalchemy import JSON, BigInteger, Column, DateTime, Index, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
@@ -41,11 +41,14 @@ class Tenant(SQLModel, table=True):
 
 class Installation(SQLModel, table=True):
     __tablename__ = "installations"
-    __table_args__ = (UniqueConstraint("installation_id"),)
+    __table_args__ = (
+        UniqueConstraint("installation_id"),
+        Index("ix_installations_installation_id", "installation_id"),
+    )
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     tenant_id: uuid.UUID = Field(foreign_key="tenants.id", index=True)
-    installation_id: int = Field(index=True)
+    installation_id: int = Field(sa_column=Column(BigInteger, nullable=False))
     account_login: str = Field(max_length=200)
     suspended: bool = Field(default=False)
     created_at: datetime = Field(default_factory=utcnow, sa_column=created_at_column())
@@ -63,7 +66,7 @@ class Repository(SQLModel, table=True):
     installation_id: uuid.UUID | None = Field(
         default=None, foreign_key="installations.id", index=True
     )
-    github_id: int
+    github_id: int = Field(sa_column=Column(BigInteger, nullable=False))
     full_name: str = Field(max_length=300)
     default_branch: str = Field(default="main", max_length=200)
     private: bool = Field(default=False)
@@ -83,13 +86,33 @@ class Member(SQLModel, table=True):
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     tenant_id: uuid.UUID = Field(foreign_key="tenants.id", index=True)
-    github_id: int
+    github_id: int = Field(sa_column=Column(BigInteger, nullable=False))
     login: str = Field(max_length=200)
     display_name: str | None = Field(default=None, max_length=200)
     role: str = Field(default="member", max_length=20)
     timezone: str = Field(default="Asia/Ho_Chi_Minh", max_length=64)
     active: bool = Field(default=True)
     created_at: datetime = Field(default_factory=utcnow, sa_column=created_at_column())
+
+
+class Consent(SQLModel, table=True):
+    """Per-member consent records (ADR-013). One row per grant; withdrawal
+    stamps `withdrawn_at` instead of deleting history."""
+
+    __tablename__ = "consents"
+    __table_args__ = (
+        UniqueConstraint("member_id", "scope_item", "consent_version"),
+    )
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    tenant_id: uuid.UUID = Field(foreign_key="tenants.id", index=True)
+    member_id: uuid.UUID = Field(foreign_key="members.id", index=True)
+    scope_item: str = Field(max_length=32)
+    consent_version: int = Field(default=1)
+    granted_at: datetime = Field(default_factory=utcnow, sa_column=created_at_column())
+    withdrawn_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
 
 
 class RawEvent(SQLModel, table=True):
@@ -120,7 +143,7 @@ class Issue(SQLModel, table=True):
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     tenant_id: uuid.UUID = Field(foreign_key="tenants.id", index=True)
     repo_id: uuid.UUID = Field(foreign_key="repositories.id", index=True)
-    github_id: int
+    github_id: int = Field(sa_column=Column(BigInteger, nullable=False))
     number: int
     title: str = Field(max_length=500)
     state: str = Field(max_length=20)
@@ -154,7 +177,7 @@ class PullRequest(SQLModel, table=True):
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     tenant_id: uuid.UUID = Field(foreign_key="tenants.id", index=True)
     repo_id: uuid.UUID = Field(foreign_key="repositories.id", index=True)
-    github_id: int
+    github_id: int = Field(sa_column=Column(BigInteger, nullable=False))
     number: int
     title: str = Field(max_length=500)
     state: str = Field(max_length=20)
@@ -174,6 +197,23 @@ class PullRequest(SQLModel, table=True):
     base_branch: str | None = Field(default=None, max_length=200)
     head_sha: str | None = Field(default=None, max_length=64)
     merge_commit_sha: str | None = Field(default=None, max_length=64)
+    ai_signal: bool = Field(default=False)
+    ai_signal_reason: str | None = Field(default=None, max_length=20)
+
+
+class PrFile(SQLModel, table=True):
+    """One changed file in a PR (metadata only: path + churn, never content)."""
+
+    __tablename__ = "pr_files"
+    __table_args__ = (UniqueConstraint("pr_id", "path"),)
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    tenant_id: uuid.UUID = Field(foreign_key="tenants.id", index=True)
+    repo_id: uuid.UUID = Field(foreign_key="repositories.id", index=True)
+    pr_id: uuid.UUID = Field(foreign_key="pull_requests.id", index=True)
+    path: str = Field(max_length=1024)
+    additions: int = Field(default=0)
+    deletions: int = Field(default=0)
 
 
 class Review(SQLModel, table=True):
@@ -186,7 +226,7 @@ class Review(SQLModel, table=True):
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     tenant_id: uuid.UUID = Field(foreign_key="tenants.id", index=True)
     pr_id: uuid.UUID = Field(foreign_key="pull_requests.id", index=True)
-    github_id: int
+    github_id: int = Field(sa_column=Column(BigInteger, nullable=False))
     reviewer_login: str | None = Field(default=None, max_length=200)
     state: str = Field(max_length=50)
     submitted_at: datetime | None = Field(
@@ -210,7 +250,7 @@ class Comment(SQLModel, table=True):
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     tenant_id: uuid.UUID = Field(foreign_key="tenants.id", index=True)
     repo_id: uuid.UUID = Field(foreign_key="repositories.id", index=True)
-    github_id: int
+    github_id: int = Field(sa_column=Column(BigInteger, nullable=False))
     parent_type: str = Field(max_length=20)
     parent_id: int
     author_login: str | None = Field(default=None, max_length=200)
@@ -234,6 +274,7 @@ class Commit(SQLModel, table=True):
     author_login: str | None = Field(default=None, max_length=200)
     committed_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
     message_subject: str = Field(default="", max_length=200)
+    ai_coauthored: bool = Field(default=False)
     pr_id: uuid.UUID | None = Field(
         default=None, foreign_key="pull_requests.id", index=True
     )
@@ -332,6 +373,9 @@ class Finding(SQLModel, table=True):
     dedupe_key: str = Field(max_length=300)
     detected_at: datetime = Field(default_factory=utcnow, sa_column=created_at_column())
     resolved_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
+    deleted_at: datetime | None = Field(
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
 

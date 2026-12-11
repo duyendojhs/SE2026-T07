@@ -1,0 +1,131 @@
+# Architecture — GitHub Project Coach (SE2026-T07)
+
+**Status:** in-repo architecture document. **Current state** (S0/S1) is kept strictly separate from the **target shape** (S2–S5) — modules that do not exist yet are never drawn as if they do.
+**Related:** [`data-model.md`](data-model.md) · [`sequences.md`](sequences.md) · [`../01-requirements/use-cases.md`](../01-requirements/use-cases.md) · [`../adr/`](../adr/README.md) · [`../BUILD-CONTRACT.md`](../BUILD-CONTRACT.md)
+
+Foundations: [ADR-001 modular monolith](../adr/ADR-001-modular-monolith.md) · [ADR-006 PostgreSQL](../adr/ADR-006-postgresql.md) · [ADR-003 metadata-only](../adr/ADR-003-metadata-only.md).
+
+---
+
+## 1. C4 — System Context
+
+```mermaid
+flowchart LR
+  LEAD([Team lead])
+  MEM([Member])
+  subgraph COACH[GitHub Project Coach]
+    WEB[Next.js Frontend<br/>dashboard - findings - contribution map]
+    API[FastAPI Backend<br/>modular monolith]
+    DB[(PostgreSQL 16<br/>metadata - findings - audit)]
+    REDIS[(Redis + ARQ<br/>queue - cache)]
+  end
+  GH[GitHub App / REST / GraphQL<br/>webhooks]
+  LLM[LLM provider - optional<br/>filtered facts only]
+  MEM -->|HTTPS| WEB
+  LEAD -->|HTTPS| WEB
+  WEB -->|REST JSON| API
+  API --> DB
+  API --> REDIS
+  API -->|REST/GraphQL + webhook| GH
+  API -.->|facts JSON, never code| LLM
+```
+
+## 2. C4 — Container
+
+```mermaid
+flowchart TB
+  subgraph BROWSER[Browser]
+    FE[frontend/ - Next.js 14 App Router<br/>TypeScript - Tailwind]
+  end
+  subgraph MONOLITH[Backend modular monolith - FastAPI]
+    API2[api/<br/>REST endpoints]
+    AUTH[auth/<br/>OAuth - session - tenant]
+    GHc[github/<br/>client - rate limit - allowlist]
+    ING[ingestion/<br/>backfill - webhook - normalizer]
+    AUD[audit/<br/>hash chain - verify]
+    FUT[metrics/ contributions/ rules/ ai/<br/>S2-S3 - not yet present]
+  end
+  FE -->|REST| API2
+  API2 --> AUTH
+  API2 --> ING
+  AUTH --> GHc
+  ING --> GHc
+  ING -. "S2: facts" .-> FUT
+  FUT -. "findings" .-> API2
+  API2 --> AUD
+  API2 --> DB2[(PostgreSQL)]
+  ING --> DB2
+```
+
+## 3. Current state vs target
+
+| Area | Today (main) | Target | Location |
+|---|---|---|---|
+| API (`/health`, `/ready`, `/api/v1/...`) | Present (S1) | Findings/metrics/contribution endpoints (S2) | `backend/app/api/` |
+| OAuth auth + session + tenant resolution | Present (S1) | Keep boundaries | `backend/app/auth/` |
+| GitHub client: rate limit, retry, allowlist, ETag | Present | GraphQL `pr_files` only if readiness map needs it (S3, conditional) | `backend/app/github/` |
+| Ingestion: 90-day backfill, webhook, normalizer + strip | Present (S1) | Add PR-filtering from issues endpoint + test (FR-05 remainder) | `backend/app/ingestion/` |
+| Audit hash chain + verify API | Present (S1) | Canonical JSON + checkpoint anchored outside DB (before S5) | `backend/app/audit/` |
+| Schema + migration `3ffc12e866fb_initial_s1` | Present (S1) | `findings.deleted_at` (S4a), `pr_files` (S3 if needed) | `backend/app/models.py`, `backend/alembic/` |
+| Metrics / contributions / rules | **No directories yet** | `[PLANNED]` per sprint; never created empty ahead of time | — |
+| AI narration + fallback | **Not present** | `[PLANNED]` S3, mock by default | — |
+| Frontend dashboard | Skeleton `app/layout.tsx`, `app/page.tsx` | Real dashboard in S3 | `frontend/` |
+| ARQ worker service in compose | No worker service | Add in S2 when webhooks process async for real | `compose.yml` |
+| Web service in compose | Local `npm run dev` only | Add service + Dockerfile before demo | `compose.yml`, `frontend/` |
+
+## 4. Components and responsibilities
+
+| Module | Responsibility | Must not | Status |
+|---|---|---|---|
+| `api/` | REST endpoints, validation | Heavy business logic | Partial |
+| `auth/` | OAuth, session, RBAC, tenant resolution | Business GitHub API calls | Present |
+| `github/` | Client, per-installation token, rate limit, retry, field allowlist | Compute metrics | Present |
+| `ingestion/` | Backfill, webhook, normalize, idempotency | Decide rules | Present |
+| `metrics/` | Team metrics, censoring, `n` reporting | Call the LLM | Planned (S2) |
+| `contributions/` | Person x activity counts, symmetric display | Scores, ranking, composite indices | Planned (S2) |
+| `rules/` | YAML DSL, evaluator, registry, evidence | Touch the DB directly (receives facts) | Planned (S2) |
+| `ai/` | Prompt, grounding, citation, validator, mock, fallback | Compute numbers, rank findings | Planned (S3) |
+| `audit/` | Append-only hash chain, verify | Allow edit/delete | Present |
+| `graph/`, `coaching/`, `pulse/`, `simulation/`, `exports/` | S4–S5 extensions | — (see traceability) | Planned |
+
+## 5. Dependency rules
+
+1. `frontend/` talks only to the backend over REST. It never calls GitHub directly and never holds a long-lived GitHub token.
+2. `github/` is the only module that touches the GitHub API, so rate limiting and the allowlist apply uniformly.
+3. `strip_payload()` runs **before** any DB write and **before** any log line (invariants I-01…I-03, I-11).
+4. Every business query filters by `tenant_id` resolved from session/URL — never a client-supplied tenant.
+5. `rules/` receives facts and never accesses the DB; `ai/` receives audited facts only and never touches the DB or GitHub.
+6. No microservices, no queue besides Redis/ARQ (ADR-001).
+
+## 6. Main data flow
+
+```text
+GitHub webhook --> verify signature --> dedupe delivery_id --> queue
+Backfill (cursor) --> GitHub client (rate budget, ETag) --+
+                                                          v
+                                            normalize + allowlist strip
+                                                          v
+                                            PostgreSQL (filtered metadata)
+                                                          v
+                                   metrics snapshot --> rule engine --> findings
+                                                          v
+                                   dashboard / weekly summary (LLM narrates only)
+```
+
+Per-flow detail in [`sequences.md`](sequences.md). Data boundaries in [`data-model.md`](data-model.md).
+
+## 7. Deploy & CI
+
+- Demo: Docker Compose (`compose.yml`); public deploy (Fly.io/Render) later — not implemented.
+- CI (`.github/workflows/ci.yml`): governance audit (core files exist) · backend Ruff/mypy/Alembic/pytest (PostgreSQL service, offline) · frontend `npm ci` + build · compose config check.
+- Tests run offline from `backend/tests/fixtures/` + `httpx.MockTransport`; CI makes no external calls.
+
+## 8. Known deviations: design vs repo
+
+| Item | Contract/guide | Current repo | Resolution |
+|---|---|---|---|
+| Table names | `repos`, `reviews` | `repositories`, `pr_reviews` | Keep code; mapping in data-model |
+| Worker service | ARQ worker in compose | Not present | Add in S2 |
+| `pr_files` | Table for module graph | Not present | Add in S3 only if FR-26 needs it |
+| `findings.deleted_at` | Soft delete | No column yet | Migration in S4a |
+| HTTP mock | Guide says respx | `httpx.MockTransport` | Keep current |

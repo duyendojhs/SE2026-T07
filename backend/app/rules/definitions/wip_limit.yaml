@@ -1,0 +1,19 @@
+# Threshold: more than 5 open non-draft PRs (wip_count > 5).
+# Draft PRs are excluded from wip_count and reported as draft_n.
+# Bump version on change.
+id: wip_limit
+version: 1
+title: Work in progress exceeds the team limit
+severity: high
+scope: team
+when:
+  all:
+    - field: wip_count
+      op: ">"
+      value: 5
+evidence:
+  - wip_count
+  - wip_count.meta.draft_n
+action: Finish or close open pull requests before starting new ones.
+confidence: medium
+falsification: wip_count is 5 or fewer at the same as_of.

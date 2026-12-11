@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.github.allowed_endpoints import comment_metadata, commit_subject
+from app.ingestion.ai_signal import derive_commit_ai_coauthored, derive_pr_ai_signal
 
 
 def parse_timestamp(value: Any, *, fallback: datetime | None = None) -> datetime:
@@ -19,6 +20,15 @@ def parse_timestamp(value: Any, *, fallback: datetime | None = None) -> datetime
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
     return parsed.astimezone(UTC)
+
+
+def is_pull_request_payload(payload: dict[str, Any]) -> bool:
+    """GitHub marks PRs inside the issues endpoint with a `pull_request` key.
+
+    Key presence is the signal (not truthiness): the value may be an empty
+    dict in stripped fixtures.
+    """
+    return "pull_request" in payload
 
 
 def _login(value: Any) -> str | None:
@@ -44,6 +54,8 @@ def normalize_repository(
 def normalize_issue(
     payload: dict[str, Any], *, tenant_id: uuid.UUID, repo_id: uuid.UUID
 ) -> dict[str, Any]:
+    if is_pull_request_payload(payload):
+        raise ValueError("pull request payload must use normalize_pull_request, not normalize_issue")
     return {
         "tenant_id": tenant_id,
         "repo_id": repo_id,
@@ -77,6 +89,7 @@ def normalize_pull_request(
     state = "merged" if merged_at else str(payload.get("state") or "open")
     base = payload.get("base") or {}
     head = payload.get("head") or {}
+    ai_signal, ai_signal_reason = derive_pr_ai_signal(payload)
     return {
         "tenant_id": tenant_id,
         "repo_id": repo_id,
@@ -100,6 +113,8 @@ def normalize_pull_request(
         "merge_commit_sha": (
             str(payload["merge_commit_sha"]) if payload.get("merge_commit_sha") else None
         ),
+        "ai_signal": ai_signal,
+        "ai_signal_reason": ai_signal_reason,
     }
 
 
@@ -166,4 +181,5 @@ def normalize_commit(
             commit_author.get("date") or payload.get("created_at")
         ),
         "message_subject": commit_subject(payload),
+        "ai_coauthored": derive_commit_ai_coauthored(payload),
     }

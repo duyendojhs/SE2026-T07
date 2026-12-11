@@ -1,0 +1,25 @@
+# ADR-011 — Pulse survey: pseudonymous to server, anonymous to team
+
+- **Status:** Accepted
+- **Date:** 2026-12-10
+- **Deciders:** SE2026-T07 — Entropy
+- **Related:** invariants I-06/I-07 in `docs/BUILD-CONTRACT.md`; issue #67 (pulse backend), #68 (pulse UI)
+
+## Context
+
+The weekly pulse measures team perception (Perception Gap, D-12). Small teams (3–5 members) make anonymity fragile: with tiny groups, raw per-person answers are effectively identifiable. The pulse must collect honest signal without becoming a per-person record.
+
+## Decision
+
+- **Storage:** pulse responses store only `respondent_key = HMAC(member_id + week_start + salt)` (invariant I-06), the week, question id, and the answer value. The salt is a server-side secret. `respondent_key` is never returned by any API.
+- **Dedupe:** one response per member per question per week, enforced by the respondent key — the server can prevent duplicates without storing identity.
+- **Aggregation floor:** results are exposed only as aggregates over **n ≥ 3 distinct respondents** for that week/question (invariant I-07). Below the floor, the API returns a suppression state, never counts of 1–2.
+- **No linkage:** pulse data is never joined to activity data or member identity in any API response or UI view. Perception Gap metrics consume aggregates only.
+- **Withdrawal:** when a member withdraws consent, their pulse rows are deleted by recomputing respondent keys for the retention window; aggregates recompute without them and may drop below the floor (then suppressed).
+- **Retention:** pulse responses kept 90 days, aggregates only in outputs (see retention issue #70).
+
+## Consequences
+
+- The server can enforce one-vote-per-week and honour withdrawal, but nobody — including the lead — can reconstruct who answered what from stored data.
+- Small weeks will often be suppressed. That is accepted: a suppressed week is honest; a de-anonymized one is a privacy failure.
+- Implementation (#67) must include tests: key never in API output, n<3 suppression, duplicate submission rejected, withdrawal removes rows.

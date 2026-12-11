@@ -1,0 +1,22 @@
+# Fires when a module was touched by exactly 1 person and received
+# 0 reviews. AI signal is annotation only (ADR-013). Bump version on change.
+id: module_coverage_risk
+version: 1
+title: Module touched by one person with no reviews
+severity: warning
+scope: module
+when:
+  all:
+    - field: module_author_count
+      op: "=="
+      value: 1
+    - field: module_review_count
+      op: "=="
+      value: 0
+evidence:
+  - module_author_count
+  - module_review_count
+  - module_pr_count
+action: Add a second reviewer for this module and pair on its code.
+confidence: medium
+falsification: Module author count is not 1, or module review count is above 0.

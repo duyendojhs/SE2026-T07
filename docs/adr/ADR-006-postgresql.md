@@ -1,24 +1,24 @@
-# ADR-006 — PostgreSQL thay vì graph database
+# ADR-006 — PostgreSQL instead of a graph database
 
-- **Trạng thái:** Accepted
-- **Ngày:** 2026-10-25
-- **Người quyết định:** SE2026-T07 — Entropy
+- **Status:** Accepted
+- **Date:** 2026-10-25
+- **Deciders:** SE2026-T07 — Entropy
 
-## Bối cảnh
+## Context
 
-Sản phẩm cần lưu metadata GitHub, findings, audit hash chain, agreement, intervention và pulse. Phần lớn truy vấn là lọc theo `tenant_id`, repo, khoảng thời gian và trạng thái; graph chỉ là một cách trình bày ở S3, không phải nguồn dữ liệu chính. Nhóm nhỏ, cần giảm chi phí vận hành và giữ transaction rõ ràng cho audit.
+The product stores GitHub metadata, findings, the audit hash chain, agreements, interventions, and pulse responses. Most queries filter by `tenant_id`, repo, time range, and status. Graphs are one S3 presentation layer, not the data source. The team is small, operating cost must stay low, and audit needs clear transactions.
 
-## Quyết định
+## Decision
 
-Dùng **PostgreSQL 16** làm datastore duy nhất cho MVP:
+Use **PostgreSQL 16** as the single MVP datastore:
 
-- Mọi bảng nghiệp vụ có `tenant_id`; index tổ hợp bắt đầu bằng `tenant_id` khi truy vấn theo tenant.
-- Dùng UUID cho khoá chính, `timestamptz` cho thời gian, JSONB cho payload đã lọc.
-- Quan hệ thành viên/review/comment/commit lưu bằng foreign key; graph view dựng bằng query/aggregation ở tầng ứng dụng.
-- Không thêm Neo4j hay graph database riêng trong MVP.
+- Every business table carries `tenant_id`; composite indexes start with `tenant_id` for tenant-scoped queries.
+- UUID primary keys, `timestamptz` timestamps, JSONB for filtered payloads.
+- Member/review/comment/commit relations use foreign keys; graph views are built by query/aggregation at the application layer.
+- No Neo4j or separate graph database in the MVP.
 
-## Hệ quả
+## Consequences
 
-- Một database, một migration chain, backup và kiểm soát quyền đơn giản.
-- Graph query phức tạp hơn có thể chậm; khi cần, thêm materialized view hoặc bảng aggregate trước khi cân nhắc graph DB.
-- Nếu sau này tách graph store, PostgreSQL vẫn là source of truth và contract `tenant_id` không đổi.
+- One database, one migration chain, simple backup and access control.
+- Complex graph queries may be slower; add materialized views or aggregate tables before considering a graph DB.
+- If a graph store is split out later, PostgreSQL remains the source of truth and the `tenant_id` contract does not change.

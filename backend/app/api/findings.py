@@ -1,0 +1,147 @@
+"""Findings API: list, detail, acknowledge (FR-08, issue #42).
+
+Tenant is taken from the session only. Soft-deleted findings are
+excluded. Acknowledge changes status only; it is idempotent and never
+hard-deletes. The serializer is an explicit allowlist: no login,
+email, or individual score/rank field can appear in a response.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any, cast
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from sqlmodel import select
+
+from app.api.deps import DbSession
+from app.audit.service import AuditService
+from app.auth.dependencies import require_role, require_session, require_tenant
+from app.models import Finding, Repository, Tenant
+
+router = APIRouter(prefix="/api/v1/tenants/{slug}", tags=["findings"])
+
+
+def _tenant_id(session: DbSession, slug: str) -> uuid.UUID:
+    tenant = session.exec(select(Tenant).where(Tenant.slug == slug)).first()
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="tenant not found")
+    return tenant.id
+
+
+def _repo_full_name(session: DbSession, repo_id: uuid.UUID) -> str | None:
+    repo = session.get(Repository, repo_id)
+    return repo.full_name if repo is not None else None
+
+
+def _evidence_links(finding: Finding, repo_full_name: str | None) -> list[str]:
+    if repo_full_name is None:
+        return []
+    links: list[str] = []
+    sources = (finding.evidence_json, finding.metrics_json)
+    for source in sources:
+        pr_number = source.get("pr_number")
+        if isinstance(pr_number, int):
+            links.append(f"https://github.com/{repo_full_name}/pull/{pr_number}")
+        issue_number = source.get("issue_number")
+        if isinstance(issue_number, int):
+            links.append(f"https://github.com/{repo_full_name}/issues/{issue_number}")
+    return links
+
+
+def _finding_dict(finding: Finding, repo_full_name: str | None = None) -> dict[str, Any]:
+    return {
+        "id": str(finding.id),
+        "rule_id": finding.rule_id,
+        "rule_version": finding.rule_version,
+        "severity": finding.severity,
+        "confidence": finding.confidence,
+        "priority_score": finding.priority_score,
+        "status": finding.status,
+        "title": finding.title,
+        "description": finding.description,
+        "evidence": dict(finding.evidence_json),
+        "metrics": dict(finding.metrics_json),
+        "evidence_links": _evidence_links(finding, repo_full_name),
+        "dedupe_key": finding.dedupe_key,
+        "detected_at": finding.detected_at.isoformat(),
+        "resolved_at": finding.resolved_at.isoformat() if finding.resolved_at else None,
+    }
+
+
+def _get_finding(session: DbSession, tenant_id: uuid.UUID, finding_id: uuid.UUID) -> Finding:
+    finding = session.get(Finding, finding_id)
+    if (
+        finding is None
+        or finding.tenant_id != tenant_id
+        or finding.deleted_at is not None
+    ):
+        raise HTTPException(status_code=404, detail="finding not found")
+    return finding
+
+
+@router.get("/findings")
+def list_findings(
+    session: DbSession,
+    request: Request,
+    slug: str,
+    status_filter: str | None = Query(default=None, alias="status"),
+    severity: str | None = Query(default=None),
+    rule_id: str | None = Query(default=None),
+    limit: int = Query(default=200, ge=1, le=1000),
+) -> list[dict[str, Any]]:
+    current = require_tenant(slug, require_session(request))
+    require_role(current, "owner", "member", "viewer")
+    tenant_id = _tenant_id(session, slug)
+    query = select(Finding).where(
+        Finding.tenant_id == tenant_id,
+        Finding.deleted_at == None,
+    )
+    if status_filter:
+        query = query.where(Finding.status == status_filter)
+    if severity:
+        query = query.where(Finding.severity == severity)
+    if rule_id:
+        query = query.where(Finding.rule_id == rule_id)
+    query = query.order_by(
+        cast(Any, Finding.priority_score).desc(),
+        cast(Any, Finding.detected_at).desc(),
+    ).limit(limit)
+    rows = session.exec(query).all()
+    return [_finding_dict(row, _repo_full_name(session, row.repo_id)) for row in rows]
+
+
+@router.get("/findings/{finding_id}")
+def finding_detail(
+    session: DbSession, request: Request, slug: str, finding_id: uuid.UUID
+) -> dict[str, Any]:
+    current = require_tenant(slug, require_session(request))
+    require_role(current, "owner", "member", "viewer")
+    tenant_id = _tenant_id(session, slug)
+    finding = _get_finding(session, tenant_id, finding_id)
+    return _finding_dict(finding, _repo_full_name(session, finding.repo_id))
+
+
+@router.post("/findings/{finding_id}/acknowledge")
+def acknowledge_finding(
+    session: DbSession, request: Request, slug: str, finding_id: uuid.UUID
+) -> dict[str, Any]:
+    current = require_tenant(slug, require_session(request))
+    require_role(current, "owner", "member")
+    tenant_id = _tenant_id(session, slug)
+    finding = _get_finding(session, tenant_id, finding_id)
+    if finding.status != "acknowledged":
+        finding.status = "acknowledged"
+        session.add(finding)
+        session.flush()
+        AuditService().append(
+            session,
+            tenant_id=tenant_id,
+            actor_id=current.login,
+            action="finding.acknowledged",
+            resource=f"finding:{finding.rule_id}@v{finding.rule_version}",
+            request_payload={"dedupe_key": finding.dedupe_key},
+        )
+        session.commit()
+        session.refresh(finding)
+    return _finding_dict(finding, _repo_full_name(session, finding.repo_id))
