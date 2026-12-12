@@ -1,4 +1,5 @@
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -378,4 +379,40 @@ def test_pagination_follows_link_header() -> None:
     pages = list(client.paginate("/repos/duyendojhs/SE2026-T07/issues"))
 
     assert pages == [[{"id": 1}], [{"id": 2}]]
+    client.close()
+
+
+def test_wait_for_reset_sleeps_in_bounded_slices(caplog: pytest.LogCaptureFixture) -> None:
+    sleeps: list[float] = []
+    client = GitHubClient(
+        token_provider=lambda: "token",
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={})),
+        sleep=sleeps.append,
+        reserve=100,
+    )
+    client.remaining = 0
+    client.reset_at = datetime.now(UTC) + timedelta(seconds=150)
+
+    with caplog.at_level("INFO"):
+        client._wait_for_reset()
+
+    assert sleeps == [60.0, 60.0, 30.0]
+    assert "rate-limit reserve reached" in caplog.text
+    client.close()
+
+
+def test_wait_for_reset_noop_above_reserve() -> None:
+    sleeps: list[float] = []
+    client = GitHubClient(
+        token_provider=lambda: "token",
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json={})),
+        sleep=sleeps.append,
+        reserve=100,
+    )
+    client.remaining = 500
+    client.reset_at = datetime.now(UTC) + timedelta(seconds=150)
+
+    client._wait_for_reset()
+
+    assert sleeps == []
     client.close()
