@@ -11,7 +11,7 @@ Issue #73 asks the team to lock the simulator method and limits before implement
 
 > Simulator is a discrete-event simulation, not ML prediction; backtest at weeks 7–9 only pre-intervention. With S3 intervention: holdout fit 1–4, predict 5–6, or synthetic. Report MAPE + CI + caveat.
 
-The full Implementation Guide v2.0 is unavailable. This ADR uses the current repository contract and explicitly lists unresolved details instead of supplying requirements from the missing guide.
+This ADR uses the current repository contract (BUILD-CONTRACT D-16) as the only governing source and explicitly lists unresolved details instead of supplying requirements from elsewhere.
 
 ### Available observations
 

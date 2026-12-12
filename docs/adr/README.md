@@ -4,7 +4,7 @@ Architecture decisions for SE2026-T07. An ADR is superseded only by a newer ADR;
 
 | ADR | Decision | Status |
 |---|---|---|
-| [ADR-001](ADR-001-modular-monolith.md) | Modular monolith instead of microservices | Accepted |
+| [ADR-001](ADR-001-modular-monolith.md) | Modular monolith instead of microservices | Accepted (frontend version superseded by ADR-014) |
 | [ADR-002](ADR-002-multi-tenant.md) | Multi-tenant by `tenant_id` | Accepted |
 | [ADR-003](ADR-003-metadata-only.md) | Metadata-only + field allowlist | Accepted |
 | [ADR-004](ADR-004-rule-dsl.md) | YAML rule DSL instead of hard-coding | Accepted |
@@ -17,5 +17,6 @@ Architecture decisions for SE2026-T07. An ADR is superseded only by a newer ADR;
 | [ADR-011](ADR-011-pulse-pseudonymous.md) | Pulse: pseudonymous to server, anonymous to team | Accepted |
 | [ADR-012](ADR-012-audit-archive.md) | Audit archive + checkpoint retention (never purge) | Accepted |
 | [ADR-013](ADR-013-consent-and-ai-flag.md) | Consent model + AI-flag unanimity gate | Accepted |
+| [ADR-014](ADR-014-next-version-pin.md) | Frontend pin Next.js 16.4.5 (supersedes ADR-001 version line, D-01 pin) | Accepted |
 
 ADR-007 is proposed and requires team approval and merge before simulator implementation starts. The separate Sprint 4a gate must also be green before Issue #72 proceeds.

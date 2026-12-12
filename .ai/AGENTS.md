@@ -2,7 +2,7 @@
 
 ## 1. Technology Stack & Environment Constraints
 - **Backend**: Python 3.12, FastAPI, Pydantic v2, SQLModel, PostgreSQL 16.
-- **Frontend**: Next.js 14+ (App Router), TypeScript, Tailwind CSS, Lucide Icons.
+- **Frontend**: Next.js 16.4.5 (App Router; version pinned in `frontend/package.json`), TypeScript, Tailwind CSS, Lucide Icons.
 - **Code Hygiene**: Ruff (Formatting & Linting for Python), ESLint & Prettier (Frontend).
 - **Runtime Environment**: Docker Compose (`compose.yml`).
 

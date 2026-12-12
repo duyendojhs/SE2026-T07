@@ -2,9 +2,9 @@
 
 **Topic:** AI-03 — GitHub Project Coach for student teams
 **Team:** SE2026-T07 — Entropy
-**Version:** 1.2 — 2026-10-25
-**Status:** frozen together with guide v2.0 after Batch 6.1; the short contract for Build work. It does not replace the detailed guide.
-**Note:** this English version was translated from the frozen Vietnamese master for the English-only GitHub rule. On any conflict, the frozen master wins until it is re-synced.
+**Version:** 1.3 — 2026-12-12
+**Status:** frozen contract for Build work in this repository. The governing documents are the files in this repository: this contract, `docs/01-requirements/`, `docs/02-architecture/`, `docs/adr/`, and `PRIVACY.md`.
+**Note:** English is the language of this repository surface. On any conflict between this contract and an ADR, the newer ADR supersedes the section it names.
 
 ---
 
@@ -12,16 +12,17 @@
 
 Build reads in this order:
 
-1. Implementation Guide v2.0 — detailed design.
-2. This file — invariants, locked decisions, gates, acceptance checks.
+1. This file — invariants, locked decisions, gates, acceptance checks.
+2. `docs/01-requirements/` and `docs/02-architecture/` — product and system detail.
+3. `docs/adr/` — architecture decisions. A newer ADR supersedes the older decision it names.
 
 Rules:
 
 - One sprint at a time.
-- Do not edit the guide, `PRIVACY.md`, or `.ai/AGENTS.md` unless the task says so.
+- Do not edit this contract, `PRIVACY.md`, or `.ai/AGENTS.md` unless the task says so.
 - Before coding: print the work checklist.
 - After coding: run the relevant acceptance checks.
-- Guide vs contract conflict: **stop, report, never pick a side yourself**.
+- Contract vs ADR conflict: **stop, report, never pick a side yourself**. The resolution is a superseding ADR.
 
 ---
 
@@ -62,7 +63,7 @@ Rules:
 
 | ID | Decision | Minimum acceptance |
 |---|---|---|
-| **D-01** | Modular monolith: FastAPI + PostgreSQL 16 + Redis/ARQ + Next.js 14. No microservices. | `docker compose up` works; CI green. |
+| **D-01** | Modular monolith: FastAPI + PostgreSQL 16 + Redis/ARQ + Next.js 16.4.5. No microservices. | `docker compose up` works; CI green. |
 | **D-02** | One workspace = one team; every table has `tenant_id`. | No query without a tenant filter. |
 | **D-03** | Field allowlist; `strip_payload()` before DB/log. | Payloads with `patch`/`diff`/`body` never reach the DB. |
 | **D-04** | `EXTRACT_ONLY_FIELDS = {"commit.message"}`; store `message_subject` only. | Test: commit body never enters the DB. |
@@ -281,12 +282,13 @@ Either condition:
 You are Build. Before starting:
 
 1. Read:
-   - Implementation Guide v2.0 (workspace)
    - BUILD-CONTRACT.md
+   - docs/01-requirements/ and docs/02-architecture/
+   - docs/adr/
 
 2. Work only on the assigned sprint.
 
-3. Do not edit the guide/PRIVACY/AGENTS unless the task says so.
+3. Do not edit this contract/PRIVACY/AGENTS unless the task says so.
 
 4. Before coding:
    - print the checklist of files to edit/create,
@@ -298,7 +300,7 @@ You are Build. Before starting:
    - run acceptance checks,
    - print a short diff summary.
 
-6. Guide vs contract conflict:
+6. Contract vs ADR conflict:
    - stop,
    - report the conflict clearly,
    - never interpret it yourself.
@@ -308,15 +310,14 @@ You are Build. Before starting:
 
 ## 12. Freeze status — closed
 
-Guide v2.0 (2026-10-25) and `PRIVACY.md` are synced with this contract:
+This contract is frozen in this repository, together with `PRIVACY.md`:
 
-- S4/S5 gates carry the §18.5 fallback.
-- §18.5 analysis carries its fallback.
-- §13.2 backtest carries holdout/synthetic conditions.
-- §1.7 level 4, §12.3 ITS/pre-post, and §18.5 data thresholds are clarified.
+- S4/S5 gates carry the fallback conditions stated in §7.
+- The backtest rules in §7 carry holdout/synthetic conditions.
+- Level-4/level-5 evidence and data thresholds are stated in §7 and ADR-010.
 - `PRIVACY.md` uses `items` instead of `answers`.
 
-Guide v2.0 is frozen. Any post-freeze change needs a new ADR and a contract update.
+This contract is frozen. Any post-freeze change needs a new ADR and a contract update. Version 1.3 (2026-12-12) records ADR-014: the frontend pin is Next.js 16.4.5 superseding the Next.js 14 pin in D-01 and ADR-001.
 
 ---
 

@@ -15,7 +15,7 @@ An AI-augmented engineering analytics platform designed to detect student collab
 ## Repository Structure
 
 - `backend/` — FastAPI services, rate-limited GitHub client, rule engine, and audit logs.
-- `frontend/` — Next.js 16 skeleton (App Router); dashboard features are tracked in S3 issues.
+- `frontend/` — Next.js 16.4.5 skeleton (App Router; pinned in `frontend/package.json`); dashboard features are tracked in S3 issues.
 - `docs/` — build contract, requirements, architecture, ADRs, and traceability (see Documentation below).
 - `.ai/` — AI agent directives (`AGENTS.md`).
 
