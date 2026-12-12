@@ -22,6 +22,11 @@ class FakeGitHubClient:
     def __init__(self, *, fail_reviews: bool = False) -> None:
         self.fail_reviews = fail_reviews
 
+    def pull_request_size(self, full_name: str, number: int) -> dict[str, object] | None:
+        if number == 12:
+            return {"additions": 15, "deletions": 2, "changedFiles": 2}
+        return None
+
     def pull_request_files(self, full_name: str, number: int) -> list[dict[str, object]]:
         if number == 12:
             return [
@@ -113,7 +118,7 @@ class FakeGitHubClient:
                     "updated_at": "2026-10-02T00:00:00Z",
                 }
             ]
-        elif path.endswith("/commits"):
+        elif "/pulls/12/commits" in path or path.endswith("/commits"):
             yield [
                 {
                     "sha": "c" * 40,
@@ -167,7 +172,12 @@ def test_backfill_is_idempotent_and_metadata_only(session: Session) -> None:
         "reviews": 1,
         "comments": 2,
         "commits": 1,
+        "pr_commits_linked": 1,
     }
+    pr_row = session.exec(select(PullRequest)).one()
+    assert (pr_row.additions, pr_row.deletions, pr_row.changed_files) == (15, 2, 2)
+    commit_row = session.exec(select(Commit)).one()
+    assert commit_row.pr_id == pr_row.id
     assert len(session.exec(select(Issue)).all()) == 1
     assert len(session.exec(select(PullRequest)).all()) == 1
     assert len(session.exec(select(PrFile)).all()) == 2

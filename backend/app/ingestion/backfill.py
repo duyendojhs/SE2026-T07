@@ -68,6 +68,7 @@ class BackfillService:
             "reviews": 0,
             "comments": 0,
             "commits": 0,
+            "pr_commits_linked": 0,
         }
         self.errors: list[str] = []
         self._ai_flag: bool | None = None
@@ -125,6 +126,14 @@ class BackfillService:
         except Exception as exc:  # noqa: BLE001 - isolate partial failures
             self.session.rollback()
             self.errors.append(f"commits: {type(exc).__name__}")
+
+        for number in sorted(pr_numbers):
+            try:
+                self._ingest_pr_commits(number)
+                self.session.commit()
+            except Exception as exc:  # noqa: BLE001 - isolate partial failures
+                self.session.rollback()
+                self.errors.append(f"pr_commits {number}: {type(exc).__name__}")
 
         self.repo.last_synced_at = utcnow()
         if self.errors and any(self.counts.values()):
@@ -277,6 +286,54 @@ class BackfillService:
                 self._store_raw_event("backfill.commit", item)
             self._audit("commits", len(page))
         self._touch_cursor("commits")
+
+    def _ingest_pr_commits(self, number: int) -> None:
+        """Link PR commits to their PR and backfill real PR size fields.
+
+        Commit metrics must come from these original PR commits, not the
+        single squash commit left on the default branch (#101). The
+        ADR-013 gate applies exactly as in `_ingest_commits`.
+        """
+        pr = self._get_pr(number)
+        if pr is None:
+            return
+        size_fetch = getattr(self.client, "pull_request_size", None)
+        if size_fetch is not None:
+            size = size_fetch(self.repo.full_name, number)
+            if size:
+                for size_field in ("additions", "deletions"):
+                    value = size.get(size_field)
+                    if isinstance(value, int):
+                        setattr(pr, size_field, value)
+                changed = size.get("changedFiles")
+                if isinstance(changed, int):
+                    pr.changed_files = changed
+                self.session.add(pr)
+                self.session.flush()
+        linked_shas: list[str] = []
+        any_trailer = False
+        for page in self.client.paginate(
+            f"/repos/{self.repo.full_name}/pulls/{number}/commits",
+            params={"per_page": 100},
+        ):
+            for item in page:
+                data = normalize_commit(item, tenant_id=self.tenant_id, repo_id=self.repo.id)
+                data["pr_id"] = pr.id
+                if data.get("ai_coauthored"):
+                    any_trailer = True
+                if not self._ai_enabled():
+                    data["ai_coauthored"] = False
+                self._upsert_commit(data)
+                linked_shas.append(data["sha"])
+                self.counts["pr_commits_linked"] += 1
+        if any_trailer and self._ai_enabled() and not pr.ai_signal:
+            pr.ai_signal = True
+            pr.ai_signal_reason = "trailer"
+            self.session.add(pr)
+        self._store_raw_event(
+            "backfill.pull_request_commits",
+            {"number": number, "commit_shas": linked_shas},
+        )
 
     def _apply_trailer_signal(self, sha: str) -> None:
         """A head commit with a Co-authored-by trailer flags its PR.

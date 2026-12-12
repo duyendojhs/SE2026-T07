@@ -254,6 +254,41 @@ class GitHubClient:
             cursor = page_info.get("endCursor")
         return files
 
+    def pull_request_size(self, full_name: str, number: int) -> dict[str, Any] | None:
+        """Fetch PR size (additions/deletions/changedFiles) via GraphQL.
+
+        The pulls list endpoint omits these fields (rows backfilled from
+        it carry zeros). Returns None when the query has no usable data.
+        """
+        owner, _, name = full_name.partition("/")
+        query = """
+        query($owner: String!, $name: String!, $number: Int!) {
+          repository(owner: $owner, name: $name) {
+            pullRequest(number: $number) {
+              additions
+              deletions
+              changedFiles
+            }
+          }
+        }
+        """
+        response = self.request(
+            "POST",
+            "/graphql",
+            json_body={
+                "query": query,
+                "variables": {"owner": owner, "name": name, "number": number},
+            },
+        )
+        payload = response.json()
+        if payload.get("errors"):
+            raise GitHubAPIError(502, "GitHub GraphQL request failed")
+        pr = ((payload.get("data") or {}).get("repository") or {}).get("pullRequest") or {}
+        clean, _ = strip_payload(pr)
+        if not any(isinstance(clean.get(k), int) for k in ("additions", "deletions", "changedFiles")):
+            return None
+        return clean
+
     def close(self) -> None:
         self.client.close()
 
