@@ -15,11 +15,35 @@ An AI-augmented engineering analytics platform designed to detect student collab
 ## Repository Structure
 
 - `backend/` — FastAPI services, rate-limited GitHub client, rule engine, and audit logs.
-- `frontend/` — Next.js 16.4.5 skeleton (App Router; pinned in `frontend/package.json`); dashboard features are tracked in S3 issues.
+- `frontend/` — Next.js 16.4.5 foundation candidate (App Router; pinned in `frontend/package.json`); dashboard features remain tracked in S3 issues.
 - `docs/` — build contract, requirements, architecture, ADRs, and traceability (see Documentation below).
 - `.ai/` — AI agent directives (`AGENTS.md`).
 
 ## Quick Start
+
+### Frontend foundation (#136)
+
+Use Node.js 20 (matching CI and Docker), then in `frontend/` run:
+
+```bash
+npm ci
+npm run dev
+npm run lint
+npm run typecheck
+npm run format:check
+npm test
+npm run build
+```
+
+The `/` route provides the application shell and an honest unconnected state.
+No environment variables, authentication or business API integration are needed.
+The workspace route group is a layout boundary, not access control. Source and
+module rules are documented in `docs/02-architecture/architecture.md`.
+Tests run offline. Vitest/Vite and jsdom/Testing Library test components; browser
+responsive layout and native modal focus require separate real-browser checks.
+Use `docker build -t se2026-frontend-foundation ./frontend` and
+`docker compose config -q` for deployment checks. Docker image/runtime and real
+browser acceptance remain unverified in the candidate environment.
 
 ### Backend + database (Docker Compose)
 
@@ -56,7 +80,7 @@ docker compose ps   # backend/web should turn healthy
 
 | Service | URL |
 |---|---|
-| Web (Next.js skeleton) | http://localhost:3000 |
+| Web (Foundation shell) | http://localhost:3000 |
 | Backend API | http://localhost:8000/health |
 
 Login and install flow (requires the GitHub App values in `.env`, see

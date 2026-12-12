@@ -18,5 +18,6 @@ Architecture decisions for SE2026-T07. An ADR is superseded only by a newer ADR;
 | [ADR-012](ADR-012-audit-archive.md) | Audit archive + checkpoint retention (never purge) | Accepted |
 | [ADR-013](ADR-013-consent-and-ai-flag.md) | Consent model + AI-flag unanimity gate | Accepted |
 | [ADR-014](ADR-014-next-version-pin.md) | Frontend pin Next.js 16.4.5 (supersedes ADR-001 version line, D-01 pin) | Accepted |
+| [ADR-015](ADR-015-frontend-module-boundaries.md) | Frontend module boundaries (#136) | Proposed; candidate implementation authorized, team acceptance pending |
 
 ADR-007 is proposed and requires team approval and merge before simulator implementation starts. The separate Sprint 4a gate must also be green before Issue #72 proceeds.
