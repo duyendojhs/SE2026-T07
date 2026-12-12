@@ -38,6 +38,7 @@ def test_strip_payload_removes_code_and_comment_content() -> None:
         "title": "metadata only",
         "body": "comment body",
         "patch": "@@ -1 +1 @@",
+        "diff_hunk": "@@ -2 +2 @@ invented hunk",
         "Authorization": "Bearer secret-token",
         "nested": {
             "diff": "secret",
@@ -49,7 +50,7 @@ def test_strip_payload_removes_code_and_comment_content() -> None:
 
     clean, stripped = strip_payload(payload)
 
-    assert stripped == 6
+    assert stripped == 7
     assert clean == {"title": "metadata only", "nested": {"keep": 1}}
     assert "body" not in clean
     assert "Authorization" not in clean

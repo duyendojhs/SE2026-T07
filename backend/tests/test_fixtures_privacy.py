@@ -48,3 +48,16 @@ def test_fixture_contains_no_forbidden_payload() -> None:
         forbidden = FORBIDDEN_KEYS.intersection(collect_keys(payload))
 
         assert forbidden == set(), f"{fixture.name} contains forbidden keys: {sorted(forbidden)}"
+
+
+def test_adversarial_fixture_is_explicit_and_scrubbed_by_production_filter() -> None:
+    from app.github.allowed_endpoints import strip_payload
+
+    fixture = Path(__file__).parent / "fixtures" / "adversarial" / "webhook_content.json"
+    payload = json.loads(fixture.read_text(encoding="utf-8"))
+    clean, stripped = strip_payload(payload)
+
+    assert stripped == 3
+    issue = clean["payload"]["issue"]
+    assert not FORBIDDEN_KEYS.intersection(collect_keys(clean))
+    assert "title" in issue
