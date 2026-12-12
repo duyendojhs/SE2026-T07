@@ -37,6 +37,16 @@ ESLint, including relative paths and aliases. Reject production fixture imports
 and detect cycles; prove enforcement with a deliberate failing dependency case.
 Do not introduce a module-boundary framework.
 
+Production TS/TSX imports, re-exports, dynamic imports and direct require calls
+must use string literals. Reject computed specifiers, absolute paths and file
+URLs. ESLint enforces layer direction for relative paths and the configured alias.
+TypeScript graph verification follows local resolved edges (including type-only
+edges), rejects unresolved/out-of-root/test dependencies and detects cycles.
+The same checker must reject deliberate cyclic test graphs and accept acyclic
+ones outside production source. Installed package internals and CSS-internal
+imports are outside the TS graph; local CSS references are containment-checked
+leaves. New custom loader forms require a policy/test update before use.
+
 Root layout and route composition remain Server Components. Interactive shell
 controls and active navigation use Client Components; server children are passed
 through composition. The workspace layout owns the shell, not the document root.
