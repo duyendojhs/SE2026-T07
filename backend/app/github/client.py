@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import random
 import time
@@ -14,6 +15,13 @@ import httpx
 from app.core.config import settings
 from app.github.allowed_endpoints import assert_allowed, strip_payload
 from app.github.app_auth import GitHubAPIError
+
+log = logging.getLogger(__name__)
+
+# Never sleep longer than this in one stretch while waiting for a quota
+# reset: long syncs must stay visibly alive (and interruptible) instead
+# of disappearing into a single multi-minute sleep (#132).
+RATE_LIMIT_WAIT_SLICE_SECONDS = 60.0
 
 
 class GitHubClient:
@@ -72,8 +80,20 @@ class GitHubClient:
         if self.reset_at is None:
             return
         delay = max(0.0, (self.reset_at - datetime.now(UTC)).total_seconds())
-        if delay:
-            self.sleep(delay)
+        if not delay:
+            return
+        log.info(
+            "GitHub rate-limit reserve reached (remaining=%s, reset=%s); "
+            "waiting %.0fs in <=%.0fs slices",
+            self.remaining,
+            self.reset_at.isoformat(),
+            delay,
+            RATE_LIMIT_WAIT_SLICE_SECONDS,
+        )
+        while delay > 0:
+            slice_seconds = min(delay, RATE_LIMIT_WAIT_SLICE_SECONDS)
+            self.sleep(slice_seconds)
+            delay -= slice_seconds
 
     def request(
         self,
