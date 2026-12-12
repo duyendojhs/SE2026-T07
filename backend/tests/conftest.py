@@ -1,3 +1,4 @@
+import socket
 from collections.abc import Generator
 
 import pytest
@@ -9,6 +10,21 @@ from sqlmodel import Session, SQLModel, create_engine
 from app import models  # noqa: F401  # register tables
 from app.db import get_session
 from app.main import app
+
+
+@pytest.fixture(autouse=True)
+def block_network_sockets(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail tests that try to open a real network connection."""
+
+    original_connect = socket.socket.connect
+
+    def reject_connection(sock: socket.socket, address: object) -> None:
+        if isinstance(address, tuple) and address[0] in {"127.0.0.1", "::1", "localhost"}:
+            original_connect(sock, address)
+            return
+        raise AssertionError("tests must not open external network connections")
+
+    monkeypatch.setattr(socket.socket, "connect", reject_connection)
 
 
 @pytest.fixture

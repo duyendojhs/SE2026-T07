@@ -1,0 +1,42 @@
+{
+  "event": "issues",
+  "delivery": "fixture-adversarial-content",
+  "payload": {
+    "action": "opened",
+    "installation": {"id": 777},
+    "repository": {"id": 888, "full_name": "duyendojhs/SE2026-T07"},
+    "issue": {
+      "id": 4999,
+      "number": 99,
+      "title": "Synthetic privacy test",
+      "body": "INVENTED_BODY_SENTINEL_7F31",
+      "patch": "INVENTED_PATCH_SENTINEL_3B92",
+      "diff": "INVENTED_DIFF_SENTINEL_17C4",
+      "diff_hunk": "INVENTED_DIFF_HUNK_SENTINEL_A815",
+      "comment_body": "INVENTED_COMMENT_BODY_SENTINEL_8C26",
+      "commit_body": "INVENTED_COMMIT_BODY_SENTINEL_9D37",
+      "nested": [
+        {"Diff": "INVENTED_NESTED_DIFF_SENTINEL_2E48"},
+        {"PrIvAtE_KeY": "INVENTED_PRIVATE_KEY_SENTINEL_3F59"}
+      ],
+      "commit": {
+        "MeSsAgE": "INVENTED_FULL_COMMIT_MESSAGE_SENTINEL_4A60",
+        "access_token": "INVENTED_ACCESS_TOKEN_SENTINEL_5B71"
+      },
+      "credentials": {
+        "authorization": "INVENTED_AUTHORIZATION_SENTINEL_6C82",
+        "token": "INVENTED_TOKEN_SENTINEL_7D93",
+        "refresh_token": "INVENTED_REFRESH_TOKEN_SENTINEL_8EA4",
+        "client_secret": "INVENTED_CLIENT_SECRET_SENTINEL_9FB5",
+        "password": "INVENTED_PASSWORD_SENTINEL_A0C6",
+        "secret": "INVENTED_SECRET_SENTINEL_B1D7",
+        "content": "INVENTED_CONTENT_SENTINEL_D3F9",
+        "raw_content": "INVENTED_RAW_CONTENT_SENTINEL_E410"
+      },
+      "state": "open",
+      "user": {"login": "fixture-member"},
+      "created_at": "2026-10-01T00:00:00Z",
+      "updated_at": "2026-10-01T00:00:00Z"
+    }
+  }
+}
