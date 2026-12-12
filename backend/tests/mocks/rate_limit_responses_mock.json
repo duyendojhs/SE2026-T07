@@ -1,0 +1,21 @@
+{
+  "permission_denied": {
+    "status": 403,
+    "headers": {"X-RateLimit-Remaining": "45"},
+    "json": {"message": "Resource access denied"}
+  },
+  "primary_rate_limit": {
+    "status": 403,
+    "headers": {
+      "X-RateLimit-Limit": "60",
+      "X-RateLimit-Remaining": "0",
+      "X-RateLimit-Reset": "1799999999"
+    },
+    "json": {"message": "API rate limit exceeded"}
+  },
+  "secondary_rate_limit": {
+    "status": 429,
+    "headers": {"Retry-After": "2", "X-RateLimit-Remaining": "0"},
+    "json": {"message": "You have exceeded a secondary rate limit"}
+  }
+}

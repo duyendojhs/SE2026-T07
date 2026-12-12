@@ -31,6 +31,7 @@ _BANNED_PATTERNS = (
 BANNED_KEYS = {
     "patch",
     "diff",
+    "diff_hunk",
     "blob",
     "content",
     "raw_content",
