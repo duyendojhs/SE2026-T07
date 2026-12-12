@@ -301,10 +301,10 @@ class BackfillService:
         if size_fetch is not None:
             size = size_fetch(self.repo.full_name, number)
             if size:
-                for field in ("additions", "deletions"):
-                    value = size.get(field)
+                for size_field in ("additions", "deletions"):
+                    value = size.get(size_field)
                     if isinstance(value, int):
-                        setattr(pr, field, value)
+                        setattr(pr, size_field, value)
                 changed = size.get("changedFiles")
                 if isinstance(changed, int):
                     pr.changed_files = changed
