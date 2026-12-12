@@ -5,18 +5,23 @@ from typing import Any
 FORBIDDEN_KEYS = {
     "patch",
     "diff",
+    "diff_hunk",
     "blob",
     "content",
     "raw_content",
     "file_content",
+    "encoded_content",
     "body",
     "commit_body",
     "comment_body",
     "authorization",
     "token",
     "access_token",
+    "refresh_token",
     "private_key",
     "client_secret",
+    "password",
+    "secret",
 }
 
 
@@ -26,7 +31,7 @@ def collect_keys(value: Any) -> set[str]:
     keys: set[str] = set()
     if isinstance(value, dict):
         for key, child in value.items():
-            keys.add(key)
+            keys.add(key.lower())
             keys.update(collect_keys(child))
     elif isinstance(value, list):
         for child in value:
@@ -35,9 +40,11 @@ def collect_keys(value: Any) -> set[str]:
 
 
 def test_fixture_contains_no_forbidden_payload() -> None:
-    fixture = Path(__file__).parent / "fixtures" / "github_metadata.json"
-    payload = json.loads(fixture.read_text(encoding="utf-8"))
+    fixtures = [Path(__file__).parent / "fixtures" / "github_metadata.json"]
+    fixtures.extend((Path(__file__).parent / "mocks").glob("*.json"))
 
-    forbidden = FORBIDDEN_KEYS.intersection(collect_keys(payload))
+    for fixture in fixtures:
+        payload = json.loads(fixture.read_text(encoding="utf-8"))
+        forbidden = FORBIDDEN_KEYS.intersection(collect_keys(payload))
 
-    assert forbidden == set(), f"forbidden fixture keys: {sorted(forbidden)}"
+        assert forbidden == set(), f"{fixture.name} contains forbidden keys: {sorted(forbidden)}"
