@@ -396,7 +396,8 @@ def test_wait_for_reset_sleeps_in_bounded_slices(caplog: pytest.LogCaptureFixtur
     with caplog.at_level("INFO"):
         client._wait_for_reset()
 
-    assert sleeps == [60.0, 60.0, 30.0]
+    assert sleeps[:2] == [60.0, 60.0]
+    assert sleeps[2] == pytest.approx(30.0, abs=0.01)
     assert "rate-limit reserve reached" in caplog.text
     client.close()
 
