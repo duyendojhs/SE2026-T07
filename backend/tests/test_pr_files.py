@@ -11,6 +11,7 @@ from app.github.client import GitHubClient
 
 def test_graphql_path_allowed_rest_files_path_still_banned() -> None:
     assert_allowed("/graphql")
+    assert_allowed("/repos/duyendojhs/SE2026-T07/pulls/12/commits")
     with pytest.raises(EndpointNotAllowed):
         assert_allowed("/repos/duyendojhs/SE2026-T07/pulls/12/files")
 
@@ -55,4 +56,32 @@ def test_pull_request_files_paginates_and_strips_banned_keys() -> None:
     assert [f["path"] for f in files] == ["a.py", "b.py", "c.py"]
     assert all("patch" not in f for f in files)
     assert seen_cursors == [None, "c1"]
+    client.close()
+
+
+def test_pull_request_size_parses_graphql_scalars() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/graphql"
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "repository": {
+                        "pullRequest": {
+                            "additions": 42,
+                            "deletions": 7,
+                            "changedFiles": 3,
+                        }
+                    }
+                }
+            },
+        )
+
+    client = GitHubClient(
+        token_provider=lambda: "test-token",
+        transport=httpx.MockTransport(handler),
+        sleep=lambda _seconds: None,
+    )
+    size = client.pull_request_size("duyendojhs/SE2026-T07", 12)
+    assert size == {"additions": 42, "deletions": 7, "changedFiles": 3}
     client.close()

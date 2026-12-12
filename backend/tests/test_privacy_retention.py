@@ -224,7 +224,7 @@ def test_real_backfill_persists_metadata_only_and_emits_no_payload_logs(
     assert result.status == "ready"
     assert result.counts == {
         "issues": 1, "pull_requests": 1, "pr_files": 1,
-        "reviews": 1, "comments": 2, "commits": 1,
+        "reviews": 1, "comments": 2, "commits": 1, "pr_commits_linked": 1,
     }
     issue = session.exec(select(Issue)).one()
     pr = session.exec(select(PullRequest)).one()
