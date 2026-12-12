@@ -1,7 +1,20 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
-import { afterEach, vi } from "vitest";
-afterEach(cleanup);
+import { afterEach, beforeEach, vi } from "vitest";
+const media = new EventTarget();
+let desktop = false;
+export function setDesktop(value: boolean): void {
+  desktop = value;
+  media.dispatchEvent(new Event("change"));
+}
+beforeEach(() => {
+  desktop = false;
+  document.body.style.overflow = "";
+});
+afterEach(() => {
+  cleanup();
+  document.body.style.overflow = "";
+});
 // State tests only; native modal behavior requires separate browser verification.
 HTMLDialogElement.prototype.showModal = function () {
   this.open = true;
@@ -11,8 +24,10 @@ HTMLDialogElement.prototype.close = function () {
 };
 Object.defineProperty(window, "matchMedia", {
   value: vi.fn(() => ({
-    matches: false,
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
+    get matches() {
+      return desktop;
+    },
+    addEventListener: media.addEventListener.bind(media),
+    removeEventListener: media.removeEventListener.bind(media),
   })),
 });

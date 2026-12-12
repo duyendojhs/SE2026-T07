@@ -15,13 +15,18 @@ export function AppShell({
     const element = dialog.current;
     if (!open || !element) return;
     const opener = trigger.current;
-    element.showModal();
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     const media = window.matchMedia("(min-width: 1024px)");
     const closeOnDesktop = (): void => {
       if (media.matches) setOpen(false);
     };
+    if (media.matches) {
+      closeOnDesktop();
+      document.getElementById("main-content")?.focus();
+      return;
+    }
+    element.showModal();
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     media.addEventListener("change", closeOnDesktop);
     return () => {
       element.close();
