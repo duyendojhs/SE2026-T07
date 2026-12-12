@@ -21,5 +21,26 @@
         "author": {"name": "External Contributor", "date": "2026-10-23T16:25:00Z"}
       }
     }
-  ]
+  ],
+  "pull_request_commits": {
+    "61": [
+      {
+        "sha": "dddddddddddddddddddddddddddddddddddddddd",
+        "author": {"login": "member-alpha"},
+        "commit": {
+          "author": {"name": "Member Alpha", "date": "2026-08-02T09:30:00Z"}
+        }
+      }
+    ],
+    "62": [
+      {
+        "sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "author": {"login": "member-gamma"},
+        "commit": {
+          "author": {"name": "Member Gamma", "date": "2026-10-24T08:30:00Z"}
+        }
+      }
+    ],
+    "63": []
+  }
 }

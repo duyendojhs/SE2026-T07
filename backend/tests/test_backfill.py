@@ -1,8 +1,10 @@
 from collections.abc import Iterator
 from typing import Any
 
+from mocks.mock_github_client import MockGitHubClient
 from sqlmodel import Session, select
 
+from app.github.allowed_endpoints import BANNED_KEYS
 from app.ingestion.backfill import BackfillService
 from app.models import (
     Comment,
@@ -198,7 +200,7 @@ def test_backfill_is_idempotent_and_metadata_only(session: Session) -> None:
         repo=repo,
     ).run()
 
-    assert second.status == "ready"
+    assert second.status == "ready", f"status={second.status}, errors={second.errors}"
     assert len(session.exec(select(Issue)).all()) == 1
     assert len(session.exec(select(PullRequest)).all()) == 1
     assert len(session.exec(select(PrFile)).all()) == 2
@@ -219,3 +221,92 @@ def test_backfill_marks_partial_when_one_resource_fails(session: Session) -> Non
     assert result.status == "partial"
     assert any("review" in error for error in result.errors)
     assert len(session.exec(select(Issue)).all()) == 1
+
+
+def test_backfill_with_fixture_mock_reaches_ready_and_counts_comments(
+    session: Session,
+) -> None:
+    """Exercise the complete offline mock-to-database backfill path.
+
+    The fixture inventory is three issues (81–83), three pull requests (61–63),
+    three reviews, two comments (one issue and one PR), three repository
+    commits, and two PR-linked commits (PRs 61 and 62). PR 63 has an explicit
+    empty commit mapping. A 365-day window includes all dated fixtures.
+    """
+    tenant, repo = _seed(session)
+    client = MockGitHubClient()
+    try:
+        result = BackfillService(
+            session,
+            client,
+            tenant_id=tenant.id,
+            repo=repo,
+        ).run(days=365)
+        second_result = BackfillService(
+            session,
+            client,
+            tenant_id=tenant.id,
+            repo=repo,
+        ).run(days=365)
+    finally:
+        client.close()
+
+    session.refresh(repo)
+    assert result.status == "ready", f"status={result.status}, errors={result.errors}"
+    assert result.errors == []
+    assert repo.sync_status == "ready"
+    assert repo.sync_error is None
+    assert second_result.status == "ready"
+    assert second_result.errors == []
+    assert second_result.counts == result.counts
+    assert result.counts == {
+        "issues": 3,
+        "pull_requests": 3,
+        "pr_files": 0,
+        "reviews": 3,
+        "comments": 2,
+        "commits": 3,
+        "pr_commits_linked": 2,
+    }
+    assert len(session.exec(select(Issue)).all()) == 3
+    pull_requests = session.exec(select(PullRequest)).all()
+    assert len(pull_requests) == 3
+
+    comments = session.exec(select(Comment).order_by(Comment.github_id)).all()
+    assert [(item.github_id, item.parent_type, item.parent_id) for item in comments] == [
+        (61001, "pr", 61),
+        (81001, "issue", 81),
+    ]
+    assert all(item.tenant_id == tenant.id and item.repo_id == repo.id for item in comments)
+    assert all(item.author_login == "member-beta" for item in comments)
+    assert all(item.body_length == 0 and not item.has_code_block for item in comments)
+
+    commits = session.exec(select(Commit)).all()
+    assert len(commits) == 5
+    pull_request_numbers = {item.id: item.number for item in pull_requests}
+    assert {
+        (commit.sha, pull_request_numbers[commit.pr_id])
+        for commit in commits
+        if commit.pr_id is not None
+    } == {("d" * 40, 61), ("e" * 40, 62)}
+    raw_events = session.exec(select(RawEvent)).all()
+    assert any(event.event_type == "backfill.comment" for event in raw_events)
+
+    def nested_keys(value: object) -> set[str]:
+        if isinstance(value, dict):
+            return {str(key).lower() for key in value} | set().union(
+                *(nested_keys(child) for child in value.values())
+            )
+        if isinstance(value, list):
+            return set().union(*(nested_keys(child) for child in value))
+        return set()
+
+    for event in raw_events:
+        assert BANNED_KEYS.isdisjoint(nested_keys(event.payload_json))
+
+    assert {
+        f"/repos/{repo.full_name}/issues/{number}/comments" for number in (61, 62, 63, 81, 82, 83)
+    }.issubset(client.requested_paths)
+    assert {f"/repos/{repo.full_name}/pulls/{number}/commits" for number in (61, 62, 63)}.issubset(
+        client.requested_paths
+    )
