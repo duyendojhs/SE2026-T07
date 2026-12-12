@@ -5,13 +5,20 @@ const boundaries = {
   meta: {
     type: "problem",
     schema: [],
-    messages: { boundary: "Forbidden module dependency: {{source}}" },
+    messages: {
+      boundary: "Forbidden module dependency: {{source}}",
+      computed:
+        "Module specifiers must be string literals for dependency verification.",
+    },
   },
   create(context) {
     const root = path.resolve(context.cwd, "src");
     const owner = path.relative(root, context.filename).split(path.sep);
     function check(node, source) {
-      if (typeof source !== "string") return;
+      if (typeof source !== "string") {
+        context.report({ node, messageId: "computed" });
+        return;
+      }
       const target = source.startsWith("@/")
         ? path.resolve(root, source.slice(2))
         : source.startsWith(".")
@@ -19,6 +26,8 @@ const boundaries = {
           : null;
       const parts = target ? path.relative(root, target).split(path.sep) : [];
       const forbidden =
+        path.isAbsolute(source) ||
+        source.startsWith("file:") ||
         (target && parts[0] === "..") ||
         /(^|[/\\])(tests?|__tests__|mocks|fixtures)([/\\.]|$)/.test(source) ||
         /\.(test|spec)\./.test(source) ||
@@ -35,7 +44,9 @@ const boundaries = {
     }
     return {
       ImportDeclaration: (node) => check(node, node.source.value),
-      ExportNamedDeclaration: (node) => check(node, node.source?.value),
+      ExportNamedDeclaration: (node) => {
+        if (node.source) check(node, node.source.value);
+      },
       ExportAllDeclaration: (node) => check(node, node.source.value),
       ImportExpression: (node) => check(node, node.source.value),
       CallExpression: (node) => {
