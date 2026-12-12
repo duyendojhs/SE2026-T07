@@ -113,6 +113,15 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Formatting
+        run: npm run format:check
+
+      - name: Frontend tests (offline)
+        run: npm test
+
       - name: Build
         run: npm run build
 
