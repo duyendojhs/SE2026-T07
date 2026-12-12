@@ -82,7 +82,11 @@ def test_rate_limit_retry_after_is_respected() -> None:
 
 
 def test_rate_limit_exhaustion_raises() -> None:
+    calls = 0
+
     def handler(_: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
         return httpx.Response(403, headers={"Retry-After": "0"}, json={"message": "limited"})
 
     client = GitHubClient(
@@ -94,6 +98,227 @@ def test_rate_limit_exhaustion_raises() -> None:
     )
     with pytest.raises(GitHubAPIError):
         client.get_json("/repos/duyendojhs/SE2026-T07")
+    assert calls == 2
+    client.close()
+
+
+@pytest.mark.parametrize("error", [httpx.ConnectError("offline"), httpx.ReadTimeout("timed out")])
+def test_get_transport_failure_retries_then_succeeds(error: Exception) -> None:
+    calls = 0
+    sleeps: list[float] = []
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise error
+        return httpx.Response(200, json={"ok": True})
+
+    client = GitHubClient(
+        token_provider=lambda: "token",
+        base_url="https://api.github.com",
+        transport=httpx.MockTransport(handler),
+        sleep=sleeps.append,
+    )
+    payload, _ = client.get_json("/repos/duyendojhs/SE2026-T07")
+
+    assert payload == {"ok": True}
+    assert calls == 2
+    assert len(sleeps) == 1
+    client.close()
+
+
+def test_get_transport_failure_exhaustion_preserves_original_error() -> None:
+    original = httpx.ConnectError("offline")
+    calls = 0
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        raise original
+
+    client = GitHubClient(
+        token_provider=lambda: "token",
+        base_url="https://api.github.com",
+        transport=httpx.MockTransport(handler),
+        sleep=lambda _: None,
+        max_retries=2,
+    )
+    with pytest.raises(httpx.ConnectError) as exc_info:
+        client.get_json("/repos/duyendojhs/SE2026-T07")
+
+    assert exc_info.value is original
+    assert calls == 3
+    client.close()
+
+
+def test_get_server_failures_retry_and_backoff_is_capped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = 0
+    sleeps: list[float] = []
+    monkeypatch.setattr("app.github.client.random.uniform", lambda _start, _end: 0.0)
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls <= 7:
+            return httpx.Response(503)
+        return httpx.Response(200, json={"ok": True})
+
+    client = GitHubClient(
+        token_provider=lambda: "token",
+        base_url="https://api.github.com",
+        transport=httpx.MockTransport(handler),
+        sleep=sleeps.append,
+        max_retries=7,
+    )
+    payload, _ = client.get_json("/repos/duyendojhs/SE2026-T07")
+
+    assert payload == {"ok": True}
+    assert calls == 8
+    assert sleeps == [1, 2, 4, 8, 16, 32, 60]
+    client.close()
+
+
+def test_forbidden_without_rate_limit_evidence_is_not_retried() -> None:
+    calls = 0
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(403, json={"message": "forbidden"})
+
+    client = GitHubClient(
+        token_provider=lambda: "token",
+        base_url="https://api.github.com",
+        transport=httpx.MockTransport(handler),
+        sleep=lambda _: None,
+    )
+    with pytest.raises(GitHubAPIError) as exc_info:
+        client.get_json("/repos/duyendojhs/SE2026-T07")
+
+    assert exc_info.value.status_code == 403
+    assert calls == 1
+    client.close()
+
+
+def test_forbidden_with_rate_limit_remaining_zero_retries() -> None:
+    calls = 0
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(403, headers={"X-RateLimit-Remaining": "0"})
+        return httpx.Response(200, json={"ok": True})
+
+    client = GitHubClient(
+        token_provider=lambda: "token",
+        base_url="https://api.github.com",
+        transport=httpx.MockTransport(handler),
+        sleep=lambda _: None,
+    )
+    payload, _ = client.get_json("/repos/duyendojhs/SE2026-T07")
+
+    assert payload == {"ok": True}
+    assert calls == 2
+    client.close()
+
+
+@pytest.mark.parametrize("status_code", [400, 401, 404, 403])
+def test_non_retryable_status_is_not_retried(status_code: int) -> None:
+    calls = 0
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(status_code)
+
+    client = GitHubClient(
+        token_provider=lambda: "token",
+        base_url="https://api.github.com",
+        transport=httpx.MockTransport(handler),
+        sleep=lambda _: None,
+    )
+    with pytest.raises(GitHubAPIError):
+        client.get_json("/repos/duyendojhs/SE2026-T07")
+
+    assert calls == 1
+    client.close()
+
+
+@pytest.mark.parametrize("status_code", [403, 429, 503])
+def test_post_http_failure_is_not_retried(status_code: int) -> None:
+    calls = 0
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(status_code, headers={"Retry-After": "0"})
+
+    client = GitHubClient(
+        token_provider=lambda: "token",
+        base_url="https://api.github.com",
+        transport=httpx.MockTransport(handler),
+        sleep=lambda _: None,
+    )
+    with pytest.raises(GitHubAPIError):
+        client.request("POST", "/graphql", json_body={"query": "query { viewer { login } }"})
+
+    assert calls == 1
+    client.close()
+
+
+def test_post_transport_failure_is_not_retried() -> None:
+    calls = 0
+    original = httpx.ConnectError("offline")
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        raise original
+
+    client = GitHubClient(
+        token_provider=lambda: "token",
+        base_url="https://api.github.com",
+        transport=httpx.MockTransport(handler),
+        sleep=lambda _: None,
+    )
+    with pytest.raises(httpx.ConnectError) as exc_info:
+        client.request("POST", "/graphql", json_body={"query": "query { viewer { login } }"})
+
+    assert exc_info.value is original
+    assert calls == 1
+    client.close()
+
+
+@pytest.mark.parametrize("retry_after", ["invalid", "nan", "-1"])
+def test_malformed_retry_after_uses_bounded_backoff(
+    retry_after: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = 0
+    sleeps: list[float] = []
+    monkeypatch.setattr("app.github.client.random.uniform", lambda _start, _end: 0.0)
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(429, headers={"Retry-After": retry_after})
+        return httpx.Response(200, json={"ok": True})
+
+    client = GitHubClient(
+        token_provider=lambda: "token",
+        base_url="https://api.github.com",
+        transport=httpx.MockTransport(handler),
+        sleep=sleeps.append,
+    )
+    payload, _ = client.get_json("/repos/duyendojhs/SE2026-T07")
+
+    assert payload == {"ok": True}
+    assert calls == 2
+    assert sleeps == [1]
     client.close()
 
 
@@ -140,8 +365,7 @@ def test_pagination_follows_link_header() -> None:
             json=[{"id": 1}],
             headers={
                 "Link": (
-                    '<https://api.github.com/repos/duyendojhs/SE2026-T07/issues?page=2>; '
-                    'rel="next"'
+                    '<https://api.github.com/repos/duyendojhs/SE2026-T07/issues?page=2>; rel="next"'
                 )
             },
         )

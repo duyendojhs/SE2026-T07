@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import random
 import time
 from collections.abc import Callable, Iterator
@@ -88,17 +89,23 @@ class GitHubClient:
         if etag:
             headers["If-None-Match"] = etag
 
-        last_error: Exception | None = None
+        safe_to_retry = method.upper() == "GET"
         for attempt in range(self.max_retries + 1):
             self._wait_for_reset()
             headers["Authorization"] = f"Bearer {self.token_provider()}"
-            response = self.client.request(
-                method,
-                path,
-                params=params,
-                headers=headers,
-                json=json_body,
-            )
+            try:
+                response = self.client.request(
+                    method,
+                    path,
+                    params=params,
+                    headers=headers,
+                    json=json_body,
+                )
+            except (httpx.ConnectError, httpx.TimeoutException):
+                if not safe_to_retry or attempt >= self.max_retries:
+                    raise
+                self.sleep(min(2**attempt, 60) + random.uniform(0, 1))
+                continue
             self._apply_rate_headers(response)
 
             if response.status_code == 304:
@@ -109,29 +116,44 @@ class GitHubClient:
                     f"GitHub request failed with status {response.status_code}",
                 )
             if response.status_code in (403, 429):
+                retry_after = response.headers.get("Retry-After")
+                rate_limit_exhausted = response.headers.get("X-RateLimit-Remaining") == "0"
+                is_rate_limited = (
+                    response.status_code == 429 or bool(retry_after) or rate_limit_exhausted
+                )
+                if not safe_to_retry or not is_rate_limited:
+                    raise GitHubAPIError(
+                        response.status_code,
+                        f"GitHub request failed with status {response.status_code}",
+                    )
                 if attempt >= self.max_retries:
                     raise GitHubAPIError(
                         response.status_code,
                         "GitHub rate limit retries exhausted",
                     )
-                retry_after = response.headers.get("Retry-After")
                 if retry_after:
                     try:
-                        self.sleep(float(retry_after))
+                        delay = float(retry_after)
+                        if not math.isfinite(delay) or delay < 0:
+                            raise ValueError("invalid Retry-After")
+                        self.sleep(delay)
                     except ValueError:
                         self.sleep(min(2**attempt, 60) + random.uniform(0, 1))
                 else:
                     self.sleep(min(2**attempt, 60) + random.uniform(0, 1))
-                last_error = GitHubAPIError(response.status_code, "rate limited")
                 continue
             if response.status_code >= 500:
+                if not safe_to_retry:
+                    raise GitHubAPIError(
+                        response.status_code,
+                        f"GitHub request failed with status {response.status_code}",
+                    )
                 if attempt >= self.max_retries:
                     raise GitHubAPIError(
                         response.status_code,
                         "GitHub server error retries exhausted",
                     )
                 self.sleep(min(2**attempt, 60) + random.uniform(0, 1))
-                last_error = GitHubAPIError(response.status_code, "server error")
                 continue
             if response.status_code >= 400:
                 raise GitHubAPIError(
@@ -140,7 +162,7 @@ class GitHubClient:
                 )
             return response
 
-        raise GitHubAPIError(500, f"GitHub request failed: {last_error}")
+        raise GitHubAPIError(500, "GitHub request failed after retries")
 
     def get_json(
         self,
