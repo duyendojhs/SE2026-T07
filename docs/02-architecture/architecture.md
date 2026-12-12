@@ -35,7 +35,7 @@ flowchart LR
 ```mermaid
 flowchart TB
   subgraph BROWSER[Browser]
-    FE[frontend/ - Next.js 14 App Router<br/>TypeScript - Tailwind]
+    FE[frontend/ - Next.js 16.4.5 App Router<br/>TypeScript - Tailwind]
   end
   subgraph MONOLITH[Backend modular monolith - FastAPI]
     API2[api/<br/>REST endpoints]

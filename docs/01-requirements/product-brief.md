@@ -2,7 +2,7 @@
 
 **Topic:** AI-03 — GitHub Project Coach for student teams
 **Team:** SE2026-T07 — Entropy
-**Status:** in-repo specification, synced from workspace Product Brief v1.2 (2026-12-10). This file defines what the product must achieve; the detailed plan lives in the workspace.
+**Status:** in-repo specification (v1.2, 2026-12-10). This file defines what the product must achieve; requirements detail lives in this file, `use-cases.md`, and `mvp-acceptance.md` in this repository.
 **Related:** [`mvp-acceptance.md`](mvp-acceptance.md) · [`use-cases.md`](use-cases.md) · [`../BUILD-CONTRACT.md`](../BUILD-CONTRACT.md) · [`../../PRIVACY.md`](../../PRIVACY.md) · [`../adr/`](../adr/README.md)
 
 > The original assignment wins on any conflict. Non-negotiable technical invariants live in `docs/BUILD-CONTRACT.md` §2 (I-01…I-14); this file does not replace them.
