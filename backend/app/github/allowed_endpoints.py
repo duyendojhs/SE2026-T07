@@ -6,15 +6,25 @@ import re
 from typing import Any
 from urllib.parse import urlsplit
 
-_ALLOWED_PATTERNS = (
-    re.compile(r"^/repos/[^/]+/[^/]+$"),
-    re.compile(r"^/repos/[^/]+/[^/]+/issues$"),
-    re.compile(r"^/repos/[^/]+/[^/]+/issues/\d+/comments$"),
-    re.compile(r"^/repos/[^/]+/[^/]+/pulls$"),
-    re.compile(r"^/repos/[^/]+/[^/]+/pulls/\d+/reviews$"),
-    re.compile(r"^/repos/[^/]+/[^/]+/pulls/\d+/commits$"),
-    re.compile(r"^/repos/[^/]+/[^/]+/commits$"),
-    re.compile(r"^/repos/[^/]+/[^/]+/collaborators$"),
+# Pagination Link headers from GitHub use the numeric `/repositories/{id}/...`
+# form instead of `/repos/{owner}/{repo}/...`. Both forms are allowlisted;
+# banned patterns below are checked first, so `/pulls/{n}/files` stays banned
+# in either form.
+_REPO_PREFIXES = (r"/repos/[^/]+/[^/]+", r"/repositories/[^/]+")
+_ALLOWED_PATTERNS = tuple(
+    re.compile(pattern)
+    for prefix in _REPO_PREFIXES
+    for pattern in (
+        rf"^{prefix}$",
+        rf"^{prefix}/issues$",
+        rf"^{prefix}/issues/\d+/comments$",
+        rf"^{prefix}/pulls$",
+        rf"^{prefix}/pulls/\d+/reviews$",
+        rf"^{prefix}/pulls/\d+/commits$",
+        rf"^{prefix}/commits$",
+        rf"^{prefix}/collaborators$",
+    )
+) + (
     re.compile(r"^/graphql$"),
     re.compile(r"^/installation/repositories$"),
     re.compile(r"^/app/installations/\d+$"),

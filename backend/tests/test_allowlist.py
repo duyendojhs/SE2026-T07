@@ -14,6 +14,10 @@ def test_metadata_endpoints_are_allowed() -> None:
     assert_allowed("/repos/duyendojhs/SE2026-T07/issues?state=all")
     assert_allowed("/repos/duyendojhs/SE2026-T07/pulls/12/reviews")
     assert_allowed("https://api.github.com/repos/duyendojhs/SE2026-T07/commits?per_page=100")
+    # Pagination Link headers use the numeric /repositories/{id}/ form.
+    assert_allowed("/repositories/1382541687/issues?state=all&page=2")
+    assert_allowed("/repositories/1382541687/pulls/12/commits")
+    assert_allowed("/repositories/1382541687/pulls/12/reviews")
 
 
 @pytest.mark.parametrize(
@@ -23,6 +27,7 @@ def test_metadata_endpoints_are_allowed() -> None:
         "/repos/duyendojhs/SE2026-T07/git/blobs/abc",
         "/repos/duyendojhs/SE2026-T07/compare/main...feature",
         "/repos/duyendojhs/SE2026-T07/pulls/12/files",
+        "/repositories/1382541687/pulls/12/files",
         "/repos/duyendojhs/SE2026-T07/actions/runs",
         "/repos/duyendojhs/SE2026-T07/unknown",
     ],
