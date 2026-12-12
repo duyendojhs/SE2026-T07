@@ -10,6 +10,7 @@ Architecture decisions for SE2026-T07. An ADR is superseded only by a newer ADR;
 | [ADR-004](ADR-004-rule-dsl.md) | YAML rule DSL instead of hard-coding | Accepted |
 | [ADR-005](ADR-005-llm-narrates.md) | LLM narrates only, never computes | Accepted |
 | [ADR-006](ADR-006-postgresql.md) | PostgreSQL instead of graph DB | Accepted |
+| [ADR-007](ADR-007-simulator-des.md) | Discrete-event simulation for team-level review scenarios | Proposed |
 | [ADR-008](ADR-008-audit-hash-chain.md) | Append-only audit hash chain | Accepted |
 | [ADR-009](ADR-009-no-individual-score.md) | No individual score/ranking | Accepted |
 | [ADR-010](ADR-010-level5-evidence.md) | Level-5 evidence = field study + 60-team benchmark | Accepted |
@@ -17,6 +18,4 @@ Architecture decisions for SE2026-T07. An ADR is superseded only by a newer ADR;
 | [ADR-012](ADR-012-audit-archive.md) | Audit archive + checkpoint retention (never purge) | Accepted |
 | [ADR-013](ADR-013-consent-and-ai-flag.md) | Consent model + AI-flag unanimity gate | Accepted |
 
-Upcoming ADRs:
-
-- ADR-007 Simulator as DES — before S4.
+ADR-007 is proposed and requires team approval and merge before simulator implementation starts. The separate Sprint 4a gate must also be green before Issue #72 proceeds.
