@@ -37,6 +37,56 @@ describe("module boundaries", () => {
     expect(result.errorCount).toBe(0);
   });
   it.each([
+    [
+      "src/shared/check.ts",
+      'type View = typeof import("@/app/layout").default;',
+    ],
+    [
+      "src/shared/check.ts",
+      'type View = typeof import("../app/layout").default;',
+    ],
+    ["src/domain/check.ts", 'type Node = import("react").ReactNode;'],
+    ["src/shared/check.ts", 'type Test = typeof import("../../tests/setup");'],
+    [
+      "src/shared/check.ts",
+      'type External = typeof import("/external/project/model");',
+    ],
+  ])("rejects forbidden type dependency in %s: %s", async (file, code) => {
+    const [result] = await eslint.lintText(code, { filePath: file });
+    expect(result.messages.some((message) => message.fatal)).toBe(false);
+    expect(
+      result.messages
+        .filter((message) => message.ruleId === "foundation/boundaries")
+        .map((message) => message.messageId),
+    ).toEqual(["boundary"]);
+  });
+  it.each([
+    'type View = typeof import("@/shared/components/ui/Panel").Panel;',
+    'type View = typeof import("../shared/components/ui/Panel").Panel;',
+  ])("allows downward type dependency: %s", async (code) => {
+    const [result] = await eslint.lintText(code, {
+      filePath: "src/app/check.ts",
+    });
+    expect(result.messages.some((message) => message.fatal)).toBe(false);
+    expect(
+      result.messages.filter(
+        (message) => message.ruleId === "foundation/boundaries",
+      ),
+    ).toEqual([]);
+  });
+  it("preserves conventional type-only import enforcement", async () => {
+    const [result] = await eslint.lintText(
+      'import type RootLayout from "@/app/layout";',
+      { filePath: "src/shared/check.ts" },
+    );
+    expect(result.messages.some((message) => message.fatal)).toBe(false);
+    expect(
+      result.messages
+        .filter((message) => message.ruleId === "foundation/boundaries")
+        .map((message) => message.messageId),
+    ).toEqual(["boundary"]);
+  });
+  it.each([
     'export { value } from "@/features/example/model";',
     'export * from "../features/example/model";',
     'import("@/features/example/model");',
