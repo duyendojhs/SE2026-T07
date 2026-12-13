@@ -1,12 +1,20 @@
 import path from "node:path";
 
 // Resolve aliases and relative paths before checking layer ownership.
+const layers = new Set(["app", "features", "domain", "shared"]);
+const testPath =
+  /(^|[/\\])(tests?|__tests__|mocks|fixtures)([/\\.]|$)|\.(test|spec)\./;
+const hasLayer = (parts) => layers.has(parts[0]);
+const isOwned = (parts) => parts.length > 1 && hasLayer(parts);
 const boundaries = {
   meta: {
     type: "problem",
     schema: [],
     messages: {
       boundary: "Forbidden module dependency: {{source}}",
+      ownership: "Production module has no architectural owner: {{source}}",
+      testSource:
+        "Test or fixture source is not allowed in production src: {{source}}",
       computed:
         "Module specifiers must be string literals for dependency verification.",
     },
@@ -29,13 +37,13 @@ const boundaries = {
         path.isAbsolute(source) ||
         source.startsWith("file:") ||
         (target && parts[0] === "..") ||
-        /(^|[/\\])(tests?|__tests__|mocks|fixtures)([/\\.]|$)/.test(source) ||
-        /\.(test|spec)\./.test(source) ||
+        testPath.test(source) ||
+        (target &&
+          (!hasLayer(parts) || testPath.test(path.relative(root, target)))) ||
         (owner[0] === "shared" &&
           ["app", "features", "domain"].includes(parts[0])) ||
         (owner[0] === "domain" &&
-          (["app", "features", "shared"].includes(parts[0]) ||
-            /^(react|react-dom|next)(\/|$)/.test(source))) ||
+          (["app", "features", "shared"].includes(parts[0]) || !target)) ||
         (owner[0] === "features" &&
           (parts[0] === "app" ||
             (parts[0] === "features" && owner[1] !== parts[1])));
@@ -43,11 +51,19 @@ const boundaries = {
         context.report({ node, messageId: "boundary", data: { source } });
     }
     return {
+      Program: (node) => {
+        const source = path.relative(root, context.filename);
+        if (testPath.test(source))
+          context.report({ node, messageId: "testSource", data: { source } });
+        else if (!isOwned(owner))
+          context.report({ node, messageId: "ownership", data: { source } });
+      },
       ImportDeclaration: (node) => check(node, node.source.value),
       ExportNamedDeclaration: (node) => {
         if (node.source) check(node, node.source.value);
       },
       ExportAllDeclaration: (node) => check(node, node.source.value),
+      TSImportType: (node) => check(node, node.source?.value),
       ImportExpression: (node) => check(node, node.source.value),
       CallExpression: (node) => {
         if (node.callee.name === "require")

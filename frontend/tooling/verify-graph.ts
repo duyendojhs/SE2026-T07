@@ -4,18 +4,28 @@ import ts from "typescript";
 
 // Used by production verification and isolated positive/negative graph controls.
 export function verifyGraph(root: string, options: ts.CompilerOptions): void {
+  const canonicalRoot = fs.realpathSync(root);
+  const layers = new Set(["app", "features", "domain", "shared"]);
   const visiting = new Set<string>();
   const visited = new Set<string>();
   function visit(file: string): void {
     const canonical = fs.realpathSync(file);
-    if (path.relative(root, canonical).startsWith(".."))
+    const relative = path.relative(canonicalRoot, canonical);
+    if (
+      relative === ".." ||
+      relative.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relative)
+    )
       throw new Error(`Outside source: ${file}`);
     if (
       /(^|[/\\])(tests?|__tests__|mocks|fixtures)([/\\.]|$)|\.(test|spec)\./.test(
-        path.relative(root, canonical),
+        relative,
       )
     )
       throw new Error(`Test dependency: ${file}`);
+    const parts = relative.split(path.sep);
+    if (parts.length < 2 || !layers.has(parts[0]))
+      throw new Error(`Unknown owner: ${file}`);
     if (visiting.has(canonical)) throw new Error(`Cycle: ${file}`);
     if (visited.has(canonical)) return;
     visiting.add(canonical);
@@ -55,6 +65,12 @@ export function verifyGraph(root: string, options: ts.CompilerOptions): void {
         node.moduleSpecifier
       )
         dependency(node.moduleSpecifier);
+      if (ts.isImportTypeNode(node))
+        dependency(
+          ts.isLiteralTypeNode(node.argument)
+            ? node.argument.literal
+            : undefined,
+        );
       if (
         ts.isCallExpression(node) &&
         (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
