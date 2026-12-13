@@ -1,9 +1,12 @@
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from typing import Any
 
+import pytest
 from mocks.mock_github_client import MockGitHubClient
 from sqlmodel import Session, select
 
+import app.ingestion.backfill as backfill_module
 from app.github.allowed_endpoints import BANNED_KEYS
 from app.ingestion.backfill import BackfillService
 from app.models import (
@@ -224,16 +227,22 @@ def test_backfill_marks_partial_when_one_resource_fails(session: Session) -> Non
 
 
 def test_backfill_with_fixture_mock_reaches_ready_and_counts_comments(
-    session: Session,
+    session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Exercise the complete offline mock-to-database backfill path.
 
     The fixture inventory is three issues (81–83), three pull requests (61–63),
     three reviews, two comments (one issue and one PR), three repository
     commits, and two PR-linked commits (PRs 61 and 62). PR 63 has an explicit
-    empty commit mapping. A 365-day window includes all dated fixtures.
+    empty commit mapping. The 365-day window is evaluated relative to a fixed
+    UTC reference time so all dated fixtures remain in the observation window.
     """
     tenant, repo = _seed(session)
+    monkeypatch.setattr(
+        backfill_module,
+        "utcnow",
+        lambda: datetime(2026, 12, 12, tzinfo=UTC),
+    )
     client = MockGitHubClient()
     try:
         result = BackfillService(
