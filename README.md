@@ -15,11 +15,59 @@ An AI-augmented engineering analytics platform designed to detect student collab
 ## Repository Structure
 
 - `backend/` — FastAPI services, rate-limited GitHub client, rule engine, and audit logs.
-- `frontend/` — Next.js 16.4.5 skeleton (App Router; pinned in `frontend/package.json`); dashboard features are tracked in S3 issues.
+- `frontend/` — Next.js 16.4.5 application shell (App Router; pinned in `frontend/package.json`); dashboard features remain tracked in S3 issues.
 - `docs/` — build contract, requirements, architecture, ADRs, and traceability (see Documentation below).
 - `.ai/` — AI agent directives (`AGENTS.md`).
 
 ## Quick Start
+
+### Frontend
+
+Use Node.js 20, matching CI and Docker. Install from the lockfile:
+
+```bash
+cd frontend
+npm ci
+```
+
+Start the development server (persistent process):
+
+```bash
+npm run dev
+```
+
+Run verification separately:
+
+```bash
+npm run lint
+npm run typecheck
+npm run format:check
+npm test
+npm run build
+```
+
+After a successful production build, start the production server (persistent
+process) with `npm run start`. Both servers use http://localhost:3000 by default;
+run one at a time or pass `-- -p 3001` to use another port.
+
+The `/` route provides the application shell and an honest unconnected state.
+No environment variables, authentication or business API integration are needed.
+The workspace route group is a layout boundary, not access control. Source and
+module rules are documented in `docs/02-architecture/architecture.md`.
+Tests run offline. Vitest/Vite and jsdom/Testing Library test components; browser
+responsive layout and native modal focus require separate real-browser checks.
+For frontend-only Docker execution, run from the repository root:
+
+```bash
+docker compose config -q
+docker compose up -d --build --no-deps web
+docker compose ps web
+docker compose logs web
+```
+
+Bypassing backend dependencies is appropriate for the current Foundation because
+it does not consume backend APIs. This does not replace the full demo startup
+below when backend features are needed. The container serves http://localhost:3000.
 
 ### Backend + database (Docker Compose)
 
@@ -56,7 +104,7 @@ docker compose ps   # backend/web should turn healthy
 
 | Service | URL |
 |---|---|
-| Web (Next.js skeleton) | http://localhost:3000 |
+| Web (Foundation shell) | http://localhost:3000 |
 | Backend API | http://localhost:8000/health |
 
 Login and install flow (requires the GitHub App values in `.env`, see
@@ -114,14 +162,6 @@ available. In development without credentials, `/health`, `/ready`, schema,
 unit tests and fixture backfill still run; live App installation and sync return
 `503` instead of falling back to a PAT.
 
-### Frontend local
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
 ## Status & Implemented
 
 Live-verified on this repository (2026-12-10): GitHub App installed, OAuth
@@ -174,7 +214,7 @@ POST /api/v1/webhooks/github
 - [`docs/02-architecture/architecture.md`](docs/02-architecture/architecture.md) — C4 context/container, module map (current vs target), dependency rules.
 - [`docs/02-architecture/data-model.md`](docs/02-architecture/data-model.md) — ERD matching `backend/app/models.py`, field allowlist/denylist, retention, tenant isolation.
 - [`docs/02-architecture/sequences.md`](docs/02-architecture/sequences.md) — install-verify, backfill-and-strip, webhook idempotency, audit verify.
-- [`docs/adr/`](docs/adr/README.md) — architecture decision records (ADR-001…013).
+- [`docs/adr/`](docs/adr/README.md) — architecture decision records and their current approval status.
 - [`docs/traceability.md`](docs/traceability.md) — FR ↔ module ↔ test ↔ acceptance matrix.
 - [`docs/field-study.md`](docs/field-study.md) — descriptive field study on this repository (snapshot 2026-12-10).
 - [`docs/BUILD-CONTRACT.md`](docs/BUILD-CONTRACT.md) — invariants (I-01…I-14) and decision register; synced copy, do not edit directly.
