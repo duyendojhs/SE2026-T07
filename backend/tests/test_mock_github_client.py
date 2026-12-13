@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from typing import Any
 
@@ -74,9 +75,93 @@ def test_mock_client_uses_independent_fixture_pages_and_fails_closed() -> None:
         client.close()
 
 
+def test_mock_client_serves_fixture_backed_comments_with_deep_independence() -> None:
+    client = MockGitHubClient()
+    issue_comments_path = f"{REPOSITORY}/issues/81/comments"
+    pr_comments_path = f"{REPOSITORY}/issues/61/comments"
+    try:
+        first_issue_page = next(client.paginate(issue_comments_path))
+        assert first_issue_page == [
+            {
+                "id": 81001,
+                "user": {"login": "member-beta"},
+                "created_at": "2026-10-19T10:00:00Z",
+                "updated_at": "2026-10-19T10:00:00Z",
+            }
+        ]
+        first_issue_page[0]["user"]["login"] = "mutated-author"
+        first_issue_page[0]["created_at"] = "mutated-timestamp"
+        first_issue_page.append({"id": -1})
+
+        second_issue_page = next(client.paginate(issue_comments_path))
+        assert second_issue_page == [
+            {
+                "id": 81001,
+                "user": {"login": "member-beta"},
+                "created_at": "2026-10-19T10:00:00Z",
+                "updated_at": "2026-10-19T10:00:00Z",
+            }
+        ]
+        assert next(client.paginate(pr_comments_path)) == [
+            {
+                "id": 61001,
+                "user": {"login": "member-beta"},
+                "created_at": "2026-08-02T13:00:00Z",
+                "updated_at": "2026-08-02T13:00:00Z",
+            }
+        ]
+        assert next(client.paginate(f"{REPOSITORY}/issues/82/comments")) == []
+        assert client.requested_paths == [
+            issue_comments_path,
+            issue_comments_path,
+            pr_comments_path,
+            f"{REPOSITORY}/issues/82/comments",
+        ]
+        with pytest.raises(AssertionError, match="POST"):
+            client._client.request("POST", issue_comments_path)
+
+        with pytest.raises(AssertionError, match="No offline fixture response configured"):
+            list(client.paginate(f"{REPOSITORY}/issues/999/comments"))
+        with pytest.raises(EndpointNotAllowed):
+            list(client.paginate(f"{REPOSITORY}/issues/81/events"))
+
+        request_count = len(client.requested_paths)
+        with pytest.raises(EndpointNotAllowed):
+            list(client.paginate(f"{REPOSITORY}/contents"))
+        assert len(client.requested_paths) == request_count
+    finally:
+        client.close()
+
+
+def test_mock_client_serves_pr_specific_commits_and_fails_closed() -> None:
+    client = MockGitHubClient()
+    try:
+        first_commit_page = next(client.paginate(f"{REPOSITORY}/pulls/61/commits"))
+        assert [commit["sha"] for commit in first_commit_page] == ["d" * 40]
+        first_commit_page[0]["commit"]["author"]["name"] = "mutated-name"
+        first_commit_page[0]["author"]["login"] = "mutated-author"
+
+        second_commit_page = next(client.paginate(f"{REPOSITORY}/pulls/61/commits"))
+        assert second_commit_page[0]["commit"]["author"]["name"] == "Member Alpha"
+        assert second_commit_page[0]["author"]["login"] == "member-alpha"
+        assert [
+            commit["sha"] for commit in next(client.paginate(f"{REPOSITORY}/pulls/62/commits"))
+        ] == ["e" * 40]
+        assert next(client.paginate(f"{REPOSITORY}/pulls/63/commits")) == []
+        with pytest.raises(AssertionError, match="No offline fixture response configured"):
+            list(client.paginate(f"{REPOSITORY}/pulls/999/commits"))
+    finally:
+        client.close()
+
+
 def test_mock_client_loads_fixtures_from_custom_directory(tmp_path: Path) -> None:
     source = Path(__file__).parent / "mocks"
-    for filename in ("prs_mock.json", "issues_mock.json", "commits_mock.json"):
+    for filename in (
+        "prs_mock.json",
+        "issues_mock.json",
+        "commits_mock.json",
+        "comments_mock.json",
+    ):
         (tmp_path / filename).write_text(
             (source / filename).read_text(encoding="utf-8"),
             encoding="utf-8",
@@ -87,3 +172,31 @@ def test_mock_client_loads_fixtures_from_custom_directory(tmp_path: Path) -> Non
         assert _retrieve(client, f"{REPOSITORY}/pulls")
     finally:
         client.close()
+
+
+def test_mock_client_rejects_malformed_numbered_fixture_mapping(tmp_path: Path) -> None:
+    source = Path(__file__).parent / "mocks"
+    for filename in (
+        "prs_mock.json",
+        "issues_mock.json",
+        "commits_mock.json",
+        "comments_mock.json",
+    ):
+        (tmp_path / filename).write_text(
+            (source / filename).read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+
+    (tmp_path / "comments_mock.json").write_text(
+        json.dumps({"comments": {"not-a-number": []}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="keys must be numeric strings"):
+        MockGitHubClient(tmp_path)
+
+    (tmp_path / "comments_mock.json").write_text(
+        json.dumps({"comments": {"81": [None]}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="lists of objects"):
+        MockGitHubClient(tmp_path)

@@ -21,12 +21,10 @@ class MockGitHubClient:
     fails immediately.
     """
 
-    _REPOSITORY_ENDPOINT = re.compile(
-        r"^/repos/[^/]+/[^/]+/(?P<resource>pulls|issues|commits)$"
-    )
-    _REVIEWS_ENDPOINT = re.compile(
-        r"^/repos/[^/]+/[^/]+/pulls/(?P<number>\d+)/reviews$"
-    )
+    _REPOSITORY_ENDPOINT = re.compile(r"^/repos/[^/]+/[^/]+/(?P<resource>pulls|issues|commits)$")
+    _REVIEWS_ENDPOINT = re.compile(r"^/repos/[^/]+/[^/]+/pulls/(?P<number>\d+)/reviews$")
+    _COMMENTS_ENDPOINT = re.compile(r"^/repos/[^/]+/[^/]+/issues/(?P<number>\d+)/comments$")
+    _PR_COMMITS_ENDPOINT = re.compile(r"^/repos/[^/]+/[^/]+/pulls/(?P<number>\d+)/commits$")
 
     def __init__(self, fixtures_dir: Path | None = None) -> None:
         directory = fixtures_dir or Path(__file__).parent
@@ -34,22 +32,39 @@ class MockGitHubClient:
         self._reviews = self._load_reviews(directory / "prs_mock.json")
         self._issues = self._load_list(directory / "issues_mock.json", "issues")
         self._commits = self._load_list(directory / "commits_mock.json", "commits")
+        self._pr_commits = self._load_numbered_lists(
+            directory / "commits_mock.json", "pull_request_commits"
+        )
+        self._comments = self._load_numbered_lists(directory / "comments_mock.json", "comments")
         self.requested_paths: list[str] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
             path = request.url.path
             self.requested_paths.append(path)
             if request.method != "GET":
-                raise AssertionError(f"No offline fixture response configured for {request.method} {path}")
+                raise AssertionError(
+                    f"No offline fixture response configured for {request.method} {path}"
+                )
 
-            reviews_match = self._REVIEWS_ENDPOINT.fullmatch(path)
-            if reviews_match:
-                number = reviews_match.group("number")
-                if number not in self._reviews:
+            endpoint_match = (
+                self._REVIEWS_ENDPOINT.fullmatch(path)
+                or self._COMMENTS_ENDPOINT.fullmatch(path)
+                or self._PR_COMMITS_ENDPOINT.fullmatch(path)
+            )
+            if endpoint_match:
+                number = endpoint_match.group("number")
+                records_by_number = (
+                    self._reviews
+                    if self._REVIEWS_ENDPOINT.fullmatch(path)
+                    else self._comments
+                    if self._COMMENTS_ENDPOINT.fullmatch(path)
+                    else self._pr_commits
+                )
+                if number not in records_by_number:
                     raise AssertionError(
                         f"No offline fixture response configured for {request.method} {path}"
                     )
-                records = self._reviews[number]
+                records = records_by_number[number]
             else:
                 endpoint_match = self._REPOSITORY_ENDPOINT.fullmatch(path)
                 if endpoint_match is None:
@@ -89,15 +104,21 @@ class MockGitHubClient:
 
     @classmethod
     def _load_reviews(cls, path: Path) -> dict[str, list[dict[str, Any]]]:
-        reviews = cls._read_json(path).get("reviews")
-        if not isinstance(reviews, dict):
-            raise TypeError(f"Fixture '{path.name}' must contain a reviews object")
+        return cls._load_numbered_lists(path, "reviews")
+
+    @classmethod
+    def _load_numbered_lists(cls, path: Path, key: str) -> dict[str, list[dict[str, Any]]]:
+        records = cls._read_json(path).get(key)
+        if not isinstance(records, dict):
+            raise TypeError(f"Fixture '{path.name}' must contain a {key} object")
+        if any(not isinstance(number, str) or not number.isdecimal() for number in records):
+            raise ValueError(f"Fixture '{path.name}' {key} keys must be numeric strings")
         if any(
             not isinstance(items, list) or any(not isinstance(item, dict) for item in items)
-            for items in reviews.values()
+            for items in records.values()
         ):
-            raise ValueError(f"Fixture '{path.name}' reviews must be lists of objects")
-        return reviews
+            raise ValueError(f"Fixture '{path.name}' {key} must map numbers to lists of objects")
+        return records
 
     def paginate(
         self,
