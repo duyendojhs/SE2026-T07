@@ -4,7 +4,8 @@ import path from "node:path";
 const layers = new Set(["app", "features", "domain", "shared"]);
 const testPath =
   /(^|[/\\])(tests?|__tests__|mocks|fixtures)([/\\.]|$)|\.(test|spec)\./;
-const isOwned = (parts) => parts.length > 1 && layers.has(parts[0]);
+const hasLayer = (parts) => layers.has(parts[0]);
+const isOwned = (parts) => parts.length > 1 && hasLayer(parts);
 const boundaries = {
   meta: {
     type: "problem",
@@ -38,7 +39,7 @@ const boundaries = {
         (target && parts[0] === "..") ||
         testPath.test(source) ||
         (target &&
-          (!isOwned(parts) || testPath.test(path.relative(root, target)))) ||
+          (!hasLayer(parts) || testPath.test(path.relative(root, target)))) ||
         (owner[0] === "shared" &&
           ["app", "features", "domain"].includes(parts[0])) ||
         (owner[0] === "domain" &&

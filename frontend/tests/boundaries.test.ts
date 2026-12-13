@@ -1,8 +1,10 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import ts from "typescript";
 import { ESLint } from "eslint";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { verifyGraph } from "../tooling/verify-graph";
 
 const eslint = new ESLint();
 const fixtureRoot = fs.mkdtempSync(
@@ -16,6 +18,10 @@ for (const layer of ["domain", "app", "shared"]) {
 fs.writeFileSync(
   path.join(fixtureRoot, "src/domain/model.ts"),
   "export interface Model { value: number }\n",
+);
+fs.writeFileSync(
+  path.join(fixtureRoot, "src/shared/index.ts"),
+  "export const value = 1;\n",
 );
 fs.mkdirSync(path.join(fixtureRoot, "tests"));
 fs.writeFileSync(
@@ -86,7 +92,7 @@ describe("module boundaries", () => {
       ).toEqual(["testSource"]);
     },
   );
-  it.each(["@/unowned/model", "../unowned/model", "@/app"])(
+  it.each(["@/unowned/model", "../unowned/model", "@/application"])(
     "rejects a local target without layer ownership: %s",
     async (specifier) => {
       const [result] = await eslint.lintText(`import "${specifier}";`, {
@@ -98,6 +104,35 @@ describe("module boundaries", () => {
           .filter((message) => message.ruleId === "foundation/boundaries")
           .map((message) => message.messageId),
       ).toEqual(["boundary"]);
+    },
+  );
+  it.each(["@/shared", "../shared"])(
+    "accepts resolved directory-index dependency: %s",
+    async (specifier) => {
+      const root = path.join(fixtureRoot, "src");
+      const source = path.join(root, "app/check.ts");
+      const index = path.join(root, "shared/index.ts");
+      const code = `import { value } from "${specifier}"; export { value };`;
+      fs.writeFileSync(source, code);
+      const config = ts.readConfigFile("tsconfig.json", ts.sys.readFile);
+      const options = {
+        ...ts.parseJsonConfigFileContent(config.config, ts.sys, process.cwd())
+          .options,
+        paths: { "@/*": [`${root}/*`] },
+      };
+      const resolved = ts.resolveModuleName(specifier, source, options, ts.sys)
+        .resolvedModule?.resolvedFileName;
+      expect(resolved && fs.realpathSync(resolved)).toBe(
+        fs.realpathSync(index),
+      );
+      expect(() => verifyGraph(root, options)).not.toThrow();
+      const [result] = await domainEslint.lintText(code, { filePath: source });
+      expect(result.messages.some((message) => message.fatal)).toBe(false);
+      expect(
+        result.messages
+          .filter((message) => message.ruleId === "foundation/boundaries")
+          .map((message) => message.messageId),
+      ).toEqual([]);
     },
   );
   it("allows test source to depend on production source", async () => {
