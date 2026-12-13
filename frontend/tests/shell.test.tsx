@@ -6,6 +6,14 @@ import { navigation } from "@/shared/config/navigation";
 import { setDesktop } from "./setup";
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
+
+function navigationDialog(): HTMLDialogElement {
+  const dialog =
+    document.querySelector<HTMLDialogElement>("#mobile-navigation");
+  if (!dialog) throw new Error("Mobile navigation dialog is missing");
+  return dialog;
+}
+
 describe("foundation shell", () => {
   it("renders landmarks, content and the valid active destination", () => {
     render(
@@ -26,34 +34,56 @@ describe("foundation shell", () => {
       "aria-current",
       "page",
     );
+    expect(navigationDialog().open).toBe(false);
+    expect(
+      screen.getByRole("button", { name: "Open navigation" }),
+    ).toHaveAttribute("aria-expanded", "false");
   });
   it("opens, closes and restores focus after cancel and navigation", async () => {
     const user = userEvent.setup();
     render(<AppShell>Content</AppShell>);
     const trigger = screen.getByRole("button", { name: "Open navigation" });
+    const dialog = navigationDialog();
     await user.click(trigger);
-    const dialog = screen.getByRole("dialog");
+    expect(dialog.open).toBe(true);
+    expect(screen.getByRole("dialog")).toBe(dialog);
     expect(trigger).toHaveAttribute("aria-expanded", "true");
     expect(document.body.style.overflow).toBe("hidden");
     fireEvent(dialog, new Event("cancel"));
+    expect(dialog.open).toBe(false);
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
     expect(trigger).toHaveFocus();
     expect(document.body.style.overflow).toBe("");
     await user.click(trigger);
+    expect(dialog.open).toBe(true);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
     await user.click(within(dialog).getByRole("link", { name: "Overview" }));
-    expect(trigger).toHaveFocus();
-    await user.click(trigger);
-    await user.click(screen.getByRole("button", { name: "Close navigation" }));
+    expect(dialog.open).toBe(false);
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     expect(trigger).toHaveFocus();
+    expect(document.body.style.overflow).toBe("");
+    await user.click(trigger);
+    expect(dialog.open).toBe(true);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await user.click(screen.getByRole("button", { name: "Close navigation" }));
+    expect(dialog.open).toBe(false);
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(trigger).toHaveFocus();
+    expect(document.body.style.overflow).toBe("");
   });
   it("closes on desktop transition, restores overflow and focuses visible content", async () => {
     document.body.style.overflow = "scroll";
     render(<AppShell>Content</AppShell>);
-    await userEvent.click(
-      screen.getByRole("button", { name: "Open navigation" }),
-    );
+    const trigger = screen.getByRole("button", { name: "Open navigation" });
+    const dialog = navigationDialog();
+    await userEvent.click(trigger);
+    expect(dialog.open).toBe(true);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(document.body.style.overflow).toBe("hidden");
     act(() => setDesktop(true));
+    expect(dialog.open).toBe(false);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
     expect(document.body.style.overflow).toBe("scroll");
     expect(screen.getByRole("main")).toHaveFocus();
   });
@@ -62,11 +92,15 @@ describe("foundation shell", () => {
     document.body.style.overflow = "auto";
     const show = vi.spyOn(HTMLDialogElement.prototype, "showModal");
     render(<AppShell>Content</AppShell>);
-    await userEvent.click(
-      screen.getByRole("button", { name: "Open navigation" }),
-    );
+    const trigger = screen.getByRole("button", { name: "Open navigation" });
+    const dialog = navigationDialog();
+    expect(dialog.open).toBe(false);
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(trigger);
     expect(show).not.toHaveBeenCalled();
+    expect(dialog.open).toBe(false);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
     expect(document.body.style.overflow).toBe("auto");
     expect(screen.getByRole("main")).toHaveFocus();
     show.mockRestore();
@@ -75,8 +109,14 @@ describe("foundation shell", () => {
     document.body.style.overflow = "clip";
     render(<AppShell>Content</AppShell>);
     const trigger = screen.getByRole("button", { name: "Open navigation" });
+    const dialog = navigationDialog();
     await userEvent.click(trigger);
-    fireEvent.click(screen.getByRole("dialog"));
+    expect(dialog.open).toBe(true);
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(document.body.style.overflow).toBe("hidden");
+    fireEvent.click(dialog);
+    expect(dialog.open).toBe(false);
     expect(trigger).toHaveFocus();
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     expect(document.body.style.overflow).toBe("clip");
