@@ -73,7 +73,7 @@ historical status; implementation evidence is maintained on the relevant issues.
 | Schema + migration `3ffc12e866fb_initial_s1` | Present (S1) | `findings.deleted_at` (S4a), `pr_files` (S3 if needed) | `backend/app/models.py`, `backend/alembic/` |
 | Metrics / contributions / rules | **No directories yet** | `[PLANNED]` per sprint; never created empty ahead of time | — |
 | AI narration + fallback | **Not present** | `[PLANNED]` S3, mock by default | — |
-| Frontend foundation | Shell, navigation, enforced boundaries and offline tests | Business screens planned S3 | `frontend/src/` |
+| Frontend foundation | Implemented candidate: shell, navigation, enforced boundaries and offline tests; static checks verified | Business screens planned S3; final-revision browser and Docker runtime acceptance pending | `frontend/src/`, `frontend/tests/` |
 | ARQ worker service in compose | No worker service | Add in S2 when webhooks process async for real | `compose.yml` |
 | Web service in compose | Frontend Dockerfile and web service present | Maintain image build and runtime acceptance | `compose.yml`, `frontend/` |
 
@@ -100,8 +100,9 @@ historical status; implementation evidence is maintained on the relevant issues.
 |---|---|---|---|
 | `src/app` | Single App Router, document/workspace layouts and composition | Own business logic or imply authentication | Implemented candidate |
 | `src/shared` | Consumed shell/UI components and navigation | Import app/features/domain or own business fetching | Implemented candidate |
-| `src/features` | Feature UI, behavior, access and tests | Import app or private cross-feature implementations | Target; not created |
-| `src/domain` | Shared pure business concepts | Depend on React, routing or transport | Target; not created |
+| `src/features` | Future feature UI, behavior and feature-specific access | Import app or private cross-feature implementations | Target; not created |
+| `src/domain` | Future shared pure business concepts and local domain logic | Import app/features/shared or external packages without approval | Target; not created |
+| `frontend/tests` | Offline component, routing and architecture regression tests | Become production dependencies or live under `src` | Implemented candidate |
 
 Server Components are the default. Interactive shell and active navigation are
 client boundaries; server route children pass through composition. The workspace
@@ -122,26 +123,34 @@ remains Proposed with candidate implementation authorized for review.
 
 ### Frontend module boundaries
 
-`app -> features/domain/shared`; `features -> domain/shared`. ESLint resolves
-relative imports and the `@/` alias before checking ownership. Shared cannot
-import upward; features cannot import app or other features. Domain cannot
-import UI or shared by default; a pure shared utility exception requires a real
-consumer, rationale and rule update. Cross-feature public interfaces likewise
-require a reviewed exception. Production imports outside src or into tests and
-fixtures are rejected. Production TS/TSX module references must use string
-literals: static imports, re-exports, dynamic imports and direct `require` calls
-are checked. Computed specifiers (including template literals) are rejected, not
-evaluated. Absolute paths and file URLs are forbidden. Installed package imports
-are allowed; package internals are outside the local graph.
+`app -> features/domain/shared`; `features -> domain/shared`. Every production
+TS/TSX file under `src` belongs to exactly one of `app`, `features`, `domain` or
+`shared`, including files without imports. Unknown roots are rejected. Shared
+cannot import upward; features cannot import app or private cross-feature code.
+Domain may depend on local domain modules but may not import app, features or
+shared. Domain external packages, including Node.js runtime modules, are denied
+by default with no approved exceptions. A future exception requires a real
+consumer, documented rationale, approval and a rule update. Cross-feature
+public interfaces likewise require review.
 
-ESLint checks layer direction and forbidden paths. The TypeScript-resolved graph
-check follows the same four module-reference forms, rejects unresolved/local
-out-of-root/test dependencies and detects cycles, including type-only edges.
-The same checker runs against production source and isolated acyclic/cyclic
-regression graphs. `import/no-cycle` is an additional lint check. CSS references
-are checked for local containment and treated as leaves; CSS-internal imports,
-package internals and custom module loaders are outside the TS graph scope.
-No custom loaders are used. New loader forms require policy and test updates.
+Tests live under `frontend/tests`, outside production `src`. Tests may import
+production modules; production cannot import tests, mocks or fixtures. Test or
+fixture source inside `src` is rejected. ESLint checks lexical relative and
+`@/` alias references for layer direction, approved roots and forbidden paths.
+References to a layer directory remain valid when TypeScript resolves an owned
+`index.ts` module. The graph verifier checks actual resolved canonical local
+targets for ownership and source containment, rejects unresolved, out-of-root
+and test dependencies, and detects cycles.
+
+Static imports, re-exports, literal dynamic imports, direct `require` calls,
+conventional type-only imports/re-exports and TypeScript import type expressions
+are covered. Computed specifiers (including template literals) are rejected,
+not evaluated; absolute paths and file URLs are forbidden. `import/no-cycle`
+provides another lint check. The same graph verifier runs on production source
+and isolated acyclic/cyclic test graphs. Local CSS references are
+containment-checked leaves; CSS-internal imports, installed package internals
+and custom loaders are outside the TypeScript graph. New loader forms require
+policy and test updates. These static checks do not provide runtime isolation.
 No business contracts or API adapters are added.
 
 ## 6. Main data flow
@@ -179,10 +188,12 @@ and existing Node typings compatibility), jsdom and Testing Library. Next.js and
 eslint-config-next remain exactly 16.4.5. The frontend-only Docker context stays
 unchanged. Foundation requires no environment variables or API configuration.
 Local component tests do not prove native browser focus or responsive behavior.
-Acceptance requires production startup, Docker image/runtime verification and
-real-browser keyboard, modal focus and responsive checks. Record revision-specific
-results and environment limitations on Issue #136. Local checks and GitHub Actions
-are separate evidence; CI runs on main pushes and pull requests.
+Final-revision Docker image/runtime verification and real-browser keyboard,
+modal focus and responsive acceptance remain pending. Compose configuration
+checks and production builds do not replace runtime checks. Record
+revision-specific results and environment limitations on Issue #136. Local
+checks and GitHub Actions are separate evidence; CI runs on main pushes and
+pull requests.
 
 ## 8. Known deviations: design vs repo
 
