@@ -34,8 +34,7 @@ const boundaries = {
         (owner[0] === "shared" &&
           ["app", "features", "domain"].includes(parts[0])) ||
         (owner[0] === "domain" &&
-          (["app", "features", "shared"].includes(parts[0]) ||
-            /^(react|react-dom|next)(\/|$)/.test(source))) ||
+          (["app", "features", "shared"].includes(parts[0]) || !target)) ||
         (owner[0] === "features" &&
           (parts[0] === "app" ||
             (parts[0] === "features" && owner[1] !== parts[1])));
