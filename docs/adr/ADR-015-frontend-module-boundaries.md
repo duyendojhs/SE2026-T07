@@ -8,6 +8,8 @@
 Candidate implementation was explicitly authorized by the task owner on
 2026-12-12. This authorizes the review candidate only; team acceptance remains
 pending and this ADR stays Proposed.
+Subsequent task-owner authorization covers the D01–D04 candidate refinements
+below; it does not constitute formal team acceptance.
 
 ## Context
 
@@ -25,23 +27,33 @@ Use Feature-based Modular Architecture with Layered Boundaries:
   and route composition. Move the existing root atomically; never keep two roots.
 - `src/shared`: consumed shell components, UI primitives and navigation config.
   No imports from app, features or domain; no business data access.
-- `src/features`: future feature-specific UI, behavior, data access and tests.
-  Create only when a feature is implemented. No app imports or private imports
-  across features. Cross-feature public interfaces require explicit rationale.
+- `src/features`: future feature-specific UI, behavior and data access. Create
+  only when a feature is implemented. No app imports or private imports across
+  features. Cross-feature public interfaces require explicit rationale.
 - `src/domain`: future genuinely shared business concepts and pure logic.
-  No React, Next.js, transport or feature dependencies. Pure shared utilities
-  require a real consumer and documented reason.
+  Local domain-to-domain dependencies are allowed. External packages, including
+  Node.js runtime modules, are denied by default; no exceptions are currently
+  approved. A future exception requires a real consumer, documented rationale
+  and appropriate approval. App, feature and shared imports remain forbidden;
+  no pure shared utility exception is currently approved.
 
-Only app and shared are needed for Foundation. Enforce import direction with
-ESLint, including relative paths and aliases. Reject production fixture imports
-and detect cycles; prove enforcement with a deliberate failing dependency case.
-Do not introduce a module-boundary framework.
+Every production TS/TSX file under `frontend/src` must belong to exactly one of
+these four top-level directories, including files with no imports. Tests live
+under `frontend/tests`, outside production source: tests may import production
+modules, but production modules may not import tests, mocks or fixtures. Reject
+test and fixture source inside `src`. Only app and shared are needed for
+Foundation; do not create empty feature or domain directories. Do not introduce
+a module-boundary framework.
 
-Production TS/TSX imports, re-exports, dynamic imports and direct require calls
-must use string literals. Reject computed specifiers, absolute paths and file
-URLs. ESLint enforces layer direction for relative paths and the configured alias.
-TypeScript graph verification follows local resolved edges (including type-only
-edges), rejects unresolved/out-of-root/test dependencies and detects cycles.
+Production TS/TSX static imports, re-exports, dynamic imports, direct require
+calls, conventional type-only imports/re-exports and TypeScript import type
+expressions must use string literals. Reject computed specifiers, absolute paths
+and file URLs. ESLint checks lexical relative paths and the configured `@/`
+alias for layer direction, known ownership roots and forbidden dependencies.
+Valid references to a layer directory may resolve to its `index.ts` module.
+TypeScript graph verification checks resolved canonical local targets for
+ownership and source containment, rejects unresolved/out-of-root/test edges and
+detects cycles, including type-only edges.
 The same checker must reject deliberate cyclic test graphs and accept acyclic
 ones outside production source. Installed package internals and CSS-internal
 imports are outside the TS graph; local CSS references are containment-checked
