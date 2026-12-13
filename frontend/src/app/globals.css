@@ -1,0 +1,44 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --background: #f4f6fa;
+  --foreground: #17243a;
+  --surface: #ffffff;
+  --muted: #526078;
+  --border: #cbd3df;
+  --primary: #244fba;
+  --primary-soft: #eaf0ff;
+}
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: Arial, sans-serif;
+}
+:focus-visible {
+  outline: 3px solid var(--primary);
+  outline-offset: 4px;
+}
+.surface {
+  background: var(--surface);
+}
+.muted {
+  color: var(--muted);
+}
+.shell-border {
+  border-color: var(--border);
+}
+.nav-link {
+  display: block;
+  padding: 0.75rem;
+  border-radius: 0.5rem;
+}
+.nav-link:hover,
+.nav-link[aria-current="page"] {
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+dialog::backdrop {
+  background: rgb(23 36 58 / 45%);
+}
