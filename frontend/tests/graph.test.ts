@@ -56,3 +56,81 @@ it.each([
     fs.rmSync(temporary, { recursive: true });
   }
 });
+
+it.each([
+  [
+    'export interface A { peer?: import("./b").B }',
+    "export interface B { value: number }",
+    "./b",
+    null,
+  ],
+  [
+    'export interface A { peer?: import("@/b").B }',
+    'export interface B { peer?: import("./a").A }',
+    "@/b",
+    "Cycle:",
+  ],
+  [
+    'export interface A { peer?: import("./b").B }',
+    'export interface B { peer?: import("./a").A }',
+    "./b",
+    "Cycle:",
+  ],
+  [
+    'export interface A { peer?: typeof import("./b") }',
+    'export interface B { peer?: typeof import("./a") }',
+    "./b",
+    "Cycle:",
+  ],
+  [
+    'export interface A { peer?: import("../outside").B }',
+    "export interface B { value: number }",
+    "../outside",
+    "Outside source:",
+  ],
+  [
+    'export interface A { peer?: import("../tests/fixture").B }',
+    "export interface B { value: number }",
+    "../tests/fixture",
+    "Outside source:",
+  ],
+  [
+    'import type { B } from "./b"; export interface A { peer?: B }',
+    'import type { A } from "./a"; export interface B { peer?: A }',
+    "./b",
+    "Cycle:",
+  ],
+])("validates resolved type dependency: %s", (a, b, specifier, error) => {
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "foundation-type-"));
+  const root = path.join(temporary, "src");
+  const aPath = path.join(root, "a.ts");
+  try {
+    fs.mkdirSync(root);
+    fs.writeFileSync(aPath, a);
+    fs.writeFileSync(path.join(root, "b.ts"), b);
+    fs.writeFileSync(
+      path.join(temporary, "outside.ts"),
+      "export interface B { value: number }",
+    );
+    fs.mkdirSync(path.join(temporary, "tests"));
+    fs.writeFileSync(
+      path.join(temporary, "tests", "fixture.ts"),
+      "export interface B { value: number }",
+    );
+    expect(
+      ts.transpileModule(a, { reportDiagnostics: true }).diagnostics,
+    ).toEqual([]);
+    expect(
+      ts.resolveModuleName(specifier, aPath, options(root), ts.sys)
+        .resolvedModule?.resolvedFileName,
+    ).toBeTruthy();
+    const verify = () => verifyGraph(root, options(root));
+    if (error) expect(verify).toThrow(error);
+    else expect(verify).not.toThrow();
+  } finally {
+    const resolved = fs.realpathSync(temporary);
+    expect(path.dirname(resolved)).toBe(fs.realpathSync(os.tmpdir()));
+    expect(path.basename(resolved).startsWith("foundation-type-")).toBe(true);
+    fs.rmSync(resolved, { recursive: true });
+  }
+});

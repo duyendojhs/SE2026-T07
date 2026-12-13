@@ -55,6 +55,12 @@ export function verifyGraph(root: string, options: ts.CompilerOptions): void {
         node.moduleSpecifier
       )
         dependency(node.moduleSpecifier);
+      if (ts.isImportTypeNode(node))
+        dependency(
+          ts.isLiteralTypeNode(node.argument)
+            ? node.argument.literal
+            : undefined,
+        );
       if (
         ts.isCallExpression(node) &&
         (node.expression.kind === ts.SyntaxKind.ImportKeyword ||

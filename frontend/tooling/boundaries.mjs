@@ -48,6 +48,7 @@ const boundaries = {
         if (node.source) check(node, node.source.value);
       },
       ExportAllDeclaration: (node) => check(node, node.source.value),
+      TSImportType: (node) => check(node, node.source?.value),
       ImportExpression: (node) => check(node, node.source.value),
       CallExpression: (node) => {
         if (node.callee.name === "require")
