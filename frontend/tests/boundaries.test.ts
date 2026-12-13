@@ -13,6 +13,15 @@ for (const layer of ["domain", "app", "shared"]) {
   fs.mkdirSync(directory, { recursive: true });
   fs.writeFileSync(path.join(directory, "check.ts"), "export {};\n");
 }
+fs.writeFileSync(
+  path.join(fixtureRoot, "src/domain/model.ts"),
+  "export interface Model { value: number }\n",
+);
+fs.mkdirSync(path.join(fixtureRoot, "tests"));
+fs.writeFileSync(
+  path.join(fixtureRoot, "tests/consumer.ts"),
+  'import type { Model } from "../src/domain/model";\nexport type TestModel = Model;\n',
+);
 const domainEslint = new ESLint({
   cwd: fixtureRoot,
   overrideConfigFile: path.resolve("eslint.config.mjs"),
@@ -31,6 +40,80 @@ afterAll(() => {
   fs.rmSync(resolved, { recursive: true });
 });
 describe("module boundaries", () => {
+  it.each(["app", "features", "domain", "shared"])(
+    "accepts an import-free production module owned by %s",
+    async (layer) => {
+      const [result] = await eslint.lintText("export const value = 1;", {
+        filePath: `src/${layer}/check.ts`,
+      });
+      expect(result.messages.some((message) => message.fatal)).toBe(false);
+      expect(
+        result.messages.filter(
+          (message) => message.ruleId === "foundation/boundaries",
+        ),
+      ).toEqual([]);
+    },
+  );
+  it.each(["src/unowned/check.ts", "src/app.ts"])(
+    "rejects import-free production source without layer ownership: %s",
+    async (file) => {
+      const [result] = await eslint.lintText("export const value = 1;", {
+        filePath: file,
+      });
+      expect(result.messages.some((message) => message.fatal)).toBe(false);
+      expect(
+        result.messages
+          .filter((message) => message.ruleId === "foundation/boundaries")
+          .map((message) => message.messageId),
+      ).toEqual(["ownership"]);
+    },
+  );
+  it.each([
+    "src/app/fixtures/data.ts",
+    "src/tests/check.ts",
+    "src/shared/model.test.ts",
+  ])(
+    "rejects test or fixture source inside production src: %s",
+    async (file) => {
+      const [result] = await eslint.lintText("export const value = 1;", {
+        filePath: file,
+      });
+      expect(result.messages.some((message) => message.fatal)).toBe(false);
+      expect(
+        result.messages
+          .filter((message) => message.ruleId === "foundation/boundaries")
+          .map((message) => message.messageId),
+      ).toEqual(["testSource"]);
+    },
+  );
+  it.each(["@/unowned/model", "../unowned/model", "@/app"])(
+    "rejects a local target without layer ownership: %s",
+    async (specifier) => {
+      const [result] = await eslint.lintText(`import "${specifier}";`, {
+        filePath: "src/app/check.ts",
+      });
+      expect(result.messages.some((message) => message.fatal)).toBe(false);
+      expect(
+        result.messages
+          .filter((message) => message.ruleId === "foundation/boundaries")
+          .map((message) => message.messageId),
+      ).toEqual(["boundary"]);
+    },
+  );
+  it("allows test source to depend on production source", async () => {
+    const [result] = await domainEslint.lintText(
+      'import "../src/domain/model";',
+      {
+        filePath: path.join(fixtureRoot, "tests/consumer.ts"),
+      },
+    );
+    expect(result.messages.some((message) => message.fatal)).toBe(false);
+    expect(
+      result.messages.filter(
+        (message) => message.ruleId === "foundation/boundaries",
+      ),
+    ).toEqual([]);
+  });
   it.each([
     ["shared/check.ts", "@/features/example/model"],
     ["shared/check.ts", "../features/example/model"],
