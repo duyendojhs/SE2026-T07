@@ -49,6 +49,14 @@ const aggregate = {
   scope: null,
 };
 const rows = [base, aggregate];
+const longRows = [
+  {
+    ...base,
+    title: "Team review signal ".repeat(16),
+    description: "Review context ".repeat(40),
+  },
+  aggregate,
+];
 let scenario = "populated";
 let acknowledged = new Set();
 const server = http.createServer(async (req, res) => {
@@ -111,17 +119,7 @@ const server = http.createServer(async (req, res) => {
       res.end(JSON.stringify({ unexpected: true }));
       return;
     }
-    const available =
-      scenario === "long"
-        ? [
-            {
-              ...base,
-              title: "Team review signal ".repeat(16),
-              description: "Review context ".repeat(40),
-            },
-            aggregate,
-          ]
-        : rows;
+    const available = scenario === "long" ? longRows : rows;
     const filtered =
       scenario === "empty"
         ? []
@@ -139,7 +137,9 @@ const server = http.createServer(async (req, res) => {
     /^\/api\/v1\/tenants\/synthetic-team\/findings\/([^/]+)(\/acknowledge)?$/,
   );
   if (match) {
-    const row = rows.find((item) => item.id === match[1]);
+    const row = (scenario === "long" ? longRows : rows).find(
+      (item) => item.id === match[1],
+    );
     if (!row || scenario === "missing") {
       res.writeHead(404).end(JSON.stringify({ detail: "finding not found" }));
       return;
