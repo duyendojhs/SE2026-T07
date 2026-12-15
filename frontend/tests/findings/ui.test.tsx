@@ -1,0 +1,151 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { FindingsList } from "@/features/findings/FindingsList";
+import { FindingDetail } from "@/features/findings/FindingDetail";
+import { ApiError, configuredFindingsApi } from "@/features/findings/api";
+
+vi.mock("@/features/findings/api", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/features/findings/api")>();
+  return { ...actual, configuredFindingsApi: vi.fn() };
+});
+
+const finding = {
+  id: "11111111-1111-4111-8111-111111111111",
+  rule_id: "review_too_fast",
+  rule_version: 1,
+  severity: "warning",
+  confidence: "low",
+  priority_score: 65,
+  status: "open",
+  title: "Team review signal",
+  description: "Review the pull request with the team.",
+  evidence: {
+    pr_changed_lines: 500,
+    review_comment_count: 0,
+    ignored_login: "private-person",
+  },
+  metrics: { review_comment_count: 0, review_latency_hours: null },
+  evidence_links: ["https://github.com/synthetic/team-repo/pull/12"],
+  dedupe_key: "internal-id",
+  detected_at: "2026-12-10T12:00:00Z",
+  resolved_at: null,
+  action: "Re-review this pull request.",
+  falsification: "At least one review comment.",
+  scope: "team",
+} as const;
+const session = (role: string) =>
+  Promise.resolve({ tenant_slug: "synthetic-team", role });
+const api = {
+  session: vi.fn(),
+  list: vi.fn(),
+  detail: vi.fn(),
+  acknowledge: vi.fn(),
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(configuredFindingsApi).mockReturnValue(
+    api as unknown as ReturnType<typeof configuredFindingsApi>,
+  );
+  api.session.mockImplementation(() => session("owner"));
+  api.list.mockResolvedValue([finding]);
+  api.detail.mockResolvedValue(finding);
+  api.acknowledge.mockResolvedValue({ ...finding, status: "acknowledged" });
+});
+
+describe("Findings list", () => {
+  it("shows a linked team finding and sends combined filters", async () => {
+    const user = userEvent.setup();
+    render(<FindingsList />);
+    expect(screen.getByText("Loading findings…")).toBeInTheDocument();
+    await screen.findByRole("link", { name: finding.title });
+    await user.selectOptions(screen.getByLabelText("Status"), "open");
+    await user.selectOptions(screen.getByLabelText("Severity"), "warning");
+    await waitFor(() =>
+      expect(api.list).toHaveBeenLastCalledWith(
+        "synthetic-team",
+        { status: "open", severity: "warning" },
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(screen.getByRole("link", { name: finding.title })).toHaveAttribute(
+      "href",
+      `/findings/${finding.id}`,
+    );
+  });
+  it("shows an honest empty state", async () => {
+    api.list.mockResolvedValue([]);
+    render(<FindingsList />);
+    expect(
+      await screen.findByText("No findings match these filters."),
+    ).toBeVisible();
+  });
+  it("shows unauthorized and recoverable errors", async () => {
+    api.session.mockRejectedValueOnce(new ApiError(401, "Unauthorized"));
+    const user = userEvent.setup();
+    render(<FindingsList />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Sign in");
+    api.list.mockRejectedValueOnce(new Error("offline"));
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("unavailable");
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(
+      await screen.findByRole("link", { name: finding.title }),
+    ).toBeVisible();
+  });
+});
+
+describe("Finding detail", () => {
+  it("shows supported facts, zero, null, text and API link without private fields", async () => {
+    render(<FindingDetail findingId={finding.id} />);
+    expect(
+      await screen.findByRole("heading", { name: finding.title }),
+    ).toBeVisible();
+    expect(screen.getByText("Re-review this pull request.")).toBeVisible();
+    expect(screen.getByText("At least one review comment.")).toBeVisible();
+    expect(screen.getAllByText("0").length).toBeGreaterThan(0);
+    expect(screen.getByText("Not available")).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: finding.evidence_links[0] }),
+    ).toHaveAttribute("href", finding.evidence_links[0]);
+    expect(document.body).not.toHaveTextContent("private-person");
+    expect(document.body).not.toHaveTextContent("internal-id");
+  });
+  it("keeps viewer read-only and handles absent proposed fields and links", async () => {
+    api.session.mockImplementation(() => session("viewer"));
+    api.detail.mockResolvedValue({
+      ...finding,
+      action: null,
+      falsification: null,
+      scope: null,
+      evidence_links: [],
+    });
+    render(<FindingDetail findingId={finding.id} />);
+    expect(await screen.findByText("Read-only access")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Acknowledge" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("No recommended action supplied.")).toBeVisible();
+    expect(
+      screen.getByText(
+        "No item-level source link was supplied for this finding.",
+      ),
+    ).toBeVisible();
+  });
+  it("acknowledges once and reports a failed response", async () => {
+    const user = userEvent.setup();
+    api.acknowledge.mockRejectedValueOnce(new Error("offline"));
+    render(<FindingDetail findingId={finding.id} />);
+    await user.click(
+      await screen.findByRole("button", { name: "Acknowledge" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("unavailable");
+    await user.click(screen.getByRole("button", { name: "Acknowledge" }));
+    expect(await screen.findByRole("status", { name: "" })).toHaveTextContent(
+      "Acknowledged",
+    );
+    expect(api.acknowledge).toHaveBeenCalledTimes(2);
+  });
+});
