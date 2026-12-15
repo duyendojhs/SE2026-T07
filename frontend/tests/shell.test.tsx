@@ -29,7 +29,7 @@ describe("foundation shell", () => {
     expect(
       screen.getByRole("link", { name: "Skip to content" }),
     ).toHaveAttribute("href", "#main-content");
-    expect(navigation.map((item) => item.href)).toEqual(["/"]);
+    expect(navigation.map((item) => item.href)).toEqual(["/", "/findings"]);
     expect(screen.getByRole("link", { name: "Overview" })).toHaveAttribute(
       "aria-current",
       "page",
