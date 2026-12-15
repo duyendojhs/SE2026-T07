@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { configuredFindingsApi, errorMessage } from "./api";
+import { useEffect, useRef, useState } from "react";
+import { ApiError, configuredFindingsApi, errorMessage } from "./api";
 import { githubEvidenceUrl } from "./contract";
 import type { Finding, Session } from "./contract";
 
@@ -34,13 +34,21 @@ function Facts({
 }): React.JSX.Element {
   const entries = Object.entries(values).filter(
     ([key, value]) =>
-      key in factLabels &&
+      Object.prototype.hasOwnProperty.call(factLabels, key) &&
       (value === null ||
-        typeof value === "number" ||
+        (typeof value === "number" && Number.isFinite(value)) ||
         typeof value === "boolean"),
   );
   if (entries.length === 0)
-    return <p className="muted">No supported snapshot values are available.</p>;
+    return (
+      <p className="muted">
+        {Object.keys(values).some((key) =>
+          Object.prototype.hasOwnProperty.call(factLabels, key),
+        )
+          ? "Supported snapshot values have an unsupported format."
+          : "No supported snapshot values are available."}
+      </p>
+    );
   return (
     <dl className="grid gap-3 sm:grid-cols-2">
       {entries.map(([key, value]) => (
@@ -67,8 +75,21 @@ export function FindingDetail({
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [loadedId, setLoadedId] = useState<string | null>(null);
+  const activeId = useRef(findingId);
   useEffect(() => {
     const controller = new AbortController();
+    activeId.current = findingId;
+    Promise.resolve().then(() => {
+      if (controller.signal.aborted) return;
+      setLoadedId(null);
+      setFinding(null);
+      setSession(null);
+      setError("");
+      setAckError("");
+      setPending(false);
+      setLoading(true);
+    });
     const load = async () => {
       const api = configuredFindingsApi();
       const current = await api.session(controller.signal);
@@ -82,21 +103,34 @@ export function FindingDetail({
     Promise.resolve()
       .then(load)
       .then(({ current, row }) => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && activeId.current === findingId) {
           setSession(current);
           setFinding(row);
+          setLoadedId(findingId);
         }
       })
       .catch((cause) => {
-        if (!controller.signal.aborted) setError(errorMessage(cause));
+        if (!controller.signal.aborted && activeId.current === findingId) {
+          setError(errorMessage(cause));
+          setLoadedId(findingId);
+        }
       })
       .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
+        if (!controller.signal.aborted && activeId.current === findingId)
+          setLoading(false);
       });
     return () => controller.abort();
   }, [findingId, retry]);
   async function acknowledge() {
-    if (!session || !finding || pending) return;
+    if (
+      !session ||
+      !finding ||
+      pending ||
+      loadedId !== findingId ||
+      finding.status !== "open"
+    )
+      return;
+    const requestedId = findingId;
     setPending(true);
     setAckError("");
     try {
@@ -104,17 +138,23 @@ export function FindingDetail({
         session.tenant_slug,
         finding.id,
       );
-      if (updated.id !== finding.id || updated.status !== "acknowledged")
+      if (updated.id !== requestedId || updated.status !== "acknowledged")
         throw new Error("Invalid acknowledgement response");
-      setFinding(updated);
+      if (activeId.current === requestedId) setFinding(updated);
     } catch (cause) {
-      setAckError(errorMessage(cause));
+      if (activeId.current === requestedId) {
+        if (cause instanceof ApiError && [401, 403].includes(cause.status)) {
+          setFinding(null);
+          setSession(null);
+          setError(errorMessage(cause));
+        } else setAckError(errorMessage(cause));
+      }
     } finally {
-      setPending(false);
+      if (activeId.current === requestedId) setPending(false);
     }
   }
   const links =
-    finding?.evidence_links
+    (loadedId === findingId ? finding : null)?.evidence_links
       .map(githubEvidenceUrl)
       .filter((url): url is string => url !== null) ?? [];
   return (
@@ -122,8 +162,10 @@ export function FindingDetail({
       <Link className="text-[var(--primary)] underline" href="/findings">
         Back to findings
       </Link>
-      {loading && <p role="status">Loading finding…</p>}
-      {!loading && error && (
+      {(loading || loadedId !== findingId) && (
+        <p role="status">Loading finding…</p>
+      )}
+      {!loading && loadedId === findingId && error && (
         <div role="alert">
           <p>{error}</p>
           <button
@@ -139,7 +181,7 @@ export function FindingDetail({
           </button>
         </div>
       )}
-      {!loading && finding && (
+      {!loading && loadedId === findingId && !error && finding && (
         <>
           <header>
             <h1 className="text-3xl font-bold break-words">{finding.title}</h1>
@@ -150,7 +192,7 @@ export function FindingDetail({
               Rule: {finding.rule_id} v{finding.rule_version} · Severity:{" "}
               {finding.severity} · Confidence: {finding.confidence} · Status:{" "}
               {finding.status}
-              {finding.scope ? ` · Scope: ${finding.scope}` : ""}
+              {` · Scope: ${finding.scope ?? "not supplied"}`}
             </p>
           </header>
           <section>
@@ -200,6 +242,10 @@ export function FindingDetail({
           </p>
           {finding.status === "acknowledged" ? (
             <p role="status">Acknowledged</p>
+          ) : finding.status !== "open" ? (
+            <p role="status">
+              Status: {finding.status}. No acknowledgement action is available.
+            </p>
           ) : session?.role === "viewer" ? (
             <p>Read-only access</p>
           ) : (

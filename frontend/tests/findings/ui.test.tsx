@@ -123,6 +123,23 @@ describe("Findings list", () => {
     );
     expect(screen.queryByText("Stale response")).not.toBeInTheDocument();
   });
+  it("refreshes the session after tenant access is denied", async () => {
+    const user = userEvent.setup();
+    api.session
+      .mockResolvedValueOnce({ tenant_slug: "old-tenant", role: "owner" })
+      .mockResolvedValueOnce({ tenant_slug: "new-tenant", role: "viewer" });
+    api.list.mockRejectedValueOnce(new ApiError(403, "Forbidden"));
+    render(<FindingsList />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("access");
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByRole("link", { name: finding.title });
+    expect(api.list).toHaveBeenLastCalledWith(
+      "new-tenant",
+      expect.anything(),
+      expect.any(AbortSignal),
+    );
+    expect(api.session).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("Finding detail", () => {
@@ -201,6 +218,66 @@ describe("Finding detail", () => {
     api.detail.mockResolvedValue({ ...finding, status: "acknowledged" });
     render(<FindingDetail findingId={finding.id} />);
     expect(await screen.findByText("Acknowledged")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Acknowledge" }),
+    ).not.toBeInTheDocument();
+  });
+  it.each([401, 403, 404])("hides A while B returns %i", async (status) => {
+    const b = "22222222-2222-4222-8222-222222222222";
+    api.detail
+      .mockResolvedValueOnce(finding)
+      .mockRejectedValueOnce(new ApiError(status, "denied"));
+    const view = render(<FindingDetail findingId={finding.id} />);
+    await screen.findByRole("heading", { name: finding.title });
+    view.rerender(<FindingDetail findingId={b} />);
+    expect(
+      screen.queryByRole("heading", { name: finding.title }),
+    ).not.toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Acknowledge" }),
+    ).not.toBeInTheDocument();
+  });
+  it("ignores old detail and acknowledgement responses during a slow B load", async () => {
+    const b = "22222222-2222-4222-8222-222222222222";
+    let finishB: (value: unknown) => void = () => {};
+    let finishAck: (value: unknown) => void = () => {};
+    api.detail.mockResolvedValueOnce(finding).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishB = resolve;
+        }),
+    );
+    api.acknowledge.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishAck = resolve;
+        }),
+    );
+    const user = userEvent.setup();
+    const view = render(<FindingDetail findingId={finding.id} />);
+    await user.click(
+      await screen.findByRole("button", { name: "Acknowledge" }),
+    );
+    view.rerender(<FindingDetail findingId={b} />);
+    expect(
+      screen.queryByRole("heading", { name: finding.title }),
+    ).not.toBeInTheDocument();
+    await act(async () => finishAck({ ...finding, status: "acknowledged" }));
+    expect(screen.queryByText("Acknowledged")).not.toBeInTheDocument();
+    await act(async () => finishB({ ...finding, id: b, title: "B finding" }));
+    expect(
+      await screen.findByRole("heading", { name: "B finding" }),
+    ).toBeVisible();
+  });
+  it("does not offer acknowledgement for an unknown backend status", async () => {
+    api.detail.mockResolvedValue({ ...finding, status: "resolved" });
+    render(<FindingDetail findingId={finding.id} />);
+    expect(
+      await screen.findByText(
+        "Status: resolved. No acknowledgement action is available.",
+      ),
+    ).toBeVisible();
     expect(
       screen.queryByRole("button", { name: "Acknowledge" }),
     ).not.toBeInTheDocument();

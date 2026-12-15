@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { configuredFindingsApi, errorMessage } from "./api";
+import { ApiError, configuredFindingsApi, errorMessage } from "./api";
 import { severities } from "./contract";
 import type { Finding, Session, Severity } from "./contract";
 
@@ -32,7 +32,13 @@ export function FindingsList(): React.JSX.Element {
         if (!controller.signal.aborted) setRows(findings);
       })
       .catch((cause) => {
-        if (!controller.signal.aborted) setError(errorMessage(cause));
+        if (!controller.signal.aborted) {
+          if (cause instanceof ApiError && [401, 403].includes(cause.status)) {
+            session.current = null;
+            setRows([]);
+          }
+          setError(errorMessage(cause));
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
