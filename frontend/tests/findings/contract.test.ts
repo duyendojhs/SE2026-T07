@@ -7,7 +7,7 @@ import {
 } from "@/features/findings/contract";
 
 const finding = {
-  id: "1",
+  id: "11111111-1111-4111-8111-111111111111",
   rule_id: "stale_pr",
   rule_version: 1,
   severity: "warning",
@@ -35,7 +35,21 @@ describe("Findings contract", () => {
   });
   it("rejects malformed response and unsafe source links", () => {
     expect(() => parseFindings({ findings: [] })).toThrow();
-    expect(() => parseFinding({ ...finding, status: "unknown" })).toThrow();
+    expect(parseFinding({ ...finding, status: "resolved" }).status).toBe(
+      "resolved",
+    );
+    expect(() => parseFinding({ ...finding, status: 1 })).toThrow();
+    expect(() => parseFinding({ ...finding, id: "1" })).toThrow();
+    expect(() => parseFinding({ ...finding, rule_version: 0 })).toThrow();
+    expect(() =>
+      parseFinding({ ...finding, detected_at: "not a date" }),
+    ).toThrow();
+    expect(() =>
+      parseFinding({ ...finding, confidence: { toString: () => "high" } }),
+    ).toThrow();
+    expect(
+      parseFinding({ ...finding, private_field: "secret" }),
+    ).not.toHaveProperty("private_field");
     expect(
       githubEvidenceUrl("https://github.com/synthetic/team-repo/pull/12"),
     ).toBeTruthy();

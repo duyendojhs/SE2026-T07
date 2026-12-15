@@ -7,7 +7,7 @@ export const severities = [
   "info",
 ] as const;
 export type Severity = (typeof severities)[number];
-export type FindingStatus = "open" | "acknowledged";
+export type FindingStatus = string;
 export type Role = "owner" | "member" | "viewer";
 
 export interface Session {
@@ -41,6 +41,17 @@ const object = (value: unknown): value is Record<string, unknown> =>
 const string = (value: unknown): value is string => typeof value === "string";
 const optionalText = (value: unknown): value is string | null | undefined =>
   value === undefined || value === null || string(value);
+const timestamp = (value: unknown): value is string =>
+  string(value) &&
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(
+    value,
+  ) &&
+  Number.isFinite(Date.parse(value));
+const uuid = (value: unknown): value is string =>
+  string(value) &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+    value,
+  );
 
 export function githubEvidenceUrl(value: string): string | null {
   try {
@@ -67,7 +78,7 @@ export function parseSession(value: unknown): Session {
     !object(value) ||
     !string(value.tenant_slug) ||
     !value.tenant_slug ||
-    !["owner", "member", "viewer"].includes(String(value.role))
+    !["owner", "member", "viewer"].includes(value.role as string)
   ) {
     throw new Error("Invalid session response");
   }
@@ -77,14 +88,16 @@ export function parseSession(value: unknown): Session {
 export function parseFinding(value: unknown): Finding {
   if (
     !object(value) ||
-    !string(value.id) ||
+    !uuid(value.id) ||
     !string(value.rule_id) ||
     !Number.isInteger(value.rule_version) ||
+    (value.rule_version as number) < 1 ||
     !severities.includes(value.severity as Severity) ||
-    !["high", "medium", "low"].includes(String(value.confidence)) ||
+    !["high", "medium", "low"].includes(value.confidence as string) ||
     typeof value.priority_score !== "number" ||
     !Number.isFinite(value.priority_score) ||
-    !["open", "acknowledged"].includes(String(value.status)) ||
+    !string(value.status) ||
+    !value.status ||
     !string(value.title) ||
     !string(value.description) ||
     !object(value.evidence) ||
@@ -92,8 +105,8 @@ export function parseFinding(value: unknown): Finding {
     !Array.isArray(value.evidence_links) ||
     !value.evidence_links.every(string) ||
     !string(value.dedupe_key) ||
-    !string(value.detected_at) ||
-    !(value.resolved_at === null || string(value.resolved_at)) ||
+    !timestamp(value.detected_at) ||
+    !(value.resolved_at === null || timestamp(value.resolved_at)) ||
     !optionalText(value.action) ||
     !optionalText(value.falsification) ||
     !(
@@ -106,14 +119,27 @@ export function parseFinding(value: unknown): Finding {
     throw new Error("Invalid finding response");
   }
   return {
-    ...value,
+    id: value.id,
+    rule_id: value.rule_id,
+    rule_version: value.rule_version,
+    severity: value.severity,
+    confidence: value.confidence,
+    priority_score: value.priority_score,
+    status: value.status,
+    title: value.title,
+    description: value.description,
+    evidence: value.evidence,
+    metrics: value.metrics,
+    dedupe_key: value.dedupe_key,
+    detected_at: value.detected_at,
+    resolved_at: value.resolved_at,
     action: value.action ?? null,
     falsification: value.falsification ?? null,
     scope: value.scope ?? null,
     evidence_links: value.evidence_links.filter(
       (link) => githubEvidenceUrl(link) !== null,
     ),
-  } as unknown as Finding;
+  } as Finding;
 }
 
 export function parseFindings(value: unknown): Finding[] {
