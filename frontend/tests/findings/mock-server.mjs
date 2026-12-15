@@ -134,6 +134,10 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   const prefix = "/api/v1/tenants/synthetic-team/findings";
+  if (url.pathname === prefix && req.method !== "GET") {
+    res.writeHead(405).end(JSON.stringify({ detail: "method not allowed" }));
+    return;
+  }
   if (url.pathname === prefix && req.method === "GET") {
     if (scenario === "malformed") {
       res.end(JSON.stringify({ unexpected: true }));
