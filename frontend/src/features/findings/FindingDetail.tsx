@@ -35,9 +35,7 @@ function Facts({
   const entries = Object.entries(values).filter(
     ([key, value]) =>
       Object.prototype.hasOwnProperty.call(factLabels, key) &&
-      (value === null ||
-        (typeof value === "number" && Number.isFinite(value)) ||
-        typeof value === "boolean"),
+      (value === null || (typeof value === "number" && Number.isFinite(value))),
   );
   if (entries.length === 0)
     return (

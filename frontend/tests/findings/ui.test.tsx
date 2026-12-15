@@ -317,4 +317,20 @@ describe("Finding detail", () => {
       screen.queryByRole("button", { name: "Acknowledge" }),
     ).not.toBeInTheDocument();
   });
+  it("does not display boolean or non-finite numeric snapshot values", async () => {
+    api.detail.mockResolvedValue({
+      ...finding,
+      evidence: { review_comment_count: true },
+      metrics: { review_comment_count: Infinity },
+    });
+    render(<FindingDetail findingId={finding.id} />);
+    expect(
+      (
+        await screen.findAllByText(
+          "Supported snapshot values have an unsupported format.",
+        )
+      ).length,
+    ).toBe(2);
+    expect(document.body).not.toHaveTextContent("Infinity");
+  });
 });
