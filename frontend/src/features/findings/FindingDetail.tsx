@@ -63,7 +63,9 @@ export function FindingDetail({
   const [session, setSession] = useState<Session | null>(null);
   const [finding, setFinding] = useState<Finding | null>(null);
   const [error, setError] = useState("");
+  const [ackError, setAckError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [pending, setPending] = useState(false);
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
@@ -93,6 +95,24 @@ export function FindingDetail({
       });
     return () => controller.abort();
   }, [findingId, retry]);
+  async function acknowledge() {
+    if (!session || !finding || pending) return;
+    setPending(true);
+    setAckError("");
+    try {
+      const updated = await configuredFindingsApi().acknowledge(
+        session.tenant_slug,
+        finding.id,
+      );
+      if (updated.id !== finding.id || updated.status !== "acknowledged")
+        throw new Error("Invalid acknowledgement response");
+      setFinding(updated);
+    } catch (cause) {
+      setAckError(errorMessage(cause));
+    } finally {
+      setPending(false);
+    }
+  }
   const links =
     finding?.evidence_links
       .map(githubEvidenceUrl)
@@ -178,10 +198,27 @@ export function FindingDetail({
             Detected: {finding.detected_at}
             {finding.resolved_at && ` · Resolved: ${finding.resolved_at}`}
           </p>
-          {finding.status === "acknowledged" && (
+          {finding.status === "acknowledged" ? (
             <p role="status">Acknowledged</p>
+          ) : session?.role === "viewer" ? (
+            <p>Read-only access</p>
+          ) : (
+            <div>
+              <button
+                type="button"
+                className="rounded bg-[var(--primary)] px-4 py-2 text-white disabled:opacity-60"
+                onClick={acknowledge}
+                disabled={pending}
+              >
+                {pending ? "Acknowledging…" : "Acknowledge"}
+              </button>
+              {ackError && (
+                <p className="mt-2" role="alert">
+                  {ackError}
+                </p>
+              )}
+            </div>
           )}
-          {session?.role === "viewer" && <p>Read-only access</p>}
         </>
       )}
     </div>
