@@ -1,4 +1,10 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FindingsList } from "@/features/findings/FindingsList";
@@ -95,6 +101,28 @@ describe("Findings list", () => {
       await screen.findByRole("link", { name: finding.title }),
     ).toBeVisible();
   });
+  it("ignores an older response after filters change", async () => {
+    let finishFirst: (value: unknown[]) => void = () => {};
+    api.list
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishFirst = resolve;
+          }),
+      )
+      .mockResolvedValueOnce([finding]);
+    const user = userEvent.setup();
+    render(<FindingsList />);
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(1));
+    await user.selectOptions(screen.getByLabelText("Severity"), "warning");
+    expect(
+      await screen.findByRole("link", { name: finding.title }),
+    ).toBeVisible();
+    await act(async () =>
+      finishFirst([{ ...finding, id: "stale", title: "Stale response" }]),
+    );
+    expect(screen.queryByText("Stale response")).not.toBeInTheDocument();
+  });
 });
 
 describe("Finding detail", () => {
@@ -147,5 +175,34 @@ describe("Finding detail", () => {
       "Acknowledged",
     );
     expect(api.acknowledge).toHaveBeenCalledTimes(2);
+  });
+  it("prevents repeated in-flight acknowledgement for a member", async () => {
+    let finish: (value: unknown) => void = () => {};
+    api.session.mockImplementation(() => session("member"));
+    api.acknowledge.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const user = userEvent.setup();
+    render(<FindingDetail findingId={finding.id} />);
+    await user.click(
+      await screen.findByRole("button", { name: "Acknowledge" }),
+    );
+    const pending = screen.getByRole("button", { name: "Acknowledging…" });
+    expect(pending).toBeDisabled();
+    fireEvent.click(pending);
+    expect(api.acknowledge).toHaveBeenCalledTimes(1);
+    await act(async () => finish({ ...finding, status: "acknowledged" }));
+    expect(await screen.findByText("Acknowledged")).toBeVisible();
+  });
+  it("does not offer a second action for an already acknowledged finding", async () => {
+    api.detail.mockResolvedValue({ ...finding, status: "acknowledged" });
+    render(<FindingDetail findingId={finding.id} />);
+    expect(await screen.findByText("Acknowledged")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Acknowledge" }),
+    ).not.toBeInTheDocument();
   });
 });
