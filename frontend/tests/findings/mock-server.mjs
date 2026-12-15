@@ -8,7 +8,7 @@ const base = {
   rule_version: 1,
   severity: "warning",
   confidence: "low",
-  priority_score: 65,
+  priority_score: 60,
   status: "open",
   title: "Large pull request approved too fast with no review comments",
   description: "A team-level review signal based on pull request metadata.",
@@ -26,7 +26,8 @@ const base = {
   dedupe_key: "review_too_fast@v1:team:pr-12",
   detected_at: "2026-12-10T12:00:00+00:00",
   resolved_at: null,
-  action: "Re-review this pull request with the team.",
+  action:
+    "Re-review this pull request with the team. Inference limit - self-declared signals only, not fraud detection.",
   falsification:
     "Changed lines below 400, first approval at or after 5 minutes, or at least 1 review comment.",
   scope: "team",
@@ -40,15 +41,30 @@ const aggregate = {
   priority_score: 55,
   title: "Stale open issues",
   description: "An aggregate team signal.",
-  evidence: { stale_issue_count: 0 },
-  metrics: { stale_issue_count: 0, review_latency_hours: null },
+  evidence: {
+    stale_issue_count: 1,
+    "stale_issue_count.n": 1,
+    "stale_issue_count.meta.stale_after_days": 14,
+  },
+  metrics: { stale_issue_count: 1 },
   evidence_links: [],
   dedupe_key: "stale_issue@v1:team",
-  action: null,
-  falsification: null,
-  scope: null,
+  action: "Review stale open issues and close or re-scope them.",
+  falsification: "stale_issue_count is 0 at the same as_of.",
+  scope: "team",
 };
 const rows = [base, aggregate];
+const edgeRows = [
+  base,
+  {
+    ...aggregate,
+    evidence: { stale_issue_count: 0 },
+    metrics: { stale_issue_count: 0, review_latency_hours: null },
+    action: null,
+    falsification: null,
+    scope: null,
+  },
+];
 const longRows = [
   {
     ...base,
@@ -59,6 +75,10 @@ const longRows = [
 ];
 let scenario = "populated";
 let acknowledged = new Set();
+const effective = (row) => ({
+  ...row,
+  status: acknowledged.has(row.id) ? "acknowledged" : row.status,
+});
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://localhost:8787");
   res.setHeader("Access-Control-Allow-Origin", "http://localhost:3000");
@@ -119,17 +139,24 @@ const server = http.createServer(async (req, res) => {
       res.end(JSON.stringify({ unexpected: true }));
       return;
     }
-    const available = scenario === "long" ? longRows : rows;
+    const available =
+      scenario === "long"
+        ? longRows
+        : scenario === "zero-null"
+          ? edgeRows
+          : rows;
     const filtered =
       scenario === "empty"
         ? []
-        : available.filter(
-            (row) =>
-              (!url.searchParams.get("status") ||
-                row.status === url.searchParams.get("status")) &&
-              (!url.searchParams.get("severity") ||
-                row.severity === url.searchParams.get("severity")),
-          );
+        : available
+            .map(effective)
+            .filter(
+              (row) =>
+                (!url.searchParams.get("status") ||
+                  row.status === url.searchParams.get("status")) &&
+                (!url.searchParams.get("severity") ||
+                  row.severity === url.searchParams.get("severity")),
+            );
     res.end(JSON.stringify(filtered));
     return;
   }
@@ -137,10 +164,18 @@ const server = http.createServer(async (req, res) => {
     /^\/api\/v1\/tenants\/synthetic-team\/findings\/([^/]+)(\/acknowledge)?$/,
   );
   if (match) {
-    const row = (scenario === "long" ? longRows : rows).find(
-      (item) => item.id === match[1],
-    );
-    if (!row || scenario === "missing") {
+    if (req.method !== (match[2] ? "POST" : "GET")) {
+      res.writeHead(405).end(JSON.stringify({ detail: "method not allowed" }));
+      return;
+    }
+    const original = (
+      scenario === "long"
+        ? longRows
+        : scenario === "zero-null"
+          ? edgeRows
+          : rows
+    ).find((item) => item.id === match[1]);
+    if (!original || scenario === "missing") {
       res.writeHead(404).end(JSON.stringify({ detail: "finding not found" }));
       return;
     }
@@ -153,14 +188,9 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(503).end(JSON.stringify({ detail: "synthetic failure" }));
         return;
       }
-      acknowledged.add(row.id);
+      acknowledged.add(original.id);
     }
-    res.end(
-      JSON.stringify({
-        ...row,
-        status: acknowledged.has(row.id) ? "acknowledged" : row.status,
-      }),
-    );
+    res.end(JSON.stringify(effective(original)));
     return;
   }
   res.writeHead(404).end(JSON.stringify({ detail: "not found" }));
