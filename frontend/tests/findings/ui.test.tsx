@@ -270,6 +270,41 @@ describe("Finding detail", () => {
       await screen.findByRole("heading", { name: "B finding" }),
     ).toBeVisible();
   });
+  it("ignores A detail arriving after B", async () => {
+    const b = "22222222-2222-4222-8222-222222222222";
+    let finishA: (value: unknown) => void = () => {};
+    api.detail
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishA = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({ ...finding, id: b, title: "B finding" });
+    const view = render(<FindingDetail findingId={finding.id} />);
+    await waitFor(() => expect(api.detail).toHaveBeenCalledTimes(1));
+    view.rerender(<FindingDetail findingId={b} />);
+    await screen.findByRole("heading", { name: "B finding" });
+    await act(async () => finishA(finding));
+    expect(
+      screen.queryByRole("heading", { name: finding.title }),
+    ).not.toBeInTheDocument();
+  });
+  it("removes privileged content after acknowledgement access is denied", async () => {
+    api.acknowledge.mockRejectedValueOnce(new ApiError(403, "Forbidden"));
+    const user = userEvent.setup();
+    render(<FindingDetail findingId={finding.id} />);
+    await user.click(
+      await screen.findByRole("button", { name: "Acknowledge" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("access");
+    expect(
+      screen.queryByRole("heading", { name: finding.title }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Acknowledge" }),
+    ).not.toBeInTheDocument();
+  });
   it("does not offer acknowledgement for an unknown backend status", async () => {
     api.detail.mockResolvedValue({ ...finding, status: "resolved" });
     render(<FindingDetail findingId={finding.id} />);
