@@ -31,6 +31,7 @@ class PrFact:
     merged_at: datetime | None = None
     closed_at: datetime | None = None
     last_activity_at: datetime | None = None
+    repo_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,11 @@ class ReviewFact:
     reviewer_login: str
     submitted_at: datetime
     state: str = "APPROVED"
+    repo_id: str | None = None
+
+    @property
+    def pr_key(self) -> tuple[str | None, int]:
+        return (self.repo_id, self.pr_number)
 
 
 @dataclass(frozen=True)
@@ -144,22 +150,23 @@ def review_latency_hours(
 ) -> MetricResult:
     """Median hours from PR creation to first human review submission."""
     as_of = _utc(as_of)
-    first_review: dict[int, datetime] = {}
+    first_review: dict[tuple[str | None, int], datetime] = {}
     for review in reviews:
         if is_bot(review.reviewer_login):
             continue
         submitted_at = _utc(review.submitted_at)
         if submitted_at > as_of:
             continue
-        current = first_review.get(review.pr_number)
+        key = review.pr_key
+        current = first_review.get(key)
         if current is None or submitted_at < current:
-            first_review[review.pr_number] = submitted_at
+            first_review[key] = submitted_at
     hours: list[float] = []
     for pr in prs:
         created_at = _utc(pr.created_at)
         if created_at > as_of:
             continue
-        first_submitted = first_review.get(pr.number)
+        first_submitted = first_review.get((pr.repo_id, pr.number))
         if first_submitted is not None and first_submitted >= created_at:
             hours.append((first_submitted - created_at).total_seconds() / 3600.0)
     return _result(
@@ -347,12 +354,12 @@ def prs_awaiting_review(
 ) -> MetricResult:
     """Open non-draft PRs that have not received a human review yet."""
     as_of = _utc(as_of)
-    reviewed: set[int] = set()
+    reviewed: set[tuple[str | None, int]] = set()
     for review in reviews:
         if is_bot(review.reviewer_login):
             continue
         if _utc(review.submitted_at) <= as_of:
-            reviewed.add(review.pr_number)
+            reviewed.add(review.pr_key)
     considered = 0
     awaiting = 0
     for pr in prs:
@@ -365,7 +372,7 @@ def prs_awaiting_review(
             continue
         if pr.closed_at is not None and _utc(pr.closed_at) <= as_of:
             continue
-        if pr.number not in reviewed:
+        if (pr.repo_id, pr.number) not in reviewed:
             awaiting += 1
     return _result("prs_awaiting_review", float(awaiting), as_of, considered, unit="prs")
 

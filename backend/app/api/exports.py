@@ -19,8 +19,9 @@ from app.api.deps import DbSession
 from app.api.findings import _finding_dict
 from app.auth.dependencies import require_role, require_session, require_tenant
 from app.exports.service import render_progress_markdown
-from app.metrics.service import IssueFact, PrFact, ReviewFact, team_snapshot
-from app.models import Comment, Commit, Finding, Issue, PullRequest, Review, Tenant
+from app.metrics.service import team_snapshot
+from app.metrics.snapshot import build_tenant_facts
+from app.models import Finding, Tenant
 
 router = APIRouter(prefix="/api/v1/tenants/{slug}", tags=["exports"])
 
@@ -30,15 +31,6 @@ def _tenant_id(session: DbSession, slug: str) -> uuid.UUID:
     if tenant is None:
         raise HTTPException(status_code=404, detail="tenant not found")
     return tenant.id
-
-
-def _last_activity(
-    created_at: datetime,
-    candidates: list[datetime],
-    as_of: datetime,
-) -> datetime:
-    values = [created_at, *[value for value in candidates if value <= as_of]]
-    return max(values)
 
 
 @router.get("/exports/progress.md")
@@ -53,78 +45,10 @@ def export_progress(
     tenant_id = _tenant_id(session, slug)
     effective_as_of = as_of or datetime.now(UTC)
 
-    prs = session.exec(
-        select(PullRequest).where(PullRequest.tenant_id == tenant_id)
-    ).all()
-    issues = session.exec(select(Issue).where(Issue.tenant_id == tenant_id)).all()
-    reviews = session.exec(select(Review).where(Review.tenant_id == tenant_id)).all()
-    comments = session.exec(select(Comment).where(Comment.tenant_id == tenant_id)).all()
-    commits = session.exec(select(Commit).where(Commit.tenant_id == tenant_id)).all()
-
-    pr_by_id = {pr.id: pr for pr in prs}
-    review_times_by_pr: dict[int, list[datetime]] = {}
-    review_facts: list[ReviewFact] = []
-    for review in reviews:
-        pr = pr_by_id.get(review.pr_id)
-        if pr is None or review.submitted_at is None:
-            continue
-        review_times_by_pr.setdefault(pr.number, []).append(review.submitted_at)
-        review_facts.append(
-            ReviewFact(
-                pr_number=pr.number,
-                reviewer_login=review.reviewer_login or "",
-                submitted_at=review.submitted_at,
-                state=review.state,
-            )
-        )
-
-    commit_times_by_pr: dict[uuid.UUID, list[datetime]] = {}
-    for commit in commits:
-        if commit.pr_id is not None:
-            commit_times_by_pr.setdefault(commit.pr_id, []).append(commit.committed_at)
-
-    comment_times: dict[tuple[str, int], list[datetime]] = {}
-    for comment in comments:
-        comment_times.setdefault((comment.parent_type, comment.parent_id), []).append(
-            comment.updated_at
-        )
-
-    pr_facts = [
-        PrFact(
-            number=pr.number,
-            state=pr.state,
-            is_draft=pr.is_draft,
-            created_at=pr.created_at,
-            merged_at=pr.merged_at,
-            closed_at=pr.closed_at,
-            last_activity_at=_last_activity(
-                pr.created_at,
-                [
-                    *review_times_by_pr.get(pr.number, []),
-                    *commit_times_by_pr.get(pr.id, []),
-                    *comment_times.get(("pr", pr.number), []),
-                ],
-                effective_as_of,
-            ),
-        )
-        for pr in prs
-    ]
-    issue_facts = [
-        IssueFact(
-            number=issue.number,
-            state=issue.state,
-            created_at=issue.created_at,
-            closed_at=issue.closed_at,
-            last_activity_at=_last_activity(
-                issue.created_at,
-                comment_times.get(("issue", issue.number), []),
-                effective_as_of,
-            ),
-        )
-        for issue in issues
-    ]
-
-    metrics = team_snapshot(pr_facts, issue_facts, review_facts, effective_as_of)
+    facts = build_tenant_facts(session, tenant_id, effective_as_of)
+    metrics = team_snapshot(
+        facts.pr_facts, facts.issue_facts, facts.review_facts, effective_as_of
+    )
     finding_rows = session.exec(
         select(Finding)
         .where(
