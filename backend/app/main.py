@@ -9,6 +9,7 @@ from app.api import (
     collaboration_graph,
     consents,
     contribution_map,
+    dashboard,
     exports,
     findings,
     health,
@@ -44,4 +45,5 @@ app.include_router(readiness.router)
 app.include_router(exports.router)
 app.include_router(pulse.router)
 app.include_router(consents.router)
+app.include_router(dashboard.router)
 app.include_router(webhooks.router)

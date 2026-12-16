@@ -1,0 +1,210 @@
+"""Team dashboard and progress endpoints with Redis JSON cache (#146).
+
+Dashboard exposes team KPIs only (no per-person data, I-04):
+- `prs_awaiting_review`
+- `stale_issue_count`
+- milestone completion percent with the `x/y issues` label (hidden when
+  empty; with no milestones the payload states the reason and falls back
+  to weekly throughput)
+- `review_concentration_hhi`
+
+Each KPI carries `n` and `weak_signal` (`n < 6`). Top 3 non-resolved
+findings are included with their explainability fields and links.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from typing import Annotated, Any, cast
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from sqlmodel import select
+
+from app.api.deps import DbSession
+from app.api.findings import _finding_dict, _repo_full_name
+from app.auth.dependencies import require_role, require_session, require_tenant
+from app.metrics.cache import (
+    dashboard_key,
+    get_cached_json,
+    progress_key,
+    set_cached_json,
+)
+from app.metrics.service import (
+    all_milestones,
+    issues_closed_per_week,
+    issues_opened_per_week,
+    prs_awaiting_review,
+    prs_merged_per_week,
+    scope_change,
+    team_snapshot,
+    throughput_per_week,
+)
+from app.metrics.snapshot import build_tenant_facts
+from app.models import Finding, Tenant
+
+router = APIRouter(prefix="/api/v1/tenants/{slug}", tags=["dashboard"])
+
+NO_MILESTONE_REASON = "No milestones found; showing weekly throughput instead."
+PROGRESS_WEEKS = 4
+
+
+def _tenant_id(session: DbSession, slug: str) -> uuid.UUID:
+    tenant = session.exec(select(Tenant).where(Tenant.slug == slug)).first()
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="tenant not found")
+    return tenant.id
+
+
+def _empty_milestone_kpi(as_of: datetime) -> dict[str, Any]:
+    return {
+        "key": "milestone_completion",
+        "value": None,
+        "as_of": as_of.isoformat(),
+        "n": 0,
+        "unit": "percent",
+        "weak_signal": True,
+        "meta": {
+            "done": 0,
+            "total": 0,
+            "milestone": None,
+            "label": "0/0 issues",
+            "percent": None,
+            "hidden": True,
+        },
+    }
+
+
+def _build_dashboard(
+    session: DbSession, tenant_id: uuid.UUID, as_of: datetime
+) -> dict[str, Any]:
+    facts = build_tenant_facts(session, tenant_id, as_of)
+    results = {
+        result.key: result
+        for result in team_snapshot(
+            facts.pr_facts, facts.issue_facts, facts.review_facts, as_of
+        )
+    }
+    milestones = all_milestones(facts.issue_facts, as_of)
+    milestone_kpi = (
+        milestones[0].to_dict()
+        if milestones
+        else _empty_milestone_kpi(as_of)
+    )
+    has_milestones = bool(milestones)
+    fallback: dict[str, Any] | None = None
+    if not has_milestones:
+        fallback = {
+            "metric": throughput_per_week(facts.pr_facts, as_of).to_dict(),
+            "reason": NO_MILESTONE_REASON,
+        }
+    awaiting = prs_awaiting_review(facts.pr_facts, facts.review_facts, as_of)
+    kpis = {
+        "prs_awaiting_review": awaiting.to_dict(),
+        "stale_issue_count": results["stale_issue_count"].to_dict(),
+        "milestone_completion": milestone_kpi,
+        "review_concentration_hhi": results["review_concentration_hhi"].to_dict(),
+    }
+    query = (
+        select(Finding)
+        .where(
+            Finding.tenant_id == tenant_id,
+            Finding.deleted_at == None,
+            Finding.status != "resolved",
+        )
+        .order_by(
+            cast(Any, Finding.priority_score).desc(),
+            cast(Any, Finding.detected_at).desc(),
+        )
+        .limit(3)
+    )
+    top_rows = session.exec(query).all()
+    top_findings = [
+        _finding_dict(row, _repo_full_name(session, row.repo_id)) for row in top_rows
+    ]
+    return {
+        "as_of": as_of.isoformat(),
+        "kpis": kpis,
+        "has_milestones": has_milestones,
+        "milestone_fallback": fallback,
+        "top_findings": top_findings,
+    }
+
+
+def _build_progress(
+    session: DbSession, tenant_id: uuid.UUID, as_of: datetime
+) -> dict[str, Any]:
+    facts = build_tenant_facts(session, tenant_id, as_of)
+    opened = issues_opened_per_week(facts.issue_facts, as_of, PROGRESS_WEEKS)
+    closed = issues_closed_per_week(facts.issue_facts, as_of, PROGRESS_WEEKS)
+    merged = prs_merged_per_week(facts.pr_facts, as_of, PROGRESS_WEEKS)
+    series = [
+        {
+            "week_start": opened[index].meta["week_start"],
+            "week_end": opened[index].as_of.isoformat(),
+            "issues_opened": int(opened[index].value or 0),
+            "issues_closed": int(closed[index].value or 0),
+            "prs_merged": int(merged[index].value or 0),
+        }
+        for index in range(len(opened))
+    ]
+    milestones = [metric.to_dict() for metric in all_milestones(facts.issue_facts, as_of)]
+    has_milestones = bool(milestones)
+    scope = scope_change(facts.issue_facts, as_of).to_dict()
+    fallback: dict[str, Any] | None = None
+    if not has_milestones:
+        fallback = {
+            "metric": throughput_per_week(facts.pr_facts, as_of).to_dict(),
+            "reason": NO_MILESTONE_REASON,
+        }
+    return {
+        "as_of": as_of.isoformat(),
+        "weeks": PROGRESS_WEEKS,
+        "series": series,
+        "milestones": milestones,
+        "has_milestones": has_milestones,
+        "scope_change": scope,
+        "throughput_fallback": fallback,
+    }
+
+
+@router.get("/dashboard")
+def dashboard(
+    session: DbSession,
+    request: Request,
+    slug: str,
+    as_of: Annotated[datetime | None, Query()] = None,
+) -> dict[str, Any]:
+    current = require_tenant(slug, require_session(request))
+    require_role(current, "owner", "member", "viewer")
+    tenant_id = _tenant_id(session, slug)
+    if as_of is not None:
+        return _build_dashboard(session, tenant_id, as_of.astimezone(UTC))
+    key = dashboard_key(tenant_id)
+    cached = get_cached_json(key)
+    if cached is not None:
+        return cached
+    payload = _build_dashboard(session, tenant_id, datetime.now(UTC))
+    set_cached_json(key, payload)
+    return payload
+
+
+@router.get("/progress")
+def progress(
+    session: DbSession,
+    request: Request,
+    slug: str,
+    as_of: Annotated[datetime | None, Query()] = None,
+) -> dict[str, Any]:
+    current = require_tenant(slug, require_session(request))
+    require_role(current, "owner", "member", "viewer")
+    tenant_id = _tenant_id(session, slug)
+    if as_of is not None:
+        return _build_progress(session, tenant_id, as_of.astimezone(UTC))
+    key = progress_key(tenant_id)
+    cached = get_cached_json(key)
+    if cached is not None:
+        return cached
+    payload = _build_progress(session, tenant_id, datetime.now(UTC))
+    set_cached_json(key, payload)
+    return payload
