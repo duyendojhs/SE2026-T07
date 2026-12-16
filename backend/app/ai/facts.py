@@ -1,9 +1,11 @@
 """Cited facts builder for weekly summaries (FR-10, ADR-005, issue #55).
 
 Facts are numbered (F1, F2, ...) and built only from metrics and
-findings payloads. Finding titles are untrusted text: digits are
-stripped and length is capped so the validator invariant (every
-number in output traceable to a fact) can hold.
+findings payloads. Finding titles are untrusted text: angle brackets
+are stripped, the title is capped at 200 chars, wrapped in
+``<untrusted>...</untrusted>`` markers and digits are stripped so the
+validator invariant (every number in output traceable to a fact) can
+hold.
 """
 
 from __future__ import annotations
@@ -37,8 +39,10 @@ def _format_number(value: float) -> str:
 
 
 def _sanitize_title(title: Any) -> str:
-    text = " ".join(str(title).split())[:MAX_TITLE_CHARS]
-    return _DIGITS.sub("#", text)
+    text = " ".join(str(title).split())
+    text = text.replace("<", "").replace(">", "")[:MAX_TITLE_CHARS]
+    text = _DIGITS.sub("#", text)
+    return f"<untrusted>{text}</untrusted>"
 
 
 def build_facts(
