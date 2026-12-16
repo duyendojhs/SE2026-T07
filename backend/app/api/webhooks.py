@@ -16,6 +16,7 @@ from app.github.webhook import verify_signature
 from app.ingestion.processor import process_raw_event
 from app.ingestion.queue import enqueue_webhook_event
 from app.models import Installation, ProcessedDelivery, RawEvent, Repository
+from app.rules.runner import execute_rules
 
 router = APIRouter(prefix="/api/v1/webhooks", tags=["webhooks"])
 
@@ -92,4 +93,6 @@ async def github_webhook(
     if not await enqueue_webhook_event(x_github_delivery):
         process_raw_event(session, event)
         session.commit()
+        # Inline fallback path has no worker/Redis: refresh findings now.
+        execute_rules(session, installation.tenant_id)
     return {"status": "accepted"}

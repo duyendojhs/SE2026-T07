@@ -354,3 +354,25 @@ def run_rules_for_tenant(
         )
     session.flush()
     return result
+
+
+def execute_rules(
+    session: Session,
+    tenant_id: uuid.UUID,
+    *,
+    as_of: datetime | None = None,
+) -> tuple[RuleRunResult | None, str | None]:
+    """Run rules and commit; never break the caller's ingestion flow.
+
+    On failure only the rule changes are rolled back and a short error
+    string is returned so sync/webhook can report it without losing the
+    already-committed metadata.
+    """
+
+    try:
+        result = run_rules_for_tenant(session, tenant_id, as_of=as_of)
+        session.commit()
+        return result, None
+    except Exception as exc:  # noqa: BLE001 - isolate rule failures from ingestion
+        session.rollback()
+        return None, f"rules: {type(exc).__name__}: {exc}"[:500]
