@@ -34,6 +34,7 @@ from app.consents.service import (
 )
 from app.ingestion.queue import enqueue_member_purge
 from app.ingestion.retention import purge_member_personal_data
+from app.metrics.cache import invalidate_dashboard_cache
 from app.models import Member, Tenant
 from app.rules.runner import execute_rules
 
@@ -98,6 +99,7 @@ def grant_my_consent(
             request_payload={"scope": scope, "version": CONSENT_VERSION},
         )
     session.commit()
+    invalidate_dashboard_cache(tenant_id)
     state = consent_state(session, member, scope)
     state["changed"] = created
     return state
@@ -155,4 +157,5 @@ async def withdraw_my_consent(
                 session, tenant_id=tenant_id, member_id=member_id
             )
             response["purge"] = "completed"
+    invalidate_dashboard_cache(tenant_id)
     return response

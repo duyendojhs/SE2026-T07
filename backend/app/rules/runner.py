@@ -27,6 +27,7 @@ from sqlmodel import Session, select
 import app.rules as rules_package
 from app.audit.service import AuditService
 from app.ingestion.ai_signal import ai_flag_enabled
+from app.metrics.cache import invalidate_dashboard_cache
 from app.metrics.service import WEAK_SIGNAL_MIN_N, team_snapshot
 from app.metrics.snapshot import build_tenant_facts
 from app.models import Finding, Member, PrFile, Repository
@@ -353,6 +354,7 @@ def run_rules_for_tenant(
             },
         )
     session.flush()
+    invalidate_dashboard_cache(tenant_id)
     return result
 
 

@@ -17,6 +17,7 @@ from sqlmodel import select
 from app.api.deps import DbSession
 from app.audit.service import AuditService
 from app.auth.dependencies import require_role, require_session, require_tenant
+from app.metrics.cache import invalidate_dashboard_cache
 from app.models import Finding, Repository, Tenant
 from app.rules.runner import lookup_rule_meta
 
@@ -162,4 +163,5 @@ def acknowledge_finding(
         )
         session.commit()
         session.refresh(finding)
+        invalidate_dashboard_cache(tenant_id)
     return _finding_dict(finding, _repo_full_name(session, finding.repo_id))
