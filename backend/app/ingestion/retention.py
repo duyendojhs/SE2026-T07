@@ -46,6 +46,35 @@ RAW_RETENTION_DAYS = 30
 PULSE_RETENTION_DAYS = 90
 AGGREGATE_RETENTION_DAYS = 365
 METADATA_ANONYMIZE_DAYS = 365
+INGESTION_CONSENT_SCOPE = "ingestion"
+CONSENT_VERSION = 1
+
+
+def _purge_withdrawn_ingestion_members(session: Session) -> int:
+    """24h backstop: purge members whose ingestion consent was withdrawn
+    and not re-granted, and who are not yet anonymized."""
+    members = session.exec(select(Member).where(Member.active == True)).all()
+    purged = 0
+    for member in members:
+        tenant_id = member.tenant_id
+        member_id = member.id
+        history = session.exec(
+            select(Consent).where(
+                Consent.tenant_id == tenant_id,
+                Consent.member_id == member_id,
+                Consent.scope_item == INGESTION_CONSENT_SCOPE,
+                Consent.consent_version == CONSENT_VERSION,
+            )
+        ).all()
+        if not history:
+            continue
+        if any(row.withdrawn_at is None for row in history):
+            continue
+        if not any(row.withdrawn_at is not None for row in history):
+            continue
+        purge_member_personal_data(session, tenant_id=tenant_id, member_id=member_id)
+        purged += 1
+    return purged
 
 
 def _anonymize_logins(
@@ -126,6 +155,8 @@ def run_retention(session: Session, *, now: datetime | None = None) -> dict[str,
     anonymized += _anonymize_logins(session, Commit, "author_login", "committed_at", meta_cutoff)
     session.flush()
 
+    purged_members = _purge_withdrawn_ingestion_members(session)
+
     counts = {
         "raw_events_deleted": len(raw_rows),
         "pulse_deleted": len(pulse_rows),
@@ -133,6 +164,7 @@ def run_retention(session: Session, *, now: datetime | None = None) -> dict[str,
         "summaries_deleted": len(summary_rows),
         "findings_soft_deleted": len(findings),
         "logins_anonymized": anonymized,
+        "members_purged": purged_members,
     }
     audit = AuditService()
     if affected_tenants:

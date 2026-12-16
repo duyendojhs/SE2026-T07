@@ -298,8 +298,35 @@ def test_worker_evaluate_tenant_rules_job_persists_findings(
 
 def test_worker_rules_cron_and_functions_registered() -> None:
     assert worker_module.evaluate_tenant_rules in worker_module.WorkerSettings.functions
+    assert worker_module.purge_member_job in worker_module.WorkerSettings.functions
     cron_targets = {
         getattr(job, "coroutine", None) for job in worker_module.WorkerSettings.cron_jobs
     }
     assert worker_module.run_rules_sweep in cron_targets
     assert worker_module.run_retention_job in cron_targets
+
+
+def test_worker_purge_member_job_anonymizes_member(
+    session: Session, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.models import Member
+
+    tenant, _repo = _seed(session, slug="worker-purge")
+    member = Member(tenant_id=tenant.id, github_id=9101, login="alice", role="member")
+    session.add(member)
+    session.commit()
+    session.refresh(member)
+
+    monkeypatch.setattr(worker_module, "engine", engine)
+    payload = asyncio.run(
+        worker_module.purge_member_job({}, str(tenant.id), str(member.id))
+    )
+    assert payload["status"] == "purged"
+    session.expire_all()
+    refreshed = session.get(Member, member.id)
+    assert refreshed is not None and refreshed.login.startswith("withdrawn-")
+    # Unknown member is a no-op result, not an exception.
+    missing = asyncio.run(
+        worker_module.purge_member_job({}, str(tenant.id), "00000000-0000-0000-0000-000000000000")
+    )
+    assert missing == {"status": "not_found"}
