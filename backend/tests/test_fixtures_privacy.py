@@ -12,6 +12,8 @@ FORBIDDEN_KEYS = {
     "file_content",
     "encoded_content",
     "body",
+    "body_html",
+    "body_text",
     "commit_body",
     "comment_body",
     "authorization",
@@ -57,7 +59,7 @@ def test_adversarial_fixture_is_explicit_and_scrubbed_by_production_filter() -> 
     payload = json.loads(fixture.read_text(encoding="utf-8"))
     clean, stripped = strip_payload(payload)
 
-    assert stripped == 18
+    assert stripped == 20
     issue = clean["payload"]["issue"]
     assert not FORBIDDEN_KEYS.intersection(collect_keys(clean))
     assert "title" in issue

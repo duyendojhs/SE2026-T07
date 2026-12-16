@@ -18,6 +18,8 @@ def test_metadata_endpoints_are_allowed() -> None:
     assert_allowed("/repositories/1382541687/issues?state=all&page=2")
     assert_allowed("/repositories/1382541687/pulls/12/commits")
     assert_allowed("/repositories/1382541687/pulls/12/reviews")
+    assert_allowed("/user/installations?per_page=100")
+    assert_allowed("https://api.github.com/user/installations?per_page=100&page=2")
 
 
 @pytest.mark.parametrize(
@@ -42,6 +44,8 @@ def test_strip_payload_removes_code_and_comment_content() -> None:
     payload = {
         "title": "metadata only",
         "body": "comment body",
+        "body_html": "<p>comment body</p>",
+        "body_text": "comment body",
         "patch": "@@ -1 +1 @@",
         "diff_hunk": "@@ -2 +2 @@ invented hunk",
         "Authorization": "Bearer secret-token",
@@ -55,9 +59,11 @@ def test_strip_payload_removes_code_and_comment_content() -> None:
 
     clean, stripped = strip_payload(payload)
 
-    assert stripped == 7
+    assert stripped == 9
     assert clean == {"title": "metadata only", "nested": {"keep": 1}}
     assert "body" not in clean
+    assert "body_html" not in clean
+    assert "body_text" not in clean
     assert "Authorization" not in clean
 
 
