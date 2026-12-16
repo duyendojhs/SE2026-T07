@@ -102,9 +102,21 @@ docker compose up -d --build
 docker compose ps   # backend/web should turn healthy
 ```
 
+The web image bakes the backend origin at build time. It defaults to
+`http://localhost:8000`; set `NEXT_PUBLIC_API_ORIGIN` in `.env` (or the
+shell) before building if the API is served from another origin:
+
+```bash
+NEXT_PUBLIC_API_ORIGIN=http://localhost:8000 docker compose up -d --build web
+```
+
+`compose.yml` passes that value as the `NEXT_PUBLIC_API_ORIGIN` build arg
+of `frontend/Dockerfile`, which also exports `NEXT_PUBLIC_FINDINGS_API_ORIGIN`
+from the same value. Keep `CORS_ORIGINS` in sync with the web origin.
+
 | Service | URL |
 |---|---|
-| Web (Foundation shell) | http://localhost:3000 |
+| Web app (dashboard, progress, findings, consents, summary, privacy, transparency) | http://localhost:3000 |
 | Backend API | http://localhost:8000/health |
 
 Login and install flow (requires the GitHub App values in `.env`, see
