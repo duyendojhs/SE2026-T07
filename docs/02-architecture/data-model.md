@@ -1,6 +1,6 @@
 # Data Model — GitHub Project Coach (SE2026-T07)
 
-**Status:** matches the live schema in `backend/app/models.py` + migration `3ffc12e866fb_initial_s1_schema` at S1. Tables not yet in code are listed separately — never drawn as existing.
+**Status:** matches the live schema in `backend/app/models.py` + migrations through `a3b4c5d6e7f8` (P2). Tables not yet in code are listed separately - never drawn as existing.
 **Related:** [`architecture.md`](architecture.md) · [`../../docs/BUILD-CONTRACT.md`](../BUILD-CONTRACT.md) §4 · [`../../PRIVACY.md`](../../PRIVACY.md)
 
 ## 1. ERD (current schema)
@@ -66,6 +66,10 @@ erDiagram
     string author_login
     json assignee_logins
     json labels
+    datetime closed_at
+    string closed_by_login
+    int milestone_number
+    string milestone_title
     bool is_stale
   }
   PULL_REQUESTS {
@@ -164,7 +168,7 @@ Supporting tables without drawn relations: `raw_events` (filtered payload + `pay
 
 - Every business table carries `tenant_id` (except global tables such as `processed_deliveries`, used as a global dedupe PK).
 - `tenant_id` is resolved from session + URL; client-supplied values are never trusted.
-- Required test: two tenants cannot see each other's data. **Current state: only the repo list is covered (partial, NFR-12)** — extend to issue/PR/review/finding/audit in S2.
+- Required test: two tenants cannot see each other's data. Current state: covered for auth/install ownership, repos, issues, PRs, reviews, findings, dashboard/progress, summary, consents, the contribution map, retention/purge and audit (`test_tenant_isolation.py`, `test_closed_by_attribution.py`, `test_consents_api.py`). Keep a case for every new `tenant_id` table (NFR-12).
 
 ## 5. Retention
 
@@ -177,10 +181,13 @@ Supporting tables without drawn relations: `raw_events` (filtered payload + `pay
 | Pulse response | 90 days, aggregate only at `n ≥ 3` |
 | Personal data on request | Deleted/anonymized within 24h, recorded in audit |
 
-## 6. Not in schema yet (never drawn as existing)
+## 6. Schema additions delivered after S1
 
-| Table/column | Added when |
-|---|---|
-| `pr_files` (per-file path/additions/deletions) | S3, only if readiness map (FR-26) needs it |
-| `findings.deleted_at` (soft delete) | S4a, with retention |
-| AI-flag columns `commit.ai_coauthored`, `pr.ai_signal` + `pr.ai_signal_reason` | When consent (c) is locked via ADR-013; no columns today |
+| Table/column | Purpose | Migration |
+|---|---|---|
+| `pr_files` (per-file path/additions/deletions) | Readiness/module coverage without code content | `d9e2f3a4b5c6` |
+| `findings.deleted_at` (soft delete) | Retention without hard delete | `e1a2b3c4d5e6` |
+| `commit.ai_coauthored`, `pr.ai_signal`, `pr.ai_signal_reason` | Self-declared AI annotation gated by consent (c) | `b7e4a91c2d08` |
+| `consents` history + active-scope unique index | Grant/withdraw audit trail | `b7e4a91c2d08`, `f2b3c4d5e6f7` |
+| `issues.milestone_*` | Milestone completion and `scope_change` | `f2b3c4d5e6f7` |
+| `issues.closed_by_login` | Closer attribution for the contribution map | `a3b4c5d6e7f8` |

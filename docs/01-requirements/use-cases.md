@@ -1,6 +1,6 @@
 # Use Cases — GitHub Project Coach (SE2026-T07)
 
-**Status:** use-case specification for the SRS. `metrics/`, `rules/`, and the frontend dashboard land in S2/S3 (see per-UC status).
+**Status:** use-case specification for the SRS. Backend modules and the workspace frontend pages are delivered; live external steps (real install, funded LLM) remain as noted per UC.
 **Related:** [`product-brief.md`](product-brief.md) · [`mvp-acceptance.md`](mvp-acceptance.md) · [`../02-architecture/architecture.md`](../02-architecture/architecture.md) · [`../adr/ADR-009-no-individual-score.md`](../adr/ADR-009-no-individual-score.md)
 
 ## 1. Actors
@@ -56,12 +56,12 @@ flowchart LR
 | UC-01 | GitHub OAuth login | Lead, Member | FR-01 | Done (S1) |
 | UC-02 | Install GitHub App, select repo | Lead | FR-02 | Partial — code + offline tests; live install unconfirmed |
 | UC-03 | Sync metadata (backfill + webhook) | System / Lead on demand | FR-03, FR-04, FR-05 | Done (S1) |
-| UC-04 | View dashboard and findings | Member, Lead | FR-08, FR-09 | Planned (S2 API, S3 UI) |
-| UC-05 | View contribution map | Member, Lead | FR-16 | Planned (S2–S3) |
-| UC-06 | View progress report | Member, Lead | FR-24 | Planned (S2 backend, S3 UI) |
-| UC-07 | View weekly summary | Member, Lead | FR-10 | Planned (S3) |
-| UC-08 | Manage / withdraw consent | Member | FR-11 | Partial — PRIVACY.md exists; web withdrawal flow missing |
-| UC-09 | Verify audit and transparency | Lead, Member | FR-19 | Partial — `/audit/verify` exists |
+| UC-04 | View dashboard and findings | Member, Lead | FR-08, FR-09 | Done — API + `/`, `/findings`, `/findings/[id]` |
+| UC-05 | View contribution map | Member, Lead | FR-16 | Done — API + `/contribution-map` (consent-gated rows) |
+| UC-06 | View progress report | Member, Lead | FR-24 | Done — API + `/progress` |
+| UC-07 | View weekly summary | Member, Lead | FR-10 | Done — API + `/weekly-summary` (template path default; LLM off until funded eval passes) |
+| UC-08 | Manage / withdraw consent | Member | FR-11 | Done — API + `/settings/consents` (grant, withdrawal notices, viewer read-only) |
+| UC-09 | Verify audit and transparency | Lead, Member | FR-19 | Done — `/audit/verify` + `/transparency` |
 
 ## 4. Core use cases
 
@@ -87,7 +87,7 @@ flowchart LR
 
 ### UC-05 — Contribution map
 
-- **Main flow:** open the map → person x activity matrix (PRs opened, reviews, issues closed, commits); any two members see **the same data at the same depth**; no lead-only view.
+- **Main flow:** open the map → person x activity matrix (PRs opened, reviews, issues closed, commits); any two members see **the same data at the same depth**; no lead-only view. Closed issues are attributed to the recorded closer (`closed_by_login`), with the legacy assignee list as fallback.
 - **Alternative:** commit column hidden with a note when data is unreliable (default-branch-only, squash merges, email mismatch); a member who withdrew consent disappears from the map.
 - **Postcondition:** no total score, no ranking, no sorting by total activity.
 

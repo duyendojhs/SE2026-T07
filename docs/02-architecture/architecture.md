@@ -1,6 +1,6 @@
 # Architecture — GitHub Project Coach (SE2026-T07)
 
-**Status:** in-repo architecture document. Frontend implementation describes this revision; backend status retains its historical S0/S1 snapshot. Future modules are explicitly marked as targets, not implemented capabilities.
+**Status:** in-repo architecture document, reconciled after P0–P2. Backend modules (metrics, rules, AI, contributions, consents, dashboard, summary) and the workspace frontend pages are implemented; future extensions are marked as targets, not implemented capabilities.
 **Related:** [`data-model.md`](data-model.md) · [`sequences.md`](sequences.md) · [`../01-requirements/use-cases.md`](../01-requirements/use-cases.md) · [`../adr/`](../adr/README.md) · [`../BUILD-CONTRACT.md`](../BUILD-CONTRACT.md)
 
 Foundations: [ADR-001 modular monolith](../adr/ADR-001-modular-monolith.md) · [ADR-006 PostgreSQL](../adr/ADR-006-postgresql.md) · [ADR-003 metadata-only](../adr/ADR-003-metadata-only.md).
@@ -43,39 +43,40 @@ flowchart TB
     GHc[github/<br/>client - rate limit - allowlist]
     ING[ingestion/<br/>backfill - webhook - normalizer]
     AUD[audit/<br/>hash chain - verify]
-    FUT[metrics/ contributions/ rules/ ai/<br/>S2-S3 - not yet present]
+    FUT[metrics/ contributions/ rules/ ai/<br/>snapshots - rules - narration]
   end
-  FE -->|REST| API2
+  FE -->|REST JSON| API2
   API2 --> AUTH
   API2 --> ING
   AUTH --> GHc
   ING --> GHc
-  ING -. "S2: facts" .-> FUT
-  FUT -. "findings" .-> API2
+  ING --> FUT
+  FUT --> API2
   API2 --> AUD
   API2 --> DB2[(PostgreSQL)]
   ING --> DB2
+  API2 -. "facts only" .-> LLM2[LLM provider - optional]
 ```
 
 ## 3. Current state vs target
 
-Frontend entries describe the implementation in this revision, not a claim that
-the candidate has merged into main. Backend entries retain their existing
-historical status; implementation evidence is maintained on the relevant issues.
+The table reflects the code merged through P2. External live steps (real
+GitHub App install, funded LLM key) are verified manually and are not claimed
+by offline tests.
 
 | Area | Documented implementation | Target | Location |
 |---|---|---|---|
-| API (`/health`, `/ready`, `/api/v1/...`) | Present (S1) | Findings/metrics/contribution endpoints (S2) | `backend/app/api/` |
-| OAuth auth + session + tenant resolution | Present (S1) | Keep boundaries | `backend/app/auth/` |
-| GitHub client: rate limit, retry, allowlist, ETag | Present | GraphQL `pr_files` only if readiness map needs it (S3, conditional) | `backend/app/github/` |
-| Ingestion: 90-day backfill, webhook, normalizer + strip | Present (S1) | Add PR-filtering from issues endpoint + test (FR-05 remainder) | `backend/app/ingestion/` |
-| Audit hash chain + verify API | Present (S1) | Canonical JSON + checkpoint anchored outside DB (before S5) | `backend/app/audit/` |
-| Schema + migration `3ffc12e866fb_initial_s1` | Present (S1) | `findings.deleted_at` (S4a), `pr_files` (S3 if needed) | `backend/app/models.py`, `backend/alembic/` |
-| Metrics / contributions / rules | **No directories yet** | `[PLANNED]` per sprint; never created empty ahead of time | — |
-| AI narration + fallback | **Not present** | `[PLANNED]` S3, mock by default | — |
-| Frontend foundation | Implemented candidate: shell, navigation, enforced boundaries and offline tests; static checks verified | Business screens planned S3; final-revision browser and Docker runtime acceptance pending | `frontend/src/`, `frontend/tests/` |
-| ARQ worker service in compose | No worker service | Add in S2 when webhooks process async for real | `compose.yml` |
-| Web service in compose | Frontend Dockerfile and web service present | Maintain image build and runtime acceptance | `compose.yml`, `frontend/` |
+| API (`/health`, `/ready`, `/api/v1/...`) | Present — auth, repos/sync, findings, dashboard, progress, contribution map, consents, summary, audit, graph, readiness, coaching, pulse, exports | Maintain contracts | `backend/app/api/` |
+| OAuth auth + session + tenant resolution | Present — ownership check on install; tenant from session | Live browser install confirmation | `backend/app/auth/` |
+| GitHub client: rate limit, retry, allowlist, ETag | Present | GraphQL `pr_files` only if readiness map needs it | `backend/app/github/` |
+| Ingestion: 90-day backfill, webhook, normalizer + strip | Present — PR filtering, milestones, closer attribution (`closed_by_login`), AI trailer detection | Keep event coverage tests | `backend/app/ingestion/` |
+| Audit hash chain + verify API | Present — canonical JSON + external checkpoint | Maintain archive policy | `backend/app/audit/` |
+| Schema + migrations | Present through `a3b4c5d6e7f8` (milestones, findings soft delete, consents, `pr_files`, AI columns, `closed_by_login`) | Add a chained migration for every schema change | `backend/app/models.py`, `backend/alembic/` |
+| Metrics / contributions / rules | Present — snapshots, weak-signal `n < 6`, rules registry/runner, contribution map (consent-gated) | Keep rule tests and determinism | `backend/app/{metrics,contributions,rules}/` |
+| AI narration + fallback | Present — facts, prompt, validator, Mock/OpenAI/Gemini adapters, daily budget, 20-case eval; template default with LLM off | Funded real-model eval | `backend/app/ai/` |
+| Workspace frontend | Present — `/`, `/progress`, `/findings`, `/findings/[id]`, `/contribution-map`, `/weekly-summary`, `/settings/consents`, `/transparency`, `/privacy`, `/login`, `/install`, `/not-authorized`; offline tests | Browser/Docker runtime acceptance | `frontend/src/`, `frontend/tests/` |
+| ARQ worker service in compose | Present | Keep retry/backoff coverage | `compose.yml`, `backend/app/worker.py` |
+| Web service in compose | Present — `NEXT_PUBLIC_API_ORIGIN` build arg, Dockerfile | Runtime acceptance | `compose.yml`, `frontend/` |
 
 ## 4. Components and responsibilities
 
@@ -87,12 +88,13 @@ historical status; implementation evidence is maintained on the relevant issues.
 | `auth/` | OAuth, session, RBAC, tenant resolution | Business GitHub API calls | Present |
 | `github/` | Client, per-installation token, rate limit, retry, field allowlist | Compute metrics | Present |
 | `ingestion/` | Backfill, webhook, normalize, idempotency | Decide rules | Present |
-| `metrics/` | Team metrics, censoring, `n` reporting | Call the LLM | Planned (S2) |
-| `contributions/` | Person x activity counts, symmetric display | Scores, ranking, composite indices | Planned (S2) |
-| `rules/` | YAML DSL, evaluator, registry, evidence | Touch the DB directly (receives facts) | Planned (S2) |
-| `ai/` | Prompt, grounding, citation, validator, mock, fallback | Compute numbers, rank findings | Planned (S3) |
+| `metrics/` | Team metrics, censoring, `n`, weak signal (`n < 6`), cache | Call the LLM | Present |
+| `contributions/` | Person x activity counts, symmetric display, closer attribution with assignee fallback | Scores, ranking, composite indices | Present |
+| `rules/` | YAML DSL, evaluator, registry, evidence | Touch the DB directly (receives facts) | Present |
+| `ai/` | Prompt, grounding, citation, validator, providers, budget, eval, template fallback | Compute numbers, rank findings | Present (LLM off by default) |
 | `audit/` | Append-only hash chain, verify | Allow edit/delete | Present |
-| `graph/`, `coaching/`, `pulse/`, `simulation/`, `exports/` | S4–S5 extensions | — (see traceability) | Planned |
+| `graph/`, `coaching/`, `pulse/`, `exports/` | Should/Could extensions | — (see traceability) | Present |
+| `simulation/` | Simulator/backtest | — | Planned (extension) |
 
 ### 4.2. Frontend modules
 
@@ -100,8 +102,8 @@ historical status; implementation evidence is maintained on the relevant issues.
 |---|---|---|---|
 | `src/app` | Single App Router, document/workspace layouts and composition | Own business logic or imply authentication | Implemented candidate |
 | `src/shared` | Consumed shell/UI components and navigation | Import app/features/domain or own business fetching | Implemented candidate |
-| `src/features` | Future feature UI, behavior and feature-specific access | Import app or private cross-feature implementations | Target; not created |
-| `src/domain` | Future shared pure business concepts and local domain logic | Import app/features/shared or external packages without approval | Target; not created |
+| `src/features` | Feature UI and data adapters for dashboard, progress, findings, map, consents, summary, privacy, transparency | Import app or private cross-feature implementations | Implemented |
+| `src/domain` | Reserved for shared pure business concepts | Import app/features/shared or external packages without approval | Target; not created |
 | `frontend/tests` | Offline component, routing and architecture regression tests | Become production dependencies or live under `src` | Implemented candidate |
 
 Server Components are the default. Interactive shell and active navigation are
@@ -155,10 +157,12 @@ No business contracts or API adapters are added.
 
 ## 6. Main data flow
 
-The Foundation candidate does not call APIs or implement authentication. The
-workspace route group composes UI only and is not an authentication boundary.
-Future feature issues own backend contract integration; metrics, rule evaluation
-and narration remain backend responsibilities.
+The workspace pages call the backend REST API with session cookies; the tenant
+slug comes from `/api/v1/me`, never from the URL or client input. The route
+group is a UI composition boundary, not the authorization boundary: FastAPI
+resolves the session and tenant for every business request. Metrics, rule
+evaluation and narration remain backend responsibilities; the frontend only
+renders responses and consent actions.
 
 ```text
 GitHub webhook --> verify signature --> dedupe delivery_id --> queue
@@ -181,31 +185,26 @@ Per-flow detail in [`sequences.md`](sequences.md). Data boundaries in [`data-mod
 - CI (`.github/workflows/ci.yml`): governance audit (core files exist) · backend Ruff/mypy/Alembic/pytest (PostgreSQL service, offline) · frontend `npm ci` + build · compose config check.
 - Tests run offline from `backend/tests/fixtures/` + `httpx.MockTransport`; CI makes no external calls.
 
-Frontend checks now include lint, typecheck, formatting, offline Vitest tests and
-production build after lockfile installation. Existing backend gates are retained.
-Tooling uses Tailwind 3/PostCSS, Lucide, Prettier, Vitest 4 with Vite 6 (Node 20
-and existing Node typings compatibility), jsdom and Testing Library. Next.js and
-eslint-config-next remain exactly 16.4.5. The frontend-only Docker context stays
-unchanged. Foundation requires no environment variables or API configuration.
-Local component tests do not prove native browser focus or responsive behavior.
-Final-revision Docker image/runtime verification and real-browser keyboard,
-modal focus and responsive acceptance remain pending. Compose configuration
-checks and production builds do not replace runtime checks. Record
-revision-specific results and environment limitations on Issue #136. Local
-checks and GitHub Actions are separate evidence; CI runs on main pushes and
-pull requests.
+Frontend checks include lint, typecheck, formatting, offline Vitest tests and
+production build after lockfile installation. Tooling uses Tailwind 3/PostCSS,
+Lucide, Prettier, Vitest 4 with Vite 6 (Node 20 and existing Node typings
+compatibility), jsdom and Testing Library. Next.js and eslint-config-next remain
+exactly 16.4.5. The API origin is baked at build time (`NEXT_PUBLIC_API_ORIGIN`,
+default `http://localhost:8000`); compose passes it as a build arg and keeps
+`CORS_ORIGINS` aligned. Local component tests do not prove native browser focus
+or responsive behavior; final browser/Docker runtime acceptance remains a manual
+step. Local checks and GitHub Actions are separate evidence; CI runs on main
+pushes and pull requests.
 
 ## 8. Known deviations: design vs repo
 
 | Item | Contract/guide | Current repo | Resolution |
 |---|---|---|---|
 | Table names | `repos`, `reviews` | `repositories`, `pr_reviews` | Keep code; mapping in data-model |
-| Worker service | ARQ worker in compose | Not present | Add in S2 |
-| `pr_files` | Table for module graph | Not present | Add in S3 only if FR-26 needs it |
-| `findings.deleted_at` | Soft delete | No column yet | Migration in S4a |
 | HTTP mock | Guide says respx | `httpx.MockTransport` | Keep current |
+| LLM enabled | Optional real model | Default `LLM_ENABLED=false`; template + MockProvider unless a real key passes the eval | Intentional, documented in `docs/04-quality/llm-eval-results.md` |
+| Next.js / React | Baseline pins | Next.js 16.4.5 with React 18 (deprecation warning) | Keep baseline; upgrade separately |
 
-Foundation limitations: Guide references remain in frozen documents. Existing
-backend status tables predate current implementation; their modernization is
-outside #136. React 18 emits a Next.js deprecation warning but remains unchanged
-under the baseline constraint.
+Remaining limitations: the live GitHub App install needs the manual App setting
+plus a browser run; the Docker Compose end-to-end demo needs Docker Desktop
+running locally; offline tests never call GitHub or a real LLM.

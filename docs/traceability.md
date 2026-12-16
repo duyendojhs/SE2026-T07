@@ -14,18 +14,18 @@ with Should/Could/Stretch kept separate from Must.
 | FR-02 | Install GitHub App, verify `installation_id` belongs to user | Must | `github/app_auth.py`, `auth/service.py`, `api/auth.py` | `test_github_app_auth.py`, `test_auth_multitenant.py` | Partial — code + tests done; live install needs the GitHub App setting "Request user authorization during installation" and a browser run |
 | FR-03 | 90-day metadata backfill (configurable), resumable | Must | `ingestion/backfill.py` | `test_backfill.py`, `test_milestones.py` | Done |
 | FR-04 | Idempotent webhook intake | Must | `github/webhook.py`, `api/webhooks.py`, `worker.py` | `test_webhook.py`, `test_worker.py` | Done |
-| FR-05 | Normalize issue/PR/review/commit; filter PRs from issues | Must | `ingestion/normalizer.py`, `ingestion/processor.py` | `test_normalizer.py`, `test_allowlist.py`, `test_milestones.py` | Done |
+| FR-05 | Normalize issue/PR/review/commit; filter PRs from issues | Must | `ingestion/normalizer.py`, `ingestion/processor.py` | `test_normalizer.py`, `test_allowlist.py`, `test_milestones.py`, `test_closed_by_attribution.py` | Done |
 | FR-06 | Team-level metrics | Must | `metrics/service.py`, `metrics/snapshot.py` | `test_metrics.py`, `test_snapshot.py` | Done |
 | FR-07 | Rule engine (YAML DSL, ADR-004) | Must | `rules/` (`engine.py`, `registry.py`, `loader.py`, `runner.py`) | `tests/rules/*`, `test_rule_runner_e2e.py` | Done |
 | FR-08 | Findings API + evidence | Must | `models.Finding`, `rules/runner.py`, `api/findings.py` | `test_findings_api.py`, `test_rule_runner_e2e.py` | Done |
-| FR-09 | Overview dashboard | Must | `api/dashboard.py`, `metrics/cache.py` (UI planned) | `test_dashboard_progress_api.py` | Partial — API done (KPIs, weak signal, top 3, cache, fallback); `/` page pending |
+| FR-09 | Overview dashboard | Must | `api/dashboard.py`, `metrics/cache.py`, `frontend/src/features/dashboard/` | `test_dashboard_progress_api.py`, `frontend/tests/dashboard-page.test.tsx` | Done — API (KPIs, weak signal, top 3, cache, fallback) and `/` page |
 | FR-10 | Weekly summary with citations | Must | `ai/` (`facts.py`, `prompt.py`, `validator.py`, `service.py`, `providers.py`, `eval.py`), `api/summary.py` | `test_weekly_summary_api.py`, `test_weekly_summary_facts.py`, `test_weekly_summary_service.py`, `test_llm_providers.py`, `docs/04-quality/llm-eval-results.md` | Done (template path default; LLM provider adapters + eval done, LLM stays off until a funded real key passes the eval) |
-| FR-11 | Audit log + privacy statement | Must | `audit/service.py`, `consents/service.py`, `api/consents.py`, `PRIVACY.md` | `test_audit.py`, `test_audit_api.py`, `test_fixtures_privacy.py`, `test_consents_api.py` | Partial — audit, consents and `PRIVACY.md` done; web `/privacy` page pending |
+| FR-11 | Audit log + privacy statement | Must | `audit/service.py`, `consents/service.py`, `api/consents.py`, `PRIVACY.md`, `frontend/content/PRIVACY.md` | `test_audit.py`, `test_audit_api.py`, `test_fixtures_privacy.py`, `test_consents_api.py`, `frontend/tests/privacy-page.test.tsx` | Done — audit, consents, `PRIVACY.md` and the static `/privacy` page (byte-identical copy check) |
 | FR-12 | Rate-limit handling + retry | Must | `github/client.py` | `test_rate_limit.py` | Done |
 | FR-13 | Offline mocks + rule tests | Must | `backend/tests/fixtures/`, `mocks/`, `tests/rules/` | `test_backfill.py`, `test_webhook.py`, `test_mock_github_client.py`, `tests/rules/*` | Done |
 | FR-14 | Working agreement | Should | `api/coaching.py` | `test_coaching_api.py` | Done (API) |
 | FR-15 | Intervention ledger | Should | `api/coaching.py` | `test_coaching_api.py` | Done (API) |
-| FR-16 | Contribution map (symmetric, score-free, ADR-009) | Must | `contributions/service.py`, `api/contribution_map.py` | `test_contribution_map.py`, `test_consents_api.py` | Done (API; UI pending) |
+| FR-16 | Contribution map (symmetric, score-free, ADR-009) | Must | `contributions/service.py`, `api/contribution_map.py`, `frontend/src/features/contribution-map/` | `test_contribution_map.py`, `test_closed_by_attribution.py`, `test_consents_api.py`, `frontend/tests/contribution-map-page.test.tsx` | Done — API and `/contribution-map` page |
 | FR-16b | Collaboration graph | Should | `graph/service.py`, `api/collaboration_graph.py` | `test_collaboration_graph.py` | Done (API) |
 | FR-17 | Simulator + backtest | Could | — | — | Planned (S4b) |
 | FR-18 | Synthetic teams + benchmark | Could | `benchmark/generator.py` | `tests/benchmark/` | Partial (generator done, benchmark harness pending) |
@@ -34,10 +34,11 @@ with Should/Could/Stretch kept separate from Must.
 | FR-21 | Q&A on facts | Stretch | — | — | Planned if time (S5) |
 | FR-22 | Weekly pulse + Perception Gap | Should | `api/pulse.py`, `ingestion/retention.py` | `test_pulse_api.py`, `test_retention.py` | Done (API) |
 | FR-23 | Repo Replay timeline | Could | — | — | Planned if time (S5) |
-| FR-24 | Progress report (issues/PRs/milestone) | Must | `api/dashboard.py` (`/progress`), `metrics/service.py` | `test_dashboard_progress_api.py`, `test_metrics.py` | Partial — API done (4-week series, milestones `x/y`, hidden empty, no-milestone fallback, `scope_change` unknown); page pending |
+| FR-24 | Progress report (issues/PRs/milestone) | Must | `api/dashboard.py` (`/progress`), `metrics/service.py`, `frontend/src/features/progress/` | `test_dashboard_progress_api.py`, `test_metrics.py`, `frontend/tests/progress-page.test.tsx` | Done — API (4-week series, milestones `x/y`, hidden empty, no-milestone fallback, `scope_change` unknown) and `/progress` page |
 | FR-25 | Review depth; rule independent of AI flag | Should | `rules/review_depth.py`, `ingestion/ai_signal.py`, `consents/service.py` | `test_ai_signal.py`, `tests/rules/test_review_depth_rule.py`, `test_consents_api.py` | Done |
 | FR-26 | Readiness map (module x member) | Should | `readiness/service.py`, `api/readiness.py` | `test_readiness.py`, `test_pr_files.py` | Done (API) |
 | FR-27 | Milestone forecast (P50–P80) | Should | `metrics/forecast.py` | `test_forecast.py` | Done |
+| FR-28 | Issue closer attribution (`closed_by_login`) | Must | `models.Issue`, `ingestion/normalizer.py`, `ingestion/processor.py`, `ingestion/backfill.py`, `api/contribution_map.py` | `test_closed_by_attribution.py` | Done — webhook sender, issue `closed_by`, backfill preservation, closer-based map counts with assignee fallback; migration `a3b4c5d6e7f8` |
 
 ## 2. Consent & privacy controls (ADR-013)
 
@@ -62,7 +63,7 @@ never stored or logged (`test_fixtures_privacy.py`, `test_allowlist.py`,
 | Rule tests | `backend/tests/rules/` | Done — 11 test modules (stale issue/PR, WIP limit, review concentration/latency/depth, module coverage risk, loader, evaluator, determinism) |
 | Rate-limit handling | `github/client.py` | Done — `test_rate_limit.py` (403/`Retry-After`, exhaustion) |
 | Audit log | `audit/service.py` | Done — canonical JSON hashes + external checkpoint anchor (`AUDIT_CHECKPOINT_PATH`) |
-| Privacy statement | `PRIVACY.md` | Partial — content complete (scopes, withdrawal, AI flag, transient in-memory reads, 24h deletion, legal note); web `/privacy` page pending |
+| Privacy statement | `PRIVACY.md`, `/privacy` | Done — content complete (scopes, withdrawal, AI flag, transient in-memory reads, 24h deletion, legal note); `/privacy` serves the committed copy and a vitest test enforces byte equality |
 
 ## 4. ADR coverage
 
@@ -75,8 +76,7 @@ never stored or logged (`test_fixtures_privacy.py`, `test_allowlist.py`,
 
 ## 5. Open items
 
-1. FR-02: confirm live installation with the real GitHub App credential (manual App setting + browser run).
-2. FR-09/FR-11/FR-24: frontend pages (`/`, `/progress`, `/weekly-summary`, `/privacy`, `/transparency`, `/contribution-map`, consents) still pending.
-3. FR-10: run the 20-case eval against a funded real model and enable `LLM_ENABLED=true` only if the recorded targets pass; otherwise the template path remains.
-4. NFR-12: tenant-isolation tests now cover auth/install ownership, findings, dashboard/progress, summary, consents, retention and purge; keep adding a table-level case for every new `tenant_id` table.
-5. Handoff notes: the full Product Brief v1.2 is synced into `docs/01-requirements/product-brief.md` in the P2 docs PR.
+1. FR-02: confirm live installation with the real GitHub App credential (manual App setting + browser run). Offline tests cover ownership rejection; the browser step is not automatable here.
+2. FR-10: run the 20-case eval against a funded real model and enable `LLM_ENABLED=true` only if the recorded targets pass; otherwise the template path remains. The 2026-12-16 gateway run returned HTTP 402 for every model, so the LLM stays off (see `docs/04-quality/llm-eval-results.md`).
+3. NFR-12: tenant-isolation tests cover auth/install ownership, findings, dashboard/progress, summary, consents, retention, purge and the contribution map; keep adding a case for every new `tenant_id` table.
+4. Docker Compose end-to-end demo depends on Docker Desktop being running locally; CI verifies compose configuration and images, not the full browser flow.
