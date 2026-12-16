@@ -1,0 +1,183 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import HomePage from "@/app/(workspace)/page";
+import { ME_READY, stubApi } from "./mockApi";
+
+afterEach(() => vi.unstubAllGlobals());
+
+function kpi(
+  key: string,
+  value: number | null,
+  unit: string,
+  n: number,
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    key,
+    value,
+    as_of: "2026-12-10T12:00:00+00:00",
+    n,
+    unit,
+    weak_signal: n < 6,
+    ...extra,
+  };
+}
+
+interface DashboardShape {
+  as_of: string;
+  kpis: Record<string, Record<string, unknown>>;
+  has_milestones: boolean;
+  milestone_fallback: Record<string, unknown> | null;
+  top_findings: Array<Record<string, unknown>>;
+  [key: string]: unknown;
+}
+
+function dashboardPayload(
+  overrides: Record<string, unknown> = {},
+): DashboardShape {
+  return {
+    as_of: "2026-12-10T12:00:00+00:00",
+    kpis: {
+      prs_awaiting_review: kpi("prs_awaiting_review", 3, "prs", 4),
+      stale_issue_count: kpi("stale_issue_count", 2, "issues", 9),
+      milestone_completion: kpi("milestone_completion", 40.0, "percent", 5, {
+        meta: {
+          done: 2,
+          total: 5,
+          milestone: "Sprint 1",
+          label: "2/5 issues",
+          percent: 40.0,
+          hidden: false,
+        },
+      }),
+      review_concentration_hhi: kpi("review_concentration_hhi", 0.42, "hhi", 9),
+    },
+    has_milestones: true,
+    milestone_fallback: null,
+    top_findings: [
+      {
+        id: "finding-1",
+        rule_id: "stale_pr",
+        rule_version: 1,
+        severity: "warning",
+        confidence: "medium",
+        priority_score: 90,
+        status: "open",
+        title: "Stale open pull requests",
+        description: "Two PRs are waiting.",
+        scope: "team",
+        action: "Review the oldest PR.",
+        falsification: "If both PRs merge today.",
+        evidence: {},
+        metrics: { n: 4, weak_signal: true },
+        evidence_links: [],
+        dedupe_key: "stale_pr@v1:team:open",
+        detected_at: "2026-12-10T11:00:00+00:00",
+        resolved_at: null,
+      },
+    ],
+    ...overrides,
+  } as DashboardShape;
+}
+
+describe("overview dashboard", () => {
+  it("shows four KPIs with sample sizes, weak-signal badges, milestone counts and top findings", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/dashboard": () => ({
+        body: dashboardPayload(),
+      }),
+    });
+    render(<HomePage />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("kpi-prs_awaiting_review")).toHaveTextContent(
+        "3",
+      ),
+    );
+    expect(screen.getByText("PRs awaiting review")).toBeVisible();
+    expect(screen.getByText("Stale issues")).toBeVisible();
+    expect(screen.getByText("Review concentration (HHI)")).toBeVisible();
+    expect(
+      screen.getByTestId("kpi-prs_awaiting_review").parentElement,
+    ).toHaveTextContent("Weak signal");
+    expect(
+      screen.getByTestId("kpi-prs_awaiting_review").parentElement,
+    ).toHaveTextContent("n = 4");
+    expect(
+      screen.getByTestId("kpi-stale_issue_count").parentElement,
+    ).not.toHaveTextContent("Weak signal");
+    expect(screen.getByTestId("kpi-milestone_completion")).toHaveTextContent(
+      "40.0%",
+    );
+    expect(screen.getByText("2/5 issues")).toBeVisible();
+    const link = screen.getByRole("link", {
+      name: "Stale open pull requests",
+    });
+    expect(link).toHaveAttribute("href", "/findings/finding-1");
+  });
+
+  it("hides empty milestones and explains the throughput fallback", async () => {
+    const payload = dashboardPayload({ has_milestones: false });
+    payload.kpis.milestone_completion = kpi(
+      "milestone_completion",
+      null,
+      "percent",
+      0,
+      {
+        meta: {
+          done: 0,
+          total: 0,
+          milestone: null,
+          label: "0/0 issues",
+          percent: null,
+          hidden: true,
+        },
+      },
+    );
+    payload.milestone_fallback = {
+      metric: kpi("throughput_per_week", 2, "prs/week", 8),
+      reason: "No milestones found; showing weekly throughput instead.",
+    };
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/dashboard": () => ({ body: payload }),
+    });
+    render(<HomePage />);
+
+    await waitFor(() =>
+      expect(screen.getByText("No milestones found")).toBeVisible(),
+    );
+    expect(
+      screen.getByText(
+        "No milestones found; showing weekly throughput instead.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText("0/0 issues")).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("kpi-milestone_completion"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText(/Throughput:/)).toBeVisible();
+  });
+
+  it("asks unauthenticated users to sign in instead of calling tenant APIs", async () => {
+    const fetchMock = stubApi({
+      "GET /api/v1/me": () => ({
+        status: 401,
+        body: { detail: "not authenticated" },
+      }),
+    });
+    render(<HomePage />);
+    await waitFor(() =>
+      expect(screen.getByText("Sign in required")).toBeVisible(),
+    );
+    expect(
+      screen.getByRole("link", { name: "Sign in with GitHub" }),
+    ).toHaveAttribute(
+      "href",
+      expect.stringMatching(/\/api\/v1\/auth\/github\/login$/),
+    );
+    const calledPaths = fetchMock.mock.calls.map(([input]) => String(input));
+    expect(calledPaths.some((path) => path.includes("/tenants/"))).toBe(false);
+  });
+});
