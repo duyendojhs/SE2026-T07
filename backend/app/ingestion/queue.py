@@ -32,6 +32,28 @@ async def enqueue_webhook_event(delivery_id: str) -> bool:
     return True
 
 
+async def enqueue_member_purge(tenant_id: str, member_id: str) -> bool:
+    """Queue the withdrawal purge for one member (scope a).
+
+    Deterministic job id `purge:<tenant>:<member>` avoids duplicate purges
+    of the same member. Returns False when Redis/the worker is unavailable.
+    """
+    try:
+        pool = await create_pool(RedisSettings.from_dsn(settings.redis_url))
+        try:
+            await pool.enqueue_job(
+                "purge_member_job",
+                tenant_id,
+                member_id,
+                _job_id=f"purge:{tenant_id}:{member_id}",
+            )
+        finally:
+            await pool.close()
+    except Exception:  # noqa: BLE001 - caller falls back to inline processing
+        return False
+    return True
+
+
 async def enqueue_tenant_rules(tenant_id: str, *, defer_seconds: int = 30) -> bool:
     """Queue a debounced rule evaluation for one tenant.
 

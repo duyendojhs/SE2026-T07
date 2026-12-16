@@ -18,7 +18,7 @@ from app.core.config import settings
 from app.db import engine
 from app.ingestion.processor import process_raw_event
 from app.ingestion.queue import enqueue_tenant_rules
-from app.ingestion.retention import run_retention
+from app.ingestion.retention import purge_member_personal_data, run_retention
 from app.models import RawEvent, Tenant
 from app.rules.runner import execute_rules
 
@@ -70,6 +70,22 @@ async def run_rules_sweep(ctx: dict[str, Any]) -> int:
     return processed
 
 
+async def purge_member_job(
+    ctx: dict[str, Any], tenant_id: str, member_id: str
+) -> dict[str, Any]:
+    """Withdrawal purge for one member (ADR-013 scope a, #145)."""
+    with Session(engine) as session:
+        try:
+            counts = purge_member_personal_data(
+                session,
+                tenant_id=uuid.UUID(tenant_id),
+                member_id=uuid.UUID(member_id),
+            )
+        except ValueError:
+            return {"status": "not_found"}
+    return {"status": "purged", **counts}
+
+
 async def run_retention_job(ctx: dict[str, Any]) -> dict[str, int]:
     """Daily retention sweep (issue #70). Returns per-rule deleted counts."""
     with Session(engine) as session:
@@ -81,6 +97,7 @@ class WorkerSettings:
         process_webhook_event,
         evaluate_tenant_rules,
         run_rules_sweep,
+        purge_member_job,
         run_retention_job,
     ]
     cron_jobs: ClassVar[list[Any]] = [
