@@ -17,7 +17,7 @@ def all_matching_facts() -> dict[str, object]:
         "review_concentration_hhi.n": 6,
         "review_concentration_hhi.meta.bot_reviews_excluded": 0,
         "review_latency_hours": 49.0,
-        "review_latency_hours.n": 5,
+        "review_latency_hours.n": 6,
         "pr_changed_lines": 400,
         "first_approval_minutes": 4.0,
         "review_comment_count": 0,
