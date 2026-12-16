@@ -1,11 +1,12 @@
 """Deterministic team and progress metrics (FR-06, FR-24, issue #39).
 
 Pure computation over stored metadata facts. No DB access, no LLM.
-Every metric carries `as_of` and `n`. Samples with `n < 5` are weak
-signals. No percentages are produced. Unmerged PRs are censored for
-cycle time, never treated as zero (BUILD-CONTRACT I-14). Staleness uses
-the explicit `last_activity_at` fact, never the synced `updated_at`
-column (I-12). Bot logins never count as members (I-13).
+Every metric carries `as_of` and `n`. Samples with `n < 6` are weak
+signals. Milestone completion is the only metric that reports a
+percentage, together with absolute `x/y issues` counts. Unmerged PRs are
+censored for cycle time, never treated as zero (BUILD-CONTRACT I-14).
+Staleness uses the explicit `last_activity_at` fact, never the synced
+`updated_at` column (I-12). Bot logins never count as members (I-13).
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-WEAK_SIGNAL_MIN_N = 5
+WEAK_SIGNAL_MIN_N = 6
 DEFAULT_STALE_AFTER_DAYS = 14
 DEFAULT_WEEKS = 4
 
@@ -348,35 +349,109 @@ def prs_merged_per_week(
     return results
 
 
+def prs_awaiting_review(
+    prs: Sequence[PrFact], reviews: Sequence[ReviewFact], as_of: datetime
+) -> MetricResult:
+    """Open non-draft PRs that have not received a human review yet."""
+    as_of = _utc(as_of)
+    reviewed: set[int] = set()
+    for review in reviews:
+        if is_bot(review.reviewer_login):
+            continue
+        if _utc(review.submitted_at) <= as_of:
+            reviewed.add(review.pr_number)
+    considered = 0
+    awaiting = 0
+    for pr in prs:
+        if _utc(pr.created_at) > as_of:
+            continue
+        considered += 1
+        if pr.state.lower() != "open" or pr.is_draft:
+            continue
+        if pr.merged_at is not None and _utc(pr.merged_at) <= as_of:
+            continue
+        if pr.closed_at is not None and _utc(pr.closed_at) <= as_of:
+            continue
+        if pr.number not in reviewed:
+            awaiting += 1
+    return _result("prs_awaiting_review", float(awaiting), as_of, considered, unit="prs")
+
+
 def milestone_completion(
     issues: Sequence[IssueFact], milestone_title: str, as_of: datetime
 ) -> MetricResult:
-    """Closed/total for one milestone as absolute counts. No percentage."""
+    """Closed/total for one milestone: percent plus absolute `x/y issues`.
+
+    An empty milestone (no issues at `as_of`) has no percent and is hidden
+    by `all_milestones`. `n` is the issue total so `< 6` is a weak signal.
+    """
     as_of = _utc(as_of)
     scoped = [
         issue
         for issue in issues
         if issue.milestone_title == milestone_title and _utc(issue.created_at) <= as_of
     ]
+    total = len(scoped)
     done = sum(1 for issue in scoped if issue.state.lower() == "closed")
-    value = float(done) if scoped else None
+    percent = round(done / total * 100.0, 1) if total else None
+    label = f"{done}/{total} issues"
     return _result(
         "milestone_completion",
-        value,
+        percent,
         as_of,
-        len(scoped),
-        unit="issues",
-        meta={"done": done, "total": len(scoped), "milestone": milestone_title},
+        total,
+        unit="percent",
+        meta={
+            "done": done,
+            "total": total,
+            "milestone": milestone_title,
+            "label": label,
+            "percent": percent,
+            "hidden": total == 0,
+        },
     )
+
+
+def all_milestones(
+    issues: Sequence[IssueFact], as_of: datetime
+) -> list[MetricResult]:
+    """Milestone completion for every non-empty milestone, sorted by title.
+
+    Empty milestones are hidden. Callers with no milestones should fall
+    back to throughput with a stated reason (`has_milestones=false`).
+    """
+    titles = sorted(
+        {
+            issue.milestone_title
+            for issue in issues
+            if issue.milestone_title is not None and _utc(issue.created_at) <= _utc(as_of)
+        }
+    )
+    results = [milestone_completion(issues, title, as_of) for title in titles]
+    return [result for result in results if result.meta.get("total", 0) > 0]
 
 
 def scope_change(
     issues: Sequence[IssueFact], as_of: datetime, window_days: int = 7
 ) -> MetricResult:
-    """Issues assigned to a milestone inside the window ending at `as_of`."""
+    """Issues assigned to a milestone inside the window ending at `as_of`.
+
+    `milestone_assigned_at` only exists when observed from a `milestoned`
+    webhook; REST backfill never invents it. Without any timestamp the
+    metric is `unknown` (value None, n 0) rather than a fake zero.
+    """
     as_of = _utc(as_of)
     start = as_of - timedelta(days=window_days)
     stamped = [i for i in issues if i.milestone_assigned_at is not None]
+    if not stamped:
+        return _result(
+            "scope_change",
+            None,
+            as_of,
+            0,
+            unit="issues",
+            meta={"window_days": window_days, "status": "unknown"},
+        )
     count = 0
     for issue in stamped:
         assigned_at = issue.milestone_assigned_at
@@ -388,7 +463,7 @@ def scope_change(
         as_of,
         len(stamped),
         unit="issues",
-        meta={"window_days": window_days},
+        meta={"window_days": window_days, "status": "known"},
     )
 
 
