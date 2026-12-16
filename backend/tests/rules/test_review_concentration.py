@@ -41,5 +41,6 @@ def test_hhi_boundary_matches_but_small_or_missing_sample_is_suppressed() -> Non
         },
     )
     assert just_below is None
+    assert evaluate_rule(rule, facts(reviews=reviews_for({"a": 5}))) is None
     assert evaluate_rule(rule, facts(reviews=reviews_for({"a": 4}))) is None
     assert evaluate_rule(rule, facts()) is None

@@ -127,9 +127,35 @@ def test_response_contains_no_person_fields(client: TestClient, session: Session
     finding_a, _ = _seed_two_tenants(session)
     _login(client, SLUG_A, 9001)
     body = client.get(f"/api/v1/tenants/{SLUG_A}/findings/{finding_a.id}").json()
+    # No per-person keys at any depth and no identity values.
+    keys: set[str] = set()
+
+    def walk(value: object) -> None:
+        if isinstance(value, dict):
+            for key, child in value.items():
+                keys.add(str(key).lower())
+                walk(child)
+        elif isinstance(value, list):
+            for child in value:
+                walk(child)
+
+    walk(body)
+    for forbidden in (
+        "login",
+        "author",
+        "reviewer",
+        "rank",
+        "assignee",
+        "email",
+        "author_login",
+        "reviewer_login",
+        "score",
+        "points",
+    ):
+        assert forbidden not in keys
     payload = repr(body).lower()
-    for forbidden in ("login", "email", "author", "reviewer", "rank", "assignee"):
-        assert forbidden not in payload
+    assert "owner1" not in payload
+    assert "github_id" not in payload
 
 
 def test_acknowledge_is_idempotent_and_audited_once(

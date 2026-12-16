@@ -117,6 +117,7 @@ def test_run_retention_applies_every_rule_once(session: Session) -> None:
         "summaries_deleted": 1,
         "findings_soft_deleted": 1,
         "logins_anonymized": 1,
+        "members_purged": 0,
     }
     assert len(session.exec(select(RawEvent)).all()) == 1
     assert len(session.exec(select(PulseResponse)).all()) == 1

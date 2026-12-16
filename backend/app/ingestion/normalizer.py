@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from app.github.allowed_endpoints import comment_metadata, commit_subject
@@ -20,6 +20,12 @@ def parse_timestamp(value: Any, *, fallback: datetime | None = None) -> datetime
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
     return parsed.astimezone(UTC)
+
+
+def _parse_date(value: Any) -> date | None:
+    if not value:
+        return None
+    return parse_timestamp(value).date()
 
 
 def is_pull_request_payload(payload: dict[str, Any]) -> bool:
@@ -56,6 +62,16 @@ def normalize_issue(
 ) -> dict[str, Any]:
     if is_pull_request_payload(payload):
         raise ValueError("pull request payload must use normalize_pull_request, not normalize_issue")
+    milestone_raw = payload.get("milestone")
+    milestone: dict[str, Any] = milestone_raw if isinstance(milestone_raw, dict) else {}
+    milestone_number_raw = milestone.get("number")
+    milestone_number = (
+        int(milestone_number_raw) if milestone_number_raw is not None else None
+    )
+    milestone_title = (
+        str(milestone["title"])[:300] if milestone.get("title") else None
+    )
+    has_milestone = milestone_number is not None or milestone_title is not None
     return {
         "tenant_id": tenant_id,
         "repo_id": repo_id,
@@ -78,6 +94,11 @@ def normalize_issue(
         "updated_at": parse_timestamp(payload.get("updated_at")),
         "closed_at": (
             parse_timestamp(payload["closed_at"]) if payload.get("closed_at") else None
+        ),
+        "milestone_number": milestone_number,
+        "milestone_title": milestone_title,
+        "milestone_due_on": (
+            _parse_date(milestone.get("due_on")) if has_milestone else None
         ),
     }
 

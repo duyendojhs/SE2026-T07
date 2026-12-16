@@ -17,7 +17,9 @@ from sqlmodel import select
 from app.api.deps import DbSession
 from app.audit.service import AuditService
 from app.auth.dependencies import require_role, require_session, require_tenant
+from app.metrics.cache import invalidate_dashboard_cache
 from app.models import Finding, Repository, Tenant
+from app.rules.runner import lookup_rule_meta
 
 router = APIRouter(prefix="/api/v1/tenants/{slug}", tags=["findings"])
 
@@ -29,27 +31,41 @@ def _tenant_id(session: DbSession, slug: str) -> uuid.UUID:
     return tenant.id
 
 
-def _repo_full_name(session: DbSession, repo_id: uuid.UUID) -> str | None:
+def _repo_full_name(session: DbSession, repo_id: uuid.UUID | None) -> str | None:
+    if repo_id is None:
+        return None
     repo = session.get(Repository, repo_id)
     return repo.full_name if repo is not None else None
 
 
 def _evidence_links(finding: Finding, repo_full_name: str | None) -> list[str]:
-    if repo_full_name is None:
+    evidence = dict(finding.evidence_json)
+    repo = evidence.get("repo") if isinstance(evidence.get("repo"), str) else repo_full_name
+    if not repo:
         return []
     links: list[str] = []
-    sources = (finding.evidence_json, finding.metrics_json)
-    for source in sources:
-        pr_number = source.get("pr_number")
-        if isinstance(pr_number, int):
-            links.append(f"https://github.com/{repo_full_name}/pull/{pr_number}")
-        issue_number = source.get("issue_number")
-        if isinstance(issue_number, int):
-            links.append(f"https://github.com/{repo_full_name}/issues/{issue_number}")
+
+    def add(kind: str, number: Any) -> None:
+        if isinstance(number, int) and not isinstance(number, bool):
+            link = f"https://github.com/{repo}/{kind}/{number}"
+            if link not in links:
+                links.append(link)
+
+    for source in (evidence, finding.metrics_json):
+        add("pull", source.get("pr_number"))
+        add("issues", source.get("issue_number"))
+        for number in source.get("pr_numbers") or []:
+            add("pull", number)
+        for number in source.get("issue_numbers") or []:
+            add("issues", number)
     return links
 
 
 def _finding_dict(finding: Finding, repo_full_name: str | None = None) -> dict[str, Any]:
+    rule_meta = lookup_rule_meta(finding.rule_id, finding.rule_version)
+    metrics = dict(finding.metrics_json)
+    if "weak_signal" not in metrics and isinstance(metrics.get("n"), (int, float)):
+        metrics["weak_signal"] = int(metrics["n"]) < 6
     return {
         "id": str(finding.id),
         "rule_id": finding.rule_id,
@@ -60,8 +76,11 @@ def _finding_dict(finding: Finding, repo_full_name: str | None = None) -> dict[s
         "status": finding.status,
         "title": finding.title,
         "description": finding.description,
+        "scope": rule_meta.scope if rule_meta is not None else None,
+        "action": rule_meta.action if rule_meta is not None else None,
+        "falsification": rule_meta.falsification if rule_meta is not None else None,
         "evidence": dict(finding.evidence_json),
-        "metrics": dict(finding.metrics_json),
+        "metrics": metrics,
         "evidence_links": _evidence_links(finding, repo_full_name),
         "dedupe_key": finding.dedupe_key,
         "detected_at": finding.detected_at.isoformat(),
@@ -144,4 +163,5 @@ def acknowledge_finding(
         )
         session.commit()
         session.refresh(finding)
+        invalidate_dashboard_cache(tenant_id)
     return _finding_dict(finding, _repo_full_name(session, finding.repo_id))

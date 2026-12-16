@@ -1,4 +1,4 @@
-"""ARQ worker: process stored webhook events asynchronously.
+"""ARQ worker: process stored webhook events and evaluate rules.
 
 Run with:  arq app.worker.WorkerSettings
 The worker never runs migrations; compose starts it after the backend
@@ -7,6 +7,7 @@ service has applied them (same image, overridden command).
 
 from __future__ import annotations
 
+import uuid
 from typing import Any, ClassVar
 
 from arq.connections import RedisSettings
@@ -16,8 +17,12 @@ from sqlmodel import Session, select
 from app.core.config import settings
 from app.db import engine
 from app.ingestion.processor import process_raw_event
-from app.ingestion.retention import run_retention
-from app.models import RawEvent
+from app.ingestion.queue import enqueue_tenant_rules
+from app.ingestion.retention import purge_member_personal_data, run_retention
+from app.models import RawEvent, Tenant
+from app.rules.runner import execute_rules
+
+RULES_DEBOUNCE_SECONDS = 30
 
 
 async def process_webhook_event(ctx: dict[str, Any], delivery_id: str) -> str:
@@ -32,7 +37,53 @@ async def process_webhook_event(ctx: dict[str, Any], delivery_id: str) -> str:
             return "already_processed"
         result = process_raw_event(session, event)
         session.commit()
-        return result
+        tenant_id = event.tenant_id
+    # Debounced rule run; when Redis scheduling fails run inline so the
+    # findings still converge to the new facts.
+    if tenant_id is not None and not await enqueue_tenant_rules(
+        str(tenant_id), defer_seconds=RULES_DEBOUNCE_SECONDS
+    ):
+        with Session(engine) as rules_session:
+            execute_rules(rules_session, tenant_id)
+    return result
+
+
+async def evaluate_tenant_rules(ctx: dict[str, Any], tenant_id: str) -> dict[str, Any]:
+    """Evaluate and persist rule findings for one tenant."""
+    with Session(engine) as session:
+        result, error = execute_rules(session, uuid.UUID(tenant_id))
+    if error is not None or result is None:
+        return {"error": error or "rules evaluation failed"}
+    return result.to_dict()
+
+
+async def run_rules_sweep(ctx: dict[str, Any]) -> int:
+    """Hourly sweep: schedule a debounced rule run for every tenant."""
+    with Session(engine) as session:
+        tenant_ids = list(session.exec(select(Tenant.id)).all())
+    processed = 0
+    for tenant_id in tenant_ids:
+        if not await enqueue_tenant_rules(str(tenant_id), defer_seconds=0):
+            with Session(engine) as rules_session:
+                execute_rules(rules_session, tenant_id)
+        processed += 1
+    return processed
+
+
+async def purge_member_job(
+    ctx: dict[str, Any], tenant_id: str, member_id: str
+) -> dict[str, Any]:
+    """Withdrawal purge for one member (ADR-013 scope a, #145)."""
+    with Session(engine) as session:
+        try:
+            counts = purge_member_personal_data(
+                session,
+                tenant_id=uuid.UUID(tenant_id),
+                member_id=uuid.UUID(member_id),
+            )
+        except ValueError:
+            return {"status": "not_found"}
+    return {"status": "purged", **counts}
 
 
 async def run_retention_job(ctx: dict[str, Any]) -> dict[str, int]:
@@ -42,8 +93,17 @@ async def run_retention_job(ctx: dict[str, Any]) -> dict[str, int]:
 
 
 class WorkerSettings:
-    functions: ClassVar[list[Any]] = [process_webhook_event, run_retention_job]
-    cron_jobs: ClassVar[list[Any]] = [cron(run_retention_job, hour=3, minute=17, unique=True)]
+    functions: ClassVar[list[Any]] = [
+        process_webhook_event,
+        evaluate_tenant_rules,
+        run_rules_sweep,
+        purge_member_job,
+        run_retention_job,
+    ]
+    cron_jobs: ClassVar[list[Any]] = [
+        cron(run_retention_job, hour=3, minute=17, unique=True),
+        cron(run_rules_sweep, minute=0, unique=True),
+    ]
     redis_settings: ClassVar[RedisSettings] = RedisSettings.from_dsn(settings.redis_url)
     max_jobs = 10
     job_timeout = 300

@@ -35,6 +35,7 @@ from app.models import (
     SyncCursor,
     utcnow,
 )
+from app.rules.runner import execute_rules
 
 
 @dataclass
@@ -136,6 +137,13 @@ class BackfillService:
                 self.errors.append(f"pr_commits {number}: {type(exc).__name__}")
 
         self.repo.last_synced_at = utcnow()
+        self.session.add(self.repo)
+        self.session.commit()
+        # Hook: recompute findings from the freshly synced facts. Rule
+        # failures are isolated so a finished sync still reports its data.
+        _result, rule_error = execute_rules(self.session, self.tenant_id)
+        if rule_error is not None:
+            self.errors.append(rule_error)
         if self.errors and any(self.counts.values()):
             self.repo.sync_status = "partial"
             self.repo.sync_error = "; ".join(self.errors)[:1000]
