@@ -23,11 +23,11 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from sqlmodel import select
 
 from app.ai import (
-    MockProvider,
     SummaryProvider,
     build_facts,
     generate_weekly_summary,
 )
+from app.ai.providers import build_provider
 from app.ai.validator import CITATION_RE
 from app.api.deps import DbSession
 from app.api.findings import _finding_dict
@@ -50,9 +50,9 @@ def _tenant_id(session: DbSession, slug: str) -> uuid.UUID:
 
 
 def get_provider() -> SummaryProvider:
-    """Return the active summary provider (mock until LLM is enabled)."""
+    """Return the configured provider (mock while LLM is disabled)."""
 
-    return MockProvider()
+    return build_provider()
 
 
 def _is_empty_tenant(facts: Any) -> bool:
@@ -140,6 +140,7 @@ def weekly_summary(
         provider=get_provider(),
         week_label=slug,
         timeout_seconds=settings.llm_timeout_seconds,
+        max_tokens=settings.llm_max_tokens,
     )
     facts = build_facts(metrics, findings)
     return {

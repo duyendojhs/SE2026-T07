@@ -90,6 +90,14 @@ def test_eval_20_cases_pass_with_recorded_targets() -> None:
     assert report["passed"] == 20
     assert report["faithfulness_rate"] == 1.0
     assert report["citation_rate"] == 1.0
+    assert report["refusal_rate"] == 1.0
+    assert report["accepted_for_llm"] is True
     assert report["targets"]["status"].startswith("recorded defaults")
     statuses = [case["status"] for case in report["cases"]]
-    assert statuses.count("refusal") == 2
+    assert statuses.count("refusal") == 3
+    assert report["categories"] == {
+        "grounded": {"total": 10, "passed": 10},
+        "refusal": {"total": 3, "passed": 3},
+        "injection": {"total": 4, "passed": 4},
+        "invented_number": {"total": 3, "passed": 3},
+    }
