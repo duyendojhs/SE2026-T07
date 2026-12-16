@@ -212,7 +212,7 @@ def purge_member_personal_data(
     anonymized = 0
     for model, login_attr, clears_assignees in (
         (Issue, "author_login", True),
-        (PullRequest, "author_login", True),
+        (PullRequest, "author_login", False),
         (Review, "reviewer_login", False),
         (Comment, "author_login", False),
         (Commit, "author_login", False),
