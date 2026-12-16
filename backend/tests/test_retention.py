@@ -197,3 +197,76 @@ def test_purge_member_personal_data(session: Session) -> None:
     assert consent.withdrawn_at is not None
     actions = [a.action for a in session.exec(select(AuditLog)).all()]
     assert "member.personal_data_purged" in actions
+
+
+def test_purge_member_is_scoped_to_tenant_and_scrubs_assignees(session: Session) -> None:
+    tenant_a, repo_a, member_a = _seed(session, "purge-tenant-a")
+    tenant_b = Tenant(slug="purge-tenant-b", name="purge-tenant-b")
+    session.add(tenant_b)
+    session.commit()
+    member_b = Member(tenant_id=tenant_b.id, github_id=9302, login="alice-member")
+    installation_b = Installation(
+        tenant_id=tenant_b.id, installation_id=780, account_login="duyendojhs"
+    )
+    session.add_all([member_b, installation_b])
+    session.commit()
+    repo_b = Repository(
+        tenant_id=tenant_b.id,
+        installation_id=installation_b.id,
+        github_id=891,
+        full_name="duyendojhs/other",
+    )
+    session.add(repo_b)
+    session.commit()
+    # Both tenants have metadata attributed to the same GitHub login.
+    issue_a = _issue(tenant_a.id, repo_a.id, 8301, NOW - timedelta(days=3), "alice-member")
+    issue_a.assignee_logins = ["alice-member", "bob-member"]
+    issue_b = _issue(tenant_b.id, repo_b.id, 8302, NOW - timedelta(days=3), "alice-member")
+    issue_b.assignee_logins = ["alice-member"]
+    session.add_all([issue_a, issue_b])
+    session.add(Consent(
+        tenant_id=tenant_a.id, member_id=member_a.id, scope_item="ingestion",
+        consent_version=1,
+    ))
+    consent_b = Consent(
+        tenant_id=tenant_b.id, member_id=member_b.id, scope_item="ingestion",
+        consent_version=1,
+    )
+    session.add(consent_b)
+    session.commit()
+
+    counts = purge_member_personal_data(
+        session, tenant_id=tenant_a.id, member_id=member_a.id
+    )
+
+    assert counts["logins_anonymized"] == 1
+    refreshed_a = session.get(Issue, issue_a.id)
+    refreshed_b = session.get(Issue, issue_b.id)
+    assert refreshed_a is not None and refreshed_a.author_login is None
+    assert refreshed_a.assignee_logins == ["bob-member"]
+    assert refreshed_b is not None and refreshed_b.author_login == "alice-member"
+    assert refreshed_b.assignee_logins == ["alice-member"]
+
+    other_member = session.get(Member, member_b.id)
+    assert other_member is not None
+    assert other_member.login == "alice-member"
+    assert other_member.active is True
+    other_consent = session.get(Consent, consent_b.id)
+    assert other_consent is not None and other_consent.withdrawn_at is None
+    audits_b = session.exec(
+        select(AuditLog).where(
+            AuditLog.tenant_id == tenant_b.id,
+            AuditLog.action == "member.personal_data_purged",
+        )
+    ).all()
+    assert audits_b == []
+
+    # A member id from another tenant cannot be purged through this tenant.
+    try:
+        purge_member_personal_data(
+            session, tenant_id=tenant_a.id, member_id=member_b.id
+        )
+    except ValueError as exc:
+        assert "member not found in tenant" in str(exc)
+    else:  # pragma: no cover - defensive
+        raise AssertionError("cross-tenant purge must be rejected")

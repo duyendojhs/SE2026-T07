@@ -178,19 +178,37 @@ def purge_member_personal_data(
         session.flush()
 
     anonymized = 0
-    for model, login_attr in (
-        (Issue, "author_login"),
-        (PullRequest, "author_login"),
-        (Review, "reviewer_login"),
-        (Comment, "author_login"),
-        (Commit, "author_login"),
+    for model, login_attr, clears_assignees in (
+        (Issue, "author_login", True),
+        (PullRequest, "author_login", True),
+        (Review, "reviewer_login", False),
+        (Comment, "author_login", False),
+        (Commit, "author_login", False),
     ):
         column = getattr(model, login_attr)
-        matched = session.exec(select(model).where(column == login)).all()
-        for item in matched:
-            setattr(item, login_attr, None)
+        tenant_column = cast(Any, model.tenant_id)
+        matched = session.exec(
+            select(model).where(tenant_column == tenant_id, column == login)
+        ).all()
+        touched: dict[uuid.UUID, Any] = {
+            cast(Any, item).id: item for item in matched
+        }
+        if clears_assignees:
+            candidates = session.exec(
+                select(model).where(tenant_column == tenant_id)
+            ).all()
+            for item in candidates:
+                assignees = list(cast(Any, item).assignee_logins or [])
+                if login in assignees:
+                    cast(Any, item).assignee_logins = [
+                        entry for entry in assignees if entry != login
+                    ]
+                    touched[cast(Any, item).id] = item
+        for item in touched.values():
+            if getattr(item, login_attr) == login:
+                setattr(item, login_attr, None)
             session.add(item)
-        anonymized += len(matched)
+        anonymized += len(touched)
     session.flush()
 
     consents = session.exec(
