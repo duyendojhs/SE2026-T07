@@ -39,6 +39,13 @@ class Settings(BaseSettings):
     backfill_days: int = 90
     github_reserve_requests: int = 100
     llm_timeout_seconds: float = 20.0
+    llm_enabled: bool = False
+    llm_provider: str = "openai"
+    llm_api_key: str | None = None
+    llm_model: str = ""
+    llm_base_url: str | None = None
+    llm_max_tokens: int = 800
+    llm_daily_budget: int = 200
 
     tenant_slug: str = "se2026-t07"
     tenant_name: str = "SE2026-T07 Entropy"
