@@ -17,6 +17,14 @@ from app.ingestion.normalizer import (
 from app.models import Issue, PullRequest, RawEvent, Repository, utcnow
 
 
+def _sender_login(payload: dict) -> str | None:
+    sender = payload.get("sender")
+    if isinstance(sender, dict):
+        login = sender.get("login")
+        return str(login) if login else None
+    return None
+
+
 def _upsert(session: Session, model: type, *conditions: object, data: dict) -> None:
     existing = session.exec(select(model).where(*conditions)).first()  # type: ignore[arg-type]
     if existing is None:
@@ -55,6 +63,20 @@ def process_raw_event(session: Session, event: RawEvent) -> str:
                     issue_payload, tenant_id=event.tenant_id, repo_id=repo.id
                 )
                 action = str(payload.get("action") or "")
+                if action == "closed":
+                    # The webhook sender is the account that closed the issue;
+                    # the embedded issue payload may come from a different actor.
+                    closer = _sender_login(payload) or data.get("closed_by_login")
+                    if closer:
+                        data["closed_by_login"] = closer
+                    else:
+                        data.pop("closed_by_login", None)
+                elif action == "reopened":
+                    data["closed_by_login"] = None
+                elif data.get("closed_by_login") is None:
+                    # Later events (label, edit, assign) often omit `closed_by`;
+                    # never wipe an attribution already recorded.
+                    data.pop("closed_by_login", None)
                 if action == "milestoned":
                     data["milestone_assigned_at"] = utcnow()
                 elif action == "demilestoned":
