@@ -29,6 +29,7 @@ _ALLOWED_PATTERNS = tuple(
     re.compile(r"^/installation/repositories$"),
     re.compile(r"^/app/installations/\d+$"),
     re.compile(r"^/user$"),
+    re.compile(r"^/user/installations$"),
 )
 
 _BANNED_PATTERNS = (
@@ -49,6 +50,8 @@ BANNED_KEYS = {
     "file_content",
     "encoded_content",
     "body",
+    "body_html",
+    "body_text",
     "comment_body",
     "commit_body",
     "message",

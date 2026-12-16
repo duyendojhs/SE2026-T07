@@ -63,8 +63,12 @@ def test_app_jwt_and_installation_token() -> None:
 
 
 def test_oauth_authorize_and_exchange() -> None:
+    exchanges: list[dict[str, str]] = []
+
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/login/oauth/access_token":
+            body = dict(item.split("=", 1) for item in request.content.decode().split("&"))
+            exchanges.append(body)
             return httpx.Response(200, json={"access_token": "user-token"})
         if request.url.path == "/user":
             assert request.headers["Authorization"] == "Bearer user-token"
@@ -84,6 +88,42 @@ def test_oauth_authorize_and_exchange() -> None:
     user = oauth.get_user(token)
 
     assert user["login"] == "alice"
+    assert "redirect_uri" not in exchanges[0]
+    oauth.exchange_code("code", redirect_uri="https://example.test/callback")
+    assert exchanges[1]["redirect_uri"] == "https%3A%2F%2Fexample.test%2Fcallback"
+
+
+def test_list_user_installations_paginates_and_keeps_token_transient() -> None:
+    pages: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["Authorization"] == "Bearer transient-token"
+        pages.append(f"{request.url.path}?{request.url.query.decode()}")
+        if "page=2" in request.url.query.decode():
+            return httpx.Response(
+                200,
+                json={"total_count": 2, "installations": [{"id": 202, "account": {"login": "b"}}]},
+            )
+        next_url = "https://api.github.com/user/installations?per_page=100&page=2"
+        return httpx.Response(
+            200,
+            headers={"Link": f'<{next_url}>; rel="next"'},
+            json={"total_count": 2, "installations": [{"id": 101, "account": {"login": "a"}}]},
+        )
+
+    oauth = GitHubOAuth(
+        client_id="client-id",
+        client_secret="client-secret",
+        oauth_url="https://github.com/login/oauth",
+        api_url="https://api.github.com",
+        transport=httpx.MockTransport(handler),
+    )
+
+    installations = oauth.list_user_installations("transient-token")
+
+    assert [item["id"] for item in installations] == [101, 202]
+    assert len(pages) == 2
+    assert "transient-token" not in repr(installations)
 
 
 def test_install_callback_persists_active_and_suspended_installation_fixtures(

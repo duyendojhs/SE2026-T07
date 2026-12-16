@@ -10,6 +10,8 @@
       "number": 99,
       "title": "Synthetic privacy test",
       "body": "INVENTED_BODY_SENTINEL_7F31",
+      "body_html": "INVENTED_BODY_HTML_SENTINEL_7F32",
+      "body_text": "INVENTED_BODY_TEXT_SENTINEL_7F33",
       "patch": "INVENTED_PATCH_SENTINEL_3B92",
       "diff": "INVENTED_DIFF_SENTINEL_17C4",
       "diff_hunk": "INVENTED_DIFF_HUNK_SENTINEL_A815",
