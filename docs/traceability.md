@@ -1,64 +1,82 @@
 # Traceability — FR ↔ Module ↔ Test ↔ Acceptance (SE2026-T07)
 
-**Status:** reconciled at S1 (main + docs PRs). Status scale: `[DONE]` / `[PARTIAL]` / `[PLANNED]`, with Should/Could/Stretch kept separate from Must.
-**Related:** [`01-requirements/mvp-acceptance.md`](01-requirements/mvp-acceptance.md) · [`02-architecture/architecture.md`](02-architecture/architecture.md) · [`BUILD-CONTRACT.md`](BUILD-CONTRACT.md) · [`adr/README.md`](adr/README.md)
+**Status:** reconciled after the P0/P1 backend work (findings integration,
+consents, dashboard, weekly summary, LLM providers) and before the final
+P2 documentation pass. Status scale: `[DONE]` / `[PARTIAL]` / `[PLANNED]`,
+with Should/Could/Stretch kept separate from Must.
+**Related:** [`01-requirements/mvp-acceptance.md`](01-requirements/mvp-acceptance.md) · [`02-architecture/architecture.md`](02-architecture/architecture.md) · [`BUILD-CONTRACT.md`](BUILD-CONTRACT.md) · [`adr/README.md`](adr/README.md) · [`PRIVACY.md`](../PRIVACY.md)
 
 ## 1. Functional requirements
 
 | FR | Requirement | Priority | Module/file | Test / evidence | Status |
 |---|---|---|---|---|---|
-| FR-01 | GitHub OAuth login, create workspace | Must | `backend/app/auth/`, `api/auth.py` | `test_auth_session.py` | Done |
-| FR-02 | Install GitHub App, verify `installation_id` belongs to user | Must | `github/app_auth.py`, `api/auth.py` | `test_github_app_auth.py` | Partial — live install unconfirmed |
-| FR-03 | 90-day metadata backfill (configurable), resumable | Must | `ingestion/backfill.py` | `test_backfill.py` | Done |
-| FR-04 | Idempotent webhook intake | Must | `github/webhook.py`, `api/webhooks.py` | `test_webhook.py` | Done |
-| FR-05 | Normalize issue/PR/review/commit; filter PRs from issues | Must | `ingestion/normalizer.py` | `test_normalizer.py`, `test_allowlist.py` | Partial — `pull_request` filtering missing |
-| FR-06 | Team-level metrics | Must | `metrics/` (not created) | — | Planned (S2) |
-| FR-07 | Rule engine (YAML DSL, ADR-004) | Must | `rules/` (not created) | `backend/tests/rules/` (empty) | Planned (S2) |
-| FR-08 | Findings API + evidence | Must | `models.Finding`; API not yet exposed | — | Planned (S2) |
-| FR-09 | Overview dashboard | Must | `frontend/` (skeleton) | — | Planned (S3) |
-| FR-10 | Weekly summary with citations | Must | `ai/` (not created) | — | Planned (S3) |
-| FR-11 | Audit log + privacy statement | Must | `audit/`, `PRIVACY.md` | `test_audit.py`, `test_audit_api.py`, `test_fixtures_privacy.py` | Partial — `/privacy` page missing |
+| FR-01 | GitHub OAuth login, create workspace | Must | `backend/app/auth/`, `api/auth.py` | `test_auth_session.py`, `test_auth_multitenant.py` | Done |
+| FR-02 | Install GitHub App, verify `installation_id` belongs to user | Must | `github/app_auth.py`, `auth/service.py`, `api/auth.py` | `test_github_app_auth.py`, `test_auth_multitenant.py` | Partial — code + tests done; live install needs the GitHub App setting "Request user authorization during installation" and a browser run |
+| FR-03 | 90-day metadata backfill (configurable), resumable | Must | `ingestion/backfill.py` | `test_backfill.py`, `test_milestones.py` | Done |
+| FR-04 | Idempotent webhook intake | Must | `github/webhook.py`, `api/webhooks.py`, `worker.py` | `test_webhook.py`, `test_worker.py` | Done |
+| FR-05 | Normalize issue/PR/review/commit; filter PRs from issues | Must | `ingestion/normalizer.py`, `ingestion/processor.py` | `test_normalizer.py`, `test_allowlist.py`, `test_milestones.py` | Done |
+| FR-06 | Team-level metrics | Must | `metrics/service.py`, `metrics/snapshot.py` | `test_metrics.py`, `test_snapshot.py` | Done |
+| FR-07 | Rule engine (YAML DSL, ADR-004) | Must | `rules/` (`engine.py`, `registry.py`, `loader.py`, `runner.py`) | `tests/rules/*`, `test_rule_runner_e2e.py` | Done |
+| FR-08 | Findings API + evidence | Must | `models.Finding`, `rules/runner.py`, `api/findings.py` | `test_findings_api.py`, `test_rule_runner_e2e.py` | Done |
+| FR-09 | Overview dashboard | Must | `api/dashboard.py`, `metrics/cache.py` (UI planned) | `test_dashboard_progress_api.py` | Partial — API done (KPIs, weak signal, top 3, cache, fallback); `/` page pending |
+| FR-10 | Weekly summary with citations | Must | `ai/` (`facts.py`, `prompt.py`, `validator.py`, `service.py`, `providers.py`, `eval.py`), `api/summary.py` | `test_weekly_summary_api.py`, `test_weekly_summary_facts.py`, `test_weekly_summary_service.py`, `test_llm_providers.py`, `docs/04-quality/llm-eval-results.md` | Done (template path default; LLM provider adapters + eval done, LLM stays off until a funded real key passes the eval) |
+| FR-11 | Audit log + privacy statement | Must | `audit/service.py`, `consents/service.py`, `api/consents.py`, `PRIVACY.md` | `test_audit.py`, `test_audit_api.py`, `test_fixtures_privacy.py`, `test_consents_api.py` | Partial — audit, consents and `PRIVACY.md` done; web `/privacy` page pending |
 | FR-12 | Rate-limit handling + retry | Must | `github/client.py` | `test_rate_limit.py` | Done |
-| FR-13 | Offline mocks + rule tests | Must | `backend/tests/fixtures/`, `mocks/` | `test_backfill.py`, `test_webhook.py` | Partial — rule tests missing |
-| FR-14 | Working agreement | Should | `models.Agreement` | — | Planned (S4a) |
-| FR-15 | Intervention ledger | Should | `models.Intervention` | — | Planned (S4a) |
-| FR-16 | Contribution map (symmetric, score-free, ADR-009) | Must | `contributions/` (not created) | — | Planned (S2–S3) |
-| FR-16b | Collaboration graph | Should | `graph/` (not created) | — | Planned (S3) |
-| FR-17 | Simulator + backtest | Could | `simulation/` (not created) | — | Planned (S4b) |
-| FR-18 | Synthetic teams + benchmark | Could | generator/benchmark (not created) | — | Planned (S5) |
-| FR-19 | Transparency + hash-chain verify | Should | `audit/service.py`, `api/tenants.py` | `test_audit_api.py` | Partial — canonical JSON + external checkpoint missing |
-| FR-20 | Markdown/PDF export | Could | `exports/` (not created) | — | Planned (S4a) |
-| FR-21 | Q&A on facts | Stretch | `ai/` (not created) | — | Planned if time (S5) |
-| FR-22 | Weekly pulse + Perception Gap | Should | `models.PulseResponse` | — | Planned (S4a) |
+| FR-13 | Offline mocks + rule tests | Must | `backend/tests/fixtures/`, `mocks/`, `tests/rules/` | `test_backfill.py`, `test_webhook.py`, `test_mock_github_client.py`, `tests/rules/*` | Done |
+| FR-14 | Working agreement | Should | `api/coaching.py` | `test_coaching_api.py` | Done (API) |
+| FR-15 | Intervention ledger | Should | `api/coaching.py` | `test_coaching_api.py` | Done (API) |
+| FR-16 | Contribution map (symmetric, score-free, ADR-009) | Must | `contributions/service.py`, `api/contribution_map.py` | `test_contribution_map.py`, `test_consents_api.py` | Done (API; UI pending) |
+| FR-16b | Collaboration graph | Should | `graph/service.py`, `api/collaboration_graph.py` | `test_collaboration_graph.py` | Done (API) |
+| FR-17 | Simulator + backtest | Could | — | — | Planned (S4b) |
+| FR-18 | Synthetic teams + benchmark | Could | `benchmark/generator.py` | `tests/benchmark/` | Partial (generator done, benchmark harness pending) |
+| FR-19 | Transparency + hash-chain verify | Should | `audit/service.py`, `api/audit.py` | `test_audit_api.py` | Done |
+| FR-20 | Markdown/PDF export | Could | `exports/service.py`, `api/exports.py` | `test_exports.py` | Done (Markdown progress export) |
+| FR-21 | Q&A on facts | Stretch | — | — | Planned if time (S5) |
+| FR-22 | Weekly pulse + Perception Gap | Should | `api/pulse.py`, `ingestion/retention.py` | `test_pulse_api.py`, `test_retention.py` | Done (API) |
 | FR-23 | Repo Replay timeline | Could | — | — | Planned if time (S5) |
-| FR-24 | Progress report (issues/PRs/milestone) | Must | `metrics/` + dashboard | — | Planned (S2 backend, S3 UI) |
-| FR-25 | Review depth; rule independent of AI flag | Should | `rules/` + `pr.ai_signal` (no column yet) | — | Planned (S2 rule, S3 UI) |
-| FR-26 | Readiness map (module x member) | Should | `pr_files` (no table yet) | — | Planned (S3, conditional) |
-| FR-27 | Milestone forecast (P50–P80) | Should | `metrics/` | — | Planned (S3) |
+| FR-24 | Progress report (issues/PRs/milestone) | Must | `api/dashboard.py` (`/progress`), `metrics/service.py` | `test_dashboard_progress_api.py`, `test_metrics.py` | Partial — API done (4-week series, milestones `x/y`, hidden empty, no-milestone fallback, `scope_change` unknown); page pending |
+| FR-25 | Review depth; rule independent of AI flag | Should | `rules/review_depth.py`, `ingestion/ai_signal.py`, `consents/service.py` | `test_ai_signal.py`, `tests/rules/test_review_depth_rule.py`, `test_consents_api.py` | Done |
+| FR-26 | Readiness map (module x member) | Should | `readiness/service.py`, `api/readiness.py` | `test_readiness.py`, `test_pr_files.py` | Done (API) |
+| FR-27 | Milestone forecast (P50–P80) | Should | `metrics/forecast.py` | `test_forecast.py` | Done |
 
-## 2. Mandatory assignment evidence
+## 2. Consent & privacy controls (ADR-013)
+
+| Scope | Alias | Default | Withdrawal effect | Evidence |
+|---|---|---|---|---|
+| `ingestion` | a | Not granted | Enqueues the member purge job (inline fallback if worker/Redis unavailable); daily retention sweep is the 24h backstop. Pulse rows deleted, logins anonymized across tenant-scoped metadata, assignees scrubbed, member anonymized, consents stamped withdrawn | `test_consents_api.py`, `test_retention.py`, `test_worker.py`, `test_privacy_retention.py` |
+| `contribution_map` | b | Not granted | Row disappears immediately from the contribution map/graph/readiness; findings, exports and dashboard stay available | `test_contribution_map.py`, `test_consents_api.py` |
+| `ai_signal` | c | Not granted (workspace flag needs every active member) | Flag turns off, `ai_signal`/`ai_signal_reason`/`ai_coauthored` cleared for the tenant, rules rerun; `review_too_fast` still fires without `ai_annotation`. Re-grant does not backfill until the next sync | `test_consents_api.py`, `test_ai_signal.py`, `test_rule_runner_e2e.py`, `test_dashboard_progress_api.py` |
+
+Invariants: no per-person score/rank/finding; contribution map sorted by
+login only with no total; no PAT/long-term tokens stored; every business
+query filters `tenant_id` from the session; LLM only narrates code-computed
+facts with citations and validator/template fallback; banned content keys
+never stored or logged (`test_fixtures_privacy.py`, `test_allowlist.py`,
+`test_tenant_isolation.py`, `test_findings_api.py`, `test_dashboard_progress_api.py`).
+
+## 3. Mandatory assignment evidence
 
 | Evidence | Where | Status |
 |---|---|---|
-| API mocks | `backend/tests/fixtures/github_metadata.json`, `httpx.MockTransport` | Partial — per-edge-case fixtures still needed |
-| Rule tests | `backend/tests/rules/` | Planned — directory exists, no tests yet |
+| API mocks | `backend/tests/fixtures/github_metadata.json`, `mocks/`, `httpx.MockTransport` | Done |
+| Rule tests | `backend/tests/rules/` | Done — 11 test modules (stale issue/PR, WIP limit, review concentration/latency/depth, module coverage risk, loader, evaluator, determinism) |
 | Rate-limit handling | `github/client.py` | Done — `test_rate_limit.py` (403/`Retry-After`, exhaustion) |
 | Audit log | `audit/service.py` | Done — canonical JSON hashes + external checkpoint anchor (`AUDIT_CHECKPOINT_PATH`) |
-| Privacy statement | `PRIVACY.md` | Partial — web `/privacy` page missing |
+| Privacy statement | `PRIVACY.md` | Partial — content complete (scopes, withdrawal, AI flag, transient in-memory reads, 24h deletion, legal note); web `/privacy` page pending |
 
-## 3. ADR coverage
+## 4. ADR coverage
 
 | ADR | Decision | Status |
 |---|---|---|
 | ADR-001…006, ADR-008 | Monolith, multi-tenant, metadata-only, rule DSL, LLM narrates, PostgreSQL, audit chain | Accepted (merged S0/S1) |
 | ADR-009 | No individual score/ranking | Accepted |
-| ADR-007 | Simulator as DES | Write before S4 |
-| ADR-010…013 | Level-5 evidence, pulse, audit archive, contribution-map consent | Write before S4a/S5/S2 per `docs/adr/README.md` |
+| ADR-007 | Simulator as DES | Write before S4 (planned) |
+| ADR-010…013 | Level-5 evidence, pulse, audit archive, contribution-map consent | Accepted / implemented for consent (ADR-013) |
 
-## 4. Partial items to close next sprint
+## 5. Open items
 
-1. FR-05: filter `pull_request` objects out of `issues` + dedupe test.
-2. FR-11/FR-19: `/privacy` page still missing (hash-chain canonicalisation + external checkpoint anchor done via #58).
-3. FR-13: rule tests in `backend/tests/rules/` when the rule engine lands (FR-07).
-4. FR-02: confirm live installation with a real App credential (or record `[PLANNED]` with video if blocked).
-5. NFR-12: extend tenant-isolation tests from the repo list to every `tenant_id` table.
+1. FR-02: confirm live installation with the real GitHub App credential (manual App setting + browser run).
+2. FR-09/FR-11/FR-24: frontend pages (`/`, `/progress`, `/weekly-summary`, `/privacy`, `/transparency`, `/contribution-map`, consents) still pending.
+3. FR-10: run the 20-case eval against a funded real model and enable `LLM_ENABLED=true` only if the recorded targets pass; otherwise the template path remains.
+4. NFR-12: tenant-isolation tests now cover auth/install ownership, findings, dashboard/progress, summary, consents, retention and purge; keep adding a table-level case for every new `tenant_id` table.
+5. Handoff notes: the full Product Brief v1.2 is synced into `docs/01-requirements/product-brief.md` in the P2 docs PR.
