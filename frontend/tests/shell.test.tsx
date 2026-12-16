@@ -29,11 +29,30 @@ describe("foundation shell", () => {
     expect(
       screen.getByRole("link", { name: "Skip to content" }),
     ).toHaveAttribute("href", "#main-content");
-    expect(navigation.map((item) => item.href)).toEqual(["/"]);
+    expect(navigation.map((item) => item.href)).toEqual([
+      "/",
+      "/progress",
+      "/findings",
+      "/contribution-map",
+      "/weekly-summary",
+      "/settings/consents",
+      "/transparency",
+      "/privacy",
+    ]);
     expect(screen.getByRole("link", { name: "Overview" })).toHaveAttribute(
       "aria-current",
       "page",
     );
+    for (const item of navigation) {
+      expect(
+        screen.getByRole("link", { name: item.label }),
+      ).toBeInTheDocument();
+      if (item.href !== "/") {
+        expect(
+          screen.getByRole("link", { name: item.label }),
+        ).not.toHaveAttribute("aria-current");
+      }
+    }
     expect(navigationDialog().open).toBe(false);
     expect(
       screen.getByRole("button", { name: "Open navigation" }),

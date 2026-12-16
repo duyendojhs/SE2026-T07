@@ -25,7 +25,12 @@ export function Sidebar({
             className="nav-link"
             key={href}
             href={href}
-            aria-current={pathname === href ? "page" : undefined}
+            aria-current={
+              pathname === href ||
+              (href !== "/" && pathname.startsWith(`${href}/`))
+                ? "page"
+                : undefined
+            }
             onClick={onNavigate}
           >
             {label}
