@@ -10,7 +10,6 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from app.auth.oauth import GitHubOAuth
-from app.auth.session import SessionData, create_session_token
 from app.github.app_auth import GitHubAppAuth
 from app.models import Installation
 
@@ -154,15 +153,26 @@ def test_install_callback_persists_active_and_suspended_installation_fixtures(
         )
 
     monkeypatch.setattr("app.api.auth.GitHubAppAuth", fixture_app_auth)
-    client.cookies.set(
-        "gpc_session",
-        create_session_token(SessionData(github_id=42, login="fixture-user", role="owner")),
-    )
+
+    class FakeOAuth:
+        def __init__(self) -> None:
+            pass
+
+        def exchange_code(self, code: str, *, redirect_uri: str | None = None) -> str:
+            return "fixture-user-token"
+
+        def get_user(self, token: str) -> dict[str, object]:
+            return {"id": 42, "login": "fixture-user"}
+
+        def list_user_installations(self, token: str) -> list[dict[str, object]]:
+            return [{"id": item_id} for item_id in installations]
+
+    monkeypatch.setattr("app.api.auth.GitHubOAuth", FakeOAuth)
 
     for installation_id, expected_suspended in ((4201, False), (4202, True)):
         response = client.get(
             "/api/v1/auth/github/install/callback",
-            params={"installation_id": installation_id},
+            params={"installation_id": installation_id, "code": "fixture-code"},
             follow_redirects=False,
         )
         assert response.status_code in {302, 307}
