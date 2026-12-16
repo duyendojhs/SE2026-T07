@@ -4,3 +4,5 @@ package-lock.json
 next-env.d.ts
 coverage
 *.tsbuildinfo
+# Byte-identical copy of the repo-root PRIVACY.md, kept verbatim.
+content/PRIVACY.md
