@@ -15,6 +15,7 @@ from app.api import (
     health,
     pulse,
     readiness,
+    summary,
     tenants,
     webhooks,
 )
@@ -46,4 +47,5 @@ app.include_router(exports.router)
 app.include_router(pulse.router)
 app.include_router(consents.router)
 app.include_router(dashboard.router)
+app.include_router(summary.router)
 app.include_router(webhooks.router)
