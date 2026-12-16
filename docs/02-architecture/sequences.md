@@ -77,9 +77,15 @@ sequenceDiagram
     else New delivery
       WH-->>GH: 202 Accepted
       WH->>Q: Process asynchronously (normalize + strip as in backfill)
+      Q->>DB: issues closed -> closed_by_login = sender (fallback issue.closed_by)
+      Q->>DB: later label/edit/assign events keep the recorded closer
     end
   end
 ```
+
+Worker note: when Redis/ARQ is unavailable the webhook endpoint processes the
+event inline with the same normalizer, so tests and local runs behave like the
+queue path.
 
 ## 4. Audit hash chain — verify (UC-09)
 

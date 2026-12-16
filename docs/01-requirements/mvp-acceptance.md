@@ -7,6 +7,8 @@
 
 One build running in Docker Compose, with the GitHub App installed for real (or video + mocks when no credential exists), satisfying all 11 capabilities in §6 of [`product-brief.md`](product-brief.md), with the evidence in §2 below. Mocks do not replace the live-install evidence in criterion 1.
 
+**Delivery note (2026-12-17):** the workspace web pages are present for every criterion that names one (`/`, `/progress`, `/findings`, `/findings/[id]`, `/contribution-map`, `/weekly-summary`, `/settings/consents`, `/transparency`, `/privacy`), and closed-issue counts are attributed to the recorded closer. Criterion 1 still needs the manual GitHub App setting + browser install; criterion 7 keeps the template path because the recorded real-model run failed on gateway balance (HTTP 402), not on code.
+
 ## 2. Criteria and evidence
 
 | # | Criterion | Verifiable evidence | FR |
@@ -34,7 +36,7 @@ One build running in Docker Compose, with the GitHub App installed for real (or 
 
 ## 4. Metric display rules (all criteria)
 
-- Always show `n` next to a metric. n < 5: no percentages, "weak signal" only. Median CI only at n ≥ 6.
+- Always show `n` next to a metric. n < 6: "weak signal" only (no median CI). Median CI only at n ≥ 6.
 - Unmerged PRs are censored. Cycle time is never 0 for them.
 - Every metric carries `as_of` and reproduces from the same data + `as_of`.
 - Insufficient data → "not enough data" empty state. Never a fake zero.
@@ -44,6 +46,6 @@ One build running in Docker Compose, with the GitHub App installed for real (or 
 | Question | Decide by |
 |---|---|
 | Correct-answer threshold for the dashboard test (criterion 2) | Before S3, whole team |
-| LLM eval thresholds (faithfulness/citation targets) | Before S3 |
+| LLM eval thresholds (faithfulness/citation targets) | Decided in code/config: faithfulness and citation ≥ 0.95, refusal = 1.0; a funded real-model run is still needed |
 | Room/label retention job (raw 30 days, aggregates 1 year) — exists in contract; execution sprint | S4a |
 | Table names `repositories`/`pr_reviews` in code vs `repos`/`reviews` in contract | Keep code; mapping documented in data-model |
