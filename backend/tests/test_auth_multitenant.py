@@ -1,0 +1,321 @@
+"""Multi-tenant installation ownership and login workspace resolution."""
+
+from __future__ import annotations
+
+from collections.abc import Generator
+from dataclasses import dataclass, field
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlmodel import Session, func, select
+
+from app.audit.service import AuditService
+from app.auth.oauth import GitHubOAuthError
+from app.auth.session import decode_session_token
+from app.core.config import settings
+from app.models import AuditLog, Installation, Member, Repository, Tenant
+
+SESSION_COOKIE = "gpc_session"
+
+
+@dataclass
+class Harness:
+    client: TestClient
+    session: Session
+    codes: dict[str, tuple[dict[str, Any], list[dict[str, Any]]]] = field(default_factory=dict)
+    installations: dict[int, dict[str, Any]] = field(default_factory=dict)
+    repos: dict[int, list[dict[str, Any]]] = field(default_factory=dict)
+
+    def add_installation(self, installation_id: int, account_login: str) -> None:
+        self.installations[installation_id] = {
+            "id": installation_id,
+            "account": {"login": account_login},
+            "suspended_at": None,
+        }
+        self.repos[installation_id] = [
+            {
+                "id": installation_id * 10,
+                "full_name": f"{account_login}/repo-{installation_id}",
+                "default_branch": "main",
+                "private": False,
+            }
+        ]
+
+    def add_code(
+        self,
+        code: str,
+        *,
+        user_id: int,
+        login: str,
+        listed_installation_ids: list[int],
+    ) -> None:
+        self.codes[code] = (
+            {"id": user_id, "login": login},
+            [{"id": item_id} for item_id in listed_installation_ids],
+        )
+
+    def install(self, code: str, installation_id: int, *, state: bool = True) -> Any:
+        self.client.cookies.clear()
+        state_value: str | None = None
+        if state:
+            start = self.client.get("/api/v1/auth/github/install", follow_redirects=False)
+            assert start.status_code in {302, 307}
+            state_value = self.client.cookies.get(settings.oauth_state_cookie_name)
+            assert state_value
+        params: dict[str, Any] = {"installation_id": installation_id, "code": code}
+        if state_value is not None:
+            params["state"] = state_value
+        response = self.client.get(
+            "/api/v1/auth/github/install/callback",
+            params=params,
+            follow_redirects=False,
+        )
+        self.session.expire_all()
+        return response
+
+    def login(self, code: str) -> Any:
+        self.client.cookies.clear()
+        start = self.client.get("/api/v1/auth/github/login", follow_redirects=False)
+        assert start.status_code in {302, 307}
+        state_value = self.client.cookies.get(settings.oauth_state_cookie_name)
+        assert state_value
+        response = self.client.get(
+            "/api/v1/auth/github/callback",
+            params={"code": code, "state": state_value},
+            follow_redirects=False,
+        )
+        self.session.expire_all()
+        return response
+
+    def session_token(self) -> str | None:
+        return self.client.cookies.get(SESSION_COOKIE)
+
+    def use_session(self, token: str) -> None:
+        self.client.cookies.clear()
+        self.client.cookies.set(SESSION_COOKIE, token)
+
+
+@pytest.fixture
+def harness(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> Generator[Harness, None, None]:
+    harness = Harness(client=client, session=session)
+    monkeypatch.setattr(settings, "github_app_slug", "se2026-t07-coach")
+
+    class FakeOAuth:
+        configured = True
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        def authorize_url(self, *, state: str) -> str:
+            return f"https://github.com/login/oauth/authorize?state={state}"
+
+        def exchange_code(self, code: str, *, redirect_uri: str | None = None) -> str:
+            if code not in harness.codes:
+                raise GitHubOAuthError("bad code")
+            return code
+
+        def get_user(self, token: str) -> dict[str, Any]:
+            return harness.codes[token][0]
+
+        def list_user_installations(self, token: str) -> list[dict[str, Any]]:
+            return harness.codes[token][1]
+
+    class FakeAppAuth:
+        configured = True
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        def installation(self, installation_id: int) -> dict[str, Any]:
+            return harness.installations[installation_id]
+
+        def installation_repositories(self, installation_id: int) -> list[dict[str, Any]]:
+            return harness.repos[installation_id]
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr("app.api.auth.GitHubOAuth", FakeOAuth)
+    monkeypatch.setattr("app.api.auth.GitHubAppAuth", FakeAppAuth)
+    yield harness
+
+
+def _tenant(session: Session, slug: str) -> Tenant:
+    tenant = session.exec(select(Tenant).where(Tenant.slug == slug)).first()
+    assert tenant is not None
+    return tenant
+
+
+def _member(session: Session, tenant: Tenant, login: str) -> Member | None:
+    return session.exec(
+        select(Member).where(Member.tenant_id == tenant.id, Member.login == login)
+    ).first()
+
+
+def test_stranger_cannot_see_workspace_and_gets_not_authorized(harness: Harness) -> None:
+    harness.add_installation(5001, "acme")
+    harness.add_code("alice-install", user_id=1, login="alice", listed_installation_ids=[5001])
+    installed = harness.install("alice-install", 5001)
+    assert installed.status_code in {302, 307}
+    assert installed.headers["location"].endswith("/?installed=1")
+    alice_token = harness.session_token()
+    assert alice_token is not None
+    alice_session = decode_session_token(alice_token)
+    assert alice_session.tenant_slug == "acme-5001"
+    assert alice_session.role == "owner"
+
+    # Stranger B has no usable installation and is redirected to not-authorized.
+    harness.add_code("bob-login", user_id=2, login="bob", listed_installation_ids=[])
+    stranger = harness.login("bob-login")
+    assert stranger.status_code in {302, 307}
+    assert stranger.headers["location"].endswith("/not-authorized")
+    bob_token = harness.session_token()
+    assert bob_token is not None
+    bob_session = decode_session_token(bob_token)
+    assert bob_session.tenant_slug is None
+    assert bob_session.role == "none"
+
+    me = harness.client.get("/api/v1/me")
+    assert me.status_code == 200
+    assert me.json()["authorized"] is False
+    assert me.json()["tenant_slug"] is None
+
+    denied = harness.client.get("/api/v1/tenants/acme-5001/repos")
+    assert denied.status_code == 403
+    assert harness.session.exec(select(func.count()).select_from(Tenant)).one() == 1
+
+    # The installation owner still sees their repositories.
+    harness.use_session(alice_token)
+    allowed = harness.client.get("/api/v1/tenants/acme-5001/repos")
+    assert allowed.status_code == 200
+    assert [repo["full_name"] for repo in allowed.json()] == ["acme/repo-5001"]
+    me = harness.client.get("/api/v1/me")
+    assert me.json()["authorized"] is True
+    assert me.json()["role"] == "owner"
+
+
+def test_forged_installation_id_is_rejected_and_audited(harness: Harness) -> None:
+    harness.add_installation(5001, "acme")
+    harness.add_code("alice-install", user_id=1, login="alice", listed_installation_ids=[5001])
+    assert harness.install("alice-install", 5001).status_code in {302, 307}
+    acme = _tenant(harness.session, "acme-5001")
+    audit_before = harness.session.exec(select(func.count()).select_from(AuditLog)).one()
+
+    # Mallory lists only a different installation but targets acme's 5001.
+    harness.add_installation(6001, "mallory")
+    harness.add_code("mallory-install", user_id=99, login="mallory", listed_installation_ids=[6001])
+    forged = harness.install("mallory-install", 5001)
+    assert forged.status_code == 403
+    mallory_token = harness.session_token()
+    assert mallory_token is not None
+    mallory_session = decode_session_token(mallory_token)
+    assert mallory_session.tenant_slug is None
+    assert mallory_session.role == "none"
+
+    assert harness.session.exec(select(func.count()).select_from(Tenant)).one() == 1
+    installation = harness.session.exec(
+        select(Installation).where(Installation.installation_id == 5001)
+    ).one()
+    assert installation.tenant_id == acme.id
+    alice = _member(harness.session, acme, "alice")
+    assert alice is not None and alice.role == "owner"
+    assert harness.session.exec(select(func.count()).select_from(Repository)).one() == 1
+    assert harness.session.exec(select(func.count()).select_from(Member)).one() == 1
+
+    # The denial is appended to the known tenant's audit chain.
+    entries = harness.session.exec(select(AuditLog).where(AuditLog.tenant_id == acme.id)).all()
+    denied = [entry for entry in entries if entry.action == "installation.denied"]
+    assert len(denied) == 1
+    assert denied[0].resource == "installation:5001"
+    assert denied[0].actor_hash == AuditService().actor_hash("github:99")
+    assert AuditService().verify(harness.session, tenant_id=acme.id)["valid"] is True
+
+    # An installation id with no local row is rejected without any audit row or tenant.
+    harness.add_code("nobody-install", user_id=100, login="nobody", listed_installation_ids=[])
+    before_unknown = harness.session.exec(select(func.count()).select_from(AuditLog)).one()
+    unknown = harness.install("nobody-install", 777777)
+    assert unknown.status_code == 403
+    harness.session.expire_all()
+    assert harness.session.exec(select(func.count()).select_from(Tenant)).one() == 1
+    assert harness.session.exec(
+        select(func.count()).select_from(Installation)
+    ).one() == 1
+    assert harness.session.exec(select(func.count()).select_from(AuditLog)).one() == before_unknown
+    assert before_unknown == audit_before + 1  # installation.denied on the existing tenant
+
+
+def test_two_installations_are_isolated_tenants_and_members_join_as_member(
+    harness: Harness,
+) -> None:
+    harness.add_installation(6001, "acme")
+    harness.add_installation(6002, "beta")
+    harness.add_code("alice-install", user_id=1, login="alice", listed_installation_ids=[6001])
+    harness.add_code("bob-install", user_id=2, login="bob", listed_installation_ids=[6002])
+    assert harness.install("alice-install", 6001).status_code in {302, 307}
+    alice_token = harness.session_token()
+    assert alice_token is not None
+    assert harness.install("bob-install", 6002).status_code in {302, 307}
+    bob_token = harness.session_token()
+    assert bob_token is not None
+
+    acme = _tenant(harness.session, "acme-6001")
+    beta = _tenant(harness.session, "beta-6002")
+    assert acme.id != beta.id
+    alice = _member(harness.session, acme, "alice")
+    bob = _member(harness.session, beta, "bob")
+    assert alice is not None and alice.role == "owner"
+    assert bob is not None and bob.role == "owner"
+
+    harness.use_session(alice_token)
+    assert harness.client.get("/api/v1/tenants/acme-6001/repos").status_code == 200
+    assert harness.client.get("/api/v1/tenants/beta-6002/repos").status_code == 403
+    harness.use_session(bob_token)
+    assert harness.client.get("/api/v1/tenants/beta-6002/repos").status_code == 200
+    assert harness.client.get("/api/v1/tenants/acme-6001/repos").status_code == 403
+
+    # Charlie's GitHub installations include acme; login joins as member.
+    harness.add_code("charlie-login", user_id=3, login="charlie", listed_installation_ids=[6001])
+    charlie_login = harness.login("charlie-login")
+    assert charlie_login.status_code in {302, 307}
+    assert charlie_login.headers["location"].endswith("/?connected=1")
+    charlie_token = harness.session_token()
+    assert charlie_token is not None
+    charlie_session = decode_session_token(charlie_token)
+    assert charlie_session.tenant_slug == "acme-6001"
+    assert charlie_session.role == "member"
+    assert harness.client.get("/api/v1/tenants/acme-6001/repos").status_code == 200
+    assert harness.client.get("/api/v1/tenants/beta-6002/repos").status_code == 403
+    charlie = _member(harness.session, acme, "charlie")
+    assert charlie is not None and charlie.role == "member"
+    assert harness.session.exec(select(func.count()).select_from(Tenant)).one() == 2
+
+    # Re-installing an existing installation cannot move it or its owner role.
+    harness.add_code("mallory-install", user_id=9, login="mallory", listed_installation_ids=[6001])
+    reinstall = harness.install("mallory-install", 6001)
+    assert reinstall.status_code in {302, 307}
+    installation = harness.session.exec(
+        select(Installation).where(Installation.installation_id == 6001)
+    ).one()
+    assert installation.tenant_id == acme.id
+    mallory = _member(harness.session, acme, "mallory")
+    assert mallory is not None and mallory.role == "member"
+    owner = _member(harness.session, acme, "alice")
+    assert owner is not None and owner.role == "owner"
+    assert harness.session.exec(select(func.count()).select_from(Tenant)).one() == 2
+    assert harness.session.exec(select(func.count()).select_from(Installation)).one() == 2
+    assert AuditService().verify(harness.session, tenant_id=acme.id)["valid"] is True
+
+    # Suspended installations do not resolve on login.
+    beta_installation = harness.session.exec(
+        select(Installation).where(Installation.installation_id == 6002)
+    ).one()
+    beta_installation.suspended = True
+    harness.session.add(beta_installation)
+    harness.session.commit()
+    harness.add_code("bob-login", user_id=2, login="bob", listed_installation_ids=[6002])
+    suspended = harness.login("bob-login")
+    assert suspended.status_code in {302, 307}
+    assert suspended.headers["location"].endswith("/not-authorized")

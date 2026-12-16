@@ -2,20 +2,21 @@
 
 from __future__ import annotations
 
+import logging
 import secrets
+from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Request, status
-from fastapi.responses import RedirectResponse
+from fastapi import APIRouter, HTTPException, Query, Request, Response, status
+from fastapi.responses import JSONResponse, RedirectResponse
 from sqlmodel import select
 
 from app.api.deps import DbSession
+from app.audit.service import AuditService
 from app.auth.dependencies import require_session
 from app.auth.oauth import GitHubOAuth, GitHubOAuthError, GitHubOAuthNotConfigured
 from app.auth.service import (
-    ensure_tenant,
-    provision_user,
-    upsert_installation,
-    upsert_repository,
+    provision_installation_tenant,
+    resolve_login_workspace,
 )
 from app.auth.session import (
     SessionData,
@@ -30,9 +31,23 @@ from app.auth.session import (
 )
 from app.core.config import settings
 from app.github.app_auth import GitHubAPIError, GitHubAppAuth, GitHubAppNotConfigured
-from app.models import Member, Tenant
+from app.models import Installation, Member, Tenant
 
 router = APIRouter(prefix="/api/v1", tags=["auth"])
+logger = logging.getLogger(__name__)
+
+
+def _tenantless_session(user: dict[str, Any]) -> SessionData:
+    return SessionData(
+        github_id=int(user["id"]),
+        login=str(user["login"]),
+        tenant_slug=None,
+        role="none",
+    )
+
+
+def _redacted_actor(user: dict[str, Any]) -> str:
+    return f"github:{int(user['id'])}"
 
 
 @router.get("/auth/github/login")
@@ -65,21 +80,33 @@ def github_callback(
         raise HTTPException(status_code=400, detail="OAuth state cookie mismatch")
     oauth = GitHubOAuth()
     try:
-        token = oauth.exchange_code(code)
+        token = oauth.exchange_code(code, redirect_uri=settings.github_oauth_redirect_uri)
         user = oauth.get_user(token)
+        installations = oauth.list_user_installations(token)
     except GitHubOAuthNotConfigured as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except GitHubOAuthError as exc:
         raise HTTPException(status_code=502, detail="GitHub OAuth failed") from exc
 
-    tenant, member = provision_user(session, user=user)
-    data = SessionData(
-        github_id=member.github_id,
-        login=member.login,
-        tenant_slug=tenant.slug,
-        role=member.role,
+    installation_ids = [
+        int(item["id"]) for item in installations if item.get("id") is not None
+    ]
+    workspace = resolve_login_workspace(
+        session, user=user, installation_ids=installation_ids
     )
-    response = RedirectResponse(f"{settings.frontend_url}/?connected=1")
+    if workspace is None:
+        data = _tenantless_session(user)
+        response = RedirectResponse(f"{settings.frontend_url}/not-authorized")
+    else:
+        tenant, member = workspace
+        session.commit()
+        data = SessionData(
+            github_id=member.github_id,
+            login=member.login,
+            tenant_slug=tenant.slug,
+            role=member.role,
+        )
+        response = RedirectResponse(f"{settings.frontend_url}/?connected=1")
     clear_oauth_state_cookie(response)
     set_session_cookie(response, create_session_token(data))
     return response
@@ -92,9 +119,13 @@ def github_install() -> RedirectResponse:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="GitHub App slug is not configured",
         )
-    return RedirectResponse(
+    state = create_oauth_state()
+    response = RedirectResponse(
         f"https://github.com/apps/{settings.github_app_slug}/installations/new"
+        f"?state={state}"
     )
+    set_oauth_state_cookie(response, state)
+    return response
 
 
 @router.get("/auth/github/install/callback")
@@ -102,10 +133,58 @@ def github_install_callback(
     session: DbSession,
     request: Request,
     installation_id: int = Query(...),
-) -> RedirectResponse:
-    current = require_session(request)
+    code: str = Query(...),
+    state: str | None = Query(default=None),
+) -> Response:
+    if state is not None:
+        try:
+            validate_oauth_state(state)
+        except SessionError as exc:
+            raise HTTPException(status_code=400, detail="invalid OAuth state") from exc
+        cookie_state = request.cookies.get(settings.oauth_state_cookie_name)
+        if not cookie_state or not secrets.compare_digest(cookie_state, state):
+            raise HTTPException(status_code=400, detail="OAuth state cookie mismatch")
+
+    oauth = GitHubOAuth()
     try:
-        app_auth = GitHubAppAuth()
+        token = oauth.exchange_code(code)
+        user = oauth.get_user(token)
+        installations = oauth.list_user_installations(token)
+    except GitHubOAuthNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except GitHubOAuthError as exc:
+        raise HTTPException(status_code=502, detail="GitHub OAuth failed") from exc
+
+    owned_ids = {int(item["id"]) for item in installations if item.get("id") is not None}
+    if installation_id not in owned_ids:
+        existing = session.exec(
+            select(Installation).where(Installation.installation_id == installation_id)
+        ).first()
+        if existing is not None:
+            AuditService().append(
+                session,
+                tenant_id=existing.tenant_id,
+                actor_id=_redacted_actor(user),
+                action="installation.denied",
+                resource=f"installation:{installation_id}",
+                request_payload={"installation_id": installation_id},
+            )
+            session.commit()
+        else:
+            logger.warning(
+                "installation callback denied for unlisted installation_id=%s actor_hash=%s",
+                installation_id,
+                AuditService().actor_hash(_redacted_actor(user)),
+            )
+        denied = JSONResponse(
+            status_code=status.HTTP_403_FORBIDDEN,
+            content={"detail": "installation is not authorized for this user"},
+        )
+        set_session_cookie(denied, create_session_token(_tenantless_session(user)))
+        return denied
+
+    app_auth = GitHubAppAuth()
+    try:
         if not app_auth.configured:
             raise GitHubAppNotConfigured
         installation_payload = app_auth.installation(installation_id)
@@ -115,43 +194,44 @@ def github_install_callback(
     except GitHubAPIError as exc:
         raise HTTPException(status_code=502, detail="GitHub App installation failed") from exc
     finally:
-        if "app_auth" in locals():
-            app_auth.close()
+        app_auth.close()
 
     account = installation_payload.get("account") or {}
-    account_login = str(account.get("login") or current.login)
-    tenant = ensure_tenant(session)
-    installation = upsert_installation(
+    account_login = str(account.get("login") or user["login"])
+    try:
+        tenant, _installation, member = provision_installation_tenant(
+            session,
+            installation_id=installation_id,
+            account_login=account_login,
+            suspended=bool(installation_payload.get("suspended_at")),
+            installer_user=user,
+            repositories=repositories,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    AuditService().append(
         session,
         tenant_id=tenant.id,
-        installation_id=installation_id,
-        account_login=account_login,
-        suspended=bool(installation_payload.get("suspended_at")),
+        actor_id=_redacted_actor(user),
+        action="installation.connected",
+        resource=f"installation:{installation_id}",
+        request_payload={
+            "installation_id": installation_id,
+            "repositories": len(repositories),
+        },
     )
-    for repository_payload in repositories:
-        upsert_repository(
-            session,
-            tenant_id=tenant.id,
-            installation_id=installation.id,
-            payload=repository_payload,
-        )
-    member = session.exec(
-        select(Member).where(
-            Member.tenant_id == tenant.id,
-            Member.github_id == current.github_id,
-        )
-    ).first()
     session.commit()
-    role = member.role if member else current.role
     response = RedirectResponse(f"{settings.frontend_url}/?installed=1")
+    if state is not None:
+        clear_oauth_state_cookie(response)
     set_session_cookie(
         response,
         create_session_token(
             SessionData(
-                github_id=current.github_id,
-                login=current.login,
+                github_id=member.github_id,
+                login=member.login,
                 tenant_slug=tenant.slug,
-                role=role,
+                role=member.role,
             )
         ),
     )
@@ -168,19 +248,22 @@ def logout() -> RedirectResponse:
 @router.get("/me")
 def me(session: DbSession, request: Request) -> dict[str, object]:
     current = require_session(request)
-    tenant = session.exec(select(Tenant).where(Tenant.slug == current.tenant_slug)).first()
+    tenant: Tenant | None = None
     member: Member | None = None
-    if tenant is not None:
-        member = session.exec(
-            select(Member).where(
-                Member.tenant_id == tenant.id,
-                Member.github_id == current.github_id,
-            )
-        ).first()
+    if current.tenant_slug is not None:
+        tenant = session.exec(select(Tenant).where(Tenant.slug == current.tenant_slug)).first()
+        if tenant is not None:
+            member = session.exec(
+                select(Member).where(
+                    Member.tenant_id == tenant.id,
+                    Member.github_id == current.github_id,
+                )
+            ).first()
     return {
         "github_id": current.github_id,
         "login": current.login,
         "tenant_slug": current.tenant_slug,
         "role": member.role if member else current.role,
         "member_id": str(member.id) if member else None,
+        "authorized": tenant is not None,
     }
