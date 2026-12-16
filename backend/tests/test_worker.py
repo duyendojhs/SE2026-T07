@@ -1,16 +1,28 @@
 """Webhook worker: core processing, enqueue path, inline fallback (#38)."""
 
+import asyncio
 import hashlib
 import hmac
 import json
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.engine import Engine
 from sqlmodel import Session, select
 
+from app import worker as worker_module
 from app.core.config import settings
 from app.ingestion.processor import process_raw_event
-from app.models import Installation, Issue, PullRequest, RawEvent, Repository, Tenant
+from app.models import (
+    AuditLog,
+    Finding,
+    Installation,
+    Issue,
+    PullRequest,
+    RawEvent,
+    Repository,
+    Tenant,
+)
 
 
 def _seed(session: Session, slug: str = "worker-test") -> tuple[Tenant, Repository]:
@@ -209,3 +221,85 @@ def test_webhook_enqueue_failure_falls_back_inline(
     rows = session.exec(select(Issue)).all()
     assert len(rows) == 1
     assert rows[0].github_id == 4001
+    # Inline fallback also refreshes findings and records the rule audit.
+    audits = session.exec(select(AuditLog).where(AuditLog.action == "rules.evaluated")).all()
+    assert len(audits) == 1
+    assert session.exec(select(Finding)).all()
+
+
+def _pending_event(session: Session, tenant: Tenant, repo: Repository, delivery: str) -> None:
+    event = _raw_event(
+        tenant.id, repo.id, "issues", {"issue": _issue_payload()}, delivery
+    )
+    session.add(event)
+    session.commit()
+
+
+def test_worker_process_event_schedules_debounced_rules(
+    session: Session, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant, repo = _seed(session, slug="worker-rules-schedule")
+    _pending_event(session, tenant, repo, "delivery-rules-schedule")
+    scheduled: list[tuple[str, int]] = []
+
+    async def fake_enqueue(tenant_id: str, *, defer_seconds: int = 30) -> bool:
+        scheduled.append((tenant_id, defer_seconds))
+        return True
+
+    monkeypatch.setattr(worker_module, "engine", engine)
+    monkeypatch.setattr(worker_module, "enqueue_tenant_rules", fake_enqueue)
+    result = asyncio.run(worker_module.process_webhook_event({}, "delivery-rules-schedule"))
+
+    assert result == "issue_upserted"
+    assert scheduled == [(str(tenant.id), 30)]
+    # Scheduling succeeded so rules are left to the debounced job.
+    assert session.exec(select(Finding)).all() == []
+
+
+def test_worker_process_event_runs_rules_inline_when_schedule_fails(
+    session: Session, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant, repo = _seed(session, slug="worker-rules-inline")
+    _pending_event(session, tenant, repo, "delivery-rules-inline")
+
+    async def failing_enqueue(tenant_id: str, *, defer_seconds: int = 30) -> bool:
+        return False
+
+    monkeypatch.setattr(worker_module, "engine", engine)
+    monkeypatch.setattr(worker_module, "enqueue_tenant_rules", failing_enqueue)
+    asyncio.run(worker_module.process_webhook_event({}, "delivery-rules-inline"))
+
+    findings = session.exec(select(Finding).where(Finding.tenant_id == tenant.id)).all()
+    assert {row.rule_id for row in findings} >= {"stale_issue"}
+    audits = session.exec(select(AuditLog).where(AuditLog.action == "rules.evaluated")).all()
+    assert len(audits) == 1
+
+
+def test_worker_evaluate_tenant_rules_job_persists_findings(
+    session: Session, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant, repo = _seed(session, slug="worker-rules-job")
+    stale = _issue_payload(created_at="2026-10-01T00:00:00Z", updated_at="2026-10-02T00:00:00Z")
+    event = _raw_event(tenant.id, repo.id, "issues", {"issue": stale}, "delivery-rules-job")
+    session.add(event)
+    session.commit()
+    process_raw_event(session, event)
+    session.commit()
+
+    monkeypatch.setattr(worker_module, "engine", engine)
+    payload = asyncio.run(worker_module.evaluate_tenant_rules({}, str(tenant.id)))
+
+    assert payload["tenant_id"] == str(tenant.id)
+    assert payload["created"] >= 1
+    assert payload["triggered"] == payload["created"]
+    findings = session.exec(select(Finding).where(Finding.tenant_id == tenant.id)).all()
+    assert any(row.rule_id == "stale_issue" for row in findings)
+
+
+def test_worker_rules_cron_and_functions_registered() -> None:
+    assert worker_module.evaluate_tenant_rules in worker_module.WorkerSettings.functions
+    cron_targets = {
+        getattr(job, "coroutine", None) for job in worker_module.WorkerSettings.cron_jobs
+    }
+    assert worker_module.run_rules_sweep in cron_targets
+    assert worker_module.run_retention_job in cron_targets

@@ -10,8 +10,10 @@ import app.ingestion.backfill as backfill_module
 from app.github.allowed_endpoints import BANNED_KEYS
 from app.ingestion.backfill import BackfillService
 from app.models import (
+    AuditLog,
     Comment,
     Commit,
+    Finding,
     Installation,
     Issue,
     PrFile,
@@ -319,3 +321,44 @@ def test_backfill_with_fixture_mock_reaches_ready_and_counts_comments(
     assert {f"/repos/{repo.full_name}/pulls/{number}/commits" for number in (61, 62, 63)}.issubset(
         client.requested_paths
     )
+
+
+def test_backfill_runs_rules_and_audits_findings(session: Session) -> None:
+    tenant, repo = _seed(session)
+    result = BackfillService(
+        session, FakeGitHubClient(), tenant_id=tenant.id, repo=repo
+    ).run()
+
+    assert result.status == "ready", result.errors
+    audits = session.exec(
+        select(AuditLog).where(
+            AuditLog.tenant_id == tenant.id, AuditLog.action == "rules.evaluated"
+        )
+    ).all()
+    assert len(audits) == 1
+    # Running findings are persisted under the same tenant and stay person-free.
+    for row in session.exec(select(Finding).where(Finding.tenant_id == tenant.id)).all():
+        assert row.tenant_id == tenant.id
+        assert "alice" not in repr(row.evidence_json)
+
+
+def test_backfill_rule_failure_is_isolated_from_synced_data(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant, repo = _seed(session)
+
+    def explode(session: Session, tenant_id: object, **kwargs: object) -> None:
+        raise RuntimeError("rules boom")
+
+    monkeypatch.setattr("app.rules.runner.run_rules_for_tenant", explode)
+    result = BackfillService(
+        session, FakeGitHubClient(), tenant_id=tenant.id, repo=repo
+    ).run()
+
+    assert result.status == "partial"
+    assert any("rules: RuntimeError" in error for error in result.errors)
+    assert len(session.exec(select(Issue)).all()) == 1
+    assert len(session.exec(select(PullRequest)).all()) == 1
+    assert session.exec(select(Finding)).all() == []
+    session.refresh(repo)
+    assert repo.sync_error is not None and "rules: RuntimeError" in repo.sync_error
