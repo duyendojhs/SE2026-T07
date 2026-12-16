@@ -1,0 +1,223 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { apiGet, apiPost, ApiError } from "@/shared/api/http";
+import type { ConsentsPayload, ConsentScopeState } from "@/shared/api/types";
+import { RequireTenant } from "@/shared/components/layout/RequireTenant";
+import { Panel } from "@/shared/components/ui/Panel";
+
+const SCOPE_INFO: Record<
+  string,
+  { title: string; description: string; withdrawal: string }
+> = {
+  ingestion: {
+    title: "Ingestion (a) — process my metadata",
+    description:
+      "Allows the coach to process your GitHub logins on issues, pull requests, reviews, comments, and commits.",
+    withdrawal:
+      "Personal data purge requested. Deletion/anonymization completes within 24 hours (worker job, with the daily retention sweep as a backstop).",
+  },
+  contribution_map: {
+    title: "Contribution map (b) — show my raw activity counts",
+    description:
+      "Shows your raw PR, review, closed-issue, and commit counts on the symmetric contribution map.",
+    withdrawal:
+      "Your row is removed from the contribution map, graph, and readiness views immediately. Team dashboards, findings, and exports stay available.",
+  },
+  ai_signal: {
+    title: "AI signal annotation (c) — workspace flag",
+    description:
+      "Workspace-wide flag for self-declared AI annotations. It is on only when every active member holds this grant.",
+    withdrawal:
+      "The workspace AI flag is off. Stored AI signals are cleared and rules rerun without annotations; review_too_fast still fires without an AI annotation. Re-granting does not backfill until the next sync.",
+  },
+};
+
+function ConsentsContent({
+  slug,
+  role,
+}: {
+  slug: string;
+  role: string | null;
+}): React.JSX.Element {
+  const [scopes, setScopes] = useState<ConsentScopeState[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busyScope, setBusyScope] = useState<string | null>(null);
+  const [nonce, setNonce] = useState(0);
+  const readOnly = role === "viewer";
+
+  useEffect(() => {
+    let active = true;
+    apiGet<ConsentsPayload>(`/api/v1/tenants/${slug}/me/consents`)
+      .then((payload) => {
+        if (!active) return;
+        setScopes(payload.scopes);
+        setError(null);
+      })
+      .catch((reason: unknown) => {
+        if (!active) return;
+        setError(
+          reason instanceof ApiError
+            ? reason.message
+            : "Could not load consents.",
+        );
+      });
+    return () => {
+      active = false;
+    };
+  }, [slug, nonce]);
+
+  function reload(): void {
+    setNonce((value) => value + 1);
+  }
+
+  async function grant(scope: string): Promise<void> {
+    setBusyScope(scope);
+    setNotice(null);
+    try {
+      await apiPost<ConsentScopeState>(`/api/v1/tenants/${slug}/me/consents`, {
+        scope,
+      });
+      setNotice(
+        "Consent granted. You can withdraw it at any time; every change is audited.",
+      );
+      reload();
+    } catch (reason) {
+      setError(
+        reason instanceof ApiError
+          ? reason.message
+          : "Could not grant consent.",
+      );
+    } finally {
+      setBusyScope(null);
+    }
+  }
+
+  async function withdraw(scope: string): Promise<void> {
+    setBusyScope(scope);
+    setNotice(null);
+    try {
+      await apiPost<Record<string, unknown>>(
+        `/api/v1/tenants/${slug}/me/consents/${scope}/withdraw`,
+      );
+      setNotice(
+        SCOPE_INFO[scope]?.withdrawal ??
+          "Consent withdrawn. Changes complete within 24 hours.",
+      );
+      reload();
+    } catch (reason) {
+      setError(
+        reason instanceof ApiError
+          ? reason.message
+          : "Could not withdraw consent.",
+      );
+    } finally {
+      setBusyScope(null);
+    }
+  }
+
+  if (error && scopes === null) {
+    return (
+      <Panel>
+        <p>{error}</p>
+        <button
+          type="button"
+          onClick={reload}
+          className="mt-4 rounded border border-[var(--border)] px-4 py-2"
+        >
+          Retry
+        </button>
+      </Panel>
+    );
+  }
+  if (scopes === null) return <p role="status">Loading consents…</p>;
+
+  return (
+    <div className="space-y-6">
+      {error ? (
+        <Panel>
+          <p role="alert">{error}</p>
+        </Panel>
+      ) : null}
+      {notice ? (
+        <Panel>
+          <p role="status">{notice}</p>
+        </Panel>
+      ) : null}
+      <Panel>
+        <h2 className="text-xl font-semibold">My consent scopes</h2>
+        <p className="muted mt-2 text-sm">
+          Nothing is consented by default. Withdrawal takes effect within 24
+          hours at most; consent-map hiding is immediate.
+        </p>
+        <ul className="mt-5 space-y-5">
+          {scopes.map((state) => {
+            const info = SCOPE_INFO[state.scope];
+            const busy = busyScope === state.scope;
+            return (
+              <li
+                key={state.scope}
+                className="border-t border-[var(--border)] pt-4 first:border-t-0 first:pt-0"
+              >
+                <label className="flex items-start gap-3">
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={state.granted}
+                    disabled={readOnly || busy}
+                    aria-label={info?.title ?? state.scope}
+                    onChange={(event) => {
+                      if (event.target.checked) void grant(state.scope);
+                      else void withdraw(state.scope);
+                    }}
+                  />
+                  <span>
+                    <span className="block font-semibold">
+                      {info?.title ?? state.scope}
+                    </span>
+                    <span className="muted mt-1 block text-sm">
+                      {info?.description}
+                    </span>
+                  </span>
+                </label>
+                <div className="mt-3 flex flex-wrap items-center gap-3 pl-7">
+                  <span className="muted text-xs" data-testid="consent-state">
+                    {state.granted
+                      ? `Granted${state.granted_at ? ` at ${state.granted_at}` : ""}`
+                      : state.withdrawn_at
+                        ? `Withdrawn at ${state.withdrawn_at}`
+                        : "Not granted"}
+                  </span>
+                  {state.granted ? (
+                    <button
+                      type="button"
+                      disabled={readOnly || busy}
+                      onClick={() => void withdraw(state.scope)}
+                      className="rounded border border-[var(--border)] px-3 py-1 text-sm"
+                    >
+                      Withdraw {state.scope}
+                    </button>
+                  ) : null}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        {readOnly ? (
+          <p className="muted mt-4 text-sm">
+            Viewers can review consent states but cannot change them.
+          </p>
+        ) : null}
+      </Panel>
+    </div>
+  );
+}
+
+export function ConsentsView(): React.JSX.Element {
+  return (
+    <RequireTenant>
+      {({ slug, me }) => <ConsentsContent slug={slug} role={me.role} />}
+    </RequireTenant>
+  );
+}

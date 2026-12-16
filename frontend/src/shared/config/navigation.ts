@@ -1,1 +1,10 @@
-export const navigation = [{ href: "/", label: "Overview" }] as const;
+export const navigation = [
+  { href: "/", label: "Overview" },
+  { href: "/progress", label: "Progress" },
+  { href: "/findings", label: "Findings" },
+  { href: "/contribution-map", label: "Contribution map" },
+  { href: "/weekly-summary", label: "Weekly summary" },
+  { href: "/settings/consents", label: "Consents" },
+  { href: "/transparency", label: "Transparency" },
+  { href: "/privacy", label: "Privacy" },
+] as const;
