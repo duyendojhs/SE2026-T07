@@ -29,7 +29,9 @@ def _tenant_id(session: DbSession, slug: str) -> uuid.UUID:
     return tenant.id
 
 
-def _repo_full_name(session: DbSession, repo_id: uuid.UUID) -> str | None:
+def _repo_full_name(session: DbSession, repo_id: uuid.UUID | None) -> str | None:
+    if repo_id is None:
+        return None
     repo = session.get(Repository, repo_id)
     return repo.full_name if repo is not None else None
 

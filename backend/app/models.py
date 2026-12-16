@@ -7,7 +7,16 @@ from datetime import UTC, datetime
 from datetime import date as date_type
 from typing import Any
 
-from sqlalchemy import JSON, BigInteger, Column, DateTime, Index, String, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Column,
+    DateTime,
+    Index,
+    String,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
@@ -97,11 +106,21 @@ class Member(SQLModel, table=True):
 
 class Consent(SQLModel, table=True):
     """Per-member consent records (ADR-013). One row per grant; withdrawal
-    stamps `withdrawn_at` instead of deleting history."""
+    stamps `withdrawn_at` instead of deleting history. Only one active grant
+    per (member, scope, version) may exist, so a scope can be re-granted
+    after withdrawal."""
 
     __tablename__ = "consents"
     __table_args__ = (
-        UniqueConstraint("member_id", "scope_item", "consent_version"),
+        Index(
+            "uq_consents_active_scope",
+            "member_id",
+            "scope_item",
+            "consent_version",
+            unique=True,
+            sqlite_where=text("withdrawn_at IS NULL"),
+            postgresql_where=text("withdrawn_at IS NULL"),
+        ),
     )
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
@@ -157,6 +176,12 @@ class Issue(SQLModel, table=True):
     created_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
     updated_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
     closed_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
+    milestone_number: int | None = Field(default=None)
+    milestone_title: str | None = Field(default=None, max_length=300)
+    milestone_due_on: date_type | None = Field(default=None)
+    milestone_assigned_at: datetime | None = Field(
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
     is_stale: bool = Field(default=False)
@@ -355,7 +380,9 @@ class Finding(SQLModel, table=True):
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     tenant_id: uuid.UUID = Field(foreign_key="tenants.id", index=True)
-    repo_id: uuid.UUID = Field(foreign_key="repositories.id", index=True)
+    repo_id: uuid.UUID | None = Field(
+        default=None, foreign_key="repositories.id", index=True
+    )
     rule_id: str = Field(max_length=100)
     rule_version: int = Field(default=1)
     severity: str = Field(max_length=20)
