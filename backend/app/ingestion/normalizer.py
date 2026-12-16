@@ -95,6 +95,7 @@ def normalize_issue(
         "closed_at": (
             parse_timestamp(payload["closed_at"]) if payload.get("closed_at") else None
         ),
+        "closed_by_login": _login(payload.get("closed_by")),
         "milestone_number": milestone_number,
         "milestone_title": milestone_title,
         "milestone_due_on": (

@@ -362,6 +362,17 @@ class BackfillService:
             self.session.flush()
 
     def _upsert_issue(self, data: dict[str, Any]) -> Issue:
+        if data.get("closed_by_login") is None:
+            # Keep closer attribution already recorded from a webhook; the
+            # backfill issue list may omit `closed_by`.
+            existing = self.session.exec(
+                select(Issue).where(
+                    Issue.repo_id == self.repo.id,
+                    Issue.github_id == data["github_id"],
+                )
+            ).first()
+            if existing is not None and existing.closed_by_login:
+                data = {k: v for k, v in data.items() if k != "closed_by_login"}
         return _upsert(
             self.session,
             Issue,

@@ -7,8 +7,10 @@ without a current granted `contribution_map` consent are excluded
 (ADR-013 item b; no default opt-in).
 
 Stored-data definitions:
-- `issues_closed`: closed issues currently assigned to the member.
-  Closer identity is not stored by the metadata-only ingestion.
+- `issues_closed`: closed issues attributed to the member who closed them
+  (`closed_by_login`, from the webhook sender or the issue `closed_by`
+  login). Legacy rows without closer attribution fall back to the current
+  assignee list.
 - `commits`: stored commits (default-branch backfill) by author login.
   Author email is never stored.
 """
@@ -27,7 +29,7 @@ from app.contributions.service import (
     CONSENT_VERSION,
     MAP_CONSENT_SCOPE,
     activities_for_members,
-    assigned_closed_counts,
+    attributed_closed_counts,
     build_contribution_map,
     count_by_login,
 )
@@ -111,12 +113,19 @@ def contribution_map(session: DbSession, request: Request, slug: str) -> dict[st
     closed_issues = session.exec(
         select(Issue).where(Issue.tenant_id == tenant_id, Issue.state == "closed")
     ).all()
-    issue_counts = assigned_closed_counts(
-        [
-            [login for login in issue.assignee_logins if login in allowed]
-            for issue in closed_issues
-        ]
-    )
+    attributed_rows: list[tuple[str | None, list[str]]] = []
+    for issue in closed_issues:
+        if issue.closed_by_login:
+            closer = issue.closed_by_login if issue.closed_by_login in allowed else ""
+            attributed_rows.append((closer, []))
+        else:
+            attributed_rows.append(
+                (
+                    None,
+                    [login for login in issue.assignee_logins if login in allowed],
+                )
+            )
+    issue_counts = attributed_closed_counts(attributed_rows)
 
     commits = session.exec(select(Commit).where(Commit.tenant_id == tenant_id)).all()
     commit_counts = count_by_login(

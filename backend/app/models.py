@@ -178,6 +178,7 @@ class Issue(SQLModel, table=True):
     closed_at: datetime | None = Field(
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
+    closed_by_login: str | None = Field(default=None, max_length=200)
     milestone_number: int | None = Field(default=None)
     milestone_title: str | None = Field(default=None, max_length=300)
     milestone_due_on: date_type | None = Field(default=None)

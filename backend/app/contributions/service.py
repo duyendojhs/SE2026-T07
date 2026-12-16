@@ -76,6 +76,23 @@ def assigned_closed_counts(closed_issue_assignees: Sequence[Sequence[str]]) -> d
     return counts
 
 
+def attributed_closed_counts(
+    closed_issues: Sequence[tuple[str | None, Sequence[str]]],
+) -> dict[str, int]:
+    """Count closed issues by closer login, falling back to current assignees.
+
+    Each item is ``(closed_by_login, assignee_logins)``. Bots excluded.
+    """
+    counts: dict[str, int] = {}
+    for closer, assignees in closed_issues:
+        logins: Sequence[str | None] = [closer] if closer else assignees
+        for login in logins:
+            if login is None or login == "" or is_bot(login):
+                continue
+            counts[login] = counts.get(login, 0) + 1
+    return counts
+
+
 def activities_for_members(
     logins: Sequence[str],
     prs_opened: Mapping[str, int],
