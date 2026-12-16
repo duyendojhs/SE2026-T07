@@ -54,6 +54,14 @@ def process_raw_event(session: Session, event: RawEvent) -> str:
                 data = normalize_issue(
                     issue_payload, tenant_id=event.tenant_id, repo_id=repo.id
                 )
+                action = str(payload.get("action") or "")
+                if action == "milestoned":
+                    data["milestone_assigned_at"] = utcnow()
+                elif action == "demilestoned":
+                    data["milestone_number"] = None
+                    data["milestone_title"] = None
+                    data["milestone_due_on"] = None
+                    data["milestone_assigned_at"] = None
                 _upsert(
                     session,
                     Issue,
