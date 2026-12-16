@@ -3,13 +3,17 @@
 from datetime import UTC, datetime, timedelta
 
 from app.metrics import (
+    WEAK_SIGNAL_MIN_N,
     IssueFact,
+    MetricResult,
     PrFact,
     ReviewFact,
+    all_milestones,
     cycle_time_hours,
     issues_closed_per_week,
     issues_opened_per_week,
     milestone_completion,
+    prs_awaiting_review,
     prs_merged_per_week,
     review_concentration_hhi,
     review_latency_hours,
@@ -137,23 +141,75 @@ def test_weekly_progress_buckets() -> None:
     assert merged[0].value == 1.0
 
 
-def test_milestone_completion_empty_milestone() -> None:
+def test_weak_signal_boundary_is_n_less_than_six() -> None:
+    assert WEAK_SIGNAL_MIN_N == 6
+    five = MetricResult("x", 1.0, AS_OF, 5)
+    six = MetricResult("x", 1.0, AS_OF, 6)
+    assert five.weak_signal is True
+    assert six.weak_signal is False
+
+
+def test_prs_awaiting_review_counts_unreviewed_open_non_draft_prs() -> None:
+    prs = [pr(1, 2), pr(2, 2), pr(3, 2, is_draft=True), pr(4, 2, state="closed")]
+    reviews = [
+        ReviewFact(1, "alice", AS_OF - timedelta(days=1)),
+        ReviewFact(2, "dependabot[bot]", AS_OF - timedelta(days=1)),
+    ]
+    result = prs_awaiting_review(prs, reviews, AS_OF)
+    assert result.value == 1.0  # PR 1 reviewed, PR 2 bot-only, PR 3 draft, PR 4 closed
+    assert result.n == 4
+
+
+def test_milestone_completion_empty_milestone_is_hidden() -> None:
     result = milestone_completion([], "Sprint 2", AS_OF)
     assert result.value is None
     assert result.n == 0
-    assert result.meta == {"done": 0, "total": 0, "milestone": "Sprint 2"}
+    assert result.weak_signal is True
+    assert result.meta["done"] == 0
+    assert result.meta["total"] == 0
+    assert result.meta["label"] == "0/0 issues"
+    assert result.meta["hidden"] is True
+    assert all_milestones([], AS_OF) == []
+    other = [IssueFact(1, "open", AS_OF, milestone_title="Other")]
+    assert [r.meta["milestone"] for r in all_milestones(other, AS_OF)] == ["Other"]
 
 
-def test_milestone_completion_counts_closed_as_absolute_x_over_y() -> None:
+def test_milestone_completion_reports_percent_and_x_over_y_label() -> None:
     issues = [
         IssueFact(1, "closed", AS_OF, milestone_title="Sprint 2"),
-        IssueFact(2, "open", AS_OF, milestone_title="Sprint 2"),
-        IssueFact(3, "closed", AS_OF, milestone_title="Other"),
+        IssueFact(2, "closed", AS_OF, milestone_title="Sprint 2"),
+        IssueFact(3, "closed", AS_OF, milestone_title="Sprint 2"),
+        IssueFact(4, "closed", AS_OF, milestone_title="Sprint 2"),
+        IssueFact(5, "closed", AS_OF, milestone_title="Other"),
+        IssueFact(6, "open", AS_OF, milestone_title="Sprint 2"),
+        IssueFact(7, "open", AS_OF, milestone_title="Sprint 2"),
+        IssueFact(8, "open", AS_OF, milestone_title="Sprint 2"),
+        IssueFact(9, "open", AS_OF, milestone_title="Sprint 2"),
     ]
     result = milestone_completion(issues, "Sprint 2", AS_OF)
-    assert result.value == 1.0
-    assert result.meta["total"] == 2
-    assert "percent" not in result.to_dict()
+    assert result.value == 50.0
+    assert result.meta["done"] == 4
+    assert result.meta["total"] == 8
+    assert result.meta["label"] == "4/8 issues"
+    assert result.meta["percent"] == 50.0
+    assert result.meta["hidden"] is False
+    assert result.weak_signal is False
+    assert result.to_dict()["unit"] == "percent"
+    # 3 of 4 closed is 75.0 but still a weak signal (n < 6).
+    small = [
+        IssueFact(1, "closed", AS_OF, milestone_title="Tiny"),
+        IssueFact(2, "closed", AS_OF, milestone_title="Tiny"),
+        IssueFact(3, "closed", AS_OF, milestone_title="Tiny"),
+        IssueFact(4, "open", AS_OF, milestone_title="Tiny"),
+    ]
+    tiny = milestone_completion(small, "Tiny", AS_OF)
+    assert tiny.value == 75.0
+    assert tiny.meta["label"] == "3/4 issues"
+    assert tiny.weak_signal is True
+    assert [r.meta["milestone"] for r in all_milestones(issues, AS_OF)] == [
+        "Other",
+        "Sprint 2",
+    ]
 
 
 def test_scope_change_counts_assignments_in_window() -> None:
@@ -165,6 +221,16 @@ def test_scope_change_counts_assignments_in_window() -> None:
     result = scope_change(issues, AS_OF)
     assert result.value == 1.0
     assert result.n == 2
+    assert result.meta["status"] == "known"
+
+
+def test_scope_change_without_timestamps_is_unknown_not_zero() -> None:
+    issues = [IssueFact(1, "open", AS_OF, milestone_title="Sprint 2")]
+    result = scope_change(issues, AS_OF)
+    assert result.value is None
+    assert result.n == 0
+    assert result.weak_signal is True
+    assert result.meta == {"window_days": 7, "status": "unknown"}
 
 
 def test_snapshot_is_deterministic() -> None:
