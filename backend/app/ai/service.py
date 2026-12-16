@@ -19,7 +19,7 @@ from app.ai.prompt import build_prompt
 from app.ai.validator import validate_summary
 from app.metrics.service import MetricResult
 
-DEFAULT_TIMEOUT_SECONDS = 10.0
+DEFAULT_TIMEOUT_SECONDS = 20.0
 MAX_TIMEOUT_SECONDS = 60.0
 DEFAULT_MAX_TOKENS = 800
 

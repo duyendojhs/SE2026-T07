@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     audit_checkpoint_path: str | None = None
     backfill_days: int = 90
     github_reserve_requests: int = 100
+    llm_timeout_seconds: float = 20.0
 
     tenant_slug: str = "se2026-t07"
     tenant_name: str = "SE2026-T07 Entropy"
