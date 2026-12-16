@@ -354,12 +354,12 @@ def prs_awaiting_review(
 ) -> MetricResult:
     """Open non-draft PRs that have not received a human review yet."""
     as_of = _utc(as_of)
-    reviewed: set[int] = set()
+    reviewed: set[tuple[str | None, int]] = set()
     for review in reviews:
         if is_bot(review.reviewer_login):
             continue
         if _utc(review.submitted_at) <= as_of:
-            reviewed.add(review.pr_number)
+            reviewed.add(review.pr_key)
     considered = 0
     awaiting = 0
     for pr in prs:
@@ -372,7 +372,7 @@ def prs_awaiting_review(
             continue
         if pr.closed_at is not None and _utc(pr.closed_at) <= as_of:
             continue
-        if pr.number not in reviewed:
+        if (pr.repo_id, pr.number) not in reviewed:
             awaiting += 1
     return _result("prs_awaiting_review", float(awaiting), as_of, considered, unit="prs")
 

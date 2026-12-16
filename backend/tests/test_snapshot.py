@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlmodel import Session
 
-from app.metrics.service import review_latency_hours, team_snapshot
+from app.metrics.service import prs_awaiting_review, review_latency_hours, team_snapshot
 from app.metrics.snapshot import build_tenant_facts
 from app.models import Installation, Issue, PullRequest, Repository, Review, Tenant
 
@@ -88,6 +88,9 @@ def test_pr_number_one_in_two_repos_does_not_collide(session: Session) -> None:
         facts.pr_facts, facts.issue_facts, facts.review_facts, AS_OF
     )}
     assert snapshot["review_latency_hours"].value == 6.0
+    # Repo B's PR #1 has no review of its own, even though repo A's PR #1 does.
+    awaiting = prs_awaiting_review(facts.pr_facts, facts.review_facts, AS_OF)
+    assert awaiting.value == 1.0
 
 
 def test_issue_facts_include_milestone_fields(session: Session) -> None:
