@@ -36,36 +36,50 @@ function ContributionMapContent({ slug }: { slug: string }): React.JSX.Element {
             enables it under Consents.
           </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-[var(--border)]">
-                  <th className="py-2 pr-4">Member</th>
-                  <th className="py-2 pr-4">PRs opened</th>
-                  <th className="py-2 pr-4">Reviews</th>
-                  <th className="py-2 pr-4">Issues closed</th>
-                  {data.commits_reliable ? (
-                    <th className="py-2 pr-4">Commits</th>
-                  ) : null}
-                </tr>
-              </thead>
-              <tbody>
-                {data.members.map((member) => (
-                  <tr
-                    key={member.login}
-                    className="border-b border-[var(--border)]"
-                  >
-                    <td className="py-2 pr-4 font-semibold">{member.login}</td>
-                    <td className="py-2 pr-4">{member.prs_opened}</td>
-                    <td className="py-2 pr-4">{member.reviews}</td>
-                    <td className="py-2 pr-4">{member.issues_closed}</td>
+          <div>
+            {data.members.length < 6 ? (
+              <p className="mb-4 text-sm">
+                <span className="rounded bg-amber-100 px-2 py-1 font-semibold text-amber-900">
+                  Weak signal
+                </span>{" "}
+                <span className="muted">
+                  Participating members shown: {data.members.length}
+                </span>
+              </p>
+            ) : null}
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-[var(--border)]">
+                    <th className="py-2 pr-4">Member</th>
+                    <th className="py-2 pr-4">PRs opened</th>
+                    <th className="py-2 pr-4">Reviews</th>
+                    <th className="py-2 pr-4">Issues closed</th>
                     {data.commits_reliable ? (
-                      <td className="py-2 pr-4">{member.commits}</td>
+                      <th className="py-2 pr-4">Commits</th>
                     ) : null}
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {data.members.map((member) => (
+                    <tr
+                      key={member.login}
+                      className="border-b border-[var(--border)]"
+                    >
+                      <td className="py-2 pr-4 font-semibold">
+                        {member.login}
+                      </td>
+                      <td className="py-2 pr-4">{member.prs_opened}</td>
+                      <td className="py-2 pr-4">{member.reviews}</td>
+                      <td className="py-2 pr-4">{member.issues_closed}</td>
+                      {data.commits_reliable ? (
+                        <td className="py-2 pr-4">{member.commits}</td>
+                      ) : null}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
         <p className="muted mt-4 text-sm">
