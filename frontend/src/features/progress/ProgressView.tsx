@@ -22,7 +22,7 @@ function MilestoneCard({
   const label = metaString(metric, "label") ?? `${metric.n} issues`;
   const percent = metaNumber(metric, "percent");
   const milestoneName = metaString(metric, "milestone") ?? "Milestone";
-  if (hidden || metric.value === null) return null;
+  if (hidden || metric.value === null || metric.n === 0) return null;
   return (
     <li className="surface shell-border rounded-lg border p-4">
       <p className="font-semibold">{milestoneName}</p>
@@ -32,14 +32,14 @@ function MilestoneCard({
       <p className="muted mt-1 text-sm" data-testid="milestone-label">
         {label}
       </p>
-      {isWeakSignal(metric) ? (
-        <p className="mt-2 text-xs">
+      <p className="mt-2 text-xs">
+        {isWeakSignal(metric) ? (
           <span className="rounded bg-amber-100 px-2 py-1 font-semibold text-amber-900">
             Weak signal
-          </span>{" "}
-          <span className="muted">n = {metric.n}</span>
-        </p>
-      ) : null}
+          </span>
+        ) : null}{" "}
+        <span className="muted">n = {metric.n}</span>
+      </p>
     </li>
   );
 }
@@ -70,7 +70,10 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
   const scopeStatus = metaString(scope, "status");
   const scopeUnknown = scope.value === null || scopeStatus === "unknown";
   const visibleMilestones = data.milestones.filter(
-    (metric) => metaBoolean(metric, "hidden") !== true && metric.value !== null,
+    (metric) =>
+      metaBoolean(metric, "hidden") !== true &&
+      metric.value !== null &&
+      metric.n > 0,
   );
   const weeklyMax = Math.max(
     0,
@@ -135,9 +138,9 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
         </div>
       </Panel>
 
-      <Panel>
-        <h2 className="text-xl font-semibold">Milestones</h2>
-        {data.has_milestones && visibleMilestones.length > 0 ? (
+      {visibleMilestones.length > 0 ? (
+        <Panel>
+          <h2 className="text-xl font-semibold">Milestones</h2>
           <ul className="mt-4 grid gap-4 sm:grid-cols-2">
             {visibleMilestones.map((metric) => (
               <MilestoneCard
@@ -146,13 +149,13 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
               />
             ))}
           </ul>
-        ) : (
-          <p className="muted mt-3" data-testid="no-milestones">
-            {data.throughput_fallback?.reason ??
-              "No milestones found; showing weekly throughput instead."}
-          </p>
-        )}
-        {!data.has_milestones && data.throughput_fallback ? (
+        </Panel>
+      ) : null}
+
+      {data.throughput_fallback ? (
+        <Panel>
+          <h2 className="text-xl font-semibold">Weekly throughput</h2>
+          <p className="muted mt-3">{data.throughput_fallback.reason}</p>
           <p className="mt-2 text-sm">
             Throughput:{" "}
             <strong>
@@ -163,8 +166,8 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
               (n = {data.throughput_fallback.metric.n})
             </span>
           </p>
-        ) : null}
-      </Panel>
+        </Panel>
+      ) : null}
 
       <Panel>
         <h2 className="text-xl font-semibold">Scope change</h2>

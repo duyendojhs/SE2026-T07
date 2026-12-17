@@ -103,6 +103,7 @@ describe("progress page", () => {
     expect(screen.getByTestId("milestone-label")).toHaveTextContent(
       "4/8 issues",
     );
+    expect(screen.getByText("n = 8")).toBeVisible();
     expect(screen.queryByText("Empty")).not.toBeInTheDocument();
     expect(screen.getByText("2026-11-16")).toBeVisible();
     expect(screen.getByText("2026-12-07")).toBeVisible();
@@ -131,7 +132,7 @@ describe("progress page", () => {
     expect(zeroCell.querySelector("div[style]")).toHaveStyle({ width: "0%" });
   });
 
-  it("shows the no-milestone note and unknown scope change without timestamps", async () => {
+  it("shows throughput when every milestone is hidden and scope is unknown", async () => {
     stubApi({
       "GET /api/v1/me": () => ({ body: ME_READY }),
       "GET /api/v1/tenants/acme/progress": () => ({
@@ -139,8 +140,17 @@ describe("progress page", () => {
           as_of: "2026-12-10T12:00:00+00:00",
           weeks: 4,
           series,
-          has_milestones: false,
-          milestones: [],
+          has_milestones: true,
+          milestones: [
+            {
+              key: "milestone_completion:hidden",
+              value: null,
+              n: 0,
+              unit: "percent",
+              weak_signal: true,
+              meta: { milestone: "Hidden", label: "0/0 issues", hidden: true },
+            },
+          ],
           scope_change: {
             key: "scope_change",
             value: null,
@@ -167,15 +177,83 @@ describe("progress page", () => {
     render(<ProgressPage />);
 
     await waitFor(() =>
-      expect(screen.getByTestId("no-milestones")).toHaveTextContent(
+      expect(
+        screen.getByRole("heading", { name: "Weekly throughput" }),
+      ).toBeVisible(),
+    );
+    expect(
+      screen.queryByRole("heading", { name: "Milestones" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Hidden")).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
         "No milestones found; showing weekly throughput instead.",
       ),
-    );
+    ).toBeVisible();
     expect(screen.getByTestId("scope-change-unknown")).toHaveTextContent(
       "Unknown",
     );
     expect(screen.queryByTestId("milestone-percent")).not.toBeInTheDocument();
     expect(screen.getByText(/1.5\s+prs\/week/)).toBeVisible();
+    expect(screen.queryByText(/0\/0|NaN|0%/)).not.toBeInTheDocument();
+  });
+
+  it("keeps valid zero-percent milestones and hides unused ones", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/progress": () => ({
+        body: {
+          as_of: "2026-12-10T12:00:00+00:00",
+          weeks: 4,
+          series,
+          has_milestones: true,
+          milestones: [
+            {
+              key: "milestone_completion:valid",
+              value: 0,
+              n: 1,
+              unit: "percent",
+              weak_signal: true,
+              meta: {
+                milestone: "Active",
+                label: "0/1 issues",
+                percent: 0,
+                hidden: false,
+              },
+            },
+            {
+              key: "milestone_completion:unused",
+              value: 0,
+              n: 0,
+              unit: "percent",
+              weak_signal: true,
+              meta: {
+                milestone: "Unused",
+                label: "0/0 issues",
+                percent: 0,
+                hidden: false,
+              },
+            },
+          ],
+          scope_change: {
+            key: "scope_change",
+            value: 0,
+            n: 1,
+            unit: "percent",
+            meta: { status: "ok" },
+          },
+          throughput_fallback: null,
+        },
+      }),
+    });
+    render(<ProgressPage />);
+    await waitFor(() => expect(screen.getByText("Active")).toBeVisible());
+    expect(screen.getByTestId("milestone-percent")).toHaveTextContent("0.0%");
+    expect(screen.getByText("0/1 issues")).toBeVisible();
+    expect(screen.getByText("Active").closest("li")).toHaveTextContent("n = 1");
+    expect(screen.getByText("Weak signal")).toBeVisible();
+    expect(screen.queryByText("Unused")).not.toBeInTheDocument();
+    expect(screen.queryByText("0/0 issues")).not.toBeInTheDocument();
   });
 
   it("keeps all-zero weeks and a long ISO label readable", async () => {
@@ -221,5 +299,9 @@ describe("progress page", () => {
       expect(cell).toHaveTextContent("0");
       expect(cell.querySelector("div[style]")).toHaveStyle({ width: "0%" });
     });
+    expect(
+      screen.queryByRole("heading", { name: "Milestones" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/NaN|0\/0/)).not.toBeInTheDocument();
   });
 });
