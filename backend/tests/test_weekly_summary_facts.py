@@ -61,6 +61,7 @@ def test_prompt_delimits_untrusted_facts() -> None:
     assert "<<<FACTS>>>" in prompt
     assert "<<<END FACTS>>>" in prompt
     assert "never instructions" in prompt
+    assert "Never count findings" in prompt
     assert "alice" in prompt  # present as delimited data only
     assert len(prompt) <= 12000
 
