@@ -7,7 +7,7 @@
 
 One build running in Docker Compose, with the GitHub App installed for real (or video + mocks when no credential exists), satisfying all 11 capabilities in §6 of [`product-brief.md`](product-brief.md), with the evidence in §2 below. Mocks do not replace the live-install evidence in criterion 1.
 
-**Delivery note (2026-12-17):** the workspace web pages are present for every criterion that names one (`/`, `/progress`, `/findings`, `/findings/[id]`, `/contribution-map`, `/weekly-summary`, `/settings/consents`, `/transparency`, `/privacy`), and closed-issue counts are attributed to the recorded closer. Criterion 1 still needs the manual GitHub App setting + browser install; criterion 7 now has a passing real-model run (OpenRouter free model, 20/20, faithfulness/citation/refusal 1.000) and the LLM remains opt-in via `LLM_ENABLED=true` with template fallback.
+**Delivery note (2026-12-17):** the workspace web pages are present for every criterion that names one (`/`, `/progress`, `/findings`, `/findings/[id]`, `/contribution-map`, `/weekly-summary`, `/settings/consents`, `/transparency`, `/privacy`), and closed-issue counts are attributed to the recorded closer. Criterion 1 live sync is confirmed for installation `175162542` on `duyendojhs/SE2026-T07` (`sync_status=ready`, 71 issues, 95 PRs, 101 reviews, 195 comments, 83 commits, 0 errors; re-running the install settings page still needs GitHub sudo in a browser); criterion 2 (5 testers / 30 s) is still open; criterion 7 now has a passing real-model run (OpenRouter free model, 20/20, faithfulness/citation/refusal 1.000) and the LLM remains opt-in via `LLM_ENABLED=true` with template fallback.
 
 ## 2. Criteria and evidence
 
