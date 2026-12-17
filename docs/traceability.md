@@ -11,7 +11,7 @@ with Should/Could/Stretch kept separate from Must.
 | FR | Requirement | Priority | Module/file | Test / evidence | Status |
 |---|---|---|---|---|---|
 | FR-01 | GitHub OAuth login, create workspace | Must | `backend/app/auth/`, `api/auth.py` | `test_auth_session.py`, `test_auth_multitenant.py` | Done |
-| FR-02 | Install GitHub App, verify `installation_id` belongs to user | Must | `github/app_auth.py`, `auth/service.py`, `api/auth.py` | `test_github_app_auth.py`, `test_auth_multitenant.py` | Partial — code + tests done; live install needs the GitHub App setting "Request user authorization during installation" and a browser run |
+| FR-02 | Install GitHub App, verify `installation_id` belongs to user | Must | `github/app_auth.py`, `auth/service.py`, `api/auth.py` | `test_github_app_auth.py`, `test_auth_multitenant.py` | Done — OAuth login + existing installation `175162542` synced `duyendojhs/SE2026-T07` (`sync_status=ready`); fresh install flow needs GitHub sudo confirmation in a browser |
 | FR-03 | 90-day metadata backfill (configurable), resumable | Must | `ingestion/backfill.py` | `test_backfill.py`, `test_milestones.py` | Done |
 | FR-04 | Idempotent webhook intake | Must | `github/webhook.py`, `api/webhooks.py`, `worker.py` | `test_webhook.py`, `test_worker.py` | Done |
 | FR-05 | Normalize issue/PR/review/commit; filter PRs from issues | Must | `ingestion/normalizer.py`, `ingestion/processor.py` | `test_normalizer.py`, `test_allowlist.py`, `test_milestones.py`, `test_closed_by_attribution.py` | Done |
@@ -76,7 +76,7 @@ never stored or logged (`test_fixtures_privacy.py`, `test_allowlist.py`,
 
 ## 5. Open items
 
-1. FR-02: confirm live installation with the real GitHub App credential (manual App setting + browser run). Offline tests cover ownership rejection; the browser step is not automatable here.
+1. FR-02: live OAuth login and sync are confirmed on 2026-12-17 (`installation_id=175162542`, tenant `se2026-t07`, repo `duyendojhs/SE2026-T07`, `sync_status=ready`, 71 issues / 95 PRs / 101 reviews / 195 comments / 83 commits, 0 errors). Re-running the install callback/settings page still needs GitHub sudo confirmation in a browser; the App setting "Request user authorization during installation" is enabled.
 2. FR-10: the 20-case eval passed 20/20 on 2026-12-17 against the OpenRouter free model `z-ai/glm-5.3:free` (faithfulness 1.000, citation 1.000, refusal 1.000), so the documented opt-in is to set `LLM_ENABLED=true` with the model/key env vars. `LLM_ENABLED=false` remains the safe default in code and `.env.example` (see `docs/04-quality/llm-eval-results.md`).
 3. NFR-12: tenant-isolation tests cover auth/install ownership, findings, dashboard/progress, summary, consents, retention, purge and the contribution map; keep adding a case for every new `tenant_id` table.
 4. Docker Compose end-to-end demo depends on Docker Desktop being running locally; CI verifies compose configuration and images, not the full browser flow.
