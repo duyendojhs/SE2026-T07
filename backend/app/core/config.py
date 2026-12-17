@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     llm_model: str = ""
     llm_base_url: str | None = None
     llm_max_tokens: int = 800
+    llm_reasoning_max_tokens: int | None = None
     llm_daily_budget: int = 200
 
     tenant_slug: str = "se2026-t07"
