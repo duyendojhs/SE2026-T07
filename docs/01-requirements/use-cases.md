@@ -59,7 +59,7 @@ flowchart LR
 | UC-04 | View dashboard and findings | Member, Lead | FR-08, FR-09 | Done — API + `/`, `/findings`, `/findings/[id]` |
 | UC-05 | View contribution map | Member, Lead | FR-16 | Done — API + `/contribution-map` (consent-gated rows) |
 | UC-06 | View progress report | Member, Lead | FR-24 | Done — API + `/progress` |
-| UC-07 | View weekly summary | Member, Lead | FR-10 | Done — API + `/weekly-summary` (template path default; LLM off until funded eval passes) |
+| UC-07 | View weekly summary | Member, Lead | FR-10 | Done — API + `/weekly-summary` (template path default; OpenRouter free-model eval passed, LLM opt-in via `LLM_ENABLED=true`) |
 | UC-08 | Manage / withdraw consent | Member | FR-11 | Done — API + `/settings/consents` (grant, withdrawal notices, viewer read-only) |
 | UC-09 | Verify audit and transparency | Lead, Member | FR-19 | Done — `/audit/verify` + `/transparency` |
 

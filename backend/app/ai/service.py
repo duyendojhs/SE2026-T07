@@ -16,7 +16,7 @@ from app.ai.facts import MAX_FACTS, build_facts
 from app.ai.fallback import REFUSAL_TEXT, render_template_summary
 from app.ai.mock import MockProvider, ProviderError, SummaryProvider
 from app.ai.prompt import build_prompt
-from app.ai.validator import validate_summary
+from app.ai.validator import label_numbers, validate_summary
 from app.metrics.service import MetricResult
 
 DEFAULT_TIMEOUT_SECONDS = 20.0
@@ -87,7 +87,12 @@ def generate_weekly_summary(
             validation_errors=("provider_failure",),
         )
 
-    validation = validate_summary(raw, facts)
+    # The week label is trusted, server-provided context echoed in the
+    # prompt (for example a tenant slug or "2026-W50"). Numbers that come
+    # from it are not invented by the model, so allow them through.
+    validation = validate_summary(
+        raw, facts, allowed_numbers=label_numbers(week_label)
+    )
     if not validation.ok:
         return SummaryResult(
             status="template",

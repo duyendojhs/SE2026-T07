@@ -47,6 +47,27 @@ def test_openai_provider_sends_grounded_request_and_parses_content() -> None:
     assert payload["max_tokens"] == 123
     assert payload["temperature"] == 0
     assert payload["messages"] == [{"role": "user", "content": "PROMPT"}]
+    assert "reasoning" not in payload
+
+
+def test_openai_provider_sends_optional_reasoning_budget() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Grounded [F1]."}}]})
+
+    provider = OpenAIProvider(
+        api_key="test-key",
+        model="z-ai/glm-5.3:free",
+        base_url="https://openrouter.ai/api/v1",
+        reasoning_max_tokens=128,
+        transport=httpx.MockTransport(handler),
+    )
+    provider.complete("PROMPT", [], timeout_seconds=5.0, max_tokens=800)
+    payload = json.loads(seen[0].content)
+    assert payload["reasoning"] == {"max_tokens": 128}
+    assert payload["max_tokens"] == 800
 
 
 def test_gemini_provider_uses_api_key_header_and_parses_parts() -> None:

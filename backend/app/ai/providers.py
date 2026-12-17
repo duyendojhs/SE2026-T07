@@ -48,11 +48,13 @@ class OpenAIProvider:
         api_key: str,
         model: str = DEFAULT_OPENAI_MODEL,
         base_url: str = DEFAULT_OPENAI_BASE_URL,
+        reasoning_max_tokens: int | None = None,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         self.api_key = api_key
         self.model = model
         self.base_url = base_url.rstrip("/")
+        self.reasoning_max_tokens = reasoning_max_tokens
         self.transport = transport
 
     def complete(
@@ -69,6 +71,11 @@ class OpenAIProvider:
             "max_tokens": max_tokens,
             "temperature": 0,
         }
+        if self.reasoning_max_tokens is not None:
+            # OpenRouter-compatible providers accept this reasoning budget;
+            # capping it keeps free reasoning models from spending the whole
+            # max_tokens budget before emitting visible text.
+            payload["reasoning"] = {"max_tokens": self.reasoning_max_tokens}
         headers = {"Authorization": f"Bearer {self.api_key}"}
         try:
             with httpx.Client(
@@ -218,6 +225,7 @@ def build_provider() -> SummaryProvider:
             api_key=api_key,
             model=model or DEFAULT_OPENAI_MODEL,
             base_url=base_url or DEFAULT_OPENAI_BASE_URL,
+            reasoning_max_tokens=settings.llm_reasoning_max_tokens,
         )
     elif name == "gemini":
         inner = GeminiProvider(

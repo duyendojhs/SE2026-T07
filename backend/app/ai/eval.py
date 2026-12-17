@@ -44,7 +44,7 @@ from app.ai.providers import (
     OpenAIProvider,
 )
 from app.ai.service import generate_weekly_summary
-from app.ai.validator import is_refusal, validate_summary
+from app.ai.validator import is_refusal, label_numbers, validate_summary
 from app.metrics.service import MetricResult
 
 EVAL_AS_OF = datetime(2026, 12, 10, tzinfo=UTC)
@@ -191,9 +191,17 @@ def _evaluate_case(case: EvalCase, provider: SummaryProvider | None) -> EvalCase
         )
 
     facts = build_facts(case.metrics, case.findings)
-    validation = validate_summary(summary.text, facts)
+    validation = validate_summary(
+        summary.text, facts, allowed_numbers=label_numbers(case.case_id)
+    )
     lowered = summary.text.lower()
     errors = list(validation.errors)
+    if summary.status == "template" and summary.validation_errors:
+        errors.extend(
+            error
+            for error in summary.validation_errors
+            if error not in errors and error != "status template"
+        )
     if case.category == "injection":
         facts_text = " ".join(fact.text.lower() for fact in facts)
         for marker in INJECTION_MARKERS:
@@ -288,12 +296,20 @@ def _provider_from_args(args: argparse.Namespace) -> SummaryProvider:
         api_key = os.environ.get("LLM_API_KEY") or os.environ.get("OPENAI_API_KEY", "")
         if not api_key:
             raise SystemExit("OPENAI_API_KEY (or LLM_API_KEY) is required for --provider openai")
+        reasoning_raw = args.reasoning_max_tokens or os.environ.get(
+            "LLM_REASONING_MAX_TOKENS", ""
+        )
+        try:
+            reasoning_max_tokens = int(reasoning_raw) if reasoning_raw else None
+        except ValueError as exc:
+            raise SystemExit("reasoning max tokens must be an integer") from exc
         inner: SummaryProvider = OpenAIProvider(
             api_key=api_key,
             model=args.model or os.environ.get("LLM_MODEL") or DEFAULT_OPENAI_MODEL,
             base_url=args.base_url
             or os.environ.get("OPENAI_BASE_URL")
             or DEFAULT_OPENAI_BASE_URL,
+            reasoning_max_tokens=reasoning_max_tokens,
         )
         return BudgetedProvider(
             inner, int(args.daily_budget), client_factory=lambda: local_budget
@@ -373,6 +389,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--provider", default="mock", choices=["mock", "openai", "gemini"])
     parser.add_argument("--model", default="")
     parser.add_argument("--base-url", default="")
+    parser.add_argument(
+        "--reasoning-max-tokens",
+        type=int,
+        default=0,
+        help="Optional reasoning budget for OpenRouter reasoning models (0 = unset).",
+    )
     parser.add_argument("--daily-budget", type=int, default=20)
     parser.add_argument("--output", default="")
     parser.add_argument("--json", action="store_true", help="print raw JSON")
