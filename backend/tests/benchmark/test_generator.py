@@ -38,6 +38,28 @@ def test_composition_and_scenario_labels() -> None:
         assert "positive" in outcomes and "negative" in outcomes
     assert any(label["label"] == "unobservable" and label["rule_id"] == "review_latency" for label in labels)
     assert manifest["ground_truth_approval_status"] == "proposed_pending_human_review"
+    assert manifest["rule_compatibility"] == {
+        "module_coverage_risk": 1,
+        "review_concentration": 2,
+        "review_latency": 2,
+        "review_too_fast": 1,
+        "stale_issue": 1,
+        "stale_pr": 1,
+        "wip_limit": 1,
+    }
+
+    labels_by_team = {
+        team_id: {
+            label["rule_id"]: label["label"]
+            for label in truth["labels"]
+        }
+        for team_id, truth in zip(
+            (team["team_id"] for team in teams), truths, strict=True
+        )
+    }
+    assert labels_by_team["team-024"]["wip_limit"] == "negative"
+    assert labels_by_team["team-032"]["review_latency"] == "negative"
+    assert labels_by_team["team-048"]["review_too_fast"] == "negative"
 
 
 def test_same_seed_bytes_and_different_seed_variation(tmp_path: Path) -> None:

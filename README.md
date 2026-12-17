@@ -192,6 +192,7 @@ Implemented modules:
 - Audit: canonical-JSON hashes, per-tenant checkpoint anchor files, verify endpoint (#58)
 - Agreements + intervention ledger with before/after effect endpoint (#66)
 - Pulse: pseudonymous submissions, n≥3-suppressed aggregates, Perception Gap (#67)
+- Offline 60-team rule benchmark with reproducible manifest and provisional per-rule report (FR-18; ground truth pending human approval)
 - Retention sweep (daily cron): raw/pulse/aggregate expiry, findings soft-delete, login anonymization; audit rows never purged (#70)
 - Deploy: full compose stack (postgres, redis, backend, worker, web) + demo runbook (#59)
 
@@ -229,6 +230,7 @@ POST /api/v1/webhooks/github
 - [`docs/adr/`](docs/adr/README.md) — architecture decision records and their current approval status.
 - [`docs/traceability.md`](docs/traceability.md) — FR ↔ module ↔ test ↔ acceptance matrix.
 - [`docs/field-study.md`](docs/field-study.md) — descriptive field study on this repository (snapshot 2026-12-10).
+- [`benchmark/README.md`](benchmark/README.md) and [`docs/04-quality/benchmark-results.md`](docs/04-quality/benchmark-results.md) — synthetic benchmark inputs, reproduction steps and provisional rule metrics.
 - [`docs/BUILD-CONTRACT.md`](docs/BUILD-CONTRACT.md) — invariants (I-01…I-14) and decision register; synced copy, do not edit directly.
 
 ## Privacy Boundary
