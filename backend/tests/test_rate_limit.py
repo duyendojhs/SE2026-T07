@@ -382,6 +382,68 @@ def test_pagination_follows_link_header() -> None:
     client.close()
 
 
+def test_pagination_next_link_does_not_duplicate_first_page_params() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.params.get("page") == "2":
+            return httpx.Response(200, json=[{"id": 2}])
+        return httpx.Response(
+            200,
+            json=[{"id": 1}],
+            headers={
+                "Link": (
+                    "<https://api.github.com/repos/duyendojhs/SE2026-T07/issues"
+                    '?state=all&per_page=100&after=cursor&page=2>; rel="next"'
+                )
+            },
+        )
+
+    client = GitHubClient(
+        token_provider=lambda: "token",
+        base_url="https://api.github.com",
+        transport=httpx.MockTransport(handler),
+    )
+    pages = list(
+        client.paginate(
+            "/repos/duyendojhs/SE2026-T07/issues",
+            params={"state": "all", "per_page": 100},
+        )
+    )
+
+    assert pages == [[{"id": 1}], [{"id": 2}]]
+    assert len(seen) == 2
+    assert seen[0].url.params.get_list("state") == ["all"]
+    assert seen[1].url.params.get_list("state") == ["all"]
+    assert seen[1].url.params.get_list("per_page") == ["100"]
+    assert seen[1].url.params["page"] == "2"
+    assert seen[1].url.params["after"] == "cursor"
+    client.close()
+
+
+def test_pagination_stops_when_next_link_repeats() -> None:
+    calls = 0
+    next_link = '<https://api.github.com/repos/duyendojhs/SE2026-T07/issues?page=2>; rel="next"'
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, json=[{"id": calls}], headers={"Link": next_link})
+
+    client = GitHubClient(
+        token_provider=lambda: "token",
+        base_url="https://api.github.com",
+        transport=httpx.MockTransport(handler),
+        max_retries=0,
+    )
+    pages = list(client.paginate("/repos/duyendojhs/SE2026-T07/issues"))
+
+    assert pages == [[{"id": 1}], [{"id": 2}]]
+    assert calls == 2
+    client.close()
+
+
 def test_wait_for_reset_sleeps_in_bounded_slices(caplog: pytest.LogCaptureFixture) -> None:
     sleeps: list[float] = []
     client = GitHubClient(

@@ -206,7 +206,12 @@ class GitHubClient:
         next_path: str | None = path
         next_params = params
         first = True
+        seen: set[str] = set()
         while next_path is not None:
+            # The first page is requested as a path + params. GitHub's Link
+            # header for later pages is a complete URL that already carries
+            # the cursor and original query params; re-sending params would
+            # duplicate them and can make GitHub return the same page forever.
             response = self.request(
                 "GET",
                 next_path,
@@ -214,6 +219,7 @@ class GitHubClient:
                 etag=etag if first else None,
             )
             first = False
+            next_params = None
             if response.status_code == 304:
                 return
             payload = response.json()
@@ -224,7 +230,12 @@ class GitHubClient:
             if not isinstance(items, list):
                 return
             yield [item for item in items if isinstance(item, dict)]
-            next_path = _next_link(response.headers.get("Link"))
+            following = _next_link(response.headers.get("Link"))
+            if following is not None:
+                if following in seen or following == next_path:
+                    return
+                seen.add(following)
+            next_path = following
 
     def pull_request_files(self, full_name: str, number: int) -> list[dict[str, Any]]:
         """List PR changed files via GraphQL: path/additions/deletions only.
