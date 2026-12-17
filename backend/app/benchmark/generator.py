@@ -16,9 +16,10 @@ import uuid
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from statistics import median
 from typing import Any
 
-GENERATOR_VERSION = "1.0.0-proposed"
+GENERATOR_VERSION = "1.1.0-proposed"
 SCHEMA_VERSION = "1.0"
 MASTER_SEED = 20261001
 WINDOW_START = datetime(2025, 1, 1, tzinfo=UTC)
@@ -26,8 +27,8 @@ AS_OF = datetime(2025, 3, 26, tzinfo=UTC)
 NAMESPACE = uuid.UUID("fc187bcb-e6d5-4c97-a95d-36c4d614c80a")
 RULE_VERSIONS = {
     "module_coverage_risk": 1,
-    "review_concentration": 1,
-    "review_latency": 1,
+    "review_concentration": 2,
+    "review_latency": 2,
     "review_too_fast": 1,
     "stale_issue": 1,
     "stale_pr": 1,
@@ -91,6 +92,11 @@ def _scenario(team_id: str, archetype: str, edge: str | None, index: int) -> dic
     targets = ARCHETYPE_RULES[archetype]
     anomaly = []
     for rule in targets:
+        boundary_negative = index == 7 and rule in {
+            "review_latency",
+            "review_too_fast",
+            "wip_limit",
+        }
         anomaly.append({
             "injection_id": f"{team_id}:{rule}:primary",
             "type": rule,
@@ -98,7 +104,7 @@ def _scenario(team_id: str, archetype: str, edge: str | None, index: int) -> dic
             "severity_profile": "near_boundary" if index == 7 else "clear" if index < 6 else "mixed",
             "start": _stamp(WINDOW_START + timedelta(days=28)),
             "end": _stamp(AS_OF),
-            "intended_label": "positive",
+            "intended_label": "negative" if boundary_negative else "positive",
             "expected_observability": "limited" if edge == "missing_data" else "sufficient",
         })
     if edge:
@@ -163,8 +169,6 @@ def _generate_team(master_seed: int, team_id: str, archetype: str, index: int, e
     comments: list[dict[str, Any]] = []
     commits: list[dict[str, Any]] = []
     pr_files: list[dict[str, Any]] = []
-    injected_fast_pr_ids: set[str] = set()
-    injected_risk_modules: set[str] = set()
     base_pr_count = 12 + rng.randint(0, 4) if edge == "noisy" else 8 + rng.randint(0, 3)
     open_target = (5 if index == 7 else 6) if "wip_limit" in targeted else 1 + rng.randint(0, 2)
     fast_target_used = False
@@ -199,15 +203,11 @@ def _generate_team(master_seed: int, team_id: str, archetype: str, index: int, e
               "merge_commit_sha": hashlib.sha256(f"{team_id}:merge:{n}".encode()).hexdigest() if merged else None,
               "ai_signal": False, "last_activity_at": _stamp(last_activity)}
         prs.append(pr)
-        path = f"src/{module}/unit_{n:02d}.py"
+        path = f"{module}/unit_{n:02d}.py"
         if not (edge == "missing_data" and n == 2):
             pr_files.append({"id": _uid(f"{team_id}:file:{n}"), "tenant_id": tenant_id,
                              "repo_id": repo_id, "pr_id": pr["id"], "path": path,
                              "additions": additions, "deletions": deletions})
-        if module == "risk" and "module_coverage_risk" in targeted:
-            injected_risk_modules.add(module)
-        if large_fast:
-            injected_fast_pr_ids.add(str(pr["id"]))
         if not ("module_coverage_risk" in targeted and n == 1):
             # Human reviews exist on ordinary work; special archetypes alter their distribution/timing.
             if "review_concentration" in targeted:
@@ -258,31 +258,133 @@ def _generate_team(master_seed: int, team_id: str, archetype: str, index: int, e
             "commits": sorted(commits, key=lambda x: (x["committed_at"], x["id"])),
             "comments": sorted(comments, key=lambda x: x["id"]),
             "pr_files": sorted(pr_files, key=lambda x: (x["pr_id"], x["path"]))}
-    truth = _ground_truth(data, targeted, injected_fast_pr_ids, injected_risk_modules)
+    truth = _ground_truth(data)
     return data, truth
 
 
-def _ground_truth(data: dict[str, Any], targets: set[str], fast_pr_ids: set[str], risk_modules: set[str]) -> dict[str, Any]:
+def _ground_truth(data: dict[str, Any]) -> dict[str, Any]:
     team_id = data["team_id"]
+    as_of = datetime.fromisoformat(data["observation_window"]["end"])
+    stale_before = as_of - timedelta(days=14)
+
+    def timestamp(value: str | None) -> datetime | None:
+        return datetime.fromisoformat(value) if value else None
+
+    def is_stale(row: dict[str, Any]) -> bool:
+        if row["state"] != "open":
+            return False
+        last_activity = timestamp(row.get("last_activity_at")) or timestamp(row["created_at"])
+        return last_activity is not None and last_activity <= stale_before
+
+    prs_by_id = {pr["id"]: pr for pr in data["pull_requests"]}
+    human_reviews = [
+        review for review in data["reviews"]
+        if not review["reviewer_login"].endswith("[bot]")
+        and review.get("submitted_at") is not None
+    ]
+    review_times_by_pr: dict[str, list[datetime]] = {}
+    for review in human_reviews:
+        submitted_at = timestamp(review.get("submitted_at"))
+        if submitted_at is not None:
+            review_times_by_pr.setdefault(review["pr_id"], []).append(submitted_at)
+
+    latency_hours: list[float] = []
+    for pr in data["pull_requests"]:
+        created_at = timestamp(pr["created_at"])
+        review_times = review_times_by_pr.get(pr["id"], [])
+        if created_at is not None and review_times:
+            first_review = min(review_times)
+            if first_review >= created_at:
+                latency_hours.append((first_review - created_at).total_seconds() / 3600)
+
+    reviewer_counts = Counter(review["reviewer_login"] for review in human_reviews)
+    review_count = sum(reviewer_counts.values())
+    concentration = (
+        sum((count / review_count) ** 2 for count in reviewer_counts.values())
+        if review_count
+        else None
+    )
+    open_wip = sum(
+        pr["state"] == "open" and not pr["is_draft"] for pr in data["pull_requests"]
+    )
+    team_labels = {
+        "stale_pr": "positive" if any(is_stale(pr) for pr in data["pull_requests"]) else "negative",
+        "stale_issue": "positive" if any(is_stale(issue) for issue in data["issues"]) else "negative",
+        "wip_limit": "positive" if open_wip > 5 else "negative",
+        "review_concentration": (
+            "unobservable" if review_count < 6
+            else "positive" if concentration is not None and concentration >= 0.5
+            else "negative"
+        ),
+        "review_latency": (
+            "unobservable" if len(latency_hours) < 6
+            else "positive" if median(latency_hours) > 48
+            else "negative"
+        ),
+    }
+
     labels: list[dict[str, Any]] = []
     for rule in TEAM_RULES:
-        label = "positive" if rule in targets else "negative"
-        if data["team_id"] == "edge-058" and rule == "review_latency":
-            label = "unobservable"
+        label = team_labels[rule]
         labels.append({"rule_id": rule, "rule_version": RULE_VERSIONS[rule],
                        "evaluation_unit": "team", "unit_id": team_id,
                        "label": label,
                        "observability": "limited" if label == "unobservable" else "sufficient",
                        "scenario_source": "injection_plan_v1"})
+
+    comments_by_pr: Counter[int] = Counter(
+        comment["parent_id"]
+        for comment in data["comments"]
+        if comment["parent_type"] == "pull_request"
+    )
     for pr in data["pull_requests"]:
-        positive = pr["id"] in fast_pr_ids
+        approvals = [
+            approval_at
+            for review in data["reviews"]
+            if review["pr_id"] == pr["id"]
+            and review["state"].upper() == "APPROVED"
+            and not review["reviewer_login"].endswith("[bot]")
+            and review.get("submitted_at") is not None
+            if (approval_at := timestamp(review["submitted_at"])) is not None
+        ]
+        created_at = timestamp(pr["created_at"])
+        first_approval = min(approvals) if approvals else None
+        approval_minutes = (
+            (first_approval - created_at).total_seconds() / 60
+            if first_approval is not None and created_at is not None
+            else None
+        )
+        positive = (
+            pr["additions"] + pr["deletions"] >= 400
+            and approval_minutes is not None
+            and approval_minutes < 5
+            and comments_by_pr[pr["number"]] == 0
+        )
         labels.append({"rule_id": "review_too_fast", "rule_version": 1,
                        "evaluation_unit": "pull_request", "unit_id": pr["id"],
                        "label": "positive" if positive else "negative", "observability": "sufficient",
                        "scenario_source": "injection_plan_v1"})
-    modules = sorted({file["path"].split("/")[1] for file in data["pr_files"]})
+
+    modules_by_pr: dict[int, set[str]] = {}
+    authors_by_module: dict[str, set[str]] = {}
+    reviews_by_module: Counter[str] = Counter()
+    for file in data["pr_files"]:
+        module = file["path"].split("/")[0]
+        pr = prs_by_id[file["pr_id"]]
+        if pr["author_login"].endswith("[bot]"):
+            continue
+        modules_by_pr.setdefault(pr["number"], set()).add(module)
+        authors_by_module.setdefault(module, set()).add(pr["author_login"])
+    for review in data["reviews"]:
+        if review["reviewer_login"].endswith("[bot]"):
+            continue
+        pr = prs_by_id[review["pr_id"]]
+        for module in modules_by_pr.get(pr["number"], set()):
+            reviews_by_module[module] += 1
+
+    modules = sorted({file["path"].split("/")[0] for file in data["pr_files"]})
     for module in modules:
-        positive = module in risk_modules
+        positive = len(authors_by_module.get(module, set())) == 1 and reviews_by_module[module] == 0
         labels.append({"rule_id": "module_coverage_risk", "rule_version": 1,
                        "evaluation_unit": "module", "unit_id": f"{team_id}:{module}",
                        "label": "positive" if positive else "negative",
@@ -405,7 +507,7 @@ def validate_artifacts(artifacts: dict[str, bytes]) -> None:
                 raise ValueError(f"missing team ground-truth label: {rule}")
         if sum(label["rule_id"] == "review_too_fast" for label in labels) != len(team["pull_requests"]):
             raise ValueError("review-depth labels must cover every PR")
-        expected_modules = {row["path"].split("/")[1] for row in team["pr_files"]}
+        expected_modules = {row["path"].split("/")[0] for row in team["pr_files"]}
         if sum(label["rule_id"] == "module_coverage_risk" for label in labels) != len(expected_modules):
             raise ValueError("module labels must cover every observed module")
         entity_ids: list[str] = []
