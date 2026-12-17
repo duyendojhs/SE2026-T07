@@ -72,6 +72,25 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
   const visibleMilestones = data.milestones.filter(
     (metric) => metaBoolean(metric, "hidden") !== true && metric.value !== null,
   );
+  const weeklyMax = Math.max(
+    0,
+    ...data.series.flatMap((week) => [
+      week.issues_opened,
+      week.issues_closed,
+      week.prs_merged,
+    ]),
+  );
+  const weeklyBar = (count: number, color: string): React.JSX.Element => (
+    <div className="min-w-24">
+      <span>{count}</span>
+      <div className="mt-1 h-2 rounded bg-[var(--border)]" aria-hidden="true">
+        <div
+          className={`h-2 rounded ${color}`}
+          style={{ width: `${weeklyMax > 0 ? (count / weeklyMax) * 100 : 0}%` }}
+        />
+      </div>
+    </div>
+  );
 
   return (
     <div className="space-y-8">
@@ -81,6 +100,10 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
         </h2>
         <div className="mt-4 overflow-x-auto">
           <table className="w-full text-left text-sm">
+            <caption className="caption-top pb-2 text-left text-sm muted">
+              Each weekly value is a count; its sample size n equals that count.
+              All bars share one scale.
+            </caption>
             <thead>
               <tr className="border-b border-[var(--border)]">
                 <th className="py-2 pr-4">Week starting</th>
@@ -95,10 +118,16 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
                   key={week.week_start}
                   className="border-b border-[var(--border)]"
                 >
-                  <td className="py-2 pr-4">{week.week_start}</td>
-                  <td className="py-2 pr-4">{week.issues_opened}</td>
-                  <td className="py-2 pr-4">{week.issues_closed}</td>
-                  <td className="py-2 pr-4">{week.prs_merged}</td>
+                  <td className="py-2 pr-4 break-all">{week.week_start}</td>
+                  <td className="py-2 pr-4">
+                    {weeklyBar(week.issues_opened, "bg-sky-700")}
+                  </td>
+                  <td className="py-2 pr-4">
+                    {weeklyBar(week.issues_closed, "bg-emerald-700")}
+                  </td>
+                  <td className="py-2 pr-4">
+                    {weeklyBar(week.prs_merged, "bg-violet-700")}
+                  </td>
                 </tr>
               ))}
             </tbody>

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ProgressPage from "@/app/(workspace)/progress/page";
 import { ME_READY, stubApi } from "./mockApi";
@@ -111,6 +111,24 @@ describe("progress page", () => {
     ).toBeVisible();
     expect(screen.getByText("Scope change")).toBeVisible();
     expect(screen.getByText("12.5")).toBeVisible();
+    expect(screen.getByRole("table")).toHaveTextContent(
+      "Each weekly value is a count; its sample size n equals that count.",
+    );
+    const rows = screen.getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(4);
+    series.forEach((week, index) => {
+      const cells = within(rows[index]).getAllByRole("cell");
+      expect(cells.map((cell) => cell.textContent)).toEqual([
+        week.week_start,
+        String(week.issues_opened),
+        String(week.issues_closed),
+        String(week.prs_merged),
+      ]);
+    });
+    const maxCell = within(rows[1]).getAllByRole("cell")[2];
+    expect(maxCell.querySelector("div[style]")).toHaveStyle({ width: "100%" });
+    const zeroCell = within(rows[2]).getAllByRole("cell")[3];
+    expect(zeroCell.querySelector("div[style]")).toHaveStyle({ width: "0%" });
   });
 
   it("shows the no-milestone note and unknown scope change without timestamps", async () => {
@@ -158,5 +176,50 @@ describe("progress page", () => {
     );
     expect(screen.queryByTestId("milestone-percent")).not.toBeInTheDocument();
     expect(screen.getByText(/1.5\s+prs\/week/)).toBeVisible();
+  });
+
+  it("keeps all-zero weeks and a long ISO label readable", async () => {
+    const zeroSeries = series.map((week, index) => ({
+      ...week,
+      week_start:
+        index === 0 ? "2026-11-16T00:00:00.000000+00:00" : week.week_start,
+      issues_opened: 0,
+      issues_closed: 0,
+      prs_merged: 0,
+    }));
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/progress": () => ({
+        body: {
+          as_of: "2026-12-10T12:00:00+00:00",
+          weeks: 4,
+          series: zeroSeries,
+          has_milestones: false,
+          milestones: [],
+          scope_change: {
+            key: "scope_change",
+            value: null,
+            n: 0,
+            unit: "percent",
+            meta: { status: "unknown" },
+          },
+          throughput_fallback: null,
+        },
+      }),
+    });
+    render(<ProgressPage />);
+    await waitFor(() =>
+      expect(screen.getByText(zeroSeries[0].week_start)).toBeVisible(),
+    );
+    expect(screen.getByText(zeroSeries[0].week_start)).toHaveClass("break-all");
+    const cells = screen
+      .getAllByRole("row")
+      .slice(1)
+      .flatMap((row) => within(row).getAllByRole("cell").slice(1));
+    expect(cells).toHaveLength(12);
+    cells.forEach((cell) => {
+      expect(cell).toHaveTextContent("0");
+      expect(cell.querySelector("div[style]")).toHaveStyle({ width: "0%" });
+    });
   });
 });
