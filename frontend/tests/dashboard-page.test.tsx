@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import HomePage from "@/app/(workspace)/page";
@@ -225,6 +225,84 @@ describe("overview dashboard", () => {
     );
     expect(paths.filter((path) => path.endsWith("/dashboard"))).toHaveLength(1);
     expect(paths.filter((path) => path.endsWith("/repos"))).toHaveLength(2);
+  });
+
+  it("shows dashboard loading before its request completes", async () => {
+    let finish: (response: Response) => void = () => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const path = new URL(String(input)).pathname;
+        if (path === "/api/v1/me")
+          return Promise.resolve(Response.json(ME_READY));
+        if (path.endsWith("/dashboard"))
+          return new Promise<Response>((resolve) => {
+            finish = resolve;
+          });
+        if (path.endsWith("/repos")) return Promise.resolve(Response.json([]));
+        throw new Error(`Unexpected request: ${path}`);
+      }),
+    );
+    render(<HomePage />);
+    expect(await screen.findByText("Loading dashboard…")).toBeVisible();
+    await act(async () => finish(Response.json(dashboardPayload())));
+    expect(
+      await screen.findByTestId("kpi-prs_awaiting_review"),
+    ).toHaveTextContent("3");
+  });
+
+  it("retries a failed dashboard request", async () => {
+    let attempts = 0;
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/dashboard": () =>
+        ++attempts === 1
+          ? { status: 503, body: { detail: "Dashboard unavailable" } }
+          : { body: dashboardPayload() },
+      "GET /api/v1/tenants/acme/repos": () => ({ body: [] }),
+    });
+    render(<HomePage />);
+    expect(await screen.findByText("Dashboard unavailable")).toBeVisible();
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Retry" }));
+    expect(
+      await screen.findByTestId("kpi-prs_awaiting_review"),
+    ).toHaveTextContent("3");
+    expect(attempts).toBe(2);
+  });
+
+  it("shows unavailable KPI values, keeps valid zeroes, and limits linked findings to three", async () => {
+    const payload = dashboardPayload();
+    payload.kpis.prs_awaiting_review = kpi(
+      "prs_awaiting_review",
+      null,
+      "prs",
+      0,
+    );
+    payload.kpis.stale_issue_count = kpi("stale_issue_count", 0, "issues", 8);
+    payload.top_findings = [1, 2, 3, 4].map((number) => ({
+      ...payload.top_findings[0],
+      id: `finding-${number}`,
+      title: `Finding ${number}`,
+    }));
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/dashboard": () => ({ body: payload }),
+      "GET /api/v1/tenants/acme/repos": () => ({ body: [] }),
+    });
+    render(<HomePage />);
+    expect(
+      await screen.findByTestId("kpi-prs_awaiting_review"),
+    ).toHaveTextContent("Data unavailable");
+    expect(screen.getByTestId("kpi-stale_issue_count")).toHaveTextContent("0");
+    for (const number of [1, 2, 3])
+      expect(
+        screen.getByRole("link", { name: `Finding ${number}` }),
+      ).toHaveAttribute("href", `/findings/finding-${number}`);
+    expect(
+      screen.queryByRole("link", { name: "Finding 4" }),
+    ).not.toBeInTheDocument();
   });
 
   it("asks unauthenticated users to sign in instead of calling tenant APIs", async () => {

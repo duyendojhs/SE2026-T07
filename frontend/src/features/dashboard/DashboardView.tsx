@@ -50,7 +50,7 @@ function KpiCard({
       labelMeta === "0/0 issues");
   const display =
     hiddenByMeta || metric.value === null
-      ? "—"
+      ? "Data unavailable"
       : percentMeta !== null && metric.unit === "percent"
         ? `${percentMeta.toFixed(1)}%`
         : formatKpiValue(metric);
