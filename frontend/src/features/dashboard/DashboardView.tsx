@@ -89,6 +89,77 @@ function FindingRow({ finding }: { finding: Finding }): React.JSX.Element {
   );
 }
 
+interface RepositorySync {
+  id: string;
+  full_name: string;
+  sync_status: string;
+  last_synced_at: string | null;
+}
+
+function RepositorySyncStatus({ slug }: { slug: string }): React.JSX.Element {
+  const { data, error, loading, reload } = useApi<RepositorySync[]>(
+    `/api/v1/tenants/${slug}/repos`,
+  );
+  const timestamp = (value: string): string =>
+    new Intl.DateTimeFormat("en-US", {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      timeZone: "UTC",
+      timeZoneName: "short",
+    }).format(new Date(value));
+
+  return (
+    <Panel>
+      <h2 className="text-xl font-semibold">Repository sync status</h2>
+      {loading ? (
+        <p role="status" className="muted mt-3">
+          Loading repository sync…
+        </p>
+      ) : error ? (
+        <div className="mt-3">
+          <p role="alert">{error}</p>
+          <button
+            type="button"
+            onClick={reload}
+            className="mt-3 rounded border border-[var(--border)] px-4 py-2"
+          >
+            Retry repository sync
+          </button>
+        </div>
+      ) : !data ? (
+        <p className="muted mt-3">Repository sync data unavailable.</p>
+      ) : data.length === 0 ? (
+        <p className="muted mt-3">No repositories connected.</p>
+      ) : (
+        <ul className="mt-3">
+          {data.map((repo) => (
+            <li
+              key={repo.id}
+              className="border-t border-[var(--border)] py-3 first:border-t-0"
+            >
+              <p className="font-semibold break-all">{repo.full_name}</p>
+              <p className="muted text-sm">Status: {repo.sync_status}</p>
+              <p className="muted text-sm">
+                Last synced:{" "}
+                {repo.last_synced_at ? (
+                  <time dateTime={repo.last_synced_at}>
+                    {timestamp(repo.last_synced_at)}
+                  </time>
+                ) : (
+                  "No recorded sync"
+                )}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
 function DashboardContent({ slug }: { slug: string }): React.JSX.Element {
   const { data, error, loading, reload } = useApi<DashboardPayload>(
     `/api/v1/tenants/${slug}/dashboard`,
@@ -145,6 +216,8 @@ function DashboardContent({ slug }: { slug: string }): React.JSX.Element {
           return <KpiCard key={key} label={label} metric={metric} />;
         })}
       </div>
+
+      <RepositorySyncStatus slug={slug} />
 
       <Panel>
         <h2 className="text-xl font-semibold">Top findings</h2>

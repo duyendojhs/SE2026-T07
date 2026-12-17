@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import HomePage from "@/app/(workspace)/page";
 import { ME_READY, stubApi } from "./mockApi";
@@ -80,6 +81,21 @@ function dashboardPayload(
   } as DashboardShape;
 }
 
+const repositories = [
+  {
+    id: "repo-1",
+    full_name: "org/alpha",
+    sync_status: "ready",
+    last_synced_at: "2026-12-11T14:30:00+00:00",
+  },
+  {
+    id: "repo-2",
+    full_name: "org/beta",
+    sync_status: "pending",
+    last_synced_at: null,
+  },
+];
+
 describe("overview dashboard", () => {
   it("shows four KPIs with sample sizes, weak-signal badges, milestone counts and top findings", async () => {
     stubApi({
@@ -87,6 +103,7 @@ describe("overview dashboard", () => {
       "GET /api/v1/tenants/acme/dashboard": () => ({
         body: dashboardPayload(),
       }),
+      "GET /api/v1/tenants/acme/repos": () => ({ body: repositories }),
     });
     render(<HomePage />);
 
@@ -115,6 +132,12 @@ describe("overview dashboard", () => {
       name: "Stale open pull requests",
     });
     expect(link).toHaveAttribute("href", "/findings/finding-1");
+    expect(await screen.findByText("org/alpha")).toBeVisible();
+    expect(screen.getByText("org/beta")).toBeVisible();
+    expect(screen.getByText("Status: ready")).toBeVisible();
+    expect(screen.getByText("Status: pending")).toBeVisible();
+    expect(screen.getByText(/Dec 11, 2026.*UTC/)).toBeVisible();
+    expect(screen.getByText("Last synced: No recorded sync")).toBeVisible();
   });
 
   it("hides empty milestones and explains the throughput fallback", async () => {
@@ -142,6 +165,7 @@ describe("overview dashboard", () => {
     stubApi({
       "GET /api/v1/me": () => ({ body: ME_READY }),
       "GET /api/v1/tenants/acme/dashboard": () => ({ body: payload }),
+      "GET /api/v1/tenants/acme/repos": () => ({ body: repositories }),
     });
     render(<HomePage />);
 
@@ -158,6 +182,49 @@ describe("overview dashboard", () => {
       screen.queryByTestId("kpi-milestone_completion"),
     ).not.toBeInTheDocument();
     expect(screen.getByText(/Throughput:/)).toBeVisible();
+  });
+
+  it("shows an empty repository list without hiding dashboard KPIs", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/dashboard": () => ({
+        body: dashboardPayload(),
+      }),
+      "GET /api/v1/tenants/acme/repos": () => ({ body: [] }),
+    });
+    render(<HomePage />);
+    expect(await screen.findByText("No repositories connected.")).toBeVisible();
+    expect(screen.getByTestId("kpi-prs_awaiting_review")).toHaveTextContent(
+      "3",
+    );
+  });
+
+  it("retries only the failed repository request while keeping KPIs", async () => {
+    let attempts = 0;
+    const fetchMock = stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/dashboard": () => ({
+        body: dashboardPayload(),
+      }),
+      "GET /api/v1/tenants/acme/repos": () =>
+        ++attempts === 1
+          ? { status: 503, body: { detail: "Sync unavailable" } }
+          : { body: repositories },
+    });
+    render(<HomePage />);
+    expect(await screen.findByText("Sync unavailable")).toBeVisible();
+    expect(screen.getByTestId("kpi-prs_awaiting_review")).toHaveTextContent(
+      "3",
+    );
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Retry repository sync" }));
+    expect(await screen.findByText("org/alpha")).toBeVisible();
+    const paths = fetchMock.mock.calls.map(
+      ([input]) => new URL(String(input)).pathname,
+    );
+    expect(paths.filter((path) => path.endsWith("/dashboard"))).toHaveLength(1);
+    expect(paths.filter((path) => path.endsWith("/repos"))).toHaveLength(2);
   });
 
   it("asks unauthenticated users to sign in instead of calling tenant APIs", async () => {
