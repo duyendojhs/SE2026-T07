@@ -73,14 +73,21 @@ function KpiCard({
 }
 
 function FindingRow({ finding }: { finding: Finding }): React.JSX.Element {
+  const action = finding.action?.trim();
   return (
     <li className="border-t border-[var(--border)] py-3 first:border-t-0">
       <Link
-        className="font-semibold text-[var(--primary)] underline"
+        className="block w-fit max-w-full break-words text-[var(--primary)] underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)]"
         href={`/findings/${finding.id}`}
       >
-        {finding.title}
+        {action ? <span className="block font-semibold">{action}</span> : null}
+        <span className={`block ${action ? "text-sm" : "font-semibold"}`}>
+          {finding.title}
+        </span>
       </Link>
+      {!action ? (
+        <p className="muted mt-1 text-sm">No recommended action available.</p>
+      ) : null}
       <p className="muted mt-1 text-sm">
         {finding.severity} · {finding.status} · {finding.rule_id}@v
         {finding.rule_version}
@@ -220,7 +227,7 @@ function DashboardContent({ slug }: { slug: string }): React.JSX.Element {
       <RepositorySyncStatus slug={slug} />
 
       <Panel>
-        <h2 className="text-xl font-semibold">Top findings</h2>
+        <h2 className="text-xl font-semibold">Recommended actions</h2>
         {data.top_findings.length === 0 ? (
           <p className="muted mt-3">No open findings right now.</p>
         ) : (

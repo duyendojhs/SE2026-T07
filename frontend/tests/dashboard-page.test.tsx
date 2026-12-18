@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import HomePage from "@/app/(workspace)/page";
@@ -128,10 +128,14 @@ describe("overview dashboard", () => {
       "40.0%",
     );
     expect(screen.getByText("2/5 issues")).toBeVisible();
-    const link = screen.getByRole("link", {
-      name: "Stale open pull requests",
-    });
+    const recommendations = screen
+      .getByRole("heading", { name: "Recommended actions" })
+      .closest("section")!;
+    const row = within(recommendations).getByRole("listitem");
+    const link = within(row).getByRole("link");
     expect(link).toHaveAttribute("href", "/findings/finding-1");
+    expect(within(link).getByText("Review the oldest PR.")).toBeVisible();
+    expect(within(link).getByText("Stale open pull requests")).toBeVisible();
     expect(await screen.findByText("org/alpha")).toBeVisible();
     expect(screen.getByText("org/beta")).toBeVisible();
     expect(screen.getByText("Status: ready")).toBeVisible();
@@ -285,6 +289,7 @@ describe("overview dashboard", () => {
       ...payload.top_findings[0],
       id: `finding-${number}`,
       title: `Finding ${number}`,
+      action: `Action ${number}`,
     }));
     stubApi({
       "GET /api/v1/me": () => ({ body: ME_READY }),
@@ -296,14 +301,55 @@ describe("overview dashboard", () => {
       await screen.findByTestId("kpi-prs_awaiting_review"),
     ).toHaveTextContent("Data unavailable");
     expect(screen.getByTestId("kpi-stale_issue_count")).toHaveTextContent("0");
-    for (const number of [1, 2, 3])
-      expect(
-        screen.getByRole("link", { name: `Finding ${number}` }),
-      ).toHaveAttribute("href", `/findings/finding-${number}`);
+    const recommendations = screen
+      .getByRole("heading", { name: "Recommended actions" })
+      .closest("section")!;
+    const rows = within(recommendations).getAllByRole("listitem");
+    expect(rows).toHaveLength(3);
+    for (const [index, row] of rows.entries()) {
+      const number = index + 1;
+      const link = within(row).getByRole("link");
+      expect(link).toHaveAttribute("href", `/findings/finding-${number}`);
+      expect(within(link).getByText(`Action ${number}`)).toBeVisible();
+      expect(within(link).getByText(`Finding ${number}`)).toBeVisible();
+    }
     expect(
-      screen.queryByRole("link", { name: "Finding 4" }),
+      within(recommendations).queryByText("Finding 4"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(recommendations).queryByText("Action 4"),
     ).not.toBeInTheDocument();
   });
+
+  it.each([null, "", "   ", undefined])(
+    "keeps the finding link when action is %s",
+    async (action) => {
+      const payload = dashboardPayload();
+      payload.top_findings[0].action = action;
+      stubApi({
+        "GET /api/v1/me": () => ({ body: ME_READY }),
+        "GET /api/v1/tenants/acme/dashboard": () => ({ body: payload }),
+        "GET /api/v1/tenants/acme/repos": () => ({ body: [] }),
+      });
+      render(<HomePage />);
+
+      const recommendations = await screen.findByRole("heading", {
+        name: "Recommended actions",
+      });
+      const row = within(recommendations.closest("section")!).getByRole(
+        "listitem",
+      );
+      const link = within(row).getByRole("link", {
+        name: "Stale open pull requests",
+      });
+      expect(link).toHaveAttribute("href", "/findings/finding-1");
+      expect(
+        within(row).getByText("No recommended action available."),
+      ).toBeVisible();
+      expect(link).not.toHaveTextContent("No recommended action available.");
+      expect(row).not.toHaveTextContent("Two PRs are waiting.");
+    },
+  );
 
   it("asks unauthenticated users to sign in instead of calling tenant APIs", async () => {
     const fetchMock = stubApi({
