@@ -50,7 +50,7 @@ function KpiCard({
       labelMeta === "0/0 issues");
   const display =
     hiddenByMeta || metric.value === null
-      ? "—"
+      ? "Data unavailable"
       : percentMeta !== null && metric.unit === "percent"
         ? `${percentMeta.toFixed(1)}%`
         : formatKpiValue(metric);
@@ -73,19 +73,97 @@ function KpiCard({
 }
 
 function FindingRow({ finding }: { finding: Finding }): React.JSX.Element {
+  const action = finding.action?.trim();
   return (
     <li className="border-t border-[var(--border)] py-3 first:border-t-0">
       <Link
-        className="font-semibold text-[var(--primary)] underline"
+        className="block w-fit max-w-full break-words text-[var(--primary)] underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)]"
         href={`/findings/${finding.id}`}
       >
-        {finding.title}
+        {action ? <span className="block font-semibold">{action}</span> : null}
+        <span className={`block ${action ? "text-sm" : "font-semibold"}`}>
+          {finding.title}
+        </span>
       </Link>
+      {!action ? (
+        <p className="muted mt-1 text-sm">No recommended action available.</p>
+      ) : null}
       <p className="muted mt-1 text-sm">
         {finding.severity} · {finding.status} · {finding.rule_id}@v
         {finding.rule_version}
       </p>
     </li>
+  );
+}
+
+interface RepositorySync {
+  id: string;
+  full_name: string;
+  sync_status: string;
+  last_synced_at: string | null;
+}
+
+function RepositorySyncStatus({ slug }: { slug: string }): React.JSX.Element {
+  const { data, error, loading, reload } = useApi<RepositorySync[]>(
+    `/api/v1/tenants/${slug}/repos`,
+  );
+  const timestamp = (value: string): string =>
+    new Intl.DateTimeFormat("en-US", {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      timeZone: "UTC",
+      timeZoneName: "short",
+    }).format(new Date(value));
+
+  return (
+    <Panel>
+      <h2 className="text-xl font-semibold">Repository sync status</h2>
+      {loading ? (
+        <p role="status" className="muted mt-3">
+          Loading repository sync…
+        </p>
+      ) : error ? (
+        <div className="mt-3">
+          <p role="alert">{error}</p>
+          <button
+            type="button"
+            onClick={reload}
+            className="mt-3 rounded border border-[var(--border)] px-4 py-2"
+          >
+            Retry repository sync
+          </button>
+        </div>
+      ) : !data ? (
+        <p className="muted mt-3">Repository sync data unavailable.</p>
+      ) : data.length === 0 ? (
+        <p className="muted mt-3">No repositories connected.</p>
+      ) : (
+        <ul className="mt-3">
+          {data.map((repo) => (
+            <li
+              key={repo.id}
+              className="border-t border-[var(--border)] py-3 first:border-t-0"
+            >
+              <p className="font-semibold break-all">{repo.full_name}</p>
+              <p className="muted text-sm">Status: {repo.sync_status}</p>
+              <p className="muted text-sm">
+                Last synced:{" "}
+                {repo.last_synced_at ? (
+                  <time dateTime={repo.last_synced_at}>
+                    {timestamp(repo.last_synced_at)}
+                  </time>
+                ) : (
+                  "No recorded sync"
+                )}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
   );
 }
 
@@ -146,8 +224,10 @@ function DashboardContent({ slug }: { slug: string }): React.JSX.Element {
         })}
       </div>
 
+      <RepositorySyncStatus slug={slug} />
+
       <Panel>
-        <h2 className="text-xl font-semibold">Top findings</h2>
+        <h2 className="text-xl font-semibold">Recommended actions</h2>
         {data.top_findings.length === 0 ? (
           <p className="muted mt-3">No open findings right now.</p>
         ) : (
