@@ -1,23 +1,37 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import WeeklySummaryPage from "@/app/(workspace)/weekly-summary/page";
 import { ME_READY, stubApi } from "./mockApi";
 
 afterEach(() => vi.unstubAllGlobals());
 
+function getTargetElement(href: string | null): HTMLElement | null {
+  expect(href).toMatch(/^#summary-fact-/);
+  return document.getElementById((href ?? "").slice(1));
+}
+
 describe("weekly summary page", () => {
-  it("shows the status badge, text, provider and citations", async () => {
+  it("renders template output as bullets with safe same-page citation links for consecutive facts", async () => {
     stubApi({
       "GET /api/v1/me": () => ({ body: ME_READY }),
       "GET /api/v1/tenants/acme/weekly-summary": () => ({
         body: {
           status: "template",
-          text: "Weekly summary (template): Cycle time is 15 hours [F1].",
-          provider: "mock",
+          text: "Weekly summary (template): cycle_time_hours is 1.5 hours (n=8). [F1] prs_awaiting_review is 2 prs (n=2). [F2] Finding stale_pr (warning, open): <untrusted>Stale PR. Check review</untrusted>. [F3]",
+          provider: "failing",
           citations: [
             {
               fact_id: "F1",
-              text: "Cycle time is 15 hours (n=8).",
+              text: "cycle_time_hours is 1.5 hours (n=8).",
+            },
+            {
+              fact_id: "F2",
+              text: "prs_awaiting_review is 2 prs (n=2).",
+            },
+            {
+              fact_id: "F3",
+              text: "Finding stale_pr (warning, open): <untrusted>Stale PR. Check review</untrusted>.",
             },
           ],
         },
@@ -30,12 +44,392 @@ describe("weekly summary page", () => {
         "Template",
       ),
     );
-    expect(screen.getByText("Provider: mock")).toBeVisible();
-    expect(screen.getByTestId("summary-text")).toHaveTextContent(
-      "Cycle time is 15 hours",
+    expect(screen.getByText("Provider: failing")).toBeVisible();
+
+    const summary = screen.getByTestId("summary-text");
+    const bullets = within(summary).getAllByRole("listitem");
+    expect(bullets).toHaveLength(3);
+    expect(bullets[0]).toHaveTextContent(
+      "cycle_time_hours is 1.5 hours (n=8). [F1]",
     );
-    expect(screen.getByText("[F1]")).toBeVisible();
-    expect(screen.getByText("Cycle time is 15 hours (n=8).")).toBeVisible();
+    expect(bullets[1]).toHaveTextContent(
+      "prs_awaiting_review is 2 prs (n=2). [F2]",
+    );
+    expect(bullets[2]).toHaveTextContent(
+      "Finding stale_pr (warning, open): <untrusted>Stale PR. Check review</untrusted>. [F3]",
+    );
+    expect(summary.querySelector("untrusted")).toBeNull();
+
+    const links = within(summary).getAllByRole("link");
+    expect(links).toHaveLength(3);
+    const [link1, link2, link3] = links;
+    expect(link1).toHaveTextContent("[F1]");
+    expect(link2).toHaveTextContent("[F2]");
+    expect(link3).toHaveTextContent("[F3]");
+
+    const target1 = getTargetElement(link1.getAttribute("href"));
+    const target2 = getTargetElement(link2.getAttribute("href"));
+    const target3 = getTargetElement(link3.getAttribute("href"));
+    expect(target1).toHaveTextContent("cycle_time_hours is 1.5 hours (n=8).");
+    expect(target2).toHaveTextContent("prs_awaiting_review is 2 prs (n=2).");
+    expect(target3).toHaveTextContent("Finding stale_pr");
+    expect(new Set([target1?.id, target2?.id, target3?.id]).size).toBe(3);
+
+    for (const link of links) {
+      expect(link.getAttribute("href")).not.toMatch(/^https?:/i);
+    }
+  });
+
+  it("renders LLM output with inline punctuation and repeated citations pointing to one target", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/weekly-summary": () => ({
+        body: {
+          status: "llm",
+          text: "Weekly summary: Cycle time is 1.5 hours [F1]. Median cycle time remains 1.5 hours [F1]. prs_awaiting_review is 3 prs (n=3) [F2].",
+          provider: "recording",
+          citations: [
+            {
+              fact_id: "F1",
+              text: "cycle_time_hours is 1.5 hours (n=8).",
+            },
+            {
+              fact_id: "F2",
+              text: "prs_awaiting_review is 3 prs (n=3).",
+            },
+          ],
+        },
+      }),
+    });
+    render(<WeeklySummaryPage />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("summary-status")).toHaveTextContent("LLM"),
+    );
+    expect(screen.getByText("Provider: recording")).toBeVisible();
+
+    const summary = screen.getByTestId("summary-text");
+    const bullets = within(summary).getAllByRole("listitem");
+    expect(bullets).toHaveLength(3);
+    expect(bullets[0]).toHaveTextContent("Cycle time is 1.5 hours [F1].");
+    expect(bullets[1]).toHaveTextContent(
+      "Median cycle time remains 1.5 hours [F1].",
+    );
+    expect(bullets[2]).toHaveTextContent(
+      "prs_awaiting_review is 3 prs (n=3) [F2].",
+    );
+
+    const f1Links = within(summary).getAllByRole("link", { name: /\[F1\]/ });
+    expect(f1Links).toHaveLength(2);
+    expect(f1Links[0].getAttribute("href")).toBe(
+      f1Links[1].getAttribute("href"),
+    );
+    const f1Target = getTargetElement(f1Links[0].getAttribute("href"));
+    expect(f1Target).toHaveTextContent("cycle_time_hours is 1.5 hours (n=8).");
+
+    const f2Link = within(summary).getByRole("link", { name: /\[F2\]/ });
+    const f2Target = getTargetElement(f2Link.getAttribute("href"));
+    expect(f2Target).toHaveTextContent("prs_awaiting_review is 3 prs (n=3).");
+    expect(f2Target?.id).not.toBe(f1Target?.id);
+
+    const citations = within(screen.getByTestId("citations-list")).getAllByRole(
+      "listitem",
+    );
+    expect(citations).toHaveLength(2);
+  });
+
+  it("omits unsupported numeric claims without borrowing unknown or next-sentence citations", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/weekly-summary": () => ({
+        body: {
+          status: "llm",
+          text: "Weekly summary: Open PRs is 9. Cycle time is 1.5 hours. [F1] Merged 7 PRs [F99]. Dropped 4 issues. prs_awaiting_review is 2 prs (n=2) [F2].",
+          provider: "recording",
+          citations: [
+            {
+              fact_id: "F1",
+              text: "cycle_time_hours is 1.5 hours (n=8).",
+            },
+            {
+              fact_id: "F2",
+              text: "prs_awaiting_review is 2 prs (n=2).",
+            },
+          ],
+        },
+      }),
+    });
+    render(<WeeklySummaryPage />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("summary-status")).toHaveTextContent("LLM"),
+    );
+
+    const summary = screen.getByTestId("summary-text");
+    const bullets = within(summary).getAllByRole("listitem");
+    expect(bullets).toHaveLength(2);
+    expect(bullets[0]).toHaveTextContent("Cycle time is 1.5 hours. [F1]");
+    expect(bullets[1]).toHaveTextContent(
+      "prs_awaiting_review is 2 prs (n=2) [F2].",
+    );
+    expect(summary).not.toHaveTextContent("Open PRs is 9");
+    expect(summary).not.toHaveTextContent("Merged 7 PRs");
+    expect(summary).not.toHaveTextContent("Dropped 4 issues");
+    expect(summary).not.toHaveTextContent("[F99]");
+    expect(within(summary).queryByRole("link", { name: /F99/ })).toBeNull();
+  });
+
+  it("shows neutral unavailable copy while retaining status when no supported claims remain", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/weekly-summary": () => ({
+        body: {
+          status: "llm",
+          text: "Weekly summary: Cycle time is 1.5 hours [F99]. Open PRs is 3.",
+          provider: "recording",
+          citations: [
+            {
+              fact_id: "F1",
+              text: "cycle_time_hours is 1.5 hours (n=8).",
+            },
+          ],
+        },
+      }),
+    });
+    render(<WeeklySummaryPage />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("summary-status")).toHaveTextContent("LLM"),
+    );
+    expect(screen.getByText("Provider: recording")).toBeVisible();
+    expect(screen.getByTestId("summary-text")).toHaveTextContent(
+      "No supported summary claims are available.",
+    );
+    expect(screen.getByTestId("summary-text")).not.toHaveTextContent("1.5");
+    expect(screen.getByTestId("summary-text")).not.toHaveTextContent("3");
+  });
+
+  it("separates semicolon-delimited claims and preserves untrusted title punctuation", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/weekly-summary": () => ({
+        body: {
+          status: "llm",
+          text: "Open PRs: 8; cycle time: 1.5 hours [F1]. Finding stale_pr (warning, open): <untrusted>Stale PR; check review</untrusted>. [F2]",
+          provider: "recording",
+          citations: [
+            {
+              fact_id: "F1",
+              text: "Cycle time is 1.5 hours (n=8).",
+            },
+            {
+              fact_id: "F2",
+              text: "Finding stale_pr (warning, open): <untrusted>Stale PR; check review</untrusted>.",
+            },
+          ],
+        },
+      }),
+    });
+    render(<WeeklySummaryPage />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("summary-status")).toHaveTextContent("LLM"),
+    );
+
+    const summary = screen.getByTestId("summary-text");
+    const bullets = within(summary).getAllByRole("listitem");
+    expect(bullets).toHaveLength(2);
+    expect(bullets[0]).toHaveTextContent("cycle time: 1.5 hours [F1].");
+    expect(summary).not.toHaveTextContent("Open PRs: 8");
+    expect(bullets[1]).toHaveTextContent(
+      "Finding stale_pr (warning, open): <untrusted>Stale PR; check review</untrusted>. [F2]",
+    );
+
+    const f1Link = within(bullets[0]).getByRole("link", { name: /\[F1\]/ });
+    expect(getTargetElement(f1Link.getAttribute("href"))).toHaveTextContent(
+      "Cycle time is 1.5 hours (n=8).",
+    );
+    const f2Link = within(bullets[1]).getByRole("link", { name: /\[F2\]/ });
+    expect(getTargetElement(f2Link.getAttribute("href"))).toHaveTextContent(
+      "Finding stale_pr (warning, open): <untrusted>Stale PR; check review</untrusted>.",
+    );
+  });
+
+  it("separates semicolon-delimited claims without a following space", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/weekly-summary": () => ({
+        body: {
+          status: "llm",
+          text: "Open PRs: 8;cycle time: 1.5 hours [F1].",
+          provider: "recording",
+          citations: [
+            {
+              fact_id: "F1",
+              text: "Cycle time is 1.5 hours (n=8).",
+            },
+          ],
+        },
+      }),
+    });
+    render(<WeeklySummaryPage />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("summary-status")).toHaveTextContent("LLM"),
+    );
+
+    const summary = screen.getByTestId("summary-text");
+    const bullets = within(summary).getAllByRole("listitem");
+    expect(bullets).toHaveLength(1);
+    expect(bullets[0]).toHaveTextContent("cycle time: 1.5 hours [F1].");
+    expect(summary).not.toHaveTextContent("Open PRs: 8");
+
+    const links = within(summary).getAllByRole("link");
+    expect(links).toHaveLength(1);
+    expect(getTargetElement(links[0].getAttribute("href"))).toHaveTextContent(
+      "Cycle time is 1.5 hours (n=8).",
+    );
+  });
+
+  it("attaches a citation-only next line to the previous sentence without creating a standalone bullet", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/weekly-summary": () => ({
+        body: {
+          status: "llm",
+          text: "Cycle time is 1.5 hours.\n[F1]",
+          provider: "recording",
+          citations: [
+            {
+              fact_id: "F1",
+              text: "Cycle time is 1.5 hours (n=8).",
+            },
+          ],
+        },
+      }),
+    });
+    render(<WeeklySummaryPage />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("summary-status")).toHaveTextContent("LLM"),
+    );
+
+    const summary = screen.getByTestId("summary-text");
+    const bullets = within(summary).getAllByRole("listitem");
+    expect(bullets).toHaveLength(1);
+    expect(bullets[0]).toHaveTextContent("Cycle time is 1.5 hours. [F1]");
+    expect(bullets[0].textContent?.trim()).not.toBe("[F1]");
+
+    const f1Link = within(bullets[0]).getByRole("link", { name: /\[F1\]/ });
+    expect(getTargetElement(f1Link.getAttribute("href"))).toHaveTextContent(
+      "Cycle time is 1.5 hours (n=8).",
+    );
+  });
+
+  it("shows unavailable copy without a narrative list when a blank line separates a citation-only line", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/weekly-summary": () => ({
+        body: {
+          status: "llm",
+          text: "Cycle time is 1.5 hours.\n\n[F1]",
+          provider: "recording",
+          citations: [
+            {
+              fact_id: "F1",
+              text: "Cycle time is 1.5 hours (n=8).",
+            },
+          ],
+        },
+      }),
+    });
+    render(<WeeklySummaryPage />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("summary-status")).toHaveTextContent("LLM"),
+    );
+
+    const summary = screen.getByTestId("summary-text");
+    expect(summary).toHaveTextContent(
+      "No supported summary claims are available.",
+    );
+    expect(within(summary).queryByRole("list")).toBeNull();
+    expect(within(summary).queryByRole("listitem")).toBeNull();
+    expect(within(summary).queryByRole("link")).toBeNull();
+  });
+
+  it("discards a leading orphan citation-only line before a cited sentence", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/weekly-summary": () => ({
+        body: {
+          status: "llm",
+          text: "[F1]\nCycle time is 1.5 hours [F1].",
+          provider: "recording",
+          citations: [
+            {
+              fact_id: "F1",
+              text: "Cycle time is 1.5 hours (n=8).",
+            },
+          ],
+        },
+      }),
+    });
+    render(<WeeklySummaryPage />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("summary-status")).toHaveTextContent("LLM"),
+    );
+
+    const summary = screen.getByTestId("summary-text");
+    const bullets = within(summary).getAllByRole("listitem");
+    expect(bullets).toHaveLength(1);
+    expect(bullets[0]).toHaveTextContent("Cycle time is 1.5 hours [F1].");
+
+    const links = within(summary).getAllByRole("link");
+    expect(links).toHaveLength(1);
+    expect(getTargetElement(links[0].getAttribute("href"))).toHaveTextContent(
+      "Cycle time is 1.5 hours (n=8).",
+    );
+  });
+
+  it("keeps a next-line sentence citation with the new sentence", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/weekly-summary": () => ({
+        body: {
+          status: "llm",
+          text: "Cycle time is 1.5 hours.\nOpen PRs is 2 [F2].",
+          provider: "recording",
+          citations: [
+            {
+              fact_id: "F1",
+              text: "Cycle time is 1.5 hours (n=8).",
+            },
+            {
+              fact_id: "F2",
+              text: "prs_awaiting_review is 2 prs (n=2).",
+            },
+          ],
+        },
+      }),
+    });
+    render(<WeeklySummaryPage />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("summary-status")).toHaveTextContent("LLM"),
+    );
+
+    const summary = screen.getByTestId("summary-text");
+    const bullets = within(summary).getAllByRole("listitem");
+    expect(bullets).toHaveLength(1);
+    expect(bullets[0]).toHaveTextContent("Open PRs is 2 [F2].");
+    expect(summary).not.toHaveTextContent("Cycle time is 1.5 hours");
+
+    const f2Link = within(bullets[0]).getByRole("link", { name: /\[F2\]/ });
+    expect(getTargetElement(f2Link.getAttribute("href"))).toHaveTextContent(
+      "prs_awaiting_review is 2 prs (n=2).",
+    );
   });
 
   it("shows a refusal without citations", async () => {
@@ -64,18 +458,39 @@ describe("weekly summary page", () => {
     expect(screen.getByText("Provider: none")).toBeVisible();
   });
 
-  it("shows a loading failure with a retry button", async () => {
+  it("shows a loading failure and reloads on retry", async () => {
+    let attempts = 0;
     stubApi({
       "GET /api/v1/me": () => ({ body: ME_READY }),
-      "GET /api/v1/tenants/acme/weekly-summary": () => ({
-        status: 500,
-        body: { detail: "provider exploded" },
-      }),
+      "GET /api/v1/tenants/acme/weekly-summary": () => {
+        attempts += 1;
+        if (attempts === 1) {
+          return { status: 500, body: { detail: "provider exploded" } };
+        }
+        return {
+          body: {
+            status: "template",
+            text: "Weekly summary (template): Cycle time is 1.5 hours. [F1]",
+            provider: "mock",
+            citations: [
+              { fact_id: "F1", text: "Cycle time is 1.5 hours (n=8)." },
+            ],
+          },
+        };
+      },
     });
+    const user = userEvent.setup();
     render(<WeeklySummaryPage />);
+
     await waitFor(() =>
       expect(screen.getByText("provider exploded")).toBeVisible(),
     );
-    expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("summary-status")).toHaveTextContent(
+        "Template",
+      ),
+    );
+    expect(attempts).toBe(2);
   });
 });
