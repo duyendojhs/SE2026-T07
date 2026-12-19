@@ -1,7 +1,7 @@
 # Data Model — GitHub Project Coach (SE2026-T07)
 
-**Status:** matches the live schema in `backend/app/models.py` + migrations through `a3b4c5d6e7f8` (P2). Tables not yet in code are listed separately - never drawn as existing.
-**Related:** [`architecture.md`](architecture.md) · [`../../docs/BUILD-CONTRACT.md`](../BUILD-CONTRACT.md) §4 · [`../../PRIVACY.md`](../../PRIVACY.md)
+**Status:** matches the live schema in `backend/app/models.py` + migrations through `d5e6f7a8b9c0`. Tables not yet in code are listed separately - never drawn as existing.
+**Related:** [`architecture.md`](architecture.md) · [`consent-withdrawal-lifecycle.md`](consent-withdrawal-lifecycle.md) · [`../../docs/BUILD-CONTRACT.md`](../BUILD-CONTRACT.md) §4 · [`../../PRIVACY.md`](../../PRIVACY.md)
 
 ## 1. ERD (current schema)
 
@@ -191,3 +191,21 @@ Supporting tables without drawn relations: `raw_events` (filtered payload + `pay
 | `consents` history + active-scope unique index | Grant/withdraw audit trail | `b7e4a91c2d08`, `f2b3c4d5e6f7` |
 | `issues.milestone_*` | Milestone completion and `scope_change` | `f2b3c4d5e6f7` |
 | `issues.closed_by_login` | Closer attribution for the contribution map | `a3b4c5d6e7f8` |
+| `consents.purged_at` (`TIMESTAMPTZ NULL`) | Durable per-withdrawal purge completion timestamp + `ck_consents_purged_requires_withdrawn` | `c4d5e6f7a8b9` |
+| `consents.legacy_unreconciled` (`BOOLEAN NOT NULL DEFAULT FALSE`) | Durable marker for pre-migration withdrawn ingestion rows awaiting explicit reconciliation + `ck_consents_legacy_unreconciled_state` | `d5e6f7a8b9c0` |
+
+### `consents` constraints & partial indexes (`scope_item = "ingestion"`)
+
+Valid combinations for `ingestion` rows:
+- Active grant: `withdrawn_at IS NULL`, `purged_at IS NULL`, `legacy_unreconciled = FALSE`.
+- Unresolved legacy withdrawal: `withdrawn_at IS NOT NULL`, `purged_at IS NULL`, `legacy_unreconciled = TRUE`.
+- Ordinary pending withdrawal: `withdrawn_at IS NOT NULL`, `purged_at IS NULL`, `legacy_unreconciled = FALSE`.
+- Completed withdrawal: `withdrawn_at IS NOT NULL`, `purged_at IS NOT NULL`, `legacy_unreconciled = FALSE`.
+
+Key constraints and indexes:
+- `uq_consents_active_scope`: unique `(member_id, scope_item, consent_version) WHERE withdrawn_at IS NULL`.
+- `ck_consents_purged_requires_withdrawn`: `purged_at IS NULL OR withdrawn_at IS NOT NULL`.
+- `ck_consents_legacy_unreconciled_state`: `NOT legacy_unreconciled OR (scope_item = 'ingestion' AND withdrawn_at IS NOT NULL AND purged_at IS NULL)`.
+- `ix_consents_pending_ingestion_purge`: `(tenant_id, member_id) WHERE scope_item = 'ingestion' AND withdrawn_at IS NOT NULL AND purged_at IS NULL AND NOT legacy_unreconciled`.
+
+Full state transitions, reconciliation dispositions, and rollout procedures live in [`consent-withdrawal-lifecycle.md`](consent-withdrawal-lifecycle.md).
