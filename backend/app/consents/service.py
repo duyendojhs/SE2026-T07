@@ -63,21 +63,133 @@ def alias_for(scope: str) -> str:
     return _ALIAS_BY_SCOPE[scope]
 
 
+def lock_member(
+    session: Session, tenant_id: uuid.UUID, member_id: uuid.UUID
+) -> Member | None:
+    """Lock a member row within its tenant to serialize consent and purge writes."""
+    return session.exec(
+        select(Member)
+        .where(Member.id == member_id, Member.tenant_id == tenant_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).first()
+
+
 def active_consent(
     session: Session,
     member_id: uuid.UUID,
     scope: str,
     *,
+    tenant_id: uuid.UUID | None = None,
     version: int = CONSENT_VERSION,
 ) -> Consent | None:
-    return session.exec(
-        select(Consent).where(
-            Consent.member_id == member_id,
-            Consent.scope_item == scope,
-            Consent.consent_version == version,
-            Consent.withdrawn_at == None,
-        )
-    ).first()
+    conditions = [
+        Consent.member_id == member_id,
+        Consent.scope_item == scope,
+        Consent.consent_version == version,
+        Consent.withdrawn_at == None,
+    ]
+    if tenant_id is not None:
+        conditions.append(Consent.tenant_id == tenant_id)
+    return session.exec(select(Consent).where(*conditions)).first()
+
+
+class InvalidConsentStateError(RuntimeError):
+    """Raised when a consent row violates the withdrawal/purge state invariant."""
+
+
+def _load_ingestion_history(
+    session: Session,
+    tenant_id: uuid.UUID,
+    member_id: uuid.UUID,
+    *,
+    version: int = CONSENT_VERSION,
+) -> list[Consent]:
+    """Load ingestion consent history fresh from DB and reject invalid states."""
+    rows = list(
+        session.exec(
+            select(Consent)
+            .where(
+                Consent.tenant_id == tenant_id,
+                Consent.member_id == member_id,
+                Consent.scope_item == SCOPE_INGESTION,
+                Consent.consent_version == version,
+            )
+            .execution_options(populate_existing=True)
+        ).all()
+    )
+    for row in rows:
+        if row.withdrawn_at is None and row.purged_at is not None:
+            raise InvalidConsentStateError(
+                "invalid consent state: purged_at set without withdrawn_at"
+            )
+    return rows
+
+
+def ingestion_authorization_state(
+    session: Session,
+    tenant_id: uuid.UUID,
+    member_id: uuid.UUID,
+    *,
+    version: int = CONSENT_VERSION,
+) -> str:
+    """Return current ingestion consent authorization state for a member.
+
+    - ``"active"``: an active grant exists (``withdrawn_at IS NULL``).
+    - ``"withdrawn"``: no active grant exists and at least one withdrawal row
+      exists (whether pending purge or already purged).
+    - ``"none"``: no ingestion consent history exists.
+    """
+    rows = _load_ingestion_history(session, tenant_id, member_id, version=version)
+    if any(row.withdrawn_at is None for row in rows):
+        return "active"
+    if any(row.withdrawn_at is not None for row in rows):
+        return "withdrawn"
+    return "none"
+
+
+def ingestion_purge_eligibility(
+    session: Session,
+    tenant_id: uuid.UUID,
+    member_id: uuid.UUID,
+    *,
+    expected_withdrawn_consent_id: uuid.UUID | None = None,
+    allow_multiple_pending: bool = False,
+    member_active: bool | None = None,
+    skip_ambiguous_legacy: bool = True,
+    version: int = CONSENT_VERSION,
+) -> str:
+    """Evaluate whether an ingestion withdrawal purge may execute.
+
+    Returns:
+    - ``"regranted"``: an active ingestion grant exists (never purge/stamp).
+    - ``"withdrawn"``: eligible pending withdrawal obligation exists.
+    - ``"already_purged"``: target (or all) withdrawn row(s) already completed.
+    - ``"ambiguous_legacy"``: inactive member with withdrawn rows but no durable
+      ``purged_at`` completion marker on any generation (pre-migration ambiguity).
+    - ``"ambiguous"``: multiple pending rows exist without a target consent id.
+    - ``"stale"``: no matching withdrawn ingestion row exists.
+    """
+    rows = _load_ingestion_history(session, tenant_id, member_id, version=version)
+    if any(row.withdrawn_at is None for row in rows):
+        return "regranted"
+    withdrawn = [row for row in rows if row.withdrawn_at is not None]
+    if not withdrawn:
+        return "stale"
+    pending = [row for row in withdrawn if row.purged_at is None]
+    purged = [row for row in withdrawn if row.purged_at is not None]
+    if expected_withdrawn_consent_id is not None:
+        if any(row.id == expected_withdrawn_consent_id for row in purged):
+            return "already_purged"
+        if not any(row.id == expected_withdrawn_consent_id for row in pending):
+            return "stale"
+    elif not pending:
+        return "already_purged"
+    elif len(pending) > 1 and not allow_multiple_pending:
+        return "ambiguous"
+    if skip_ambiguous_legacy and member_active is False and not purged:
+        return "ambiguous_legacy"
+    return "withdrawn"
 
 
 def has_active_consent(
@@ -103,7 +215,7 @@ def consent_state(session: Session, member: Member, scope: str) -> dict[str, Any
             Consent.member_id == member.id,
             Consent.scope_item == scope,
         )
-        .order_by(Consent.granted_at)  # type: ignore[arg-type]
+        .order_by(Consent.granted_at, Consent.id)  # type: ignore[arg-type]
     ).all()
     active = next(
         (
@@ -143,7 +255,8 @@ def grant_consent(
 ) -> tuple[Consent, bool]:
     """Explicit opt-in. Idempotent: an active grant is returned as-is."""
     canonical = resolve_scope(scope)
-    existing = active_consent(session, member_id, canonical)
+    lock_member(session, tenant_id, member_id)
+    existing = active_consent(session, member_id, canonical, tenant_id=tenant_id)
     if existing is not None:
         return existing, False
     consent = Consent(
@@ -167,7 +280,8 @@ def withdraw_consent(
 ) -> tuple[Consent | None, bool]:
     """Stamp the active grant withdrawn. Returns (row, changed)."""
     canonical = resolve_scope(scope)
-    existing = active_consent(session, member_id, canonical)
+    lock_member(session, tenant_id, member_id)
+    existing = active_consent(session, member_id, canonical, tenant_id=tenant_id)
     if existing is None:
         return None, False
     existing.withdrawn_at = utcnow()

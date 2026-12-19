@@ -18,7 +18,7 @@ from app.core.config import settings
 from app.db import engine
 from app.ingestion.processor import process_raw_event
 from app.ingestion.queue import enqueue_tenant_rules
-from app.ingestion.retention import purge_member_personal_data, run_retention
+from app.ingestion.retention import execute_member_purge, run_retention
 from app.models import RawEvent, Tenant
 from app.rules.runner import execute_rules
 
@@ -71,19 +71,41 @@ async def run_rules_sweep(ctx: dict[str, Any]) -> int:
 
 
 async def purge_member_job(
-    ctx: dict[str, Any], tenant_id: str, member_id: str
+    ctx: dict[str, Any],
+    tenant_id: str,
+    member_id: str,
+    withdrawn_consent_id: str | None = None,
 ) -> dict[str, Any]:
-    """Withdrawal purge for one member (ADR-013 scope a, #145)."""
+    """Withdrawal purge for one member (ADR-013 scope a, #145, #177).
+
+    ``withdrawn_consent_id`` defaults to ``None`` for compatibility with
+    already-queued 2-arg jobs; both forms enforce ``require_withdrawn_ingestion``
+    so a stale purge never revokes an active re-grant.
+    """
+    expected_id: uuid.UUID | None = None
+    if withdrawn_consent_id is not None:
+        try:
+            expected_id = uuid.UUID(withdrawn_consent_id)
+        except ValueError:
+            return {
+                "status": "skipped_stale",
+                "pulse_deleted": 0,
+                "logins_anonymized": 0,
+                "consents_withdrawn": 0,
+            }
     with Session(engine) as session:
         try:
-            counts = purge_member_personal_data(
+            status, counts = execute_member_purge(
                 session,
                 tenant_id=uuid.UUID(tenant_id),
                 member_id=uuid.UUID(member_id),
+                expected_withdrawn_consent_id=expected_id,
+                require_withdrawn_ingestion=True,
+                allow_multiple_pending=False,
             )
         except ValueError:
             return {"status": "not_found"}
-    return {"status": "purged", **counts}
+    return {"status": status, **counts}
 
 
 async def run_retention_job(ctx: dict[str, Any]) -> dict[str, int]:

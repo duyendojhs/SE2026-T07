@@ -309,24 +309,548 @@ def test_worker_rules_cron_and_functions_registered() -> None:
 def test_worker_purge_member_job_anonymizes_member(
     session: Session, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.models import Member
+    from app.models import Consent, Member
 
     tenant, _repo = _seed(session, slug="worker-purge")
     member = Member(tenant_id=tenant.id, github_id=9101, login="alice", role="member")
     session.add(member)
     session.commit()
     session.refresh(member)
+    withdrawn = Consent(
+        tenant_id=tenant.id,
+        member_id=member.id,
+        scope_item="ingestion",
+        consent_version=1,
+        withdrawn_at=member.created_at,
+    )
+    session.add(withdrawn)
+    session.commit()
+    session.refresh(withdrawn)
 
     monkeypatch.setattr(worker_module, "engine", engine)
     payload = asyncio.run(
-        worker_module.purge_member_job({}, str(tenant.id), str(member.id))
+        worker_module.purge_member_job(
+            {}, str(tenant.id), str(member.id), str(withdrawn.id)
+        )
     )
     assert payload["status"] == "purged"
     session.expire_all()
     refreshed = session.get(Member, member.id)
     assert refreshed is not None and refreshed.login.startswith("withdrawn-")
+    # Duplicate/retry of the same job is idempotent and writes no second audit row.
+    retry = asyncio.run(
+        worker_module.purge_member_job(
+            {}, str(tenant.id), str(member.id), str(withdrawn.id)
+        )
+    )
+    assert retry["status"] == "skipped_already_purged"
+    audits = session.exec(
+        select(AuditLog).where(
+            AuditLog.tenant_id == tenant.id,
+            AuditLog.action == "member.personal_data_purged",
+        )
+    ).all()
+    assert len(audits) == 1
     # Unknown member is a no-op result, not an exception.
     missing = asyncio.run(
         worker_module.purge_member_job({}, str(tenant.id), "00000000-0000-0000-0000-000000000000")
     )
     assert missing == {"status": "not_found"}
+
+
+def test_worker_purge_member_job_skips_wrong_tenant_and_missing_withdrawal(
+    session: Session, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.models import Consent, Member
+
+    tenant_a, _repo_a = _seed(session, slug="worker-purge-a")
+    tenant_b = Tenant(slug="worker-purge-b", name="worker-purge-b")
+    session.add(tenant_b)
+    session.commit()
+    alice = Member(tenant_id=tenant_a.id, github_id=9102, login="alice", role="member")
+    session.add(alice)
+    session.commit()
+    session.refresh(alice)
+
+    monkeypatch.setattr(worker_module, "engine", engine)
+    # Wrong tenant cannot purge alice.
+    wrong_tenant = asyncio.run(
+        worker_module.purge_member_job({}, str(tenant_b.id), str(alice.id))
+    )
+    assert wrong_tenant == {"status": "not_found"}
+    # No consent history does not trigger a purge via the worker job.
+    no_history = asyncio.run(
+        worker_module.purge_member_job({}, str(tenant_a.id), str(alice.id))
+    )
+    assert no_history["status"] == "skipped_stale"
+    # Malformed consent id is safely treated as stale.
+    bad_id = asyncio.run(
+        worker_module.purge_member_job({}, str(tenant_a.id), str(alice.id), "not-a-uuid")
+    )
+    assert bad_id["status"] == "skipped_stale"
+    # Unrelated scope withdrawal does not satisfy ingestion purge.
+    unrelated = Consent(
+        tenant_id=tenant_a.id,
+        member_id=alice.id,
+        scope_item="contribution_map",
+        consent_version=1,
+        withdrawn_at=alice.created_at,
+    )
+    session.add(unrelated)
+    session.commit()
+    session.refresh(unrelated)
+    wrong_scope = asyncio.run(
+        worker_module.purge_member_job({}, str(tenant_a.id), str(alice.id))
+    )
+    assert wrong_scope["status"] == "skipped_stale"
+    # Even when alice IS withdrawn on ingestion, a valid non-matching consent UUID is stale.
+    session.add(
+        Consent(
+            tenant_id=tenant_a.id,
+            member_id=alice.id,
+            scope_item="ingestion",
+            consent_version=1,
+            withdrawn_at=alice.created_at,
+        )
+    )
+    session.commit()
+    mismatched_uuid = asyncio.run(
+        worker_module.purge_member_job(
+            {}, str(tenant_a.id), str(alice.id), str(unrelated.id)
+        )
+    )
+    assert mismatched_uuid["status"] == "skipped_stale"
+    session.expire_all()
+    still = session.get(Member, alice.id)
+    assert still is not None and still.login == "alice" and still.active is True
+
+
+def test_cycle2_purge_without_relogin_cleans_new_pulse_and_consents(
+    session: Session, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import date
+
+    from app.api.pulse import respondent_key_for
+    from app.consents.service import grant_consent, withdraw_consent
+    from app.models import Consent, Member, PulseResponse
+
+    tenant, _repo = _seed(session, slug="worker-purge-cycle2")
+    alice = Member(tenant_id=tenant.id, github_id=9103, login="alice", role="member")
+    session.add(alice)
+    session.commit()
+    session.refresh(alice)
+
+    monkeypatch.setattr(worker_module, "engine", engine)
+    c1, _ = grant_consent(session, tenant.id, alice.id, "ingestion")
+    withdraw_consent(session, tenant.id, alice.id, "ingestion")
+    session.commit()
+    first = asyncio.run(
+        worker_module.purge_member_job({}, str(tenant.id), str(alice.id), str(c1.id))
+    )
+    assert first["status"] == "purged"
+
+    # Re-grant ingestion without logging back in, submit pulse, grant scope b, withdraw again.
+    c2, _ = grant_consent(session, tenant.id, alice.id, "ingestion")
+    grant_consent(session, tenant.id, alice.id, "contribution_map")
+    session.add(
+        PulseResponse(
+            tenant_id=tenant.id,
+            week_start=date(2026, 12, 7),
+            respondent_key=respondent_key_for(alice.id, date(2026, 12, 7)),
+            satisfaction=4,
+            learning=4,
+            support=4,
+        )
+    )
+    withdraw_consent(session, tenant.id, alice.id, "ingestion")
+    session.commit()
+
+    second = asyncio.run(
+        worker_module.purge_member_job({}, str(tenant.id), str(alice.id), str(c2.id))
+    )
+    assert second["status"] == "purged"
+    assert second["pulse_deleted"] == 1
+    assert second["consents_withdrawn"] == 1
+    retry = asyncio.run(
+        worker_module.purge_member_job({}, str(tenant.id), str(alice.id), str(c2.id))
+    )
+    assert retry["status"] == "skipped_already_purged"
+    session.expire_all()
+    assert session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all() == []
+    active_b = session.exec(
+        select(Consent).where(
+            Consent.tenant_id == tenant.id,
+            Consent.member_id == alice.id,
+            Consent.scope_item == "contribution_map",
+            Consent.withdrawn_at == None,
+        )
+    ).all()
+    assert active_b == []
+
+
+def test_legacy_two_arg_job_rejects_ambiguous_pending_and_skips_completed(
+    session: Session, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import timedelta
+
+    from app.consents.service import grant_consent, withdraw_consent
+    from app.models import Consent, Member
+
+    tenant, _repo = _seed(session, slug="worker-legacy-2arg")
+    alice = Member(tenant_id=tenant.id, github_id=9104, login="alice", role="member")
+    session.add(alice)
+    session.commit()
+    session.refresh(alice)
+
+    monkeypatch.setattr(worker_module, "engine", engine)
+    # Two pending withdrawn rows without a target UUID -> ambiguous no-op.
+    c1, _ = grant_consent(session, tenant.id, alice.id, "ingestion")
+    withdraw_consent(session, tenant.id, alice.id, "ingestion")
+    c2 = Consent(
+        tenant_id=tenant.id,
+        member_id=alice.id,
+        scope_item="ingestion",
+        consent_version=1,
+        granted_at=c1.granted_at + timedelta(seconds=1),
+        withdrawn_at=c1.granted_at + timedelta(seconds=2),
+    )
+    session.add(c2)
+    session.commit()
+    session.refresh(c2)
+
+    ambiguous = asyncio.run(
+        worker_module.purge_member_job({}, str(tenant.id), str(alice.id))
+    )
+    assert ambiguous["status"] == "skipped_ambiguous"
+    session.expire_all()
+    assert session.get(Member, alice.id).login == "alice"  # type: ignore[union-attr]
+
+    # Targeted 3-arg job resolves both pending rows atomically.
+    resolved = asyncio.run(
+        worker_module.purge_member_job({}, str(tenant.id), str(alice.id), str(c2.id))
+    )
+    assert resolved["status"] == "purged"
+    session.expire_all()
+    assert session.get(Consent, c1.id).purged_at is not None  # type: ignore[union-attr]
+    assert session.get(Consent, c2.id).purged_at is not None  # type: ignore[union-attr]
+
+    # Subsequent legacy 2-arg job sees all rows completed -> no-op.
+    completed = asyncio.run(
+        worker_module.purge_member_job({}, str(tenant.id), str(alice.id))
+    )
+    assert completed["status"] == "skipped_already_purged"
+
+
+def test_ambiguous_legacy_withdrawal_is_preserved_and_inventoried_without_pii(
+    session: Session,
+) -> None:
+    from app.ingestion.retention import (
+        inventory_ingestion_withdrawals,
+        run_retention,
+    )
+    from app.models import Consent, Member
+
+    tenant, _repo = _seed(session, slug="worker-legacy-inventory")
+    alice = Member(
+        tenant_id=tenant.id,
+        github_id=9105,
+        login="legacy-alice",
+        display_name="Legacy Alice",
+        active=False,
+    )
+    session.add(alice)
+    session.commit()
+    session.refresh(alice)
+    legacy = Consent(
+        tenant_id=tenant.id,
+        member_id=alice.id,
+        scope_item="ingestion",
+        consent_version=1,
+        withdrawn_at=alice.created_at,
+        purged_at=None,
+    )
+    session.add(legacy)
+    session.commit()
+
+    report = inventory_ingestion_withdrawals(session)
+    assert all(isinstance(v, int) for v in report.values())
+    assert report["total_ingestion_withdrawn"] == 1
+    assert report["pending_unpurged"] == 1
+    assert report["ambiguous_inactive_or_unverified"] == 1
+    assert "legacy-alice" not in str(report)
+    assert str(alice.id) not in str(report)
+
+    # Automatic sweep must NOT destructively purge or guess purged_at.
+    counts = run_retention(session)
+    assert counts["members_purged"] == 0
+    session.expire_all()
+    assert session.get(Consent, legacy.id).purged_at is None  # type: ignore[union-attr]
+    assert session.get(Member, alice.id).login == "legacy-alice"  # type: ignore[union-attr]
+
+
+def test_invalid_consent_state_fails_closed(session: Session) -> None:
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+
+    from app.consents.service import (
+        InvalidConsentStateError,
+        ingestion_authorization_state,
+    )
+    from app.models import Member, utcnow
+
+    tenant, _repo = _seed(session, slug="worker-invalid-consent")
+    alice = Member(tenant_id=tenant.id, github_id=9106, login="alice", role="member")
+    session.add(alice)
+    session.commit()
+    session.refresh(alice)
+
+    with pytest.raises(IntegrityError):
+        session.execute(
+            text(
+                "INSERT INTO consents "
+                "(id, tenant_id, member_id, scope_item, consent_version, granted_at, withdrawn_at, purged_at) "
+                "VALUES (:id, :tid, :mid, 'ingestion', 1, :ts, NULL, :ts)"
+            ),
+            {
+                "id": "11111111-1111-1111-1111-111111111111",
+                "tid": str(tenant.id),
+                "mid": str(alice.id),
+                "ts": utcnow().isoformat(),
+            },
+        )
+        session.flush()
+    session.rollback()
+
+    # In-memory invalid row also fails closed in the service classifier.
+    session.expire_all()
+    from app.models import Consent
+
+    bad = Consent(
+        tenant_id=tenant.id,
+        member_id=alice.id,
+        scope_item="ingestion",
+        consent_version=1,
+        withdrawn_at=None,
+        purged_at=utcnow(),
+    )
+    with pytest.MonkeyPatch.context() as mp:
+        class _FakeResult:
+            def all(self) -> list[Consent]:
+                return [bad]
+
+        mp.setattr(session, "exec", lambda *_a, **_kw: _FakeResult())
+        with pytest.raises(InvalidConsentStateError):
+            ingestion_authorization_state(session, tenant.id, alice.id)
+
+
+def test_f09_pre_upgrade_inventory_and_blind_spot_and_reconcile_execute(
+    session: Session,
+) -> None:
+    from datetime import timedelta
+
+    from sqlalchemy import Column, MetaData, Table
+    from sqlmodel import create_engine
+
+    from app.ingestion.retention import (
+        check_legacy_withdrawal_rollout,
+        inventory_ingestion_withdrawals,
+        reconcile_legacy_withdrawal,
+    )
+    from app.models import Consent, Member
+
+    # 1. Pre-upgrade schema WITHOUT consents.purged_at must run cleanly.
+    db = create_engine("sqlite://")
+    meta = MetaData()
+    Table(
+        "consents",
+        meta,
+        *[
+            Column(c.name, c.type)
+            for c in Consent.__table__.columns
+            if c.name != "purged_at"
+        ],
+    )
+    meta.create_all(db)
+    with Session(db) as pre_session:
+        inv_pre = inventory_ingestion_withdrawals(pre_session)
+        assert inv_pre["schema_has_purged_at"] == 0
+        assert inv_pre["total_ingestion_withdrawn"] == 0
+        gate_pre = check_legacy_withdrawal_rollout(pre_session, require_migrated=True)
+        assert gate_pre["status"] == "blocked"
+        assert gate_pre["blockers"] == {"missing_purged_at_column": 1}
+        assert check_legacy_withdrawal_rollout(pre_session)["status"] == "pass"
+
+    # 2. Blind-spot fix: inactive member with 1 completed + 1 pending row is bucketed.
+    tenant, _repo = _seed(session, slug="worker-f09-blindspot")
+    alice = Member(tenant_id=tenant.id, github_id=9107, login="alice", active=False)
+    bob = Member(tenant_id=tenant.id, github_id=9108, login="bob-legacy", active=False)
+    session.add_all([alice, bob])
+    session.commit()
+    session.refresh(alice)
+    session.refresh(bob)
+
+    c_done = Consent(
+        tenant_id=tenant.id,
+        member_id=alice.id,
+        scope_item="ingestion",
+        consent_version=1,
+        withdrawn_at=alice.created_at,
+        purged_at=alice.created_at + timedelta(seconds=1),
+    )
+    c_pend = Consent(
+        tenant_id=tenant.id,
+        member_id=alice.id,
+        scope_item="ingestion",
+        consent_version=1,
+        granted_at=alice.created_at + timedelta(seconds=2),
+        withdrawn_at=alice.created_at + timedelta(seconds=3),
+        purged_at=None,
+    )
+    c_legacy = Consent(
+        tenant_id=tenant.id,
+        member_id=bob.id,
+        scope_item="ingestion",
+        consent_version=1,
+        withdrawn_at=bob.created_at,
+        purged_at=None,
+    )
+    session.add_all([c_done, c_pend, c_legacy])
+    session.commit()
+    session.refresh(c_legacy)
+
+    inv = inventory_ingestion_withdrawals(session)
+    assert inv["schema_has_purged_at"] == 1
+    assert inv["inactive_member_pending_with_prior_completed_gen"] == 1
+    assert inv["ambiguous_inactive_or_unverified"] == 1
+    assert "bob-legacy" not in str(inv) and str(bob.id) not in str(inv)
+
+    # 3. Validation & explicit operator execute_purge reconciliation path.
+    with pytest.raises(ValueError, match="evidence_ref"):
+        reconcile_legacy_withdrawal(
+            session,
+            tenant_id=tenant.id,
+            consent_id=c_legacy.id,
+            disposition="mark_purged",
+            evidence_ref="  ",
+            operator_id="op:dpo",
+        )
+    executed = reconcile_legacy_withdrawal(
+        session,
+        tenant_id=tenant.id,
+        consent_id=c_legacy.id,
+        disposition="execute_purge",
+        evidence_ref="TICKET-PRIV-177-002",
+        operator_id="op:dpo",
+    )
+    assert executed["status"] == "purged"
+    session.expire_all()
+    assert session.get(Consent, c_legacy.id).purged_at is not None  # type: ignore[union-attr]
+    assert session.get(Member, bob.id).login.startswith("withdrawn-")  # type: ignore[union-attr]
+    # F08-01: privileged execute_purge reconciliation must append consent.purge_reconciled audit.
+    rec_audits = session.exec(
+        select(AuditLog).where(
+            AuditLog.tenant_id == tenant.id,
+            AuditLog.action == "consent.purge_reconciled",
+            AuditLog.resource == f"consent:{c_legacy.id}",
+        )
+    ).all()
+    assert len(rec_audits) == 1
+
+    # F09-01: an active re-grant must NOT mask an unresolved legacy withdrawal in preflight.
+    carol = Member(tenant_id=tenant.id, github_id=9110, login="carol-legacy", active=False)
+    session.add(carol)
+    session.commit()
+    session.refresh(carol)
+    session.add_all(
+        [
+            Consent(
+                tenant_id=tenant.id,
+                member_id=carol.id,
+                scope_item="ingestion",
+                consent_version=1,
+                withdrawn_at=carol.created_at,
+                purged_at=None,
+            ),
+            Consent(
+                tenant_id=tenant.id,
+                member_id=carol.id,
+                scope_item="ingestion",
+                consent_version=1,
+                granted_at=carol.created_at + timedelta(seconds=1),
+                withdrawn_at=None,
+                purged_at=None,
+            ),
+        ]
+    )
+    session.commit()
+    gate_masked = check_legacy_withdrawal_rollout(session, require_migrated=True)
+    assert gate_masked["status"] == "blocked"
+    assert gate_masked["counts"]["with_active_regrant"] == 1
+    assert gate_masked["blockers"]["ambiguous_inactive_or_unverified"] == 1
+
+
+def test_preflight_cli_exit_codes(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from app.consents import preflight
+    from app.models import Consent, Member
+
+    monkeypatch.setattr(preflight, "engine", engine)
+    # Empty DB passes.
+    assert preflight.main(["--require-migrated"]) == 0
+    assert '"status": "pass"' in capsys.readouterr().out
+
+    # Ambiguous legacy row blocks activation with exit code 2.
+    with Session(engine) as s:
+        tenant, _repo = _seed(s, slug="cli-blocked")
+        m = Member(tenant_id=tenant.id, github_id=9109, login="cli-bob", active=False)
+        s.add(m)
+        s.commit()
+        s.refresh(m)
+        s.add(
+            Consent(
+                tenant_id=tenant.id,
+                member_id=m.id,
+                scope_item="ingestion",
+                consent_version=1,
+                withdrawn_at=m.created_at,
+                purged_at=None,
+            )
+        )
+        s.commit()
+    assert preflight.main(["--require-migrated"]) == 2
+    out = capsys.readouterr().out
+    assert '"status": "blocked"' in out
+    assert "cli-bob" not in out
+
+
+def test_enqueue_member_purge_uses_consent_generation_job_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.ingestion import queue as queue_module
+
+    calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+    class FakePool:
+        async def enqueue_job(self, *args: object, **kwargs: object) -> object:
+            calls.append((args, kwargs))
+            return object()
+
+        async def close(self) -> None:
+            pass
+
+    async def fake_create_pool(*args: object, **kwargs: object) -> FakePool:
+        return FakePool()
+
+    monkeypatch.setattr(queue_module, "create_pool", fake_create_pool)
+    ok = asyncio.run(queue_module.enqueue_member_purge("t1", "m1", "c1"))
+    ok2 = asyncio.run(queue_module.enqueue_member_purge("t1", "m1", "c2"))
+    assert ok is True and ok2 is True
+    assert calls[0] == (
+        ("purge_member_job", "t1", "m1", "c1"),
+        {"_job_id": "purge:t1:m1:c1"},
+    )
+    assert calls[1] == (
+        ("purge_member_job", "t1", "m1", "c2"),
+        {"_job_id": "purge:t1:m1:c2"},
+    )
