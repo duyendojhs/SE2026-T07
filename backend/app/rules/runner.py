@@ -15,7 +15,9 @@ LLM is never involved. Every run appends a `rules.evaluated` audit row.
 
 from __future__ import annotations
 
+import re
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -30,7 +32,7 @@ from app.ingestion.ai_signal import ai_flag_enabled
 from app.metrics.cache import invalidate_dashboard_cache
 from app.metrics.service import WEAK_SIGNAL_MIN_N, team_snapshot
 from app.metrics.snapshot import build_tenant_facts
-from app.models import Finding, Member, PrFile, Repository
+from app.models import Finding, Member, PrFile, PullRequest, Repository
 from app.readiness.service import (
     PrFileFact,
     PrReviewFact,
@@ -114,13 +116,9 @@ def _enrich_metrics(payload: dict[str, Any]) -> dict[str, Any]:
     return metrics
 
 
-def _team_payloads(
-    registry: RuleRegistry, facts: dict[str, Any]
-) -> list[RuleFinding]:
+def _team_payloads(registry: RuleRegistry, facts: dict[str, Any]) -> list[RuleFinding]:
     rules = [
-        rule
-        for rule in registry.list()
-        if rule.scope == "team" and rule.id != TEAM_RULES_PER_PR
+        rule for rule in registry.list() if rule.scope == "team" and rule.id != TEAM_RULES_PER_PR
     ]
     return evaluate_rules(rules, facts)
 
@@ -162,15 +160,12 @@ def _review_depth_payloads(
             review_comment_count=comments.get((pr.repo_id, pr.number), 0),
             ai_signal=pr.ai_signal,
             ai_signal_reason=pr.ai_signal_reason,
+            repo_id=str(pr.repo_id),
         )
         for pr in facts.prs
         if pr.id in pr_ids
     ]
     payloads = evaluate_review_depths(rule, pr_facts, ai_flag_enabled=ai_flag)
-    for payload in payloads:
-        scope_entity = str(payload.get("dedupe_key", "")).rsplit(":pr-", 1)
-        if len(scope_entity) == 2 and scope_entity[1].isdigit():
-            payload["pr_number"] = int(scope_entity[1])
     return payloads
 
 
@@ -189,9 +184,7 @@ def _coverage_payloads(
     pr_by_id = {pr.id: pr for pr in facts.prs}
     file_rows: list[tuple[int, str, str | None]] = []
     ai_reason_by_module: dict[str, str] = {}
-    pr_files = session.exec(
-        select(PrFile).where(PrFile.tenant_id == tenant_id)
-    ).all()
+    pr_files = session.exec(select(PrFile).where(PrFile.tenant_id == tenant_id)).all()
     from app.graph.service import module_of_path  # local import avoids cycle risk
 
     for row in pr_files:
@@ -210,9 +203,7 @@ def _coverage_payloads(
     members = session.exec(
         select(Member).where(Member.tenant_id == tenant_id, Member.active == True)
     ).all()
-    matrix = build_readiness_matrix(
-        files, review_facts, [member.login for member in members]
-    )
+    matrix = build_readiness_matrix(files, review_facts, [member.login for member in members])
     return evaluate_coverage_risks(
         rule,
         matrix,
@@ -221,14 +212,106 @@ def _coverage_payloads(
     )
 
 
-def _repo_for_pr(facts: Any, payload: dict[str, Any]) -> uuid.UUID | None:
-    number = payload.get("pr_number")
-    if not isinstance(number, int):
-        return None
-    for pr in facts.prs:
-        if pr.number == number:
-            return pr.repo_id
-    return None
+_LEGACY_REVIEW_DEPTH_KEY = re.compile(r"review_too_fast@v\d+:team:pr-(\d+)")
+
+
+class LegacyReviewDepthIdentityError(RuntimeError):
+    """An old PR-number-only finding cannot be mapped to one repository safely."""
+
+
+def _legacy_pr_number(finding: Finding) -> int | None:
+    match = _LEGACY_REVIEW_DEPTH_KEY.fullmatch(finding.dedupe_key)
+    return int(match.group(1)) if match else None
+
+
+def _explicit_legacy_repo(
+    finding: Finding,
+    candidate_repo_ids: set[uuid.UUID],
+    repos_by_id: dict[uuid.UUID, Repository],
+) -> uuid.UUID | None:
+    evidence = finding.evidence_json
+    explicit_id = evidence.get("repo_id")
+    if explicit_id is not None:
+        try:
+            repo_id = uuid.UUID(str(explicit_id))
+        except ValueError:
+            repo_id = None
+        if repo_id in candidate_repo_ids:
+            return repo_id
+
+    names = {
+        value for key in ("repo_full_name", "repo") if isinstance((value := evidence.get(key)), str)
+    }
+    matches = {
+        repo_id
+        for repo_id in candidate_repo_ids
+        if (repo := repos_by_id.get(repo_id)) is not None and repo.full_name in names
+    }
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
+def _reconcile_legacy_review_depth_findings(
+    session: Session,
+    tenant_id: uuid.UUID,
+    as_of: datetime,
+    prs: Sequence[PullRequest],
+    existing_rows: Sequence[Finding],
+    by_key: dict[str, Finding],
+    repos: Sequence[Repository],
+    triggered_pr_numbers: set[int],
+    result: RuleRunResult,
+) -> None:
+    """Re-key provable legacy identities and reject ambiguous active rows."""
+    repos_by_id = {repo.id: repo for repo in repos}
+    pr_repo_ids_by_number: dict[int, set[uuid.UUID]] = {}
+    for pr in prs:
+        pr_repo_ids_by_number.setdefault(pr.number, set()).add(pr.repo_id)
+
+    for row in existing_rows:
+        number = _legacy_pr_number(row)
+        if number is None or row.deleted_at is not None:
+            continue
+        if number not in triggered_pr_numbers:
+            continue
+        candidate_repo_ids = pr_repo_ids_by_number.get(number, set())
+        if not candidate_repo_ids:
+            continue
+        if row.status == "resolved" or row.resolved_at is not None:
+            continue
+
+        # A unique current PR is safe only when the old FK agrees. With
+        # duplicate PR numbers, only explicit repository provenance is safe.
+        repo_id: uuid.UUID | None = None
+        if len(candidate_repo_ids) == 1:
+            only_repo_id = next(iter(candidate_repo_ids))
+            if row.repo_id == only_repo_id:
+                repo_id = only_repo_id
+        if repo_id is None:
+            repo_id = _explicit_legacy_repo(row, candidate_repo_ids, repos_by_id)
+        if repo_id is None:
+            raise LegacyReviewDepthIdentityError(
+                "ambiguous legacy review-depth identity; repository provenance is required"
+            )
+
+        new_key = f"review_too_fast@v{row.rule_version}:team:repo-{repo_id}:pr-{number}"
+        current = by_key.get(new_key)
+        if current is not None and current.id != row.id:
+            if current.deleted_at is not None:
+                raise LegacyReviewDepthIdentityError(
+                    "legacy review-depth identity collides with a deleted finding"
+                )
+            if row.status == "acknowledged" and current.status != "acknowledged":
+                current.status = "acknowledged"
+                session.add(current)
+            row.status = "resolved"
+            row.resolved_at = as_of
+            session.add(row)
+            result.resolved += 1
+            continue
+        by_key.pop(row.dedupe_key, None)
+        row.dedupe_key = new_key
+        session.add(row)
+        by_key[new_key] = row
 
 
 def run_rules_for_tenant(
@@ -244,9 +327,7 @@ def run_rules_for_tenant(
     effective_as_of = _utc(as_of or datetime.now(UTC))
     registry = registry or get_registry()
     facts = build_tenant_facts(session, tenant_id, effective_as_of)
-    metrics = team_snapshot(
-        facts.pr_facts, facts.issue_facts, facts.review_facts, effective_as_of
-    )
+    metrics = team_snapshot(facts.pr_facts, facts.issue_facts, facts.review_facts, effective_as_of)
     ai_flag = ai_flag_enabled(session, tenant_id)
     repos = session.exec(select(Repository).where(Repository.tenant_id == tenant_id)).all()
     single_repo_name = repos[0].full_name if len(repos) == 1 else None
@@ -256,19 +337,32 @@ def run_rules_for_tenant(
         payload = finding.to_dict()
         payloads.append((payload, None, single_repo_name))
     for payload in _review_depth_payloads(registry, facts, ai_flag=ai_flag):
-        payloads.append((payload, _repo_for_pr(facts, payload), None))
-    for payload in _coverage_payloads(
-        session, tenant_id, registry, facts, ai_flag=ai_flag
-    ):
+        review_repo_id = uuid.UUID(str(payload["repo_id"]))
+        payloads.append((payload, review_repo_id, None))
+    for payload in _coverage_payloads(session, tenant_id, registry, facts, ai_flag=ai_flag):
         payloads.append((payload, None, single_repo_name))
 
-    existing_rows = session.exec(
-        select(Finding).where(Finding.tenant_id == tenant_id)
-    ).all()
+    existing_rows = session.exec(select(Finding).where(Finding.tenant_id == tenant_id)).all()
     by_key = {row.dedupe_key: row for row in existing_rows}
     result = RuleRunResult(tenant_id=tenant_id, as_of=effective_as_of)
     result.triggered = len(payloads)
     seen: set[str] = set()
+    _reconcile_legacy_review_depth_findings(
+        session,
+        tenant_id,
+        effective_as_of,
+        facts.prs,
+        existing_rows,
+        by_key,
+        repos,
+        {
+            int(payload["pr_number"])
+            for payload, _repo_id, _repo_name in payloads
+            if payload.get("rule_id") == TEAM_RULES_PER_PR
+            and isinstance(payload.get("pr_number"), int)
+        },
+        result,
+    )
 
     for payload, repo_id, repo_name in payloads:
         dedupe_key = str(payload["dedupe_key"])
@@ -294,9 +388,7 @@ def run_rules_for_tenant(
                 priority_score=float(payload["priority_score"]),
                 status="open",
                 title=str(payload["title"])[:300],
-                description=str(payload.get("action") or payload.get("falsification") or "")[
-                    :2000
-                ],
+                description=str(payload.get("action") or payload.get("falsification") or "")[:2000],
                 evidence_json=evidence,
                 metrics_json=metrics_json,
                 dedupe_key=dedupe_key,

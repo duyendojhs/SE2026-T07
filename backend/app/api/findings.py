@@ -40,7 +40,17 @@ def _repo_full_name(session: DbSession, repo_id: uuid.UUID | None) -> str | None
 
 def _evidence_links(finding: Finding, repo_full_name: str | None) -> list[str]:
     evidence = dict(finding.evidence_json)
-    repo = evidence.get("repo") if isinstance(evidence.get("repo"), str) else repo_full_name
+    legacy_review_identity = (
+        finding.rule_id == "review_too_fast"
+        and evidence.get("pr_number") is not None
+        and finding.dedupe_key
+        == f"review_too_fast@v{finding.rule_version}:team:pr-{evidence['pr_number']}"
+    )
+    if legacy_review_identity:
+        explicit_repo = evidence.get("repo_full_name") or evidence.get("repo")
+        repo = explicit_repo if isinstance(explicit_repo, str) else None
+    else:
+        repo = evidence.get("repo") if isinstance(evidence.get("repo"), str) else repo_full_name
     if not repo:
         return []
     links: list[str] = []
@@ -90,11 +100,7 @@ def _finding_dict(finding: Finding, repo_full_name: str | None = None) -> dict[s
 
 def _get_finding(session: DbSession, tenant_id: uuid.UUID, finding_id: uuid.UUID) -> Finding:
     finding = session.get(Finding, finding_id)
-    if (
-        finding is None
-        or finding.tenant_id != tenant_id
-        or finding.deleted_at is not None
-    ):
+    if finding is None or finding.tenant_id != tenant_id or finding.deleted_at is not None:
         raise HTTPException(status_code=404, detail="finding not found")
     return finding
 

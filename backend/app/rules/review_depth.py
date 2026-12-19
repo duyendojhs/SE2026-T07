@@ -28,6 +28,7 @@ class PrReviewDepthFact:
     review_comment_count: int
     ai_signal: bool = False
     ai_signal_reason: str | None = None
+    repo_id: str | None = None
 
 
 def first_approval_minutes(fact: PrReviewDepthFact) -> float | None:
@@ -57,15 +58,17 @@ def evaluate_review_depth(
     when the workspace AI flag is on and the PR carries an AI signal.
     """
     facts = build_review_depth_facts(fact)
-    finding = evaluate_rule(rule, facts, scope_entity=f"pr-{fact.number}")
+    identity = f"repo-{fact.repo_id}:pr-{fact.number}" if fact.repo_id else f"pr-{fact.number}"
+    finding = evaluate_rule(rule, facts, scope_entity=identity)
     if finding is None:
         return None
     payload = finding.to_dict()
     payload["inference_limit"] = INFERENCE_LIMIT
+    payload["pr_number"] = fact.number
+    if fact.repo_id is not None:
+        payload["repo_id"] = fact.repo_id
     payload["ai_annotation"] = (
-        fact.ai_signal_reason or "ai_signal_present"
-        if ai_flag_enabled and fact.ai_signal
-        else None
+        fact.ai_signal_reason or "ai_signal_present" if ai_flag_enabled and fact.ai_signal else None
     )
     return payload
 
@@ -82,7 +85,14 @@ def evaluate_review_depths(
         if (payload := evaluate_review_depth(rule, fact, ai_flag_enabled=ai_flag_enabled))
         is not None
     ]
-    return sorted(results, key=lambda item: (-item["priority_score"], item["rule_id"]))
+    return sorted(
+        results,
+        key=lambda item: (
+            -item["priority_score"],
+            item["rule_id"],
+            item["dedupe_key"],
+        ),
+    )
 
 
 def facts_from_mapping(data: Mapping[str, Any]) -> PrReviewDepthFact:
@@ -96,4 +106,5 @@ def facts_from_mapping(data: Mapping[str, Any]) -> PrReviewDepthFact:
         review_comment_count=int(data.get("review_comment_count", 0)),
         ai_signal=bool(data.get("ai_signal", False)),
         ai_signal_reason=data.get("ai_signal_reason"),
+        repo_id=str(data["repo_id"]) if data.get("repo_id") is not None else None,
     )
