@@ -33,7 +33,7 @@ from app.consents.service import (
     withdraw_consent,
 )
 from app.ingestion.queue import enqueue_member_purge
-from app.ingestion.retention import purge_member_personal_data
+from app.ingestion.retention import execute_member_purge
 from app.metrics.cache import invalidate_dashboard_cache
 from app.models import Member, Tenant
 from app.rules.runner import execute_rules
@@ -146,16 +146,28 @@ async def withdraw_my_consent(
         _result, error = execute_rules(session, tenant_id)
         response["ai_signals_cleared"] = cleared
         response["rules_error"] = error
-    elif changed and canonical == SCOPE_INGESTION:
+    elif changed and consent is not None and canonical == SCOPE_INGESTION:
         # Scope (a): purge now via the worker, with the retention sweep as
         # the 24h backstop. Without Redis, purge inline so nothing waits.
-        scheduled = await enqueue_member_purge(str(tenant_id), str(member_id))
+        scheduled = await enqueue_member_purge(
+            str(tenant_id), str(member_id), str(consent.id)
+        )
         if scheduled:
             response["purge"] = "scheduled"
         else:
-            purge_member_personal_data(
-                session, tenant_id=tenant_id, member_id=member_id
+            purge_status, _counts = execute_member_purge(
+                session,
+                tenant_id=tenant_id,
+                member_id=member_id,
+                expected_withdrawn_consent_id=consent.id,
+                require_withdrawn_ingestion=True,
             )
-            response["purge"] = "completed"
+            response["purge"] = (
+                "completed"
+                if purge_status == "purged"
+                else "already_purged"
+                if purge_status == "skipped_already_purged"
+                else purge_status
+            )
     invalidate_dashboard_cache(tenant_id)
     return response

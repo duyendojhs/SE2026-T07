@@ -26,6 +26,12 @@ from sqlmodel import Session, select
 
 from app.api.pulse import respondent_key_for
 from app.audit.service import AuditService
+from app.consents.service import (
+    CONSENT_VERSION,
+    SCOPE_INGESTION,
+    ingestion_purge_eligibility,
+    lock_member,
+)
 from app.models import (
     Comment,
     Commit,
@@ -46,8 +52,12 @@ RAW_RETENTION_DAYS = 30
 PULSE_RETENTION_DAYS = 90
 AGGREGATE_RETENTION_DAYS = 365
 METADATA_ANONYMIZE_DAYS = 365
-INGESTION_CONSENT_SCOPE = "ingestion"
-CONSENT_VERSION = 1
+INGESTION_CONSENT_SCOPE = SCOPE_INGESTION
+
+
+def _withdrawn_login(member_id: uuid.UUID) -> str:
+    digest = hashlib.sha256(str(member_id).encode()).hexdigest()[:12]
+    return f"withdrawn-{digest}"
 
 
 def _purge_withdrawn_ingestion_members(session: Session) -> int:
@@ -56,24 +66,15 @@ def _purge_withdrawn_ingestion_members(session: Session) -> int:
     members = session.exec(select(Member).where(Member.active == True)).all()
     purged = 0
     for member in members:
-        tenant_id = member.tenant_id
-        member_id = member.id
-        history = session.exec(
-            select(Consent).where(
-                Consent.tenant_id == tenant_id,
-                Consent.member_id == member_id,
-                Consent.scope_item == INGESTION_CONSENT_SCOPE,
-                Consent.consent_version == CONSENT_VERSION,
-            )
-        ).all()
-        if not history:
-            continue
-        if any(row.withdrawn_at is None for row in history):
-            continue
-        if not any(row.withdrawn_at is not None for row in history):
-            continue
-        purge_member_personal_data(session, tenant_id=tenant_id, member_id=member_id)
-        purged += 1
+        status, _counts = execute_member_purge(
+            session,
+            tenant_id=member.tenant_id,
+            member_id=member.id,
+            require_withdrawn_ingestion=True,
+            commit=False,
+        )
+        if status == "purged":
+            purged += 1
     return purged
 
 
@@ -181,18 +182,49 @@ def run_retention(session: Session, *, now: datetime | None = None) -> dict[str,
     return counts
 
 
-def purge_member_personal_data(
-    session: Session, *, tenant_id: uuid.UUID, member_id: uuid.UUID
-) -> dict[str, int]:
-    """ADR-013 withdrawal purge for one member. Commits on success.
+def execute_member_purge(
+    session: Session,
+    *,
+    tenant_id: uuid.UUID,
+    member_id: uuid.UUID,
+    expected_withdrawn_consent_id: uuid.UUID | None = None,
+    require_withdrawn_ingestion: bool = False,
+    commit: bool = True,
+) -> tuple[str, dict[str, int]]:
+    """Run an ADR-013 member purge under a per-member row lock.
 
-    Deletes the member's pulse rows (by recomputed respondent keys),
-    anonymizes their logins across activity metadata, stamps all their
-    consents withdrawn, and anonymizes the member row itself.
+    When ``require_withdrawn_ingestion`` or ``expected_withdrawn_consent_id``
+    is supplied, skips cleanly if the member holds an active ingestion grant
+    (``skipped_regranted``) or lacks the withdrawal obligation
+    (``skipped_stale``). Already-anonymized members return
+    ``skipped_already_purged`` without emitting duplicate audit entries.
     """
-    member = session.get(Member, member_id)
-    if member is None or member.tenant_id != tenant_id:
+    zero_counts = {
+        "pulse_deleted": 0,
+        "logins_anonymized": 0,
+        "consents_withdrawn": 0,
+    }
+    member = lock_member(session, tenant_id, member_id)
+    if member is None:
         raise ValueError("member not found in tenant")
+
+    if require_withdrawn_ingestion or expected_withdrawn_consent_id is not None:
+        eligibility = ingestion_purge_eligibility(
+            session,
+            tenant_id,
+            member_id,
+            expected_withdrawn_consent_id=expected_withdrawn_consent_id,
+            version=CONSENT_VERSION,
+        )
+        if eligibility == "regranted":
+            return "skipped_regranted", zero_counts
+        if eligibility != "withdrawn":
+            return "skipped_stale", zero_counts
+
+    withdrawn_login = _withdrawn_login(member_id)
+    if not member.active and member.login == withdrawn_login:
+        return "skipped_already_purged", zero_counts
+
     login = member.login
 
     tenant_pulse_rows = session.exec(
@@ -245,6 +277,7 @@ def purge_member_personal_data(
 
     consents = session.exec(
         select(Consent).where(
+            Consent.tenant_id == tenant_id,
             Consent.member_id == member_id,
             Consent.withdrawn_at == None,
         )
@@ -254,8 +287,7 @@ def purge_member_personal_data(
         consent.withdrawn_at = now
         session.add(consent)
 
-    digest = hashlib.sha256(str(member_id).encode()).hexdigest()[:12]
-    member.login = f"withdrawn-{digest}"
+    member.login = withdrawn_login
     member.display_name = None
     member.active = False
     session.add(member)
@@ -272,9 +304,31 @@ def purge_member_personal_data(
             "logins_anonymized": anonymized,
         },
     )
-    session.commit()
-    return {
+    if commit:
+        session.commit()
+    else:
+        session.flush()
+    return "purged", {
         "pulse_deleted": pulse_deleted,
         "logins_anonymized": anonymized,
         "consents_withdrawn": len(consents),
     }
+
+
+def purge_member_personal_data(
+    session: Session, *, tenant_id: uuid.UUID, member_id: uuid.UUID
+) -> dict[str, int]:
+    """ADR-013 withdrawal purge for one member. Commits on success.
+
+    Deletes the member's pulse rows (by recomputed respondent keys),
+    anonymizes their logins across activity metadata, stamps all their
+    consents withdrawn, and anonymizes the member row itself.
+    """
+    _status, counts = execute_member_purge(
+        session,
+        tenant_id=tenant_id,
+        member_id=member_id,
+        require_withdrawn_ingestion=False,
+        commit=True,
+    )
+    return counts

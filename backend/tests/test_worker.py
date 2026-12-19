@@ -309,24 +309,132 @@ def test_worker_rules_cron_and_functions_registered() -> None:
 def test_worker_purge_member_job_anonymizes_member(
     session: Session, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.models import Member
+    from app.models import Consent, Member
 
     tenant, _repo = _seed(session, slug="worker-purge")
     member = Member(tenant_id=tenant.id, github_id=9101, login="alice", role="member")
     session.add(member)
     session.commit()
     session.refresh(member)
+    withdrawn = Consent(
+        tenant_id=tenant.id,
+        member_id=member.id,
+        scope_item="ingestion",
+        consent_version=1,
+        withdrawn_at=member.created_at,
+    )
+    session.add(withdrawn)
+    session.commit()
+    session.refresh(withdrawn)
 
     monkeypatch.setattr(worker_module, "engine", engine)
     payload = asyncio.run(
-        worker_module.purge_member_job({}, str(tenant.id), str(member.id))
+        worker_module.purge_member_job(
+            {}, str(tenant.id), str(member.id), str(withdrawn.id)
+        )
     )
     assert payload["status"] == "purged"
     session.expire_all()
     refreshed = session.get(Member, member.id)
     assert refreshed is not None and refreshed.login.startswith("withdrawn-")
+    # Duplicate/retry of the same job is idempotent and writes no second audit row.
+    retry = asyncio.run(
+        worker_module.purge_member_job(
+            {}, str(tenant.id), str(member.id), str(withdrawn.id)
+        )
+    )
+    assert retry["status"] == "skipped_already_purged"
+    audits = session.exec(
+        select(AuditLog).where(
+            AuditLog.tenant_id == tenant.id,
+            AuditLog.action == "member.personal_data_purged",
+        )
+    ).all()
+    assert len(audits) == 1
     # Unknown member is a no-op result, not an exception.
     missing = asyncio.run(
         worker_module.purge_member_job({}, str(tenant.id), "00000000-0000-0000-0000-000000000000")
     )
     assert missing == {"status": "not_found"}
+
+
+def test_worker_purge_member_job_skips_wrong_tenant_and_missing_withdrawal(
+    session: Session, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.models import Consent, Member
+
+    tenant_a, _repo_a = _seed(session, slug="worker-purge-a")
+    tenant_b = Tenant(slug="worker-purge-b", name="worker-purge-b")
+    session.add(tenant_b)
+    session.commit()
+    alice = Member(tenant_id=tenant_a.id, github_id=9102, login="alice", role="member")
+    session.add(alice)
+    session.commit()
+    session.refresh(alice)
+
+    monkeypatch.setattr(worker_module, "engine", engine)
+    # Wrong tenant cannot purge alice.
+    wrong_tenant = asyncio.run(
+        worker_module.purge_member_job({}, str(tenant_b.id), str(alice.id))
+    )
+    assert wrong_tenant == {"status": "not_found"}
+    # No consent history does not trigger a purge via the worker job.
+    no_history = asyncio.run(
+        worker_module.purge_member_job({}, str(tenant_a.id), str(alice.id))
+    )
+    assert no_history["status"] == "skipped_stale"
+    # Malformed consent id is safely treated as stale.
+    bad_id = asyncio.run(
+        worker_module.purge_member_job({}, str(tenant_a.id), str(alice.id), "not-a-uuid")
+    )
+    assert bad_id["status"] == "skipped_stale"
+    # Unrelated scope withdrawal does not satisfy ingestion purge.
+    session.add(
+        Consent(
+            tenant_id=tenant_a.id,
+            member_id=alice.id,
+            scope_item="contribution_map",
+            consent_version=1,
+            withdrawn_at=alice.created_at,
+        )
+    )
+    session.commit()
+    wrong_scope = asyncio.run(
+        worker_module.purge_member_job({}, str(tenant_a.id), str(alice.id))
+    )
+    assert wrong_scope["status"] == "skipped_stale"
+    session.expire_all()
+    still = session.get(Member, alice.id)
+    assert still is not None and still.login == "alice" and still.active is True
+
+
+def test_enqueue_member_purge_uses_consent_generation_job_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.ingestion import queue as queue_module
+
+    calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+    class FakePool:
+        async def enqueue_job(self, *args: object, **kwargs: object) -> object:
+            calls.append((args, kwargs))
+            return object()
+
+        async def close(self) -> None:
+            pass
+
+    async def fake_create_pool(*args: object, **kwargs: object) -> FakePool:
+        return FakePool()
+
+    monkeypatch.setattr(queue_module, "create_pool", fake_create_pool)
+    ok = asyncio.run(queue_module.enqueue_member_purge("t1", "m1", "c1"))
+    ok2 = asyncio.run(queue_module.enqueue_member_purge("t1", "m1", "c2"))
+    assert ok is True and ok2 is True
+    assert calls[0] == (
+        ("purge_member_job", "t1", "m1", "c1"),
+        {"_job_id": "purge:t1:m1:c1"},
+    )
+    assert calls[1] == (
+        ("purge_member_job", "t1", "m1", "c2"),
+        {"_job_id": "purge:t1:m1:c2"},
+    )

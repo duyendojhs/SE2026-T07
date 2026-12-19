@@ -63,21 +63,69 @@ def alias_for(scope: str) -> str:
     return _ALIAS_BY_SCOPE[scope]
 
 
+def lock_member(
+    session: Session, tenant_id: uuid.UUID, member_id: uuid.UUID
+) -> Member | None:
+    """Lock a member row within its tenant to serialize consent and purge writes."""
+    return session.exec(
+        select(Member)
+        .where(Member.id == member_id, Member.tenant_id == tenant_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).first()
+
+
 def active_consent(
     session: Session,
     member_id: uuid.UUID,
     scope: str,
     *,
+    tenant_id: uuid.UUID | None = None,
     version: int = CONSENT_VERSION,
 ) -> Consent | None:
-    return session.exec(
+    conditions = [
+        Consent.member_id == member_id,
+        Consent.scope_item == scope,
+        Consent.consent_version == version,
+        Consent.withdrawn_at == None,
+    ]
+    if tenant_id is not None:
+        conditions.append(Consent.tenant_id == tenant_id)
+    return session.exec(select(Consent).where(*conditions)).first()
+
+
+def ingestion_purge_eligibility(
+    session: Session,
+    tenant_id: uuid.UUID,
+    member_id: uuid.UUID,
+    *,
+    expected_withdrawn_consent_id: uuid.UUID | None = None,
+    version: int = CONSENT_VERSION,
+) -> str:
+    """Evaluate whether an ingestion withdrawal purge may execute.
+
+    Returns ``"regranted"`` if an active ingestion grant exists,
+    ``"withdrawn"`` if no active grant exists and a matching withdrawal
+    obligation is present, or ``"stale"`` otherwise.
+    """
+    rows = session.exec(
         select(Consent).where(
+            Consent.tenant_id == tenant_id,
             Consent.member_id == member_id,
-            Consent.scope_item == scope,
+            Consent.scope_item == SCOPE_INGESTION,
             Consent.consent_version == version,
-            Consent.withdrawn_at == None,
         )
-    ).first()
+    ).all()
+    if any(row.withdrawn_at is None for row in rows):
+        return "regranted"
+    withdrawn = [row for row in rows if row.withdrawn_at is not None]
+    if not withdrawn:
+        return "stale"
+    if expected_withdrawn_consent_id is not None and all(
+        row.id != expected_withdrawn_consent_id for row in withdrawn
+    ):
+        return "stale"
+    return "withdrawn"
 
 
 def has_active_consent(
@@ -143,7 +191,8 @@ def grant_consent(
 ) -> tuple[Consent, bool]:
     """Explicit opt-in. Idempotent: an active grant is returned as-is."""
     canonical = resolve_scope(scope)
-    existing = active_consent(session, member_id, canonical)
+    lock_member(session, tenant_id, member_id)
+    existing = active_consent(session, member_id, canonical, tenant_id=tenant_id)
     if existing is not None:
         return existing, False
     consent = Consent(
@@ -167,7 +216,8 @@ def withdraw_consent(
 ) -> tuple[Consent | None, bool]:
     """Stamp the active grant withdrawn. Returns (row, changed)."""
     canonical = resolve_scope(scope)
-    existing = active_consent(session, member_id, canonical)
+    lock_member(session, tenant_id, member_id)
+    existing = active_consent(session, member_id, canonical, tenant_id=tenant_id)
     if existing is None:
         return None, False
     existing.withdrawn_at = utcnow()
