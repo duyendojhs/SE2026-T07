@@ -568,6 +568,7 @@ def test_ambiguous_legacy_withdrawal_is_preserved_and_inventoried_without_pii(
         consent_version=1,
         withdrawn_at=alice.created_at,
         purged_at=None,
+        legacy_unreconciled=True,
     )
     session.add(legacy)
     session.commit()
@@ -658,7 +659,7 @@ def test_f09_pre_upgrade_inventory_and_blind_spot_and_reconcile_execute(
     )
     from app.models import Consent, Member
 
-    # 1. Pre-upgrade schema WITHOUT consents.purged_at must run cleanly.
+    # 1. Pre-upgrade schema WITHOUT purged_at or legacy_unreconciled must run cleanly.
     db = create_engine("sqlite://")
     meta = MetaData()
     Table(
@@ -667,18 +668,43 @@ def test_f09_pre_upgrade_inventory_and_blind_spot_and_reconcile_execute(
         *[
             Column(c.name, c.type)
             for c in Consent.__table__.columns
-            if c.name != "purged_at"
+            if c.name not in {"purged_at", "legacy_unreconciled"}
         ],
     )
     meta.create_all(db)
     with Session(db) as pre_session:
         inv_pre = inventory_ingestion_withdrawals(pre_session)
         assert inv_pre["schema_has_purged_at"] == 0
+        assert inv_pre["schema_has_legacy_unreconciled"] == 0
         assert inv_pre["total_ingestion_withdrawn"] == 0
         gate_pre = check_legacy_withdrawal_rollout(pre_session, require_migrated=True)
         assert gate_pre["status"] == "blocked"
-        assert gate_pre["blockers"] == {"missing_purged_at_column": 1}
+        assert gate_pre["blockers"] == {
+            "missing_purged_at_column": 1,
+            "missing_legacy_unreconciled_column": 1,
+        }
         assert check_legacy_withdrawal_rollout(pre_session)["status"] == "pass"
+
+    # 1b. Intermediate C4 schema (purged_at only) also works cleanly.
+    db_c4 = create_engine("sqlite://")
+    meta_c4 = MetaData()
+    Table(
+        "consents",
+        meta_c4,
+        *[
+            Column(c.name, c.type)
+            for c in Consent.__table__.columns
+            if c.name != "legacy_unreconciled"
+        ],
+    )
+    meta_c4.create_all(db_c4)
+    with Session(db_c4) as c4_session:
+        inv_c4 = inventory_ingestion_withdrawals(c4_session)
+        assert inv_c4["schema_has_purged_at"] == 1
+        assert inv_c4["schema_has_legacy_unreconciled"] == 0
+        gate_c4 = check_legacy_withdrawal_rollout(c4_session, require_migrated=True)
+        assert gate_c4["status"] == "blocked"
+        assert gate_c4["blockers"] == {"missing_legacy_unreconciled_column": 1}
 
     # 2. Blind-spot fix: inactive member with 1 completed + 1 pending row is bucketed.
     tenant, _repo = _seed(session, slug="worker-f09-blindspot")
@@ -713,6 +739,7 @@ def test_f09_pre_upgrade_inventory_and_blind_spot_and_reconcile_execute(
         consent_version=1,
         withdrawn_at=bob.created_at,
         purged_at=None,
+        legacy_unreconciled=True,
     )
     session.add_all([c_done, c_pend, c_legacy])
     session.commit()
@@ -770,6 +797,7 @@ def test_f09_pre_upgrade_inventory_and_blind_spot_and_reconcile_execute(
                 consent_version=1,
                 withdrawn_at=carol.created_at,
                 purged_at=None,
+                legacy_unreconciled=True,
             ),
             Consent(
                 tenant_id=tenant.id,
@@ -779,6 +807,7 @@ def test_f09_pre_upgrade_inventory_and_blind_spot_and_reconcile_execute(
                 granted_at=carol.created_at + timedelta(seconds=1),
                 withdrawn_at=None,
                 purged_at=None,
+                legacy_unreconciled=False,
             ),
         ]
     )
@@ -786,7 +815,7 @@ def test_f09_pre_upgrade_inventory_and_blind_spot_and_reconcile_execute(
     gate_masked = check_legacy_withdrawal_rollout(session, require_migrated=True)
     assert gate_masked["status"] == "blocked"
     assert gate_masked["counts"]["with_active_regrant"] == 1
-    assert gate_masked["blockers"]["ambiguous_inactive_or_unverified"] == 1
+    assert gate_masked["blockers"]["legacy_unreconciled_rows"] == 1
 
 
 def test_preflight_cli_exit_codes(
@@ -815,6 +844,7 @@ def test_preflight_cli_exit_codes(
                 consent_version=1,
                 withdrawn_at=m.created_at,
                 purged_at=None,
+                legacy_unreconciled=True,
             )
         )
         s.commit()

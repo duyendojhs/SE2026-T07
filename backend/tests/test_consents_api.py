@@ -767,18 +767,19 @@ def test_f07_ambiguous_legacy_withdrawal_is_never_replayed_destructively(
     assert client.post(f"{base}/me/consents/a/withdraw").json()["purge"] == "scheduled"
     assert asyncio.run(worker_module.purge_member_job({}, *jobs[0]))["status"] == "purged"
 
-    # Simulate a completed pre-migration purge after schema-only migration.
+    # Simulate a completed pre-migration purge after C8 migration.
     session.expire_all()
     legacy = session.get(Consent, uuid.UUID(jobs[0][2]))
     assert legacy is not None
     legacy.purged_at = None
+    legacy.legacy_unreconciled = True
     session.add(legacy)
     session.commit()
 
-    # Rollout preflight must block while unresolved ambiguity exists.
+    # Rollout preflight must block while unresolved legacy row exists.
     gate = check_legacy_withdrawal_rollout(session, require_migrated=True)
     assert gate["status"] == "blocked"
-    assert gate["blockers"]["ambiguous_inactive_or_unverified"] == 1
+    assert gate["blockers"]["legacy_unreconciled_rows"] == 1
 
     if mode == "legacy_inline":
         assert client.post(f"{base}/me/consents", json={"scope": "a"}).json()["changed"] is True
@@ -799,7 +800,15 @@ def test_f07_ambiguous_legacy_withdrawal_is_never_replayed_destructively(
     else:
         use_inline = True
         inline_resp = client.post(f"{base}/me/consents/a/withdraw").json()
-        assert inline_resp["purge"] == "skipped_ambiguous_legacy"
+        # With Option B durable legacy_unreconciled, the NEW ordinary withdrawal
+        # executes cleanly WITHOUT touching the unresolved legacy sibling row.
+        assert inline_resp["purge"] == "completed"
+        session.expire_all()
+        legacy_still = session.get(Consent, legacy.id)
+        assert legacy_still is not None
+        assert legacy_still.purged_at is None
+        assert legacy_still.legacy_unreconciled is True
+        return
 
     session.expire_all()
     pulse_count = len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all())
@@ -857,11 +866,12 @@ def test_f08_reconciled_legacy_history_allows_fresh_cycle2_exactly_once(
     assert client.post(f"{base}/me/consents/a/withdraw").json()["purge"] == "scheduled"
     assert asyncio.run(worker_module.purge_member_job({}, *jobs[0]))["status"] == "purged"
 
-    # Simulate pre-migration unmarked row.
+    # Simulate pre-migration unmarked row after C8 migration.
     session.expire_all()
     legacy = session.get(Consent, uuid.UUID(jobs[0][2]))
     assert legacy is not None
     legacy.purged_at = None
+    legacy.legacy_unreconciled = True
     session.add(legacy)
     session.commit()
 
@@ -919,3 +929,225 @@ def test_f08_reconciled_legacy_history_allows_fresh_cycle2_exactly_once(
     ).all()
     assert len(purge_audits) == 2
     assert len(rec_audits) == 1
+
+
+@pytest.mark.parametrize("order", ["forward", "reverse"])
+def test_f10_partial_reconciliation_isolates_three_legacy_rows(
+    client: TestClient,
+    session: Session,
+    engine: object,
+    monkeypatch: pytest.MonkeyPatch,
+    order: str,
+) -> None:
+    import asyncio
+    import uuid
+
+    from sqlalchemy.engine import Engine
+
+    from app.ingestion.retention import (
+        check_legacy_withdrawal_rollout,
+        reconcile_legacy_withdrawal,
+    )
+    from app.models import PulseResponse
+
+    assert isinstance(engine, Engine)
+    slug = f"consent-f10-{order}"
+    tenant, _repo = _seed_tenant(session, slug=slug)
+    _seed_member(session, tenant, 9001, "alice")
+    _login(client, 9001, "owner", slug=slug)
+    jobs: list[tuple[str, str, str]] = []
+
+    async def capture(
+        tenant_id: str, member_id: str, withdrawn_consent_id: str
+    ) -> bool:
+        jobs.append((tenant_id, member_id, withdrawn_consent_id))
+        return True
+
+    monkeypatch.setattr("app.api.consents.enqueue_member_purge", capture)
+    monkeypatch.setattr(worker_module, "engine", engine)
+    base = f"/api/v1/tenants/{slug}"
+
+    # Create 3 historical completed withdrawals.
+    for _ in range(3):
+        assert client.post(f"{base}/me/consents", json={"scope": "a"}).json()["changed"] is True
+        assert client.post(f"{base}/me/consents/a/withdraw").json()["purge"] == "scheduled"
+        assert asyncio.run(worker_module.purge_member_job({}, *jobs[-1]))["status"] == "purged"
+
+    # Simulate C8 migration state for all 3 pre-migration rows.
+    c_ids = [uuid.UUID(j[2]) for j in jobs]
+    session.expire_all()
+    for cid in c_ids:
+        row = session.get(Consent, cid)
+        assert row is not None
+        row.purged_at = None
+        row.legacy_unreconciled = True
+        session.add(row)
+    session.commit()
+
+    # Fresh scope b and Pulse must survive partial reconciliation & replays.
+    assert client.post(f"{base}/me/consents", json={"scope": "b"}).json()["changed"] is True
+    assert client.post(
+        f"{base}/pulse/responses",
+        json={"satisfaction": 4, "learning": 5, "support": 4},
+    ).status_code == 201
+
+    seq = list(c_ids) if order == "forward" else list(reversed(c_ids))
+    # Reconcile first row -> other 2 remain unresolved and blocked.
+    r1 = reconcile_legacy_withdrawal(
+        session,
+        tenant_id=tenant.id,
+        consent_id=seq[0],
+        disposition="mark_purged",
+        evidence_ref="F10-EVID-1",
+        operator_id="op:dpo",
+    )
+    assert r1["status"] == "marked_purged"
+    gate1 = check_legacy_withdrawal_rollout(session, require_migrated=True)
+    assert gate1["status"] == "blocked"
+    assert gate1["blockers"]["legacy_unreconciled_rows"] == 2
+
+    # Replaying unresolved sibling (3-arg & 2-arg) or running sweep MUST NOT delete data.
+    assert asyncio.run(worker_module.purge_member_job({}, str(tenant.id), jobs[0][1], str(seq[1])))["status"] == "skipped_ambiguous_legacy"
+    assert asyncio.run(worker_module.purge_member_job({}, str(tenant.id), jobs[0][1]))["status"] == "skipped_ambiguous_legacy"
+    assert run_retention(session, now=datetime.now(UTC) + timedelta(hours=25))["members_purged"] == 0
+
+    # Reconcile second row -> 1 remains unresolved and blocked.
+    reconcile_legacy_withdrawal(
+        session,
+        tenant_id=tenant.id,
+        consent_id=seq[1],
+        disposition="mark_purged",
+        evidence_ref="F10-EVID-2",
+        operator_id="op:dpo",
+    )
+    assert check_legacy_withdrawal_rollout(session, require_migrated=True)["blockers"]["legacy_unreconciled_rows"] == 1
+    assert asyncio.run(worker_module.purge_member_job({}, str(tenant.id), jobs[0][1], str(seq[2])))["status"] == "skipped_ambiguous_legacy"
+    assert run_retention(session, now=datetime.now(UTC) + timedelta(hours=49))["members_purged"] == 0
+
+    session.expire_all()
+    assert len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all()) == 1
+    alice_id = uuid.UUID(jobs[0][1])
+    assert has_active_consent(session, alice_id, SCOPE_CONTRIBUTION_MAP) is True
+
+    # Reconcile final row -> preflight passes cleanly.
+    reconcile_legacy_withdrawal(
+        session,
+        tenant_id=tenant.id,
+        consent_id=seq[2],
+        disposition="mark_purged",
+        evidence_ref="F10-EVID-3",
+        operator_id="op:dpo",
+    )
+    assert check_legacy_withdrawal_rollout(session, require_migrated=True)["status"] == "pass"
+
+
+def test_f11_mark_purged_succeeds_with_active_regrant_and_f12_restart_passes(
+    client: TestClient,
+    session: Session,
+    engine: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+    import uuid
+
+    from sqlalchemy.engine import Engine
+
+    from app.consents import preflight
+    from app.ingestion.retention import (
+        check_legacy_withdrawal_rollout,
+        reconcile_legacy_withdrawal,
+    )
+    from app.models import PulseResponse
+
+    assert isinstance(engine, Engine)
+    slug = "consent-f11-f12"
+    tenant, _repo = _seed_tenant(session, slug=slug)
+    alice = _seed_member(session, tenant, 9001, "alice")
+    _login(client, 9001, "owner", slug=slug)
+    jobs: list[tuple[str, str, str]] = []
+
+    async def capture(
+        tenant_id: str, member_id: str, withdrawn_consent_id: str
+    ) -> bool:
+        jobs.append((tenant_id, member_id, withdrawn_consent_id))
+        return True
+
+    monkeypatch.setattr("app.api.consents.enqueue_member_purge", capture)
+    monkeypatch.setattr(worker_module, "engine", engine)
+    monkeypatch.setattr(preflight, "engine", engine)
+    base = f"/api/v1/tenants/{slug}"
+
+    # F11: historical withdrawal + active re-grant + scope b/c + Pulse.
+    assert client.post(f"{base}/me/consents", json={"scope": "a"}).json()["changed"] is True
+    assert client.post(f"{base}/me/consents/a/withdraw").json()["purge"] == "scheduled"
+    assert asyncio.run(worker_module.purge_member_job({}, *jobs[0]))["status"] == "purged"
+    c1_id = uuid.UUID(jobs[0][2])
+    session.expire_all()
+    c1 = session.get(Consent, c1_id)
+    assert c1 is not None
+    orig_purged_at = c1.purged_at
+    c1.purged_at = None
+    c1.legacy_unreconciled = True
+    session.add(c1)
+    session.commit()
+
+    assert client.post(f"{base}/me/consents", json={"scope": "a"}).json()["changed"] is True
+    assert client.post(f"{base}/me/consents", json={"scope": "b"}).json()["changed"] is True
+    assert client.post(f"{base}/me/consents", json={"scope": "c"}).json()["changed"] is True
+    assert client.post(
+        f"{base}/pulse/responses",
+        json={"satisfaction": 5, "learning": 5, "support": 5},
+    ).status_code == 201
+    assert check_legacy_withdrawal_rollout(session, require_migrated=True)["status"] == "blocked"
+
+    # Destructive execute_purge MUST remain blocked while re-granted.
+    assert (
+        reconcile_legacy_withdrawal(
+            session,
+            tenant_id=tenant.id,
+            consent_id=c1_id,
+            disposition="execute_purge",
+            evidence_ref="F11-EXEC",
+            operator_id="op:dpo",
+        )["status"]
+        == "skipped_regranted"
+    )
+    # Evidence-backed mark_purged MUST succeed without touching active grants/Pulse.
+    marked = reconcile_legacy_withdrawal(
+        session,
+        tenant_id=tenant.id,
+        consent_id=c1_id,
+        disposition="mark_purged",
+        evidence_ref="F11-MARK",
+        operator_id="op:dpo",
+        confirmed_purged_at=orig_purged_at,
+    )
+    assert marked["status"] == "marked_purged"
+    # Repeat mark_purged is idempotent.
+    assert (
+        reconcile_legacy_withdrawal(
+            session,
+            tenant_id=tenant.id,
+            consent_id=c1_id,
+            disposition="mark_purged",
+            evidence_ref="F11-MARK",
+            operator_id="op:dpo",
+        )["status"]
+        == "skipped_already_purged"
+    )
+    assert preflight.main(["--require-migrated"]) == 0
+    session.expire_all()
+    assert has_active_consent(session, alice.id, SCOPE_INGESTION) is True
+    assert has_active_consent(session, alice.id, SCOPE_CONTRIBUTION_MAP) is True
+    assert has_active_consent(session, alice.id, SCOPE_AI_SIGNAL) is True
+    assert len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all()) == 1
+
+    # F12: Ordinary multiple post-migration pending rows MUST NOT block startup/restart.
+    assert client.post(f"{base}/me/consents/a/withdraw").json()["purge"] == "scheduled"
+    assert client.post(f"{base}/me/consents", json={"scope": "a"}).json()["changed"] is True
+    assert client.post(f"{base}/me/consents/a/withdraw").json()["purge"] == "scheduled"
+    assert client.post(f"{base}/me/consents", json={"scope": "a"}).json()["changed"] is True
+    assert preflight.main(["--require-migrated"]) == 0
+    for j in jobs[1:]:
+        assert asyncio.run(worker_module.purge_member_job({}, *j))["status"] == "skipped_regranted"
+    assert preflight.main(["--require-migrated"]) == 0

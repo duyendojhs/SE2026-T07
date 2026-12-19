@@ -23,7 +23,7 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Any, cast
 
-from sqlalchemy import column, inspect, table
+from sqlalchemy import column, inspect, or_, table
 from sqlalchemy import select as sa_select
 from sqlmodel import Session, select
 
@@ -63,23 +63,25 @@ def _withdrawn_login(member_id: uuid.UUID) -> str:
     return f"withdrawn-{digest}"
 
 
-def _consents_has_purged_at(session: Session) -> bool:
-    """Return True iff the database ``consents`` table already has ``purged_at``."""
-    cols = {
+def _consents_columns(session: Session) -> set[str]:
+    """Return actual column names present on the database ``consents`` table."""
+    return {
         col["name"]
         for col in inspect(session.connection()).get_columns("consents")
     }
-    return "purged_at" in cols
 
 
 def inventory_ingestion_withdrawals(session: Session) -> dict[str, int]:
     """Read-only, zero-PII aggregate diagnostic for ingestion withdrawals.
 
-    Uses SQLAlchemy Core inspection so it runs safely at both parent revision
-    ``a3b4c5d6e7f8`` (before ``consents.purged_at`` exists) and head
-    ``c4d5e6f7a8b9``. Returns integer counts only (zero PII).
+    Uses SQLAlchemy Core inspection so it runs safely across all three schema
+    levels: ``a3b4c5d6e7f8`` (neither column), ``c4d5e6f7a8b9`` (``purged_at``
+    only), and ``d5e6f7a8b9c0`` (``purged_at`` and ``legacy_unreconciled``).
+    Returns integer counts only (zero PII).
     """
-    has_purged_at = _consents_has_purged_at(session)
+    present = _consents_columns(session)
+    has_purged_at = "purged_at" in present
+    has_legacy = "legacy_unreconciled" in present
     consent_cols: list[Any] = [
         column("id"),
         column("tenant_id"),
@@ -90,15 +92,40 @@ def inventory_ingestion_withdrawals(session: Session) -> dict[str, int]:
     ]
     if has_purged_at:
         consent_cols.append(column("purged_at"))
+    if has_legacy:
+        consent_cols.append(column("legacy_unreconciled"))
     consents_t = table("consents", *consent_cols)
     raw_consents = session.execute(sa_select(*consent_cols).select_from(consents_t)).all()
 
     all_ingestion: list[dict[str, Any]] = []
     active_non_ingestion: set[tuple[Any, Any]] = set()
+    invalid_purged_without_withdrawn = 0
+    invalid_legacy_unreconciled_state = 0
+    legacy_unreconciled_rows = 0
+
     for row in raw_consents:
         mapping = row._mapping
         scope = mapping["scope_item"]
         withdrawn_at = mapping["withdrawn_at"]
+        purged_at = mapping["purged_at"] if has_purged_at else None
+        legacy_flag = bool(mapping["legacy_unreconciled"]) if has_legacy else False
+
+        if withdrawn_at is None and purged_at is not None:
+            invalid_purged_without_withdrawn += 1
+        if legacy_flag and not (
+            scope == INGESTION_CONSENT_SCOPE
+            and withdrawn_at is not None
+            and purged_at is None
+        ):
+            invalid_legacy_unreconciled_state += 1
+        if (
+            legacy_flag
+            and scope == INGESTION_CONSENT_SCOPE
+            and withdrawn_at is not None
+            and purged_at is None
+        ):
+            legacy_unreconciled_rows += 1
+
         if withdrawn_at is None and scope != INGESTION_CONSENT_SCOPE:
             active_non_ingestion.add((mapping["tenant_id"], mapping["member_id"]))
         if scope == INGESTION_CONSENT_SCOPE:
@@ -109,20 +136,16 @@ def inventory_ingestion_withdrawals(session: Session) -> dict[str, int]:
                     "member_id": mapping["member_id"],
                     "consent_version": mapping["consent_version"],
                     "withdrawn_at": withdrawn_at,
-                    "purged_at": mapping["purged_at"] if has_purged_at else None,
+                    "purged_at": purged_at,
+                    "legacy_unreconciled": legacy_flag,
                 }
             )
 
-    invalid_purged_without_withdrawn = sum(
-        1
-        for row in all_ingestion
-        if row["withdrawn_at"] is None and row["purged_at"] is not None
-    )
-    withdrawn_rows = [row for row in all_ingestion if row["withdrawn_at"] is not None]
+    withdrawn_rows = [r for r in all_ingestion if r["withdrawn_at"] is not None]
     active_ingestion_keys = {
-        (row["tenant_id"], row["member_id"], row["consent_version"])
-        for row in all_ingestion
-        if row["withdrawn_at"] is None
+        (r["tenant_id"], r["member_id"], r["consent_version"])
+        for r in all_ingestion
+        if r["withdrawn_at"] is None
     }
     by_member: dict[tuple[Any, Any], list[dict[str, Any]]] = {}
     for wrow in withdrawn_rows:
@@ -187,11 +210,26 @@ def inventory_ingestion_withdrawals(session: Session) -> dict[str, int]:
         pending_rows = [r for r in default_rows if r["purged_at"] is None]
         if not pending_rows:
             continue
-        if len(pending_rows) > 1:
+        ordinary_pending = [
+            r for r in pending_rows if not r["legacy_unreconciled"]
+        ]
+        legacy_pending = [r for r in pending_rows if r["legacy_unreconciled"]]
+        if len(ordinary_pending) > 1 or (not has_legacy and len(pending_rows) > 1):
             multiple_pending_rows_members += 1
         member = members_by_key.get((tenant_id, member_id))
         if member is None:
             ambiguous_inactive_or_unverified += 1
+            continue
+        if has_legacy:
+            if legacy_pending:
+                ambiguous_inactive_or_unverified += 1
+            elif bool(member["active"]):
+                if not has_active_regrant:
+                    active_member_no_regrant += 1
+            elif not has_active_regrant:
+                inactive_member_pending_with_prior_completed_gen += 1
+            if not bool(member["active"]) and (tenant_id, member_id) in active_non_ingestion:
+                inactive_member_has_active_non_ingestion_consent += 1
             continue
         if bool(member["active"]):
             if not has_active_regrant:
@@ -207,9 +245,11 @@ def inventory_ingestion_withdrawals(session: Session) -> dict[str, int]:
 
     return {
         "schema_has_purged_at": 1 if has_purged_at else 0,
+        "schema_has_legacy_unreconciled": 1 if has_legacy else 0,
         "total_ingestion_withdrawn": len(withdrawn_rows),
-        "pending_unpurged": sum(1 for row in withdrawn_rows if row["purged_at"] is None),
-        "purged_completed": sum(1 for row in withdrawn_rows if row["purged_at"] is not None),
+        "pending_unpurged": sum(1 for r in withdrawn_rows if r["purged_at"] is None),
+        "purged_completed": sum(1 for r in withdrawn_rows if r["purged_at"] is not None),
+        "legacy_unreconciled_rows": legacy_unreconciled_rows,
         "with_active_regrant": with_active_regrant,
         "active_member_no_regrant": active_member_no_regrant,
         "inactive_member_pending_with_prior_completed_gen": (
@@ -222,8 +262,9 @@ def inventory_ingestion_withdrawals(session: Session) -> dict[str, int]:
         "multiple_pending_rows_members": multiple_pending_rows_members,
         "distinct_members_with_purge_audit": distinct_members_with_purge_audit,
         "invalid_purged_without_withdrawn": invalid_purged_without_withdrawn,
+        "invalid_legacy_unreconciled_state": invalid_legacy_unreconciled_state,
         "non_default_version_rows": sum(
-            1 for row in all_ingestion if row["consent_version"] != CONSENT_VERSION
+            1 for r in all_ingestion if r["consent_version"] != CONSENT_VERSION
         ),
     }
 
@@ -233,28 +274,44 @@ def check_legacy_withdrawal_rollout(
 ) -> dict[str, Any]:
     """Evaluate whether automated purge/worker activation is safe (zero PII).
 
-    Blocks activation whenever ambiguous inactive legacy withdrawals, invalid
-    consent rows, or multi-pending 2-arg ambiguities remain unresolved.
+    At head ``d5e6f7a8b9c0``, blocks ONLY on unresolved legacy withdrawals
+    (``legacy_unreconciled_rows > 0``) or invalid consent states — never on
+    ordinary runtime ``multiple_pending_rows_members`` (F12).
     """
     counts = inventory_ingestion_withdrawals(session)
     blockers: dict[str, int] = {}
     if require_migrated and counts["schema_has_purged_at"] == 0:
         blockers["missing_purged_at_column"] = 1
+    if require_migrated and counts["schema_has_legacy_unreconciled"] == 0:
+        blockers["missing_legacy_unreconciled_column"] = 1
     if counts["invalid_purged_without_withdrawn"] > 0:
         blockers["invalid_purged_without_withdrawn"] = counts[
             "invalid_purged_without_withdrawn"
         ]
-    if counts["ambiguous_inactive_or_unverified"] > 0:
-        blockers["ambiguous_inactive_or_unverified"] = counts[
-            "ambiguous_inactive_or_unverified"
+    if counts["invalid_legacy_unreconciled_state"] > 0:
+        blockers["invalid_legacy_unreconciled_state"] = counts[
+            "invalid_legacy_unreconciled_state"
         ]
-    if counts["multiple_pending_rows_members"] > 0:
-        blockers["multiple_pending_rows_members"] = counts[
-            "multiple_pending_rows_members"
-        ]
+    if counts["schema_has_legacy_unreconciled"] == 1:
+        if counts["legacy_unreconciled_rows"] > 0:
+            blockers["legacy_unreconciled_rows"] = counts[
+                "legacy_unreconciled_rows"
+            ]
+    else:
+        if counts["ambiguous_inactive_or_unverified"] > 0:
+            blockers["ambiguous_inactive_or_unverified"] = counts[
+                "ambiguous_inactive_or_unverified"
+            ]
+        if counts["multiple_pending_rows_members"] > 0:
+            blockers["multiple_pending_rows_members"] = counts[
+                "multiple_pending_rows_members"
+            ]
     return {
         "status": "blocked" if blockers else "pass",
         "schema_has_purged_at": bool(counts["schema_has_purged_at"]),
+        "schema_has_legacy_unreconciled": bool(
+            counts["schema_has_legacy_unreconciled"]
+        ),
         "blockers": blockers,
         "counts": counts,
     }
@@ -345,21 +402,13 @@ def reconcile_legacy_withdrawal(
             raise
         return {"status": status, "consent_id": str(consent.id), **counts}
 
-    active = session.exec(
-        select(Consent.id).where(
-            Consent.tenant_id == tenant_id,
-            Consent.member_id == consent.member_id,
-            Consent.scope_item == INGESTION_CONSENT_SCOPE,
-            Consent.consent_version == consent.consent_version,
-            Consent.withdrawn_at == None,
-        )
-    ).first()
-    if active is not None:
-        return {"status": "skipped_regranted", "consent_id": str(consent.id)}
-
+    # F11: Evidence-backed mark_purged records historical completion on this
+    # withdrawn row without disturbing any active re-grant, Pulse, scope b/c,
+    # or membership state.
     try:
         stamped_at = confirmed_purged_at or utcnow()
         consent.purged_at = stamped_at
+        consent.legacy_unreconciled = False
         session.add(consent)
         session.flush()
         AuditService().append(
@@ -386,24 +435,38 @@ def reconcile_legacy_withdrawal(
 
 
 def _purge_withdrawn_ingestion_members(session: Session) -> int:
-    """24h backstop: purge members with pending withdrawn ingestion rows.
+    """24h backstop: purge members with ordinary pending withdrawn ingestion rows.
 
-    Driven by ``ix_consents_pending_ingestion_purge`` rather than
-    ``Member.active`` so cycle-2 withdrawals by inactive members are handled
-    without re-running already-purged generations.
+    Uses ``ix_consents_pending_ingestion_purge`` (excluding unresolved
+    ``legacy_unreconciled`` rows) rather than ``Member.active`` so cycle-2
+    withdrawals by inactive members execute without touching unresolved legacy
+    history or re-running already-purged generations.
     """
+    unresolved_legacy = session.exec(
+        select(Consent.id).where(
+            Consent.scope_item == INGESTION_CONSENT_SCOPE,
+            Consent.withdrawn_at != None,
+            Consent.purged_at == None,
+            Consent.legacy_unreconciled == True,
+        )
+    ).all()
+    if unresolved_legacy:
+        logger.warning(
+            "retention sweep skipped %d ambiguous legacy withdrawal(s)",
+            len(unresolved_legacy),
+        )
     candidates = session.exec(
         select(Consent.tenant_id, Consent.member_id)
         .where(
             Consent.scope_item == INGESTION_CONSENT_SCOPE,
             Consent.withdrawn_at != None,
             Consent.purged_at == None,
+            Consent.legacy_unreconciled == False,
         )
         .distinct()
         .order_by(cast(Any, Consent.tenant_id), cast(Any, Consent.member_id))
     ).all()
     purged = 0
-    skipped_ambiguous_legacy = 0
     for tenant_id, member_id in candidates:
         if (
             ingestion_purge_eligibility(
@@ -423,13 +486,6 @@ def _purge_withdrawn_ingestion_members(session: Session) -> int:
         )
         if status == "purged":
             purged += 1
-        elif status == "skipped_ambiguous_legacy":
-            skipped_ambiguous_legacy += 1
-    if skipped_ambiguous_legacy:
-        logger.warning(
-            "retention sweep skipped %d ambiguous legacy withdrawal(s)",
-            skipped_ambiguous_legacy,
-        )
     return purged
 
 
@@ -595,17 +651,29 @@ def execute_member_purge(
         if eligibility != "withdrawn":
             return "skipped_stale", zero_counts
 
+    pending_conditions: list[Any] = [
+        Consent.tenant_id == tenant_id,
+        Consent.member_id == member_id,
+        Consent.scope_item == INGESTION_CONSENT_SCOPE,
+        Consent.consent_version == CONSENT_VERSION,
+        Consent.withdrawn_at != None,
+        Consent.purged_at == None,
+    ]
+    if not skip_ambiguous_legacy and expected_withdrawn_consent_id is not None:
+        # Explicit operator execute_purge may stamp ONLY the targeted legacy row
+        # alongside ordinary pending rows; untargeted legacy siblings stay untouched.
+        pending_conditions.append(
+            or_(
+                cast(Any, Consent.legacy_unreconciled) == False,
+                cast(Any, Consent.id) == expected_withdrawn_consent_id,
+            )
+        )
+    else:
+        pending_conditions.append(Consent.legacy_unreconciled == False)
     pending_ingestion = list(
         session.exec(
             select(Consent)
-            .where(
-                Consent.tenant_id == tenant_id,
-                Consent.member_id == member_id,
-                Consent.scope_item == INGESTION_CONSENT_SCOPE,
-                Consent.consent_version == CONSENT_VERSION,
-                Consent.withdrawn_at != None,
-                Consent.purged_at == None,
-            )
+            .where(*pending_conditions)
             .execution_options(populate_existing=True)
         ).all()
     )
@@ -696,6 +764,7 @@ def execute_member_purge(
             session.add(consent)
         for pending_row in pending_ingestion:
             pending_row.purged_at = now
+            pending_row.legacy_unreconciled = False
             stamped_ingestion_ids.append(str(pending_row.id))
             session.add(pending_row)
 

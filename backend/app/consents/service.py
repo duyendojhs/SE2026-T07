@@ -123,6 +123,13 @@ def _load_ingestion_history(
             raise InvalidConsentStateError(
                 "invalid consent state: purged_at set without withdrawn_at"
             )
+        if row.legacy_unreconciled and (
+            row.withdrawn_at is None or row.purged_at is not None
+        ):
+            raise InvalidConsentStateError(
+                "invalid consent state: legacy_unreconciled requires "
+                "withdrawn_at IS NOT NULL and purged_at IS NULL"
+            )
     return rows
 
 
@@ -137,7 +144,7 @@ def ingestion_authorization_state(
 
     - ``"active"``: an active grant exists (``withdrawn_at IS NULL``).
     - ``"withdrawn"``: no active grant exists and at least one withdrawal row
-      exists (whether pending purge or already purged).
+      exists (whether pending purge, purged, or unresolved legacy).
     - ``"none"``: no ingestion consent history exists.
     """
     rows = _load_ingestion_history(session, tenant_id, member_id, version=version)
@@ -161,35 +168,53 @@ def ingestion_purge_eligibility(
 ) -> str:
     """Evaluate whether an ingestion withdrawal purge may execute.
 
-    Returns:
+    Uses durable per-row ``legacy_unreconciled`` classification (never sibling
+    ``purged_at`` or ``Member.active`` heuristics). Returns:
     - ``"regranted"``: an active ingestion grant exists (never purge/stamp).
-    - ``"withdrawn"``: eligible pending withdrawal obligation exists.
+    - ``"withdrawn"``: eligible ordinary pending withdrawal obligation exists.
     - ``"already_purged"``: target (or all) withdrawn row(s) already completed.
-    - ``"ambiguous_legacy"``: inactive member with withdrawn rows but no durable
-      ``purged_at`` completion marker on any generation (pre-migration ambiguity).
-    - ``"ambiguous"``: multiple pending rows exist without a target consent id.
+    - ``"ambiguous_legacy"``: target (or legacy 2-arg match) is an unresolved
+      pre-migration withdrawal row.
+    - ``"ambiguous"``: multiple ordinary pending rows without a target id.
     - ``"stale"``: no matching withdrawn ingestion row exists.
     """
+    del member_active  # retained in signature for caller compatibility
     rows = _load_ingestion_history(session, tenant_id, member_id, version=version)
     if any(row.withdrawn_at is None for row in rows):
         return "regranted"
     withdrawn = [row for row in rows if row.withdrawn_at is not None]
     if not withdrawn:
         return "stale"
-    pending = [row for row in withdrawn if row.purged_at is None]
     purged = [row for row in withdrawn if row.purged_at is not None]
+    legacy_pending = [
+        row for row in withdrawn if row.purged_at is None and row.legacy_unreconciled
+    ]
+    ordinary_pending = [
+        row
+        for row in withdrawn
+        if row.purged_at is None and not row.legacy_unreconciled
+    ]
     if expected_withdrawn_consent_id is not None:
         if any(row.id == expected_withdrawn_consent_id for row in purged):
             return "already_purged"
-        if not any(row.id == expected_withdrawn_consent_id for row in pending):
-            return "stale"
-    elif not pending:
+        if any(row.id == expected_withdrawn_consent_id for row in legacy_pending):
+            return "ambiguous_legacy" if skip_ambiguous_legacy else "withdrawn"
+        if any(row.id == expected_withdrawn_consent_id for row in ordinary_pending):
+            return "withdrawn"
+        return "stale"
+    if allow_multiple_pending:
+        if ordinary_pending:
+            return "withdrawn"
+        if legacy_pending:
+            return "ambiguous_legacy"
         return "already_purged"
-    elif len(pending) > 1 and not allow_multiple_pending:
-        return "ambiguous"
-    if skip_ambiguous_legacy and member_active is False and not purged:
+    if legacy_pending and skip_ambiguous_legacy:
         return "ambiguous_legacy"
-    return "withdrawn"
+    if len(ordinary_pending) > 1:
+        return "ambiguous"
+    if ordinary_pending:
+        return "withdrawn"
+    return "already_purged"
 
 
 def has_active_consent(
