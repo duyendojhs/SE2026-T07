@@ -21,6 +21,7 @@ const STATUS_CLASS: Record<WeeklySummaryPayload["status"], string> = {
 const SUMMARY_PREFIX_RE = /^(Weekly summary(?:\s*\((?:template|llm)\))?):\s*/i;
 const LEADING_BULLET_RE = /^[-*•]\s+/;
 const CITATION_TOKEN_RE = /\[F\d+\]/g;
+const CITATION_ONLY_LINE_RE = /^(?:\[F\d+\]\s*)+[.!?]?$/;
 const TRAILING_CITATIONS_RE = /^(?:\s*\[F\d+\])+(?:[.!?])?(?=\s|$)/;
 const SAFE_FACT_ID_RE = /^[A-Za-z0-9_-]+$/;
 const UNTRUSTED_OPEN = "<untrusted>";
@@ -64,7 +65,9 @@ function buildCitationIndex(citations: Citation[]): {
 
 function isSentenceBoundary(line: string, index: number): boolean {
   const char = line[index];
-  if (char !== "." && char !== "!" && char !== "?") return false;
+  if (char !== "." && char !== "!" && char !== "?" && char !== ";") {
+    return false;
+  }
   if (char === ".") {
     const prev = index > 0 ? line[index - 1] : "";
     const next = index + 1 < line.length ? line[index + 1] : "";
@@ -132,10 +135,24 @@ function parseNarrative(text: string): {
   }
 
   const claims: string[] = [];
-  for (const rawLine of body.split(/\r?\n+/)) {
+  let canAttachCitation = false;
+  for (const rawLine of body.split(/\r?\n/)) {
     const cleaned = rawLine.trim().replace(LEADING_BULLET_RE, "").trim();
-    if (!cleaned) continue;
-    claims.push(...splitLineIntoClaims(cleaned));
+    if (!cleaned) {
+      canAttachCitation = false;
+      continue;
+    }
+    if (
+      canAttachCitation &&
+      claims.length > 0 &&
+      CITATION_ONLY_LINE_RE.test(cleaned)
+    ) {
+      claims[claims.length - 1] = `${claims[claims.length - 1]} ${cleaned}`;
+      continue;
+    }
+    const lineClaims = splitLineIntoClaims(cleaned);
+    claims.push(...lineClaims);
+    canAttachCitation = lineClaims.length > 0;
   }
 
   return { prefix, claims };
