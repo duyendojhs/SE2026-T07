@@ -9,33 +9,44 @@ individual students.
 ## 1. Zero-Code Retention Policy
 
 The platform never clones, downloads, analyzes or stores source code,
-patches, diffs or blobs. The ingestion allowlist rejects content fields
-(`patch`, `diff`, `diff_hunk`, `blob`, `file_content`, `raw_content`,
-`body`, `body_html`, `body_text`, `comment_body`, `commit_body`) before
-anything is persisted or logged.
+patches, diffs or blobs. The ingestion allowlist blocks content endpoints
+(`/contents`, `/git/blobs`, `/compare`, `/pulls/{n}/files`, `/actions`)
+and drops forbidden content and credential fields (`patch`, `diff`,
+`diff_hunk`, `blob`, `file_content`, `raw_content`, `body`, `body_html`,
+`body_text`, `comment_body`, `commit_body`, `content`, `encoded_content`,
+`message`, `authorization`, `token`, `access_token`, `refresh_token`,
+`private_key`, `client_secret`, `password`, `secret`) before persistence
+or logging.
 
 ## 2. Scope of Metadata Ingestion
 
 The system reads administrative and collaboration metadata via authorized
 GitHub REST and GraphQL APIs:
 
-- **Commits**: SHA, author username, timestamp, and **commit subject only**
-  (first line). Commit body/footer are never stored. The full commit
-  message may be read **transiently in memory** to detect a
-  `Co-authored-by:` trailer for the self-declared AI signal; it is
-  discarded immediately and never persisted or logged.
+- **Commits**: SHA, author login (or commit author name when GitHub does
+  not resolve a login), timestamp, and **commit subject only** (first
+  line, max 200 characters). Commit body/footer are never stored. The full
+  commit message may be read **transiently in memory** to detect any
+  `Co-authored-by:` trailer (which may include human co-authors as well
+  as AI tools); it is discarded immediately and never persisted or logged.
+  Backfill forces `ai_coauthored` to `false` when the workspace AI flag
+  is off.
 - **Issues & Pull Requests**: titles, state transitions (open/closed/
-  merged), labels, assignees, requested reviewers, milestone fields and
-  lifecycle timestamps.
+  merged), labels, assignees, milestone fields, lifecycle timestamps,
+  and GraphQL changed-file metadata (`path`, `additions`, `deletions`
+  only — never patches or file contents).
 - **Review Activities**: review submission timestamps, review state, and
-  review turnaround latency. Comment bodies are never read or stored;
-  only `body_length` and `has_code_block` metadata are kept. Comment
-  bodies may be read transiently in memory to classify review depth; the
-  text is discarded immediately and never persisted or logged.
+  review turnaround latency. Comment bodies may be processed transiently
+  in memory to derive metadata such as comment length (`body_length`) and
+  the presence of code blocks (`has_code_block`). The original text is
+  discarded and is not persisted or logged. Review-depth evaluation uses
+  comment counts and approval timing, not comment text.
 - **Pulse survey (optional)**: three **pseudonymous** 1-5 items per week
-  (pseudonymous to the server, anonymous to teammates); only team-level
-  aggregates are shown when at least 3 members respond. The server never
-  exposes `respondent_key`.
+  stored with an HMAC `respondent_key` (pseudonymous to the server, which
+  can recompute it for withdrawal deletion; anonymous to teammates and
+  never exposed by any API). Only team-level aggregates are shown when at
+  least 3 members respond. Submissions emit `pulse.submitted` audit rows
+  with an HMAC actor hash.
 
 ## 3. Consent scopes (opt-in only, ADR-013)
 
@@ -48,10 +59,10 @@ recorded in the audit log (`consent.granted` / `consent.withdrawn`;
 actor is an HMAC hash, no raw identity).
 
 | Brief item | Scope | What it enables | Effect of withdrawal |
-|---|---|---|---|
-| (a) | `ingestion` | Processing the member's personal metadata (logins on issues, PRs, reviews, comments, commits) | Deletes/anonymizes the member's personal data: pulse responses deleted, logins on activity metadata cleared, member row anonymized, consents withdrawn. Enqueued to the worker immediately (inline if the worker/Redis is unavailable) with a 24-hour retention-sweep backstop. |
+| --- | --- | --- | --- |
+| (a) | `ingestion` | Processing the member's personal metadata (logins on issues, PRs, reviews, comments, commits) | Policy target: delete/anonymize the member's personal data within 24 hours (pulse responses deleted, logins on activity metadata cleared, member row anonymized, consents withdrawn). Current implementation enqueues a worker purge job (with inline fallback when the worker/Redis is unavailable) and uses a daily retention sweep as a backstop. Known gaps: `Issue.closed_by_login` and `RawEvent` payloads (up to 30 days) are not yet cleared by withdrawal purge, and a confirmed SQLite backfill bug (#177) can restore `author_login` after withdrawal until ingestion-time consent filtering is fixed. |
 | (b) | `contribution_map` | Showing the member's raw activity counts (PRs opened, reviews, issues closed, commits) on the contribution map and graph | The member's row disappears immediately from the contribution map, graph and readiness views; team dashboards, findings and exports stay available. |
-| (c) | `ai_signal` | Workspace-wide AI annotation flag; when on, self-declared AI signals (branch prefix, `Co-authored-by` trailer) annotate PRs/commits and `review_too_fast` findings may carry an `ai_annotation` | The workspace flag turns off, stored `ai_signal`, `ai_signal_reason` and `ai_coauthored` values are cleared for the tenant, and rules rerun without annotations. `review_too_fast` still fires, with no AI annotation. Re-granting does not backfill signals until the next sync. |
+| (c) | `ai_signal` | Workspace-wide AI annotation flag; when on, self-declared AI signals (branch prefix, `Co-authored-by:` trailer, or bot author) annotate PRs/commits and `review_too_fast` / `module_coverage_risk` findings may carry an `ai_annotation` | The workspace flag turns off, stored `ai_signal`, `ai_signal_reason` and `ai_coauthored` values are cleared for the tenant, and rules rerun without annotations. `review_too_fast` still fires without an AI annotation. Known gap: `pull_request` webhook normalization does not yet gate stored `ai_signal` columns on consent (rule annotations remain gated at evaluation time). Re-granting does not backfill signals until the next sync. |
 
 Re-granting after withdrawal creates a new consent record and keeps the
 previous history (withdrawn rows stay for audit). A grant is explicit and
@@ -65,56 +76,76 @@ withdrawing turns the flag off for the whole workspace, clears stored
 self-declared signals and makes rule evaluation proceed without AI
 annotations. A new member who has not yet opted in keeps the flag off.
 
-The AI signal is **self-declared** (branch naming convention such as
-`ai/...` or a `Co-authored-by` trailer). It is a conversation aid for the
-team's own review-depth discussions, **not** evidence for discipline,
-grading or misconduct accusations, and it is never turned into a
-per-person score or finding.
+The AI signal uses **self-declared or account indicators**: branch
+prefixes (`copilot/`, `claude/`, `codex/`, `cursor/`, `chatgpt/`), any
+`Co-authored-by:` trailer (which may include human co-authors), or bot
+authors (`reason: "bot"`). It is a conversation aid for the team's own
+review-depth discussions, **not** evidence for discipline, grading or
+misconduct accusations, and it is never turned into a per-person score or
+rank.
 
 ## 5. Explainability and impartiality
 
-- All findings and risk alerts are **team-, repo- or module-level** and
-  built from code-computed facts. Findings never name an individual as the
-  problem and carry no per-person score, rank or composite.
+- Findings are **team-, repo-, module-, or PR-level** (for
+  `review_too_fast`, which links to the PR for team review and never
+  names a person in the finding title or adds a per-person score;
+  external GitHub PR links can still reveal authorship).
 - The contribution map is symmetric: raw counts per member, sorted
   alphabetically by login (never by total), with no total column, no
   score and no ranking. Bot logins never appear.
 - The weekly summary LLM (when enabled) only narrates numbered facts
   computed in code. It receives no logins, bodies, diffs or content, its
-  output is validated for citations, sourced numbers and person-targeting
-  language, and any provider failure or invalid output falls back to a
-  deterministic template built from the same facts. The LLM is off by
-  default.
+  output is validated for citations, sourced numbers and a fixed denylist
+  of negative person-targeting phrases, and any provider failure or
+  invalid output falls back to a deterministic template built from the
+  same facts. The LLM is off by default (`LLM_ENABLED=false`).
 
 ## 6. Audit logging & security
 
-Every GitHub API interaction, rule evaluation, consent change and
-analytical computation is recorded in an append-only audit log table
-(`audit_logs`). Entries are linked by a per-tenant SHA-256 hash chain with
-periodic checkpoints; they are archived, never deleted mid-chain. Audit
-entries store an HMAC actor hash, action, resource, and request hash, not
-raw request payloads. Multi-tenant isolation is enforced on every
-business query by filtering `tenant_id` from the authenticated session.
-GitHub authentication uses the GitHub App (short-lived installation
-tokens); long-term personal access tokens are never stored in the
-database. The platform never uses per-person productivity scores or
-rankings.
+Key state-changing and ingestion events (backfill pages for issues, PRs
+and commits; webhooks; rule evaluations; consent grants/withdrawals;
+retention runs; member purges; pulse submissions; finding
+acknowledgements; agreements/interventions; and installation connect/deny
+events) are recorded in an append-only audit log table (`audit_logs`).
+Read-only analytical views and `reviews`/`comments`/`pr_files`/
+`pr_commits` fetches are not individually audited. Entries are linked by
+a per-tenant SHA-256 hash chain with periodic checkpoints (`entry #1` and
+every 1,000 entries). ORM listeners block update/delete operations, and
+verification detects tampering or missing entries (including external
+checkpoint anchor checks when `AUDIT_CHECKPOINT_PATH` is configured).
+Automated archive export and restore-drill tooling (ADR-012) are planned
+and not yet implemented. Audit entries store an HMAC actor hash, action,
+resource, and request hash, not raw request payloads. Multi-tenant
+isolation is enforced at the application layer by filtering `tenant_id`
+from the authenticated session. GitHub authentication uses the GitHub App
+(short-lived installation tokens); long-term personal access tokens are
+never stored in the database. Automated tests currently run on SQLite;
+PostgreSQL and live production configuration require separate deployment
+verification.
 
 ## 7. Retention & deletion
 
-- Raw webhook events: 30 days, then aggregate only.
-- Pulse responses: 90 days; only team-level aggregates are retained.
+- Raw ingested/webhook events (`raw_events`): hard-deleted after 30 days
+  (no separate persisted aggregate table is created during deletion).
+- Pulse responses: hard-deleted after 90 days (no separate persisted
+  aggregate table is created during deletion).
 - Metrics and summaries: 1 year.
 - Findings: soft-deleted after 1 year (row kept with `deleted_at`).
-- Commit/comment activity metadata: 1 year, then logins anonymized (rows
-  kept so aggregates survive). Commit bodies and comment bodies are never
-  stored.
-- Audit entries: kept as the append-only chain with checkpoints; never
-  deleted mid-chain.
-- Personal data withdrawal (scope a) and deletion requests: completed
-  within 24 hours, with the daily retention sweep as a backstop. If the
-  worker/Redis is unavailable the purge completes inline during the
-  withdrawal request. Audit keeps only the HMAC actor hash.
+- Commit/comment/issue/PR activity metadata: 1 year, then
+  `author_login`/`reviewer_login` fields are anonymized (rows kept so
+  aggregates survive). Follow-up is needed for `Issue.assignee_logins`
+  and `Issue.closed_by_login` in the 1-year sweep. Commit bodies and
+  comment bodies are never stored.
+- Audit entries: exempt from retention purges and kept as the append-only
+  hash chain with checkpoints; never deleted mid-chain.
+- Personal data withdrawal (scope a) and deletion requests: **policy
+  target is completion within 24 hours**, with the daily retention sweep
+  (`03:17`) as a backstop. Current automated tests verify mocked job
+  enqueueing, inline fallback when the worker/Redis is unavailable, and
+  direct retention-sweep execution; live Redis/ARQ worker execution and
+  wall-clock completion within 24 hours are not yet verified end-to-end.
+  Re-ingestion after withdrawal is tracked in #177. Audit keeps only the
+  HMAC actor hash.
 
 ## 8. Legal reference
 
@@ -124,3 +155,8 @@ principles of data minimization, purpose limitation, consent and the
 right to erasure/withdrawal. It is a project-level engineering statement
 for the SE2026-T07 course, **not legal advice**; consult qualified counsel
 before any production deployment.
+
+## 9. Web statement
+
+Local demo page (no permanent production deployment URL is configured
+yet): http://localhost:3000/privacy
