@@ -65,9 +65,8 @@ function buildCitationIndex(citations: Citation[]): {
 
 function isSentenceBoundary(line: string, index: number): boolean {
   const char = line[index];
-  if (char !== "." && char !== "!" && char !== "?" && char !== ";") {
-    return false;
-  }
+  if (char === ";") return true;
+  if (char !== "." && char !== "!" && char !== "?") return false;
   if (char === ".") {
     const prev = index > 0 ? line[index - 1] : "";
     const next = index + 1 < line.length ? line[index + 1] : "";
@@ -142,12 +141,13 @@ function parseNarrative(text: string): {
       canAttachCitation = false;
       continue;
     }
-    if (
-      canAttachCitation &&
-      claims.length > 0 &&
-      CITATION_ONLY_LINE_RE.test(cleaned)
-    ) {
-      claims[claims.length - 1] = `${claims[claims.length - 1]} ${cleaned}`;
+    if (CITATION_ONLY_LINE_RE.test(cleaned)) {
+      if (canAttachCitation && claims.length > 0) {
+        claims[claims.length - 1] = `${claims[claims.length - 1]} ${cleaned}`;
+      } else {
+        // Discard orphan citation-only lines with no immediately preceding claim.
+        canAttachCitation = false;
+      }
       continue;
     }
     const lineClaims = splitLineIntoClaims(cleaned);

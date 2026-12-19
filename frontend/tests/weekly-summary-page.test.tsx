@@ -255,6 +255,42 @@ describe("weekly summary page", () => {
     );
   });
 
+  it("separates semicolon-delimited claims without a following space", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/weekly-summary": () => ({
+        body: {
+          status: "llm",
+          text: "Open PRs: 8;cycle time: 1.5 hours [F1].",
+          provider: "recording",
+          citations: [
+            {
+              fact_id: "F1",
+              text: "Cycle time is 1.5 hours (n=8).",
+            },
+          ],
+        },
+      }),
+    });
+    render(<WeeklySummaryPage />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("summary-status")).toHaveTextContent("LLM"),
+    );
+
+    const summary = screen.getByTestId("summary-text");
+    const bullets = within(summary).getAllByRole("listitem");
+    expect(bullets).toHaveLength(1);
+    expect(bullets[0]).toHaveTextContent("cycle time: 1.5 hours [F1].");
+    expect(summary).not.toHaveTextContent("Open PRs: 8");
+
+    const links = within(summary).getAllByRole("link");
+    expect(links).toHaveLength(1);
+    expect(getTargetElement(links[0].getAttribute("href"))).toHaveTextContent(
+      "Cycle time is 1.5 hours (n=8).",
+    );
+  });
+
   it("attaches a citation-only next line to the previous sentence without creating a standalone bullet", async () => {
     stubApi({
       "GET /api/v1/me": () => ({ body: ME_READY }),
@@ -286,6 +322,73 @@ describe("weekly summary page", () => {
 
     const f1Link = within(bullets[0]).getByRole("link", { name: /\[F1\]/ });
     expect(getTargetElement(f1Link.getAttribute("href"))).toHaveTextContent(
+      "Cycle time is 1.5 hours (n=8).",
+    );
+  });
+
+  it("shows unavailable copy without a narrative list when a blank line separates a citation-only line", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/weekly-summary": () => ({
+        body: {
+          status: "llm",
+          text: "Cycle time is 1.5 hours.\n\n[F1]",
+          provider: "recording",
+          citations: [
+            {
+              fact_id: "F1",
+              text: "Cycle time is 1.5 hours (n=8).",
+            },
+          ],
+        },
+      }),
+    });
+    render(<WeeklySummaryPage />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("summary-status")).toHaveTextContent("LLM"),
+    );
+
+    const summary = screen.getByTestId("summary-text");
+    expect(summary).toHaveTextContent(
+      "No supported summary claims are available.",
+    );
+    expect(within(summary).queryByRole("list")).toBeNull();
+    expect(within(summary).queryByRole("listitem")).toBeNull();
+    expect(within(summary).queryByRole("link")).toBeNull();
+  });
+
+  it("discards a leading orphan citation-only line before a cited sentence", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/weekly-summary": () => ({
+        body: {
+          status: "llm",
+          text: "[F1]\nCycle time is 1.5 hours [F1].",
+          provider: "recording",
+          citations: [
+            {
+              fact_id: "F1",
+              text: "Cycle time is 1.5 hours (n=8).",
+            },
+          ],
+        },
+      }),
+    });
+    render(<WeeklySummaryPage />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("summary-status")).toHaveTextContent("LLM"),
+    );
+
+    const summary = screen.getByTestId("summary-text");
+    const bullets = within(summary).getAllByRole("listitem");
+    expect(bullets).toHaveLength(1);
+    expect(bullets[0]).toHaveTextContent("Cycle time is 1.5 hours [F1].");
+
+    const links = within(summary).getAllByRole("link");
+    expect(links).toHaveLength(1);
+    expect(getTargetElement(links[0].getAttribute("href"))).toHaveTextContent(
       "Cycle time is 1.5 hours (n=8).",
     );
   });
