@@ -1,13 +1,22 @@
 """Findings API tests (issue #42): isolation, privacy, idempotent ack."""
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from app.auth.session import SessionData, create_session_token
-from app.models import AuditLog, Finding, Installation, Repository, Tenant
+from app.models import (
+    AuditLog,
+    Finding,
+    Installation,
+    PullRequest,
+    Repository,
+    Review,
+    Tenant,
+)
+from app.rules.runner import run_rules_for_tenant
 
 SLUG_A = "findings-a"
 SLUG_B = "findings-b"
@@ -158,9 +167,7 @@ def test_response_contains_no_person_fields(client: TestClient, session: Session
     assert "github_id" not in payload
 
 
-def test_acknowledge_is_idempotent_and_audited_once(
-    client: TestClient, session: Session
-) -> None:
+def test_acknowledge_is_idempotent_and_audited_once(client: TestClient, session: Session) -> None:
     finding_a, _ = _seed_two_tenants(session)
     _login(client, SLUG_A, 9001)
     first = client.post(f"/api/v1/tenants/{SLUG_A}/findings/{finding_a.id}/acknowledge")
@@ -169,9 +176,7 @@ def test_acknowledge_is_idempotent_and_audited_once(
     second = client.post(f"/api/v1/tenants/{SLUG_A}/findings/{finding_a.id}/acknowledge")
     assert second.status_code == 200
     assert second.json()["status"] == "acknowledged"
-    audits = session.exec(
-        select(AuditLog).where(AuditLog.action == "finding.acknowledged")
-    ).all()
+    audits = session.exec(select(AuditLog).where(AuditLog.action == "finding.acknowledged")).all()
     assert len(audits) == 1
 
 
@@ -187,3 +192,115 @@ def test_acknowledge_cross_tenant_is_404(client: TestClient, session: Session) -
     _login(client, SLUG_A, 9001)
     response = client.post(f"/api/v1/tenants/{SLUG_A}/findings/{finding_b.id}/acknowledge")
     assert response.status_code == 404
+
+
+def test_review_depth_list_and_detail_keep_authoritative_repository_links(
+    client: TestClient, session: Session
+) -> None:
+    tenant = Tenant(slug="review-links", name="Review links")
+    session.add(tenant)
+    session.commit()
+    installation = Installation(tenant_id=tenant.id, installation_id=9301, account_login="org")
+    session.add(installation)
+    session.commit()
+    repo_a = Repository(
+        tenant_id=tenant.id,
+        installation_id=installation.id,
+        github_id=9302,
+        full_name="org/a",
+    )
+    repo_b = Repository(
+        tenant_id=tenant.id,
+        installation_id=installation.id,
+        github_id=9303,
+        full_name="org/b",
+    )
+    session.add_all([repo_a, repo_b])
+    session.commit()
+
+    created_at = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
+    pr_a = PullRequest(
+        tenant_id=tenant.id,
+        repo_id=repo_a.id,
+        github_id=9304,
+        number=12,
+        title="Synthetic PR A",
+        state="open",
+        created_at=created_at,
+        updated_at=created_at,
+        additions=20,
+    )
+    pr_b = PullRequest(
+        tenant_id=tenant.id,
+        repo_id=repo_b.id,
+        github_id=9305,
+        number=12,
+        title="Synthetic PR B",
+        state="open",
+        created_at=created_at,
+        updated_at=created_at,
+        additions=500,
+    )
+    session.add_all([pr_a, pr_b])
+    session.commit()
+    session.add_all(
+        [
+            Review(
+                tenant_id=tenant.id,
+                pr_id=pr.id,
+                github_id=github_id,
+                reviewer_login="reviewer",
+                state="APPROVED",
+                submitted_at=created_at + timedelta(minutes=3),
+            )
+            for pr, github_id in ((pr_a, 9306), (pr_b, 9307))
+        ]
+    )
+    session.commit()
+
+    result = run_rules_for_tenant(session, tenant.id, as_of=created_at + timedelta(days=1))
+    session.commit()
+    assert result.created == 1
+
+    _login(client, tenant.slug, 9301)
+    listing = client.get(f"/api/v1/tenants/{tenant.slug}/findings")
+    assert listing.status_code == 200
+    review_rows = [row for row in listing.json() if row["rule_id"] == "review_too_fast"]
+    assert len(review_rows) == 1
+    assert review_rows[0]["evidence_links"] == ["https://github.com/org/b/pull/12"]
+    assert review_rows[0]["evidence"]["pr_number"] == 12
+    assert "repo_id" not in review_rows[0]["evidence"]
+
+    detail = client.get(f"/api/v1/tenants/{tenant.slug}/findings/{review_rows[0]['id']}")
+    assert detail.status_code == 200
+    assert detail.json()["evidence_links"] == ["https://github.com/org/b/pull/12"]
+
+
+def test_legacy_review_depth_finding_without_repository_provenance_has_no_link(
+    client: TestClient, session: Session
+) -> None:
+    tenant, repo = _seed(session, "legacy-review", 9401)
+    legacy = Finding(
+        tenant_id=tenant.id,
+        repo_id=repo.id,
+        rule_id="review_too_fast",
+        rule_version=1,
+        severity="warning",
+        confidence="medium",
+        priority_score=65,
+        status="acknowledged",
+        title="Fast approval for a large PR",
+        description="Legacy evidence has no repository provenance",
+        evidence_json={"pr_number": 12},
+        metrics_json={"n": 1},
+        dedupe_key="review_too_fast@v1:team:pr-12",
+        detected_at=datetime(2026, 12, 10, tzinfo=UTC),
+    )
+    session.add(legacy)
+    session.commit()
+    _login(client, tenant.slug, 9401)
+
+    response = client.get(f"/api/v1/tenants/{tenant.slug}/findings/{legacy.id}")
+
+    assert response.status_code == 200
+    assert response.json()["evidence_links"] == []
