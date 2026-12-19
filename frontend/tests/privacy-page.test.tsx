@@ -57,6 +57,68 @@ describe("privacy page", () => {
       "href",
       "/transparency#audit-verification",
     );
+
+    // F01: accurate retained-identifier disclosure (no hash-only overclaim).
+    expect(article.textContent).not.toContain(
+      "Audit keeps only the HMAC actor hash.",
+    );
+    expect(article).toHaveTextContent(
+      /internal member ID and GitHub account ID remain/i,
+    );
+    expect(article).toHaveTextContent(/clears the display name/i);
+    expect(article).toHaveTextContent(/deactivates the membership record/i);
+    expect(article).toHaveTextContent(/member:<id>/i);
+    expect(article).toHaveTextContent(
+      /github_id is not returned by that endpoint/i,
+    );
+
+    // F03: explicit clickable local demo backlink in section 9.
+    const localDemoLink = within(article).getByRole("link", {
+      name: "Open the privacy statement in the local demo",
+    });
+    expect(localDemoLink).toHaveAttribute(
+      "href",
+      "http://localhost:3000/privacy",
+    );
+    expect(localDemoLink).toHaveAttribute("rel", "noopener noreferrer");
+    expect(article).toHaveTextContent(
+      /no permanent production deployment URL is configured yet/i,
+    );
+  });
+
+  it("shows a horizontal scroll hint linked via aria-describedby only when the table overflows", () => {
+    const sample = [
+      "## Consent scopes",
+      "",
+      "| Scope | Details |",
+      "| --- | --- |",
+      "| `ingestion` | Withdrawal effects |",
+    ].join("\n");
+
+    const { rerender } = render(<PrivacyDocument markdown={sample} />);
+    expect(
+      screen.queryByText("Scroll horizontally to view all consent details."),
+    ).toBeNull();
+
+    const region = screen.getByRole("region", { name: "Consent scopes" });
+    Object.defineProperty(region, "scrollWidth", {
+      configurable: true,
+      value: 704,
+    });
+    Object.defineProperty(region, "clientWidth", {
+      configurable: true,
+      value: 292,
+    });
+    window.dispatchEvent(new Event("resize"));
+    rerender(<PrivacyDocument markdown={sample} />);
+
+    return vi.waitFor(() => {
+      const hint = screen.getByText(
+        "Scroll horizontally to view all consent details.",
+      );
+      expect(hint).toBeVisible();
+      expect(region.getAttribute("aria-describedby")).toBe(hint.id);
+    });
   });
 
   it("renders the consent table semantically without raw Markdown delimiters", () => {

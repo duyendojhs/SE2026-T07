@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { ScrollableTableRegion } from "./ScrollableTableRegion";
 
 const INLINE_TOKEN_RE = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)]+\))/g;
 const TABLE_SEPARATOR_RE = /^\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/;
@@ -186,12 +187,10 @@ export function PrivacyDocument({
         rowIndex += 1;
       }
       blocks.push(
-        <div
+        <ScrollableTableRegion
           key={`table-${blocks.length}`}
-          className="my-4 overflow-x-auto rounded-lg border border-[var(--border)]"
-          tabIndex={0}
-          role="region"
-          aria-label={lastHeading}
+          label={lastHeading}
+          hint="Scroll horizontally to view all consent details."
         >
           <table className="w-full min-w-[44rem] border-collapse text-left text-sm">
             <thead>
@@ -225,7 +224,7 @@ export function PrivacyDocument({
               ))}
             </tbody>
           </table>
-        </div>,
+        </ScrollableTableRegion>,
       );
       i = rowIndex - 1;
       continue;

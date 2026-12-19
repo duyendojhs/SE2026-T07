@@ -56,11 +56,11 @@ ungranted. Each member grants or withdraws their own scopes through
 `POST /api/v1/tenants/{slug}/me/consents/{scope}/withdraw`. Scopes are
 versioned (currently version 1), and every grant or withdrawal is
 recorded in the audit log (`consent.granted` / `consent.withdrawn`;
-actor is an HMAC hash, no raw identity).
+actor is HMAC-hashed and `resource` is `consent:<scope>`).
 
 | Brief item | Scope | What it enables | Effect of withdrawal |
 | --- | --- | --- | --- |
-| (a) | `ingestion` | Processing the member's personal metadata (logins on issues, PRs, reviews, comments, commits) | Policy target: delete/anonymize the member's personal data within 24 hours (pulse responses deleted, logins on activity metadata cleared, member row anonymized, consents withdrawn). Current implementation enqueues a worker purge job (with inline fallback when the worker/Redis is unavailable) and uses a daily retention sweep as a backstop. Known gaps: `Issue.closed_by_login` and `RawEvent` payloads (up to 30 days) are not yet cleared by withdrawal purge, and a confirmed SQLite backfill bug (#177) can restore `author_login` after withdrawal until ingestion-time consent filtering is fixed. |
+| (a) | `ingestion` | Processing the member's personal metadata (logins on issues, PRs, reviews, comments, commits) | Policy target: delete/anonymize the member's personal data within 24 hours (pulse responses deleted, logins on activity metadata cleared, member login replaced with `withdrawn-<sha256(member_id)[:12]>`, display name cleared, membership deactivated, consents withdrawn; internal member ID and GitHub account ID remain on the membership record). Current implementation enqueues a worker purge job (with inline fallback when the worker/Redis is unavailable) and uses a daily retention sweep as a backstop. Known gaps: `Issue.closed_by_login` and `RawEvent` payloads (up to 30 days) are not yet cleared by withdrawal purge, and a confirmed SQLite backfill bug (#177) can restore `author_login` after withdrawal until ingestion-time consent filtering is fixed. |
 | (b) | `contribution_map` | Showing the member's raw activity counts (PRs opened, reviews, issues closed, commits) on the contribution map and graph | The member's row disappears immediately from the contribution map, graph and readiness views; team dashboards, findings and exports stay available. |
 | (c) | `ai_signal` | Workspace-wide AI annotation flag; when on, self-declared AI signals (branch prefix, `Co-authored-by:` trailer, or bot author) annotate PRs/commits and `review_too_fast` / `module_coverage_risk` findings may carry an `ai_annotation` | The workspace flag turns off, stored `ai_signal`, `ai_signal_reason` and `ai_coauthored` values are cleared for the tenant, and rules rerun without annotations. `review_too_fast` still fires without an AI annotation. Known gap: `pull_request` webhook normalization does not yet gate stored `ai_signal` columns on consent (rule annotations remain gated at evaluation time). Re-granting does not backfill signals until the next sync. |
 
@@ -114,8 +114,13 @@ every 1,000 entries). ORM listeners block update/delete operations, and
 verification detects tampering or missing entries (including external
 checkpoint anchor checks when `AUDIT_CHECKPOINT_PATH` is configured).
 Automated archive export and restore-drill tooling (ADR-012) are planned
-and not yet implemented. Audit entries store an HMAC actor hash, action,
-resource, and request hash, not raw request payloads. Multi-tenant
+and not yet implemented. Audit entries store an HMAC actor hash, action, unhashed `resource`,
+and request hash, not raw request payloads. For consent events,
+`resource` is `consent:<scope>`; for `member.personal_data_purged`,
+`resource` retains the internal member ID (`member:<id>`), which is
+returned by `GET /api/v1/tenants/{slug}/audit` to authorized tenant
+roles (`owner`, `member`, `viewer`). `github_id` is not returned by that
+endpoint. Multi-tenant
 isolation is enforced at the application layer by filtering `tenant_id`
 from the authenticated session. GitHub authentication uses the GitHub App
 (short-lived installation tokens); long-term personal access tokens are
@@ -144,8 +149,15 @@ verification.
   enqueueing, inline fallback when the worker/Redis is unavailable, and
   direct retention-sweep execution; live Redis/ARQ worker execution and
   wall-clock completion within 24 hours are not yet verified end-to-end.
-  Re-ingestion after withdrawal is tracked in #177. Audit keeps only the
-  HMAC actor hash.
+  Re-ingestion after withdrawal is tracked in #177. Withdrawal replaces
+  the member login, clears the display name and deactivates the
+  membership record. The internal member ID and GitHub account ID remain
+  in the membership record. Audit actors are HMAC-hashed (`member:<id>`
+  for consent events, `system:retention` for purges). Consent events
+  store `consent:<scope>` in `resource`, whereas the purge event also
+  retains the internal member ID (`member:<id>`) in its `resource` field
+  (returned by the tenant-scoped audit API to authorized tenant roles;
+  `github_id` is not returned by that endpoint).
 
 ## 8. Legal reference
 
@@ -159,4 +171,4 @@ before any production deployment.
 ## 9. Web statement
 
 Local demo page (no permanent production deployment URL is configured
-yet): http://localhost:3000/privacy
+yet): [Open the privacy statement in the local demo](http://localhost:3000/privacy)
