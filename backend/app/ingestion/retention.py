@@ -36,6 +36,7 @@ from app.consents.service import (
     lock_member,
 )
 from app.models import (
+    AuditLog,
     Comment,
     Commit,
     Consent,
@@ -331,11 +332,16 @@ def reconcile_legacy_withdrawal(
 
     Dispositions:
     - ``"mark_purged"``: operator confirmed purge already completed using
-      external evidence; stamps ``purged_at`` and appends an audit record.
+      external evidence; stamps ``purged_at``, clears ``legacy_unreconciled``,
+      and appends an audit record.
     - ``"execute_purge"``: operator confirmed purge must execute now; runs
       ``execute_member_purge`` targeting ``consent_id``.
+    - ``"confirm_superseded"``: operator confirmed no purge occurred because an
+      active ingestion re-grant superseded this withdrawal; preserves
+      ``withdrawn_at``, keeps ``purged_at`` ``NULL``, clears
+      ``legacy_unreconciled`` on this row only, and appends an audit record.
     """
-    if disposition not in {"mark_purged", "execute_purge"}:
+    if disposition not in {"mark_purged", "execute_purge", "confirm_superseded"}:
         raise ValueError(f"unsupported reconciliation disposition: {disposition}")
     if not evidence_ref.strip():
         raise ValueError("evidence_ref is required for reconciliation")
@@ -371,10 +377,67 @@ def reconcile_legacy_withdrawal(
     if consent.purged_at is not None:
         return {"status": "skipped_already_purged", "consent_id": str(consent.id)}
     if not consent.legacy_unreconciled:
+        if disposition == "confirm_superseded":
+            # Only confirm_superseded emits consent.purge_reconciled while
+            # leaving purged_at NULL; ordinary pending rows have no such audit.
+            prior_confirm = session.exec(
+                select(AuditLog.id).where(
+                    AuditLog.tenant_id == tenant_id,
+                    AuditLog.action == "consent.purge_reconciled",
+                    AuditLog.resource == f"consent:{consent.id}",
+                )
+            ).first()
+            if prior_confirm is not None:
+                return {
+                    "status": "skipped_already_confirmed",
+                    "consent_id": str(consent.id),
+                }
         raise ValueError("cannot reconcile a non-legacy withdrawal")
 
     clean_evidence = evidence_ref.strip()
     clean_operator = operator_id.strip()
+
+    if disposition == "confirm_superseded":
+        # Verify an active ingestion re-grant exists under the member lock.
+        active_regrant = session.exec(
+            select(Consent)
+            .where(
+                Consent.tenant_id == tenant_id,
+                Consent.member_id == consent.member_id,
+                Consent.scope_item == INGESTION_CONSENT_SCOPE,
+                Consent.consent_version == consent.consent_version,
+                Consent.withdrawn_at == None,
+            )
+            .execution_options(populate_existing=True)
+        ).first()
+        if active_regrant is None:
+            raise ValueError(
+                "confirm_superseded requires an active ingestion re-grant"
+            )
+        try:
+            consent.legacy_unreconciled = False
+            session.add(consent)
+            session.flush()
+            AuditService().append(
+                session,
+                tenant_id=tenant_id,
+                actor_id=clean_operator,
+                action="consent.purge_reconciled",
+                resource=f"consent:{consent.id}",
+                request_payload={
+                    "disposition": "confirm_superseded",
+                    "consent_id": str(consent.id),
+                    "evidence_ref": clean_evidence,
+                },
+            )
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        return {
+            "status": "confirmed_superseded",
+            "consent_id": str(consent.id),
+        }
 
     if disposition == "execute_purge":
         try:

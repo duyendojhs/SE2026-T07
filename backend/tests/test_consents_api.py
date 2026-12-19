@@ -1267,3 +1267,165 @@ def test_f13_reconcile_rejects_ordinary_pending_and_worker_completes_once(
         )
     ).all()
     assert len(purge_audits) == 1
+
+
+def test_f14_confirm_superseded_recovery_and_edge_cases(
+    client: TestClient,
+    session: Session,
+    engine: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+    import uuid
+
+    from sqlalchemy.engine import Engine
+
+    from app.audit.service import AuditService
+    from app.consents import preflight
+    from app.ingestion.retention import (
+        check_legacy_withdrawal_rollout,
+        reconcile_legacy_withdrawal,
+    )
+    from app.models import PulseResponse
+
+    assert isinstance(engine, Engine)
+    slug = "consent-f14"
+    tenant, _repo = _seed_tenant(session, slug=slug)
+    other_tenant = Tenant(slug=f"{slug}-other", name=f"{slug}-other")
+    session.add(other_tenant)
+    session.commit()
+    alice = _seed_member(session, tenant, 9001, "alice")
+    bob = _seed_member(session, tenant, 9002, "bob")
+    _login(client, 9001, "owner", slug=slug)
+    jobs: list[tuple[str, str, str]] = []
+
+    async def capture(
+        tenant_id: str, member_id: str, withdrawn_consent_id: str
+    ) -> bool:
+        jobs.append((tenant_id, member_id, withdrawn_consent_id))
+        return True
+
+    monkeypatch.setattr("app.api.consents.enqueue_member_purge", capture)
+    monkeypatch.setattr(worker_module, "engine", engine)
+    monkeypatch.setattr(preflight, "engine", engine)
+    base = f"/api/v1/tenants/{slug}"
+
+    # Reproduce superseded withdrawal: grant -> withdraw -> re-grant -> worker skips.
+    assert client.post(f"{base}/me/consents", json={"scope": "a"}).json()["changed"] is True
+    assert client.post(f"{base}/me/consents", json={"scope": "b"}).json()["changed"] is True
+    assert client.post(f"{base}/me/consents", json={"scope": "c"}).json()["changed"] is True
+    assert client.post(
+        f"{base}/pulse/responses",
+        json={"satisfaction": 5, "learning": 4, "support": 5},
+    ).status_code == 201
+    assert client.post(f"{base}/me/consents/a/withdraw").json()["purge"] == "scheduled"
+    assert client.post(f"{base}/me/consents", json={"scope": "a"}).json()["changed"] is True
+    assert asyncio.run(worker_module.purge_member_job({}, *jobs[0]))["status"] == "skipped_regranted"
+
+    c1_id = uuid.UUID(jobs[0][2])
+    session.expire_all()
+    c1 = session.get(Consent, c1_id)
+    assert c1 is not None
+    orig_withdrawn_at = c1.withdrawn_at
+    c1.legacy_unreconciled = True
+    session.add(c1)
+    # Add an unresolved legacy sibling on bob so rollout must stay blocked until BOTH resolve.
+    bob_legacy = Consent(
+        tenant_id=tenant.id,
+        member_id=bob.id,
+        scope_item=SCOPE_INGESTION,
+        consent_version=CONSENT_VERSION,
+        withdrawn_at=orig_withdrawn_at,
+        purged_at=None,
+        legacy_unreconciled=True,
+    )
+    session.add(bob_legacy)
+    session.commit()
+    session.refresh(bob_legacy)
+
+    assert preflight.main(["--require-migrated"]) == 2
+
+    # Missing evidence_ref / operator_id / wrong tenant / no active re-grant (bob) rejected.
+    with pytest.raises(ValueError, match="evidence_ref"):
+        reconcile_legacy_withdrawal(
+            session, tenant_id=tenant.id, consent_id=c1_id,
+            disposition="confirm_superseded", evidence_ref="", operator_id="op:dpo",
+        )
+    with pytest.raises(ValueError, match="operator_id"):
+        reconcile_legacy_withdrawal(
+            session, tenant_id=tenant.id, consent_id=c1_id,
+            disposition="confirm_superseded", evidence_ref="E1", operator_id=" ",
+        )
+    with pytest.raises(ValueError, match="not found"):
+        reconcile_legacy_withdrawal(
+            session, tenant_id=other_tenant.id, consent_id=c1_id,
+            disposition="confirm_superseded", evidence_ref="E1", operator_id="op:dpo",
+        )
+    with pytest.raises(ValueError, match="active ingestion re-grant"):
+        reconcile_legacy_withdrawal(
+            session, tenant_id=tenant.id, consent_id=bob_legacy.id,
+            disposition="confirm_superseded", evidence_ref="E1", operator_id="op:dpo",
+        )
+
+    # Audit failure rolls back confirm_superseded completely.
+    orig_append = AuditService.append
+
+    def boom(self: AuditService, *args: object, **kwargs: object) -> object:
+        if kwargs.get("action") == "consent.purge_reconciled":
+            raise RuntimeError("superseded audit boom")
+        return orig_append(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(AuditService, "append", boom)
+    with pytest.raises(RuntimeError, match="superseded audit boom"):
+        reconcile_legacy_withdrawal(
+            session, tenant_id=tenant.id, consent_id=c1_id,
+            disposition="confirm_superseded", evidence_ref="F14-EVID", operator_id="op:dpo",
+        )
+    monkeypatch.setattr(AuditService, "append", orig_append)
+    session.expire_all()
+    still_leg = session.get(Consent, c1_id)
+    assert still_leg is not None and still_leg.legacy_unreconciled is True and still_leg.purged_at is None
+
+    # Successful confirm_superseded preserves withdrawn_at, purged_at=NULL, active grants, Pulse, bob's row.
+    res = reconcile_legacy_withdrawal(
+        session, tenant_id=tenant.id, consent_id=c1_id,
+        disposition="confirm_superseded", evidence_ref="F14-EVID", operator_id="op:dpo",
+    )
+    assert res["status"] == "confirmed_superseded"
+    # Retry is safely idempotent even with a different evidence_ref.
+    retry = reconcile_legacy_withdrawal(
+        session, tenant_id=tenant.id, consent_id=c1_id,
+        disposition="confirm_superseded", evidence_ref="F14-EVID-RETRY", operator_id="op:dpo2",
+    )
+    assert retry["status"] == "skipped_already_confirmed"
+    session.expire_all()
+    c1_after = session.get(Consent, c1_id)
+    assert c1_after is not None
+    assert c1_after.withdrawn_at == orig_withdrawn_at
+    assert c1_after.purged_at is None
+    assert c1_after.legacy_unreconciled is False
+    assert has_active_consent(session, alice.id, SCOPE_INGESTION) is True
+    assert has_active_consent(session, alice.id, SCOPE_CONTRIBUTION_MAP) is True
+    assert has_active_consent(session, alice.id, SCOPE_AI_SIGNAL) is True
+    assert len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all()) == 1
+    assert len(session.exec(select(AuditLog).where(AuditLog.action == "consent.purge_reconciled", AuditLog.resource == f"consent:{c1_id}")).all()) == 1
+    # Bob's unresolved legacy sibling keeps preflight blocked!
+    gate_bob = check_legacy_withdrawal_rollout(session, require_migrated=True)
+    assert gate_bob["status"] == "blocked"
+    assert gate_bob["blockers"]["legacy_unreconciled_rows"] == 1
+    # Replaying old c1 worker job while re-grant is active skips cleanly.
+    assert asyncio.run(worker_module.purge_member_job({}, *jobs[0]))["status"] == "skipped_regranted"
+
+    # Subsequent withdrawal of active grant with queue loss: sweep purges once and leaves bob untouched.
+    assert client.post(f"{base}/me/consents/a/withdraw").json()["purge"] == "scheduled"
+    assert run_retention(session, now=datetime.now(UTC) + timedelta(hours=25))["members_purged"] == 1
+    assert run_retention(session, now=datetime.now(UTC) + timedelta(hours=49))["members_purged"] == 0
+    session.expire_all()
+    c1_done = session.get(Consent, c1_id)
+    c2_done = session.get(Consent, uuid.UUID(jobs[1][2]))
+    assert c1_done is not None and c1_done.purged_at is not None
+    assert c2_done is not None and c2_done.purged_at is not None
+    bob_still = session.get(Consent, bob_legacy.id)
+    assert bob_still is not None and bob_still.legacy_unreconciled is True and bob_still.purged_at is None
+    assert len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all()) == 0
+    assert len(session.exec(select(AuditLog).where(AuditLog.tenant_id == tenant.id, AuditLog.action == "member.personal_data_purged")).all()) == 1
