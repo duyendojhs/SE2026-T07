@@ -727,3 +727,195 @@ def test_audit_failure_rolls_back_purge_and_retry_succeeds(
     assert len(session.exec(select(AuditLog).where(AuditLog.tenant_id == tenant.id, AuditLog.action == "member.personal_data_purged")).all()) == 1
     done_row = session.get(Consent, __import__("uuid").UUID(jobs[0][2]))
     assert done_row is not None and done_row.purged_at is not None
+
+
+@pytest.mark.parametrize("mode", ["legacy2", "legacy3", "legacy_sweep", "legacy_inline"])
+def test_f07_ambiguous_legacy_withdrawal_is_never_replayed_destructively(
+    client: TestClient,
+    session: Session,
+    engine: object,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+) -> None:
+    import asyncio
+    import uuid
+
+    from sqlalchemy.engine import Engine
+
+    from app.ingestion.retention import check_legacy_withdrawal_rollout
+    from app.models import PulseResponse
+
+    assert isinstance(engine, Engine)
+    slug = f"consent-f07-{mode}"
+    tenant, _repo = _seed_tenant(session, slug=slug)
+    alice = _seed_member(session, tenant, 9001, "alice")
+    _login(client, 9001, "owner", slug=slug)
+    jobs: list[tuple[str, str, str]] = []
+    use_inline = False
+
+    async def capture_or_fail(
+        tenant_id: str, member_id: str, withdrawn_consent_id: str
+    ) -> bool:
+        jobs.append((tenant_id, member_id, withdrawn_consent_id))
+        return not use_inline
+
+    monkeypatch.setattr("app.api.consents.enqueue_member_purge", capture_or_fail)
+    monkeypatch.setattr(worker_module, "engine", engine)
+    base = f"/api/v1/tenants/{slug}"
+
+    assert client.post(f"{base}/me/consents", json={"scope": "a"}).json()["changed"] is True
+    assert client.post(f"{base}/me/consents/a/withdraw").json()["purge"] == "scheduled"
+    assert asyncio.run(worker_module.purge_member_job({}, *jobs[0]))["status"] == "purged"
+
+    # Simulate a completed pre-migration purge after schema-only migration.
+    session.expire_all()
+    legacy = session.get(Consent, uuid.UUID(jobs[0][2]))
+    assert legacy is not None
+    legacy.purged_at = None
+    session.add(legacy)
+    session.commit()
+
+    # Rollout preflight must block while unresolved ambiguity exists.
+    gate = check_legacy_withdrawal_rollout(session, require_migrated=True)
+    assert gate["status"] == "blocked"
+    assert gate["blockers"]["ambiguous_inactive_or_unverified"] == 1
+
+    if mode == "legacy_inline":
+        assert client.post(f"{base}/me/consents", json={"scope": "a"}).json()["changed"] is True
+    assert client.post(f"{base}/me/consents", json={"scope": "b"}).json()["changed"] is True
+    assert client.post(
+        f"{base}/pulse/responses",
+        json={"satisfaction": 4, "learning": 4, "support": 4},
+    ).status_code == 201
+
+    if mode == "legacy2":
+        res = asyncio.run(worker_module.purge_member_job({}, jobs[0][0], jobs[0][1]))
+        assert res["status"] == "skipped_ambiguous_legacy"
+    elif mode == "legacy3":
+        res = asyncio.run(worker_module.purge_member_job({}, *jobs[0]))
+        assert res["status"] == "skipped_ambiguous_legacy"
+    elif mode == "legacy_sweep":
+        assert run_retention(session, now=datetime.now(UTC) + timedelta(hours=25))["members_purged"] == 0
+    else:
+        use_inline = True
+        inline_resp = client.post(f"{base}/me/consents/a/withdraw").json()
+        assert inline_resp["purge"] == "skipped_ambiguous_legacy"
+
+    session.expire_all()
+    pulse_count = len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all())
+    assert pulse_count == 1
+    assert has_active_consent(session, alice.id, SCOPE_CONTRIBUTION_MAP) is True
+    audits = session.exec(
+        select(AuditLog).where(
+            AuditLog.tenant_id == tenant.id,
+            AuditLog.action == "member.personal_data_purged",
+        )
+    ).all()
+    assert len(audits) == 1
+    legacy_after = session.get(Consent, legacy.id)
+    assert legacy_after is not None and legacy_after.purged_at is None
+
+
+@pytest.mark.parametrize("trigger", ["sweep", "worker", "inline"])
+def test_f08_reconciled_legacy_history_allows_fresh_cycle2_exactly_once(
+    client: TestClient,
+    session: Session,
+    engine: object,
+    monkeypatch: pytest.MonkeyPatch,
+    trigger: str,
+) -> None:
+    import asyncio
+    import uuid
+
+    from sqlalchemy.engine import Engine
+
+    from app.ingestion.retention import (
+        check_legacy_withdrawal_rollout,
+        reconcile_legacy_withdrawal,
+    )
+    from app.models import PulseResponse
+
+    assert isinstance(engine, Engine)
+    slug = f"consent-f08-{trigger}"
+    tenant, _repo = _seed_tenant(session, slug=slug)
+    alice = _seed_member(session, tenant, 9001, "alice")
+    _login(client, 9001, "owner", slug=slug)
+    jobs: list[tuple[str, str, str]] = []
+    use_inline = False
+
+    async def capture_or_fail(
+        tenant_id: str, member_id: str, withdrawn_consent_id: str
+    ) -> bool:
+        jobs.append((tenant_id, member_id, withdrawn_consent_id))
+        return not use_inline
+
+    monkeypatch.setattr("app.api.consents.enqueue_member_purge", capture_or_fail)
+    monkeypatch.setattr(worker_module, "engine", engine)
+    base = f"/api/v1/tenants/{slug}"
+
+    assert client.post(f"{base}/me/consents", json={"scope": "a"}).json()["changed"] is True
+    assert client.post(f"{base}/me/consents/a/withdraw").json()["purge"] == "scheduled"
+    assert asyncio.run(worker_module.purge_member_job({}, *jobs[0]))["status"] == "purged"
+
+    # Simulate pre-migration unmarked row.
+    session.expire_all()
+    legacy = session.get(Consent, uuid.UUID(jobs[0][2]))
+    assert legacy is not None
+    legacy.purged_at = None
+    session.add(legacy)
+    session.commit()
+
+    # Blocked before reconciliation.
+    assert check_legacy_withdrawal_rollout(session, require_migrated=True)["status"] == "blocked"
+
+    # Explicit operator reconciliation with evidence_ref & operator_id.
+    rec = reconcile_legacy_withdrawal(
+        session,
+        tenant_id=tenant.id,
+        consent_id=legacy.id,
+        disposition="mark_purged",
+        evidence_ref="TICKET-PRIV-177-001",
+        operator_id="operator:dpo",
+    )
+    assert rec["status"] == "marked_purged"
+    assert check_legacy_withdrawal_rollout(session, require_migrated=True)["status"] == "pass"
+
+    # Replaying reconciled legacy job is now a clean no-op.
+    assert asyncio.run(worker_module.purge_member_job({}, *jobs[0]))["status"] == "skipped_already_purged"
+
+    # Fresh cycle-2 grant, scope b, Pulse, and withdrawal execute exactly once.
+    assert client.post(f"{base}/me/consents", json={"scope": "a"}).json()["changed"] is True
+    assert client.post(f"{base}/me/consents", json={"scope": "b"}).json()["changed"] is True
+    assert client.post(
+        f"{base}/pulse/responses",
+        json={"satisfaction": 5, "learning": 4, "support": 5},
+    ).status_code == 201
+
+    if trigger == "inline":
+        use_inline = True
+        assert client.post(f"{base}/me/consents/a/withdraw").json()["purge"] == "completed"
+    else:
+        assert client.post(f"{base}/me/consents/a/withdraw").json()["purge"] == "scheduled"
+        if trigger == "worker":
+            assert asyncio.run(worker_module.purge_member_job({}, *jobs[1]))["status"] == "purged"
+        else:
+            assert run_retention(session, now=datetime.now(UTC) + timedelta(hours=25))["members_purged"] == 1
+            assert run_retention(session, now=datetime.now(UTC) + timedelta(hours=49))["members_purged"] == 0
+
+    session.expire_all()
+    assert len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all()) == 0
+    assert has_active_consent(session, alice.id, SCOPE_CONTRIBUTION_MAP) is False
+    purge_audits = session.exec(
+        select(AuditLog).where(
+            AuditLog.tenant_id == tenant.id,
+            AuditLog.action == "member.personal_data_purged",
+        )
+    ).all()
+    rec_audits = session.exec(
+        select(AuditLog).where(
+            AuditLog.tenant_id == tenant.id,
+            AuditLog.action == "consent.purge_reconciled",
+        )
+    ).all()
+    assert len(purge_audits) == 2
+    assert len(rec_audits) == 1

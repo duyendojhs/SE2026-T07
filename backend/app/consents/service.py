@@ -155,6 +155,8 @@ def ingestion_purge_eligibility(
     *,
     expected_withdrawn_consent_id: uuid.UUID | None = None,
     allow_multiple_pending: bool = False,
+    member_active: bool | None = None,
+    skip_ambiguous_legacy: bool = True,
     version: int = CONSENT_VERSION,
 ) -> str:
     """Evaluate whether an ingestion withdrawal purge may execute.
@@ -163,6 +165,8 @@ def ingestion_purge_eligibility(
     - ``"regranted"``: an active ingestion grant exists (never purge/stamp).
     - ``"withdrawn"``: eligible pending withdrawal obligation exists.
     - ``"already_purged"``: target (or all) withdrawn row(s) already completed.
+    - ``"ambiguous_legacy"``: inactive member with withdrawn rows but no durable
+      ``purged_at`` completion marker on any generation (pre-migration ambiguity).
     - ``"ambiguous"``: multiple pending rows exist without a target consent id.
     - ``"stale"``: no matching withdrawn ingestion row exists.
     """
@@ -177,13 +181,14 @@ def ingestion_purge_eligibility(
     if expected_withdrawn_consent_id is not None:
         if any(row.id == expected_withdrawn_consent_id for row in purged):
             return "already_purged"
-        if any(row.id == expected_withdrawn_consent_id for row in pending):
-            return "withdrawn"
-        return "stale"
-    if not pending:
+        if not any(row.id == expected_withdrawn_consent_id for row in pending):
+            return "stale"
+    elif not pending:
         return "already_purged"
-    if len(pending) > 1 and not allow_multiple_pending:
+    elif len(pending) > 1 and not allow_multiple_pending:
         return "ambiguous"
+    if skip_ambiguous_legacy and member_active is False and not purged:
+        return "ambiguous_legacy"
     return "withdrawn"
 
 

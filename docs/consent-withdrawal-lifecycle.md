@@ -108,9 +108,10 @@ never auto-purged inside Alembic.
 7. **Activate new API, then new worker:** Start `backend` (entrypoint re-runs
    `preflight --require-migrated`) and then `worker`.
 8. **Post-upgrade verification:** Confirm `preflight --require-migrated` exits
-   `0`, verify `AuditService.verify` on affected tenants, and monitor worker
-   statuses (`purged`, `skipped_already_purged`, `skipped_regranted`,
-   `skipped_ambiguous`, `skipped_ambiguous_legacy`).
+   `0`, verify `AuditService.verify` on affected tenants, and alert on any
+   non-zero `skipped_ambiguous` / `skipped_ambiguous_legacy` worker or inline
+   response status (the daily retention sweep logs a warning with the aggregate
+   `skipped_ambiguous_legacy` count, without PII).
 
 ## Rollback
 

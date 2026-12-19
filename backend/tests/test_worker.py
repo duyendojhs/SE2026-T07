@@ -643,6 +643,187 @@ def test_invalid_consent_state_fails_closed(session: Session) -> None:
             ingestion_authorization_state(session, tenant.id, alice.id)
 
 
+def test_f09_pre_upgrade_inventory_and_blind_spot_and_reconcile_execute(
+    session: Session,
+) -> None:
+    from datetime import timedelta
+
+    from sqlalchemy import Column, MetaData, Table
+    from sqlmodel import create_engine
+
+    from app.ingestion.retention import (
+        check_legacy_withdrawal_rollout,
+        inventory_ingestion_withdrawals,
+        reconcile_legacy_withdrawal,
+    )
+    from app.models import Consent, Member
+
+    # 1. Pre-upgrade schema WITHOUT consents.purged_at must run cleanly.
+    db = create_engine("sqlite://")
+    meta = MetaData()
+    Table(
+        "consents",
+        meta,
+        *[
+            Column(c.name, c.type)
+            for c in Consent.__table__.columns
+            if c.name != "purged_at"
+        ],
+    )
+    meta.create_all(db)
+    with Session(db) as pre_session:
+        inv_pre = inventory_ingestion_withdrawals(pre_session)
+        assert inv_pre["schema_has_purged_at"] == 0
+        assert inv_pre["total_ingestion_withdrawn"] == 0
+        gate_pre = check_legacy_withdrawal_rollout(pre_session, require_migrated=True)
+        assert gate_pre["status"] == "blocked"
+        assert gate_pre["blockers"] == {"missing_purged_at_column": 1}
+        assert check_legacy_withdrawal_rollout(pre_session)["status"] == "pass"
+
+    # 2. Blind-spot fix: inactive member with 1 completed + 1 pending row is bucketed.
+    tenant, _repo = _seed(session, slug="worker-f09-blindspot")
+    alice = Member(tenant_id=tenant.id, github_id=9107, login="alice", active=False)
+    bob = Member(tenant_id=tenant.id, github_id=9108, login="bob-legacy", active=False)
+    session.add_all([alice, bob])
+    session.commit()
+    session.refresh(alice)
+    session.refresh(bob)
+
+    c_done = Consent(
+        tenant_id=tenant.id,
+        member_id=alice.id,
+        scope_item="ingestion",
+        consent_version=1,
+        withdrawn_at=alice.created_at,
+        purged_at=alice.created_at + timedelta(seconds=1),
+    )
+    c_pend = Consent(
+        tenant_id=tenant.id,
+        member_id=alice.id,
+        scope_item="ingestion",
+        consent_version=1,
+        granted_at=alice.created_at + timedelta(seconds=2),
+        withdrawn_at=alice.created_at + timedelta(seconds=3),
+        purged_at=None,
+    )
+    c_legacy = Consent(
+        tenant_id=tenant.id,
+        member_id=bob.id,
+        scope_item="ingestion",
+        consent_version=1,
+        withdrawn_at=bob.created_at,
+        purged_at=None,
+    )
+    session.add_all([c_done, c_pend, c_legacy])
+    session.commit()
+    session.refresh(c_legacy)
+
+    inv = inventory_ingestion_withdrawals(session)
+    assert inv["schema_has_purged_at"] == 1
+    assert inv["inactive_member_pending_with_prior_completed_gen"] == 1
+    assert inv["ambiguous_inactive_or_unverified"] == 1
+    assert "bob-legacy" not in str(inv) and str(bob.id) not in str(inv)
+
+    # 3. Validation & explicit operator execute_purge reconciliation path.
+    with pytest.raises(ValueError, match="evidence_ref"):
+        reconcile_legacy_withdrawal(
+            session,
+            tenant_id=tenant.id,
+            consent_id=c_legacy.id,
+            disposition="mark_purged",
+            evidence_ref="  ",
+            operator_id="op:dpo",
+        )
+    executed = reconcile_legacy_withdrawal(
+        session,
+        tenant_id=tenant.id,
+        consent_id=c_legacy.id,
+        disposition="execute_purge",
+        evidence_ref="TICKET-PRIV-177-002",
+        operator_id="op:dpo",
+    )
+    assert executed["status"] == "purged"
+    session.expire_all()
+    assert session.get(Consent, c_legacy.id).purged_at is not None  # type: ignore[union-attr]
+    assert session.get(Member, bob.id).login.startswith("withdrawn-")  # type: ignore[union-attr]
+    # F08-01: privileged execute_purge reconciliation must append consent.purge_reconciled audit.
+    rec_audits = session.exec(
+        select(AuditLog).where(
+            AuditLog.tenant_id == tenant.id,
+            AuditLog.action == "consent.purge_reconciled",
+            AuditLog.resource == f"consent:{c_legacy.id}",
+        )
+    ).all()
+    assert len(rec_audits) == 1
+
+    # F09-01: an active re-grant must NOT mask an unresolved legacy withdrawal in preflight.
+    carol = Member(tenant_id=tenant.id, github_id=9110, login="carol-legacy", active=False)
+    session.add(carol)
+    session.commit()
+    session.refresh(carol)
+    session.add_all(
+        [
+            Consent(
+                tenant_id=tenant.id,
+                member_id=carol.id,
+                scope_item="ingestion",
+                consent_version=1,
+                withdrawn_at=carol.created_at,
+                purged_at=None,
+            ),
+            Consent(
+                tenant_id=tenant.id,
+                member_id=carol.id,
+                scope_item="ingestion",
+                consent_version=1,
+                granted_at=carol.created_at + timedelta(seconds=1),
+                withdrawn_at=None,
+                purged_at=None,
+            ),
+        ]
+    )
+    session.commit()
+    gate_masked = check_legacy_withdrawal_rollout(session, require_migrated=True)
+    assert gate_masked["status"] == "blocked"
+    assert gate_masked["counts"]["with_active_regrant"] == 1
+    assert gate_masked["blockers"]["ambiguous_inactive_or_unverified"] == 1
+
+
+def test_preflight_cli_exit_codes(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from app.consents import preflight
+    from app.models import Consent, Member
+
+    monkeypatch.setattr(preflight, "engine", engine)
+    # Empty DB passes.
+    assert preflight.main(["--require-migrated"]) == 0
+    assert '"status": "pass"' in capsys.readouterr().out
+
+    # Ambiguous legacy row blocks activation with exit code 2.
+    with Session(engine) as s:
+        tenant, _repo = _seed(s, slug="cli-blocked")
+        m = Member(tenant_id=tenant.id, github_id=9109, login="cli-bob", active=False)
+        s.add(m)
+        s.commit()
+        s.refresh(m)
+        s.add(
+            Consent(
+                tenant_id=tenant.id,
+                member_id=m.id,
+                scope_item="ingestion",
+                consent_version=1,
+                withdrawn_at=m.created_at,
+                purged_at=None,
+            )
+        )
+        s.commit()
+    assert preflight.main(["--require-migrated"]) == 2
+    out = capsys.readouterr().out
+    assert '"status": "blocked"' in out
+    assert "cli-bob" not in out
+
+
 def test_enqueue_member_purge_uses_consent_generation_job_id(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
