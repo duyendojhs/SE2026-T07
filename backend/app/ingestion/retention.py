@@ -22,6 +22,8 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Any, cast
 
+from sqlalchemy import column, inspect, table
+from sqlalchemy import select as sa_select
 from sqlmodel import Session, select
 
 from app.api.pulse import respondent_key_for
@@ -33,13 +35,11 @@ from app.consents.service import (
     lock_member,
 )
 from app.models import (
-    AuditLog,
     Comment,
     Commit,
     Consent,
     Finding,
     Issue,
-    Member,
     MetricDaily,
     PullRequest,
     PulseResponse,
@@ -61,101 +61,300 @@ def _withdrawn_login(member_id: uuid.UUID) -> str:
     return f"withdrawn-{digest}"
 
 
+def _consents_has_purged_at(session: Session) -> bool:
+    """Return True iff the database ``consents`` table already has ``purged_at``."""
+    cols = {
+        col["name"]
+        for col in inspect(session.connection()).get_columns("consents")
+    }
+    return "purged_at" in cols
+
+
 def inventory_ingestion_withdrawals(session: Session) -> dict[str, int]:
     """Read-only, zero-PII aggregate diagnostic for ingestion withdrawals.
 
-    Returns counts only (never member IDs, tenant IDs, logins, or resources).
-    Used before enabling destructive sweeps on databases with historical rows.
+    Uses SQLAlchemy Core inspection so it runs safely at both parent revision
+    ``a3b4c5d6e7f8`` (before ``consents.purged_at`` exists) and head
+    ``c4d5e6f7a8b9``. Returns integer counts only (zero PII).
     """
-    all_ingestion = session.exec(
-        select(Consent).where(Consent.scope_item == INGESTION_CONSENT_SCOPE)
-    ).all()
-    withdrawn_rows = [row for row in all_ingestion if row.withdrawn_at is not None]
-    active_keys = {
-        (row.tenant_id, row.member_id, row.consent_version)
+    has_purged_at = _consents_has_purged_at(session)
+    consent_cols: list[Any] = [
+        column("id"),
+        column("tenant_id"),
+        column("member_id"),
+        column("scope_item"),
+        column("consent_version"),
+        column("withdrawn_at"),
+    ]
+    if has_purged_at:
+        consent_cols.append(column("purged_at"))
+    consents_t = table("consents", *consent_cols)
+    raw_consents = session.execute(sa_select(*consent_cols).select_from(consents_t)).all()
+
+    all_ingestion: list[dict[str, Any]] = []
+    active_any_scope: set[tuple[Any, Any]] = set()
+    active_non_ingestion: set[tuple[Any, Any]] = set()
+    for row in raw_consents:
+        mapping = row._mapping
+        scope = mapping["scope_item"]
+        withdrawn_at = mapping["withdrawn_at"]
+        if withdrawn_at is None:
+            active_any_scope.add((mapping["tenant_id"], mapping["member_id"]))
+            if scope != INGESTION_CONSENT_SCOPE:
+                active_non_ingestion.add((mapping["tenant_id"], mapping["member_id"]))
+        if scope == INGESTION_CONSENT_SCOPE:
+            all_ingestion.append(
+                {
+                    "id": mapping["id"],
+                    "tenant_id": mapping["tenant_id"],
+                    "member_id": mapping["member_id"],
+                    "consent_version": mapping["consent_version"],
+                    "withdrawn_at": withdrawn_at,
+                    "purged_at": mapping["purged_at"] if has_purged_at else None,
+                }
+            )
+
+    invalid_purged_without_withdrawn = sum(
+        1
         for row in all_ingestion
-        if row.withdrawn_at is None
+        if row["withdrawn_at"] is None and row["purged_at"] is not None
+    )
+    withdrawn_rows = [row for row in all_ingestion if row["withdrawn_at"] is not None]
+    active_ingestion_keys = {
+        (row["tenant_id"], row["member_id"], row["consent_version"])
+        for row in all_ingestion
+        if row["withdrawn_at"] is None
     }
-    by_member: dict[tuple[uuid.UUID, uuid.UUID], list[Consent]] = {}
-    for row in withdrawn_rows:
-        by_member.setdefault((row.tenant_id, row.member_id), []).append(row)
+    by_member: dict[tuple[Any, Any], list[dict[str, Any]]] = {}
+    for wrow in withdrawn_rows:
+        by_member.setdefault((wrow["tenant_id"], wrow["member_id"]), []).append(wrow)
+
+    # Pre-fetch member rows and purge audit presence via Core to stay schema-safe.
+    members_t = table(
+        "members",
+        column("id"),
+        column("tenant_id"),
+        column("active"),
+        column("login"),
+        column("display_name"),
+    )
+    members_by_key: dict[tuple[Any, Any], dict[str, Any]] = {}
+    audits_with_purge: set[tuple[Any, str]] = set()
+    if by_member:
+        member_rows = session.execute(
+            sa_select(
+                members_t.c.id,
+                members_t.c.tenant_id,
+                members_t.c.active,
+                members_t.c.login,
+                members_t.c.display_name,
+            ).select_from(members_t)
+        ).all()
+        for mrow in member_rows:
+            mm = mrow._mapping
+            members_by_key[(mm["tenant_id"], mm["id"])] = dict(mm)
+
+        audit_t = table(
+            "audit_logs",
+            column("tenant_id"),
+            column("action"),
+            column("resource"),
+        )
+        audit_rows = session.execute(
+            sa_select(audit_t.c.tenant_id, audit_t.c.resource)
+            .select_from(audit_t)
+            .where(audit_t.c.action == "member.personal_data_purged")
+        ).all()
+        for arow in audit_rows:
+            am = arow._mapping
+            audits_with_purge.add((am["tenant_id"], str(am["resource"])))
 
     with_active_regrant = 0
     active_member_no_regrant = 0
-    verified_already_anonymized_no_regrant = 0
+    inactive_member_pending_with_prior_completed_gen = 0
     ambiguous_inactive_or_unverified = 0
+    inactive_member_has_active_non_ingestion_consent = 0
+    multiple_pending_rows_members = 0
     distinct_members_with_purge_audit = 0
 
-    for (tenant_id, member_id), rows in by_member.items():
-        has_audit = (
-            session.exec(
-                select(AuditLog.id).where(
-                    AuditLog.tenant_id == tenant_id,
-                    AuditLog.action == "member.personal_data_purged",
-                    AuditLog.resource == f"member:{member_id}",
-                )
-            ).first()
-            is not None
-        )
-        if has_audit:
+    for (tenant_id, member_id), m_rows in by_member.items():
+        if (tenant_id, f"member:{member_id}") in audits_with_purge:
             distinct_members_with_purge_audit += 1
         if any(
-            (tenant_id, member_id, row.consent_version) in active_keys
-            for row in rows
+            (tenant_id, member_id, r["consent_version"]) in active_ingestion_keys
+            for r in m_rows
         ):
             with_active_regrant += 1
             continue
-        if all(row.purged_at is not None for row in rows):
+        default_rows = [
+            r for r in m_rows if r["consent_version"] == CONSENT_VERSION
+        ]
+        pending_rows = [r for r in default_rows if r["purged_at"] is None]
+        if not pending_rows:
             continue
-        member = session.get(Member, member_id)
-        if member is None or member.tenant_id != tenant_id:
+        if len(pending_rows) > 1:
+            multiple_pending_rows_members += 1
+        member = members_by_key.get((tenant_id, member_id))
+        if member is None:
             ambiguous_inactive_or_unverified += 1
             continue
-        if member.active:
+        if bool(member["active"]):
             active_member_no_regrant += 1
             continue
-        if any(row.purged_at is not None for row in rows):
-            # Prior cycle completed with durable marker; pending row is unambiguous.
-            continue
-        pulse_rows = session.exec(
-            select(PulseResponse).where(PulseResponse.tenant_id == tenant_id)
-        ).all()
-        keys = {
-            respondent_key_for(member_id, pr.week_start) for pr in pulse_rows
-        }
-        has_pulse = any(pr.respondent_key in keys for pr in pulse_rows)
-        has_active_consent = (
-            session.exec(
-                select(Consent.id).where(
-                    Consent.tenant_id == tenant_id,
-                    Consent.member_id == member_id,
-                    Consent.withdrawn_at == None,
-                )
-            ).first()
-            is not None
-        )
-        if (
-            member.login == _withdrawn_login(member_id)
-            and member.display_name is None
-            and not has_pulse
-            and not has_active_consent
-        ):
-            verified_already_anonymized_no_regrant += 1
+        if (tenant_id, member_id) in active_non_ingestion:
+            inactive_member_has_active_non_ingestion_consent += 1
+        if any(r["purged_at"] is not None for r in default_rows):
+            inactive_member_pending_with_prior_completed_gen += 1
         else:
             ambiguous_inactive_or_unverified += 1
 
     return {
+        "schema_has_purged_at": 1 if has_purged_at else 0,
         "total_ingestion_withdrawn": len(withdrawn_rows),
-        "pending_unpurged": sum(1 for row in withdrawn_rows if row.purged_at is None),
-        "purged_completed": sum(1 for row in withdrawn_rows if row.purged_at is not None),
+        "pending_unpurged": sum(1 for row in withdrawn_rows if row["purged_at"] is None),
+        "purged_completed": sum(1 for row in withdrawn_rows if row["purged_at"] is not None),
         "with_active_regrant": with_active_regrant,
         "active_member_no_regrant": active_member_no_regrant,
-        "verified_already_anonymized_no_regrant": verified_already_anonymized_no_regrant,
-        "ambiguous_inactive_or_unverified": ambiguous_inactive_or_unverified,
-        "distinct_members_with_purge_audit": distinct_members_with_purge_audit,
-        "non_default_version_rows": sum(
-            1 for row in all_ingestion if row.consent_version != CONSENT_VERSION
+        "inactive_member_pending_with_prior_completed_gen": (
+            inactive_member_pending_with_prior_completed_gen
         ),
+        "ambiguous_inactive_or_unverified": ambiguous_inactive_or_unverified,
+        "inactive_member_has_active_non_ingestion_consent": (
+            inactive_member_has_active_non_ingestion_consent
+        ),
+        "multiple_pending_rows_members": multiple_pending_rows_members,
+        "distinct_members_with_purge_audit": distinct_members_with_purge_audit,
+        "invalid_purged_without_withdrawn": invalid_purged_without_withdrawn,
+        "non_default_version_rows": sum(
+            1 for row in all_ingestion if row["consent_version"] != CONSENT_VERSION
+        ),
+    }
+
+
+def check_legacy_withdrawal_rollout(
+    session: Session, *, require_migrated: bool = False
+) -> dict[str, Any]:
+    """Evaluate whether automated purge/worker activation is safe (zero PII).
+
+    Blocks activation whenever ambiguous inactive legacy withdrawals, invalid
+    consent rows, or multi-pending 2-arg ambiguities remain unresolved.
+    """
+    counts = inventory_ingestion_withdrawals(session)
+    blockers: dict[str, int] = {}
+    if require_migrated and counts["schema_has_purged_at"] == 0:
+        blockers["missing_purged_at_column"] = 1
+    if counts["invalid_purged_without_withdrawn"] > 0:
+        blockers["invalid_purged_without_withdrawn"] = counts[
+            "invalid_purged_without_withdrawn"
+        ]
+    if counts["ambiguous_inactive_or_unverified"] > 0:
+        blockers["ambiguous_inactive_or_unverified"] = counts[
+            "ambiguous_inactive_or_unverified"
+        ]
+    if counts["multiple_pending_rows_members"] > 0:
+        blockers["multiple_pending_rows_members"] = counts[
+            "multiple_pending_rows_members"
+        ]
+    return {
+        "status": "blocked" if blockers else "pass",
+        "schema_has_purged_at": bool(counts["schema_has_purged_at"]),
+        "blockers": blockers,
+        "counts": counts,
+    }
+
+
+def reconcile_legacy_withdrawal(
+    session: Session,
+    *,
+    tenant_id: uuid.UUID,
+    consent_id: uuid.UUID,
+    disposition: str,
+    evidence_ref: str,
+    operator_id: str,
+    confirmed_purged_at: datetime | None = None,
+) -> dict[str, Any]:
+    """Explicitly reconcile one ambiguous pre-migration ingestion withdrawal.
+
+    Dispositions:
+    - ``"mark_purged"``: operator confirmed purge already completed using
+      external evidence; stamps ``purged_at`` and appends an audit record.
+    - ``"execute_purge"``: operator confirmed purge must execute now; runs
+      ``execute_member_purge`` targeting ``consent_id``.
+    """
+    if disposition not in {"mark_purged", "execute_purge"}:
+        raise ValueError(f"unsupported reconciliation disposition: {disposition}")
+    if not evidence_ref.strip():
+        raise ValueError("evidence_ref is required for reconciliation")
+    if not operator_id.strip():
+        raise ValueError("operator_id is required for reconciliation")
+
+    consent = session.exec(
+        select(Consent)
+        .where(Consent.id == consent_id, Consent.tenant_id == tenant_id)
+        .execution_options(populate_existing=True)
+    ).first()
+    if consent is None:
+        raise ValueError("consent not found in tenant")
+    if consent.scope_item != INGESTION_CONSENT_SCOPE:
+        raise ValueError("reconciliation applies only to ingestion consents")
+    if consent.withdrawn_at is None:
+        raise ValueError("cannot reconcile an active ingestion grant")
+    if consent.purged_at is not None:
+        return {"status": "skipped_already_purged", "consent_id": str(consent.id)}
+
+    member = lock_member(session, tenant_id, consent.member_id)
+    if member is None:
+        raise ValueError("member not found in tenant")
+
+    if disposition == "execute_purge":
+        status, counts = execute_member_purge(
+            session,
+            tenant_id=tenant_id,
+            member_id=consent.member_id,
+            expected_withdrawn_consent_id=consent.id,
+            require_withdrawn_ingestion=True,
+            skip_ambiguous_legacy=False,
+            commit=True,
+        )
+        return {"status": status, "consent_id": str(consent.id), **counts}
+
+    active = session.exec(
+        select(Consent.id).where(
+            Consent.tenant_id == tenant_id,
+            Consent.member_id == consent.member_id,
+            Consent.scope_item == INGESTION_CONSENT_SCOPE,
+            Consent.consent_version == consent.consent_version,
+            Consent.withdrawn_at == None,
+        )
+    ).first()
+    if active is not None:
+        return {"status": "skipped_regranted", "consent_id": str(consent.id)}
+
+    try:
+        stamped_at = confirmed_purged_at or utcnow()
+        consent.purged_at = stamped_at
+        session.add(consent)
+        session.flush()
+        AuditService().append(
+            session,
+            tenant_id=tenant_id,
+            actor_id=operator_id,
+            action="consent.purge_reconciled",
+            resource=f"consent:{consent.id}",
+            request_payload={
+                "disposition": "mark_purged",
+                "consent_id": str(consent.id),
+                "evidence_ref": evidence_ref.strip(),
+            },
+        )
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    return {
+        "status": "marked_purged",
+        "consent_id": str(consent.id),
+        "purged_at": stamped_at.isoformat(),
     }
 
 
