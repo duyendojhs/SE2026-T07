@@ -364,10 +364,14 @@ def reconcile_legacy_withdrawal(
     ).first()
     if consent is None:
         raise ValueError("consent not found in tenant")
+    if consent.scope_item != INGESTION_CONSENT_SCOPE:
+        raise ValueError("reconciliation applies only to ingestion consents")
     if consent.withdrawn_at is None:
         raise ValueError("cannot reconcile an active ingestion grant")
     if consent.purged_at is not None:
         return {"status": "skipped_already_purged", "consent_id": str(consent.id)}
+    if not consent.legacy_unreconciled:
+        raise ValueError("cannot reconcile a non-legacy withdrawal")
 
     clean_evidence = evidence_ref.strip()
     clean_operator = operator_id.strip()
@@ -396,7 +400,7 @@ def reconcile_legacy_withdrawal(
                         "evidence_ref": clean_evidence,
                     },
                 )
-            session.commit()
+                session.commit()
         except Exception:
             session.rollback()
             raise

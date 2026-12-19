@@ -1151,3 +1151,119 @@ def test_f11_mark_purged_succeeds_with_active_regrant_and_f12_restart_passes(
     for j in jobs[1:]:
         assert asyncio.run(worker_module.purge_member_job({}, *j))["status"] == "skipped_regranted"
     assert preflight.main(["--require-migrated"]) == 0
+
+
+@pytest.mark.parametrize("disposition", ["mark_purged", "execute_purge"])
+def test_f13_reconcile_rejects_ordinary_pending_and_worker_completes_once(
+    client: TestClient,
+    session: Session,
+    engine: object,
+    monkeypatch: pytest.MonkeyPatch,
+    disposition: str,
+) -> None:
+    import asyncio
+    import uuid
+
+    from sqlalchemy.engine import Engine
+
+    from app.ingestion.retention import reconcile_legacy_withdrawal
+    from app.models import PulseResponse
+
+    assert isinstance(engine, Engine)
+    slug = f"consent-f13-{disposition}"
+    tenant, _repo = _seed_tenant(session, slug=slug)
+    other_tenant = Tenant(slug=f"{slug}-other", name=f"{slug}-other")
+    session.add(other_tenant)
+    session.commit()
+    alice = _seed_member(session, tenant, 9001, "alice")
+    _login(client, 9001, "owner", slug=slug)
+    jobs: list[tuple[str, str, str]] = []
+
+    async def capture(
+        tenant_id: str, member_id: str, withdrawn_consent_id: str
+    ) -> bool:
+        jobs.append((tenant_id, member_id, withdrawn_consent_id))
+        return True
+
+    monkeypatch.setattr("app.api.consents.enqueue_member_purge", capture)
+    monkeypatch.setattr(worker_module, "engine", engine)
+    base = f"/api/v1/tenants/{slug}"
+
+    # Active grant target must be rejected with zero mutation/audit.
+    assert client.post(f"{base}/me/consents", json={"scope": "a"}).json()["changed"] is True
+    assert client.post(f"{base}/me/consents", json={"scope": "b"}).json()["changed"] is True
+    assert client.post(
+        f"{base}/pulse/responses",
+        json={"satisfaction": 4, "learning": 4, "support": 4},
+    ).status_code == 201
+    active_a = session.exec(
+        select(Consent).where(
+            Consent.tenant_id == tenant.id, Consent.scope_item == SCOPE_INGESTION
+        )
+    ).one()
+    scope_b = session.exec(
+        select(Consent).where(
+            Consent.tenant_id == tenant.id, Consent.scope_item == SCOPE_CONTRIBUTION_MAP
+        )
+    ).one()
+    with pytest.raises(ValueError, match="active"):
+        reconcile_legacy_withdrawal(
+            session,
+            tenant_id=tenant.id,
+            consent_id=active_a.id,
+            disposition=disposition,
+            evidence_ref="F13-ACT",
+            operator_id="op:dpo",
+        )
+    with pytest.raises(ValueError, match="ingestion"):
+        reconcile_legacy_withdrawal(
+            session,
+            tenant_id=tenant.id,
+            consent_id=scope_b.id,
+            disposition=disposition,
+            evidence_ref="F13-SCOPE",
+            operator_id="op:dpo",
+        )
+    with pytest.raises(ValueError, match="not found"):
+        reconcile_legacy_withdrawal(
+            session,
+            tenant_id=other_tenant.id,
+            consent_id=active_a.id,
+            disposition=disposition,
+            evidence_ref="F13-TENANT",
+            operator_id="op:dpo",
+        )
+
+    # Ordinary post-migration withdrawal must also be rejected cleanly.
+    assert client.post(f"{base}/me/consents/a/withdraw").json()["purge"] == "scheduled"
+    cid = uuid.UUID(jobs[0][2])
+    with pytest.raises(ValueError, match="non-legacy"):
+        reconcile_legacy_withdrawal(
+            session,
+            tenant_id=tenant.id,
+            consent_id=cid,
+            disposition=disposition,
+            evidence_ref="F13-ORD",
+            operator_id="op:dpo",
+        )
+    session.expire_all()
+    row = session.get(Consent, cid)
+    assert row is not None and row.purged_at is None and row.legacy_unreconciled is False
+    assert len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all()) == 1
+    assert has_active_consent(session, alice.id, SCOPE_CONTRIBUTION_MAP) is True
+    assert session.exec(select(AuditLog).where(AuditLog.action == "consent.purge_reconciled")).all() == []
+
+    # The scheduled worker subsequently completes the ordinary withdrawal exactly once.
+    assert asyncio.run(worker_module.purge_member_job({}, *jobs[0]))["status"] == "purged"
+    session.expire_all()
+    done = session.get(Consent, cid)
+    assert done is not None and done.purged_at is not None
+    assert len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all()) == 0
+    assert has_active_consent(session, alice.id, SCOPE_CONTRIBUTION_MAP) is False
+    purge_audits = session.exec(
+        select(AuditLog).where(
+            AuditLog.tenant_id == tenant.id,
+            AuditLog.action == "member.personal_data_purged",
+        )
+    ).all()
+    assert len(purge_audits) == 1
