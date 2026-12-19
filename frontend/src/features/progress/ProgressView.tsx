@@ -13,6 +13,11 @@ import {
   metaString,
 } from "@/shared/lib/format";
 
+function formatWeekStart(value: string): string {
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(value);
+  return match ? match[1] : value;
+}
+
 function MilestoneCard({
   metric,
 }: {
@@ -101,38 +106,62 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
         <h2 className="text-xl font-semibold">
           Last {data.weeks} weeks (issues and merged PRs)
         </h2>
-        <div className="mt-4 overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <caption className="caption-top pb-2 text-left text-sm muted">
-              Each weekly value is a count; its sample size n equals that count.
-              All bars share one scale.
-            </caption>
+        <p id="weekly-table-note" className="muted mt-2 text-sm">
+          Each weekly value is a count; its sample size n equals that count. All
+          bars share one scale.
+        </p>
+        <div className="mt-4 overflow-x-auto" data-testid="weekly-table-scroll">
+          <table
+            className="w-full text-left text-sm"
+            aria-describedby="weekly-table-note"
+          >
             <thead>
               <tr className="border-b border-[var(--border)]">
-                <th className="py-2 pr-4">Week starting</th>
-                <th className="py-2 pr-4">Issues opened</th>
-                <th className="py-2 pr-4">Issues closed</th>
-                <th className="py-2 pr-4">PRs merged</th>
+                <th scope="col" className="whitespace-nowrap py-2 pr-4">
+                  Week starting
+                </th>
+                <th scope="col" className="py-2 pr-4">
+                  Issues opened
+                </th>
+                <th scope="col" className="py-2 pr-4">
+                  Issues closed
+                </th>
+                <th scope="col" className="py-2 pr-4">
+                  PRs merged
+                </th>
               </tr>
             </thead>
             <tbody>
-              {data.series.map((week) => (
-                <tr
-                  key={week.week_start}
-                  className="border-b border-[var(--border)]"
-                >
-                  <td className="py-2 pr-4 break-all">{week.week_start}</td>
-                  <td className="py-2 pr-4">
-                    {weeklyBar(week.issues_opened, "bg-sky-700")}
-                  </td>
-                  <td className="py-2 pr-4">
-                    {weeklyBar(week.issues_closed, "bg-emerald-700")}
-                  </td>
-                  <td className="py-2 pr-4">
-                    {weeklyBar(week.prs_merged, "bg-violet-700")}
-                  </td>
-                </tr>
-              ))}
+              {data.series.map((week) => {
+                const weekLabel = formatWeekStart(week.week_start);
+                const isIsoDate = weekLabel !== week.week_start;
+                return (
+                  <tr
+                    key={week.week_start}
+                    className="border-b border-[var(--border)]"
+                  >
+                    <td
+                      className={`py-2 pr-4 ${isIsoDate ? "whitespace-nowrap" : "break-all"}`}
+                    >
+                      <time dateTime={week.week_start} title={week.week_start}>
+                        {weekLabel}
+                        {isIsoDate ? (
+                          <span className="sr-only"> ({week.week_start})</span>
+                        ) : null}
+                      </time>
+                    </td>
+                    <td className="py-2 pr-4">
+                      {weeklyBar(week.issues_opened, "bg-sky-700")}
+                    </td>
+                    <td className="py-2 pr-4">
+                      {weeklyBar(week.issues_closed, "bg-emerald-700")}
+                    </td>
+                    <td className="py-2 pr-4">
+                      {weeklyBar(week.prs_merged, "bg-violet-700")}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
