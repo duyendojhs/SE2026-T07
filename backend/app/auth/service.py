@@ -8,6 +8,7 @@ from typing import Any, cast
 
 from sqlmodel import Session, func, select
 
+from app.consents.service import ingestion_purge_eligibility
 from app.core.config import settings
 from app.models import Installation, Member, Repository, Tenant
 
@@ -71,9 +72,10 @@ def ensure_member(
         session.add(member)
         session.flush()
     else:
-        member.login = login
-        member.display_name = display_name or member.display_name
-        session.add(member)
+        if ingestion_purge_eligibility(session, tenant_id, member.id) != "withdrawn":
+            member.login = login
+            member.display_name = display_name or member.display_name
+            session.add(member)
     return member
 
 

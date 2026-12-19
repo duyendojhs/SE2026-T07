@@ -12,8 +12,17 @@ from sqlmodel import Session, func, select
 
 from app.audit.service import AuditService
 from app.auth.oauth import GitHubOAuthError
+from app.auth.service import resolve_login_workspace
 from app.auth.session import decode_session_token
+from app.consents.service import (
+    SCOPE_AI_SIGNAL,
+    SCOPE_CONTRIBUTION_MAP,
+    SCOPE_INGESTION,
+    grant_consent,
+    withdraw_consent,
+)
 from app.core.config import settings
+from app.ingestion.retention import purge_member_personal_data
 from app.models import AuditLog, Installation, Member, Repository, Tenant
 
 SESSION_COOKIE = "gpc_session"
@@ -319,3 +328,142 @@ def test_two_installations_are_isolated_tenants_and_members_join_as_member(
     suspended = harness.login("bob-login")
     assert suspended.status_code in {302, 307}
     assert suspended.headers["location"].endswith("/not-authorized")
+
+
+def test_profile_refresh_preserves_withdrawn_identity_and_scopes_to_tenant(
+    harness: Harness,
+) -> None:
+    harness.add_installation(7001, "alpha")
+    harness.add_installation(7002, "beta")
+    harness.add_code("a-install", user_id=11, login="alice", listed_installation_ids=[7001])
+    harness.add_code("b-install", user_id=11, login="alice", listed_installation_ids=[7002])
+    assert harness.install("a-install", 7001).status_code in {302, 307}
+    assert harness.install("b-install", 7002).status_code in {302, 307}
+
+    alpha = _tenant(harness.session, "alpha-7001")
+    beta = _tenant(harness.session, "beta-7002")
+    alice_alpha = _member(harness.session, alpha, "alice")
+    alice_beta = _member(harness.session, beta, "alice")
+    assert alice_alpha is not None and alice_beta is not None
+
+    # No consent history yet: profile refresh updates normally.
+    res = resolve_login_workspace(
+        harness.session,
+        user={"id": 11, "login": "alice-renamed", "name": "Alice New"},
+        installation_ids=[7001],
+    )
+    assert res is not None
+    harness.session.commit()
+    harness.session.refresh(alice_alpha)
+    assert alice_alpha.login == "alice-renamed"
+    assert alice_alpha.display_name == "Alice New"
+
+    # Withdraw only contribution_map and ai_signal: profile refresh still updates.
+    for scope in (SCOPE_CONTRIBUTION_MAP, SCOPE_AI_SIGNAL):
+        grant_consent(harness.session, alpha.id, alice_alpha.id, scope)
+        withdraw_consent(harness.session, alpha.id, alice_alpha.id, scope)
+    harness.session.commit()
+    assert (
+        resolve_login_workspace(
+            harness.session,
+            user={"id": 11, "login": "alice", "name": "Alice Kept"},
+            installation_ids=[7001],
+        )
+        is not None
+    )
+    harness.session.commit()
+    harness.session.refresh(alice_alpha)
+    assert alice_alpha.login == "alice"
+    assert alice_alpha.display_name == "Alice Kept"
+
+    # Withdraw ingestion and purge in tenant alpha only.
+    grant_consent(harness.session, alpha.id, alice_alpha.id, SCOPE_INGESTION)
+    withdraw_consent(harness.session, alpha.id, alice_alpha.id, SCOPE_INGESTION)
+    harness.session.commit()
+    purge_member_personal_data(
+        harness.session, tenant_id=alpha.id, member_id=alice_alpha.id
+    )
+    harness.session.expire_all()
+    purged_alpha = harness.session.get(Member, alice_alpha.id)
+    assert purged_alpha is not None
+    withdrawn_login = purged_alpha.login
+    assert withdrawn_login.startswith("withdrawn-")
+    assert purged_alpha.display_name is None
+    assert purged_alpha.active is False
+
+    # Repeated login refresh and installation refresh must NOT restore identity.
+    for _ in range(2):
+        login_res = resolve_login_workspace(
+            harness.session,
+            user={"id": 11, "login": "alice", "name": "Synthetic Alice"},
+            installation_ids=[7001],
+        )
+        assert login_res is not None
+        assert login_res[1].role == "owner"
+        harness.session.commit()
+    harness.add_code("a-reinstall", user_id=11, login="alice", listed_installation_ids=[7001])
+    assert harness.install("a-reinstall", 7001).status_code in {302, 307}
+    harness.session.expire_all()
+    after_refresh = harness.session.get(Member, alice_alpha.id)
+    assert after_refresh is not None
+    assert after_refresh.login == withdrawn_login
+    assert after_refresh.display_name is None
+    assert after_refresh.active is False
+    assert after_refresh.role == "owner"
+
+    # Same GitHub account in tenant beta is unaffected.
+    assert (
+        resolve_login_workspace(
+            harness.session,
+            user={"id": 11, "login": "alice-beta", "name": "Alice Beta"},
+            installation_ids=[7002],
+        )
+        is not None
+    )
+    harness.session.commit()
+    harness.session.refresh(alice_beta)
+    assert alice_beta.login == "alice-beta"
+    assert alice_beta.display_name == "Alice Beta"
+
+    # Explicit ingestion re-grant allows profile refresh again without auto-reactivation.
+    grant_consent(harness.session, alpha.id, alice_alpha.id, SCOPE_INGESTION)
+    harness.session.commit()
+    relogin = resolve_login_workspace(
+        harness.session,
+        user={"id": 11, "login": "alice", "name": "Alice Returned"},
+        installation_ids=[7001],
+    )
+    assert relogin is not None
+    harness.session.commit()
+    harness.session.refresh(alice_alpha)
+    assert alice_alpha.login == "alice"
+    assert alice_alpha.display_name == "Alice Returned"
+    assert alice_alpha.active is False
+
+
+def test_inactive_member_without_withdrawal_still_refreshes_profile(
+    harness: Harness,
+) -> None:
+    harness.add_installation(7003, "gamma")
+    harness.add_code("g-install", user_id=12, login="carol", listed_installation_ids=[7003])
+    assert harness.install("g-install", 7003).status_code in {302, 307}
+    gamma = _tenant(harness.session, "gamma-7003")
+    carol = _member(harness.session, gamma, "carol")
+    assert carol is not None
+    carol.active = False
+    harness.session.add(carol)
+    harness.session.commit()
+
+    assert (
+        resolve_login_workspace(
+            harness.session,
+            user={"id": 12, "login": "carol-new", "name": "Carol Updated"},
+            installation_ids=[7003],
+        )
+        is not None
+    )
+    harness.session.commit()
+    harness.session.refresh(carol)
+    assert carol.login == "carol-new"
+    assert carol.display_name == "Carol Updated"
+    assert carol.active is False
