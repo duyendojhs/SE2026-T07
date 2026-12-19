@@ -63,9 +63,18 @@ def _withdrawn_login(member_id: uuid.UUID) -> str:
 def _purge_withdrawn_ingestion_members(session: Session) -> int:
     """24h backstop: purge members whose ingestion consent was withdrawn
     and not re-granted, and who are not yet anonymized."""
-    members = session.exec(select(Member).where(Member.active == True)).all()
+    members = session.exec(
+        select(Member)
+        .where(Member.active == True)
+        .order_by(cast(Any, Member.tenant_id), cast(Any, Member.id))
+    ).all()
     purged = 0
     for member in members:
+        if (
+            ingestion_purge_eligibility(session, member.tenant_id, member.id)
+            != "withdrawn"
+        ):
+            continue
         status, _counts = execute_member_purge(
             session,
             tenant_id=member.tenant_id,
@@ -222,20 +231,32 @@ def execute_member_purge(
             return "skipped_stale", zero_counts
 
     withdrawn_login = _withdrawn_login(member_id)
-    if not member.active and member.login == withdrawn_login:
-        return "skipped_already_purged", zero_counts
-
-    login = member.login
-
     tenant_pulse_rows = session.exec(
         select(PulseResponse).where(PulseResponse.tenant_id == tenant_id)
     ).all()
     keys = {
         respondent_key_for(member_id, row.week_start) for row in tenant_pulse_rows
     }
+    doomed = [row for row in tenant_pulse_rows if row.respondent_key in keys]
+    consents = session.exec(
+        select(Consent).where(
+            Consent.tenant_id == tenant_id,
+            Consent.member_id == member_id,
+            Consent.withdrawn_at == None,
+        )
+    ).all()
+    if (
+        not member.active
+        and member.login == withdrawn_login
+        and member.display_name is None
+        and not doomed
+        and not consents
+    ):
+        return "skipped_already_purged", zero_counts
+
+    login = member.login
     pulse_deleted = 0
-    if keys:
-        doomed = [row for row in tenant_pulse_rows if row.respondent_key in keys]
+    if doomed:
         for row in doomed:
             session.delete(row)
         pulse_deleted = len(doomed)
@@ -275,13 +296,6 @@ def execute_member_purge(
         anonymized += len(touched)
     session.flush()
 
-    consents = session.exec(
-        select(Consent).where(
-            Consent.tenant_id == tenant_id,
-            Consent.member_id == member_id,
-            Consent.withdrawn_at == None,
-        )
-    ).all()
     now = utcnow()
     for consent in consents:
         consent.withdrawn_at = now

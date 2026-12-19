@@ -389,23 +389,103 @@ def test_worker_purge_member_job_skips_wrong_tenant_and_missing_withdrawal(
     )
     assert bad_id["status"] == "skipped_stale"
     # Unrelated scope withdrawal does not satisfy ingestion purge.
+    unrelated = Consent(
+        tenant_id=tenant_a.id,
+        member_id=alice.id,
+        scope_item="contribution_map",
+        consent_version=1,
+        withdrawn_at=alice.created_at,
+    )
+    session.add(unrelated)
+    session.commit()
+    session.refresh(unrelated)
+    wrong_scope = asyncio.run(
+        worker_module.purge_member_job({}, str(tenant_a.id), str(alice.id))
+    )
+    assert wrong_scope["status"] == "skipped_stale"
+    # Even when alice IS withdrawn on ingestion, a valid non-matching consent UUID is stale.
     session.add(
         Consent(
             tenant_id=tenant_a.id,
             member_id=alice.id,
-            scope_item="contribution_map",
+            scope_item="ingestion",
             consent_version=1,
             withdrawn_at=alice.created_at,
         )
     )
     session.commit()
-    wrong_scope = asyncio.run(
-        worker_module.purge_member_job({}, str(tenant_a.id), str(alice.id))
+    mismatched_uuid = asyncio.run(
+        worker_module.purge_member_job(
+            {}, str(tenant_a.id), str(alice.id), str(unrelated.id)
+        )
     )
-    assert wrong_scope["status"] == "skipped_stale"
+    assert mismatched_uuid["status"] == "skipped_stale"
     session.expire_all()
     still = session.get(Member, alice.id)
     assert still is not None and still.login == "alice" and still.active is True
+
+
+def test_cycle2_purge_without_relogin_cleans_new_pulse_and_consents(
+    session: Session, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import date
+
+    from app.api.pulse import respondent_key_for
+    from app.consents.service import grant_consent, withdraw_consent
+    from app.models import Consent, Member, PulseResponse
+
+    tenant, _repo = _seed(session, slug="worker-purge-cycle2")
+    alice = Member(tenant_id=tenant.id, github_id=9103, login="alice", role="member")
+    session.add(alice)
+    session.commit()
+    session.refresh(alice)
+
+    monkeypatch.setattr(worker_module, "engine", engine)
+    c1, _ = grant_consent(session, tenant.id, alice.id, "ingestion")
+    withdraw_consent(session, tenant.id, alice.id, "ingestion")
+    session.commit()
+    first = asyncio.run(
+        worker_module.purge_member_job({}, str(tenant.id), str(alice.id), str(c1.id))
+    )
+    assert first["status"] == "purged"
+
+    # Re-grant ingestion without logging back in, submit pulse, grant scope b, withdraw again.
+    c2, _ = grant_consent(session, tenant.id, alice.id, "ingestion")
+    grant_consent(session, tenant.id, alice.id, "contribution_map")
+    session.add(
+        PulseResponse(
+            tenant_id=tenant.id,
+            week_start=date(2026, 12, 7),
+            respondent_key=respondent_key_for(alice.id, date(2026, 12, 7)),
+            satisfaction=4,
+            learning=4,
+            support=4,
+        )
+    )
+    withdraw_consent(session, tenant.id, alice.id, "ingestion")
+    session.commit()
+
+    second = asyncio.run(
+        worker_module.purge_member_job({}, str(tenant.id), str(alice.id), str(c2.id))
+    )
+    assert second["status"] == "purged"
+    assert second["pulse_deleted"] == 1
+    assert second["consents_withdrawn"] == 1
+    retry = asyncio.run(
+        worker_module.purge_member_job({}, str(tenant.id), str(alice.id), str(c2.id))
+    )
+    assert retry["status"] == "skipped_already_purged"
+    session.expire_all()
+    assert session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all() == []
+    active_b = session.exec(
+        select(Consent).where(
+            Consent.tenant_id == tenant.id,
+            Consent.member_id == alice.id,
+            Consent.scope_item == "contribution_map",
+            Consent.withdrawn_at == None,
+        )
+    ).all()
+    assert active_b == []
 
 
 def test_enqueue_member_purge_uses_consent_generation_job_id(
