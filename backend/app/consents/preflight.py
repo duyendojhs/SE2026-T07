@@ -24,7 +24,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--require-migrated",
         action="store_true",
-        help="Fail if consents.purged_at does not exist yet.",
+        help="Fail if consents.purged_at or consents.legacy_unreconciled is missing.",
     )
     args = parser.parse_args(argv)
     with Session(engine) as session:
