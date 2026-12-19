@@ -376,10 +376,24 @@ def test_profile_refresh_preserves_withdrawn_identity_and_scopes_to_tenant(
     assert alice_alpha.login == "alice"
     assert alice_alpha.display_name == "Alice Kept"
 
-    # Withdraw ingestion and purge in tenant alpha only.
+    # Withdraw ingestion (WITHDRAWN_PENDING_PURGE, before purge runs): must block refresh.
     grant_consent(harness.session, alpha.id, alice_alpha.id, SCOPE_INGESTION)
     withdraw_consent(harness.session, alpha.id, alice_alpha.id, SCOPE_INGESTION)
     harness.session.commit()
+    assert (
+        resolve_login_workspace(
+            harness.session,
+            user={"id": 11, "login": "alice-renamed-pending", "name": "Pending Name"},
+            installation_ids=[7001],
+        )
+        is not None
+    )
+    harness.session.commit()
+    harness.session.refresh(alice_alpha)
+    assert alice_alpha.login == "alice"
+    assert alice_alpha.display_name == "Alice Kept"
+
+    # Now purge in tenant alpha only (WITHDRAWN_PURGED).
     purge_member_personal_data(
         harness.session, tenant_id=alpha.id, member_id=alice_alpha.id
     )

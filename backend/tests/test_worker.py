@@ -488,6 +488,161 @@ def test_cycle2_purge_without_relogin_cleans_new_pulse_and_consents(
     assert active_b == []
 
 
+def test_legacy_two_arg_job_rejects_ambiguous_pending_and_skips_completed(
+    session: Session, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import timedelta
+
+    from app.consents.service import grant_consent, withdraw_consent
+    from app.models import Consent, Member
+
+    tenant, _repo = _seed(session, slug="worker-legacy-2arg")
+    alice = Member(tenant_id=tenant.id, github_id=9104, login="alice", role="member")
+    session.add(alice)
+    session.commit()
+    session.refresh(alice)
+
+    monkeypatch.setattr(worker_module, "engine", engine)
+    # Two pending withdrawn rows without a target UUID -> ambiguous no-op.
+    c1, _ = grant_consent(session, tenant.id, alice.id, "ingestion")
+    withdraw_consent(session, tenant.id, alice.id, "ingestion")
+    c2 = Consent(
+        tenant_id=tenant.id,
+        member_id=alice.id,
+        scope_item="ingestion",
+        consent_version=1,
+        granted_at=c1.granted_at + timedelta(seconds=1),
+        withdrawn_at=c1.granted_at + timedelta(seconds=2),
+    )
+    session.add(c2)
+    session.commit()
+    session.refresh(c2)
+
+    ambiguous = asyncio.run(
+        worker_module.purge_member_job({}, str(tenant.id), str(alice.id))
+    )
+    assert ambiguous["status"] == "skipped_ambiguous"
+    session.expire_all()
+    assert session.get(Member, alice.id).login == "alice"  # type: ignore[union-attr]
+
+    # Targeted 3-arg job resolves both pending rows atomically.
+    resolved = asyncio.run(
+        worker_module.purge_member_job({}, str(tenant.id), str(alice.id), str(c2.id))
+    )
+    assert resolved["status"] == "purged"
+    session.expire_all()
+    assert session.get(Consent, c1.id).purged_at is not None  # type: ignore[union-attr]
+    assert session.get(Consent, c2.id).purged_at is not None  # type: ignore[union-attr]
+
+    # Subsequent legacy 2-arg job sees all rows completed -> no-op.
+    completed = asyncio.run(
+        worker_module.purge_member_job({}, str(tenant.id), str(alice.id))
+    )
+    assert completed["status"] == "skipped_already_purged"
+
+
+def test_ambiguous_legacy_withdrawal_is_preserved_and_inventoried_without_pii(
+    session: Session,
+) -> None:
+    from app.ingestion.retention import (
+        inventory_ingestion_withdrawals,
+        run_retention,
+    )
+    from app.models import Consent, Member
+
+    tenant, _repo = _seed(session, slug="worker-legacy-inventory")
+    alice = Member(
+        tenant_id=tenant.id,
+        github_id=9105,
+        login="legacy-alice",
+        display_name="Legacy Alice",
+        active=False,
+    )
+    session.add(alice)
+    session.commit()
+    session.refresh(alice)
+    legacy = Consent(
+        tenant_id=tenant.id,
+        member_id=alice.id,
+        scope_item="ingestion",
+        consent_version=1,
+        withdrawn_at=alice.created_at,
+        purged_at=None,
+    )
+    session.add(legacy)
+    session.commit()
+
+    report = inventory_ingestion_withdrawals(session)
+    assert all(isinstance(v, int) for v in report.values())
+    assert report["total_ingestion_withdrawn"] == 1
+    assert report["pending_unpurged"] == 1
+    assert report["ambiguous_inactive_or_unverified"] == 1
+    assert "legacy-alice" not in str(report)
+    assert str(alice.id) not in str(report)
+
+    # Automatic sweep must NOT destructively purge or guess purged_at.
+    counts = run_retention(session)
+    assert counts["members_purged"] == 0
+    session.expire_all()
+    assert session.get(Consent, legacy.id).purged_at is None  # type: ignore[union-attr]
+    assert session.get(Member, alice.id).login == "legacy-alice"  # type: ignore[union-attr]
+
+
+def test_invalid_consent_state_fails_closed(session: Session) -> None:
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+
+    from app.consents.service import (
+        InvalidConsentStateError,
+        ingestion_authorization_state,
+    )
+    from app.models import Member, utcnow
+
+    tenant, _repo = _seed(session, slug="worker-invalid-consent")
+    alice = Member(tenant_id=tenant.id, github_id=9106, login="alice", role="member")
+    session.add(alice)
+    session.commit()
+    session.refresh(alice)
+
+    with pytest.raises(IntegrityError):
+        session.execute(
+            text(
+                "INSERT INTO consents "
+                "(id, tenant_id, member_id, scope_item, consent_version, granted_at, withdrawn_at, purged_at) "
+                "VALUES (:id, :tid, :mid, 'ingestion', 1, :ts, NULL, :ts)"
+            ),
+            {
+                "id": "11111111-1111-1111-1111-111111111111",
+                "tid": str(tenant.id),
+                "mid": str(alice.id),
+                "ts": utcnow().isoformat(),
+            },
+        )
+        session.flush()
+    session.rollback()
+
+    # In-memory invalid row also fails closed in the service classifier.
+    session.expire_all()
+    from app.models import Consent
+
+    bad = Consent(
+        tenant_id=tenant.id,
+        member_id=alice.id,
+        scope_item="ingestion",
+        consent_version=1,
+        withdrawn_at=None,
+        purged_at=utcnow(),
+    )
+    with pytest.MonkeyPatch.context() as mp:
+        class _FakeResult:
+            def all(self) -> list[Consent]:
+                return [bad]
+
+        mp.setattr(session, "exec", lambda *_a, **_kw: _FakeResult())
+        with pytest.raises(InvalidConsentStateError):
+            ingestion_authorization_state(session, tenant.id, alice.id)
+
+
 def test_enqueue_member_purge_uses_consent_generation_job_id(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

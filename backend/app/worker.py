@@ -101,6 +101,7 @@ async def purge_member_job(
                 member_id=uuid.UUID(member_id),
                 expected_withdrawn_consent_id=expected_id,
                 require_withdrawn_ingestion=True,
+                allow_multiple_pending=False,
             )
         except ValueError:
             return {"status": "not_found"}

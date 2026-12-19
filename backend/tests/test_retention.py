@@ -196,6 +196,7 @@ def test_purge_member_personal_data(session: Session) -> None:
     assert refreshed.active is False
     consent = session.exec(select(Consent)).one()
     assert consent.withdrawn_at is not None
+    assert consent.purged_at is None  # ai_signal is not an ingestion purge obligation
     actions = [a.action for a in session.exec(select(AuditLog)).all()]
     assert "member.personal_data_purged" in actions
 
@@ -254,6 +255,16 @@ def test_purge_member_is_scoped_to_tenant_and_scrubs_assignees(session: Session)
     assert other_member.active is True
     other_consent = session.get(Consent, consent_b.id)
     assert other_consent is not None and other_consent.withdrawn_at is None
+    assert other_consent.purged_at is None
+    purged_consent_a = session.exec(
+        select(Consent).where(
+            Consent.tenant_id == tenant_a.id,
+            Consent.member_id == member_a.id,
+            Consent.scope_item == "ingestion",
+        )
+    ).one()
+    assert purged_consent_a.withdrawn_at is not None
+    assert purged_consent_a.purged_at is not None
     audits_b = session.exec(
         select(AuditLog).where(
             AuditLog.tenant_id == tenant_b.id,

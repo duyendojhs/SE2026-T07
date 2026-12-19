@@ -161,6 +161,7 @@ async def withdraw_my_consent(
                 member_id=member_id,
                 expected_withdrawn_consent_id=consent.id,
                 require_withdrawn_ingestion=True,
+                allow_multiple_pending=True,
             )
             response["purge"] = (
                 "completed"
