@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -22,6 +20,12 @@ from app.ingestion.normalizer import (
     normalize_issue,
     normalize_pull_request,
     normalize_review,
+)
+from app.ingestion.privacy import (
+    WithdrawalFilter,
+    canonical_payload_hash,
+    load_withdrawal_filter,
+    redact_payload_for_withdrawal,
 )
 from app.models import (
     Comment,
@@ -72,13 +76,16 @@ class BackfillService:
             "pr_commits_linked": 0,
         }
         self.errors: list[str] = []
-        self._ai_flag: bool | None = None
 
     def _ai_enabled(self) -> bool:
-        """ADR-013 gate, evaluated once per run (unanimous consent (c))."""
-        if self._ai_flag is None:
-            self._ai_flag = ai_flag_enabled(self.session, self.tenant_id)
-        return self._ai_flag
+        """ADR-013 gate, evaluated fresh per locked write batch (unanimous consent (c))."""
+        return ai_flag_enabled(self.session, self.tenant_id)
+
+    def _current_withdrawal_filter(self) -> WithdrawalFilter:
+        """Lock tenant members in ascending id order and reload withdrawal state."""
+        return load_withdrawal_filter(
+            self.session, self.tenant_id, lock_members=True
+        )
 
     def run(self, *, days: int | None = None) -> BackfillResult:
         since = utcnow() - timedelta(days=days or settings.backfill_days)
@@ -169,14 +176,20 @@ class BackfillService:
                 "direction": "desc",
             },
         ):
+            wf = self._current_withdrawal_filter()
             for item in page:
                 if is_pull_request_payload(item):
                     continue
-                data = normalize_issue(item, tenant_id=self.tenant_id, repo_id=self.repo.id)
+                data = normalize_issue(
+                    item,
+                    tenant_id=self.tenant_id,
+                    repo_id=self.repo.id,
+                    withdrawal_filter=wf,
+                )
                 self._upsert_issue(data)
                 numbers.add(data["number"])
                 self.counts["issues"] += 1
-                self._store_raw_event("backfill.issue", item)
+                self._store_raw_event("backfill.issue", item, wf=wf)
             self._audit("issues", len(page))
         self._touch_cursor("issues")
         return numbers
@@ -192,20 +205,25 @@ class BackfillService:
                 "per_page": 100,
             },
         ):
+            wf = self._current_withdrawal_filter()
+            ai_on = self._ai_enabled()
             for item in page:
                 updated = item.get("updated_at")
                 if updated and _parse(updated) < since:
                     continue
                 data = normalize_pull_request(
-                    item, tenant_id=self.tenant_id, repo_id=self.repo.id
+                    item,
+                    tenant_id=self.tenant_id,
+                    repo_id=self.repo.id,
+                    withdrawal_filter=wf,
                 )
-                if not self._ai_enabled():
+                if not ai_on:
                     data["ai_signal"] = False
                     data["ai_signal_reason"] = None
                 self._upsert_pull_request(data)
                 numbers.add(data["number"])
                 self.counts["pull_requests"] += 1
-                self._store_raw_event("backfill.pull_request", item)
+                self._store_raw_event("backfill.pull_request", item, wf=wf)
             self._audit("pull_requests", len(page))
         self._touch_cursor("pull_requests")
         return numbers
@@ -255,17 +273,24 @@ class BackfillService:
             pr = self._get_pr(number)
             if pr is None:
                 return
+            wf = self._current_withdrawal_filter()
             for item in page:
-                data = normalize_review(item, tenant_id=self.tenant_id, pr_id=pr.id)
+                data = normalize_review(
+                    item,
+                    tenant_id=self.tenant_id,
+                    pr_id=pr.id,
+                    withdrawal_filter=wf,
+                )
                 self._upsert_review(data)
                 self.counts["reviews"] += 1
-                self._store_raw_event("backfill.review", item)
+                self._store_raw_event("backfill.review", item, wf=wf)
 
     def _ingest_comments(self, number: int) -> None:
         for page in self.client.paginate(
             f"/repos/{self.repo.full_name}/issues/{number}/comments",
             params={"per_page": 100},
         ):
+            wf = self._current_withdrawal_filter()
             for item in page:
                 data = normalize_comment(
                     item,
@@ -273,25 +298,33 @@ class BackfillService:
                     repo_id=self.repo.id,
                     parent_type="pr" if self._get_pr(number) else "issue",
                     parent_id=number,
+                    withdrawal_filter=wf,
                 )
                 self._upsert_comment(data)
                 self.counts["comments"] += 1
-                self._store_raw_event("backfill.comment", item)
+                self._store_raw_event("backfill.comment", item, wf=wf)
 
     def _ingest_commits(self, since: datetime) -> None:
         for page in self.client.paginate(
             f"/repos/{self.repo.full_name}/commits",
             params={"since": since.isoformat(), "per_page": 100},
         ):
+            wf = self._current_withdrawal_filter()
+            ai_on = self._ai_enabled()
             for item in page:
-                data = normalize_commit(item, tenant_id=self.tenant_id, repo_id=self.repo.id)
-                if not self._ai_enabled():
+                data = normalize_commit(
+                    item,
+                    tenant_id=self.tenant_id,
+                    repo_id=self.repo.id,
+                    withdrawal_filter=wf,
+                )
+                if not ai_on:
                     data["ai_coauthored"] = False
                 self._upsert_commit(data)
                 if data["ai_coauthored"]:
                     self._apply_trailer_signal(data["sha"])
                 self.counts["commits"] += 1
-                self._store_raw_event("backfill.commit", item)
+                self._store_raw_event("backfill.commit", item, wf=wf)
             self._audit("commits", len(page))
         self._touch_cursor("commits")
 
@@ -324,12 +357,19 @@ class BackfillService:
             f"/repos/{self.repo.full_name}/pulls/{number}/commits",
             params={"per_page": 100},
         ):
+            wf = self._current_withdrawal_filter()
+            ai_on = self._ai_enabled()
             for item in page:
-                data = normalize_commit(item, tenant_id=self.tenant_id, repo_id=self.repo.id)
+                data = normalize_commit(
+                    item,
+                    tenant_id=self.tenant_id,
+                    repo_id=self.repo.id,
+                    withdrawal_filter=wf,
+                )
                 data["pr_id"] = pr.id
                 if data.get("ai_coauthored"):
                     any_trailer = True
-                if not self._ai_enabled():
+                if not ai_on:
                     data["ai_coauthored"] = False
                 self._upsert_commit(data)
                 linked_shas.append(data["sha"])
@@ -425,15 +465,22 @@ class BackfillService:
             )
         ).first()
 
-    def _store_raw_event(self, event_type: str, payload: dict[str, Any]) -> None:
+    def _store_raw_event(
+        self,
+        event_type: str,
+        payload: dict[str, Any],
+        *,
+        wf: WithdrawalFilter | None = None,
+    ) -> None:
         clean, _ = strip_payload(payload)
-        encoded = json.dumps(clean, sort_keys=True, separators=(",", ":"), default=str)
+        if wf is not None and not wf.is_empty:
+            clean, _ = redact_payload_for_withdrawal(clean, wf)
         event = RawEvent(
             tenant_id=self.tenant_id,
             repo_id=self.repo.id,
             event_type=event_type,
             payload_json=clean,
-            payload_hash=hashlib.sha256(encoded.encode("utf-8")).hexdigest(),
+            payload_hash=canonical_payload_hash(clean),
         )
         self.session.add(event)
 
