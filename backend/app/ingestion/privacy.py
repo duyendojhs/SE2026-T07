@@ -37,7 +37,11 @@ from typing import Any, cast
 
 from sqlmodel import Session, select
 
-from app.consents.service import CONSENT_VERSION, SCOPE_INGESTION
+from app.consents.service import (
+    CONSENT_VERSION,
+    SCOPE_INGESTION,
+    lock_tenant_members,
+)
 from app.models import Consent, Member
 
 # Keys whose value is a GitHub actor object or list of actor objects.
@@ -257,15 +261,17 @@ def load_withdrawal_filter(
     the global lock order with ``execute_member_purge`` and ``consents`` to
     prevent deadlocks and lost purges on PostgreSQL).
     """
-    member_stmt = (
-        select(Member)
-        .where(Member.tenant_id == tenant_id)
-        .order_by(cast(Any, Member.id).asc())
-        .execution_options(populate_existing=True)
-    )
     if lock_members:
-        member_stmt = member_stmt.with_for_update()
-    members = list(session.exec(member_stmt).all())
+        members = lock_tenant_members(session, tenant_id)
+    else:
+        members = list(
+            session.exec(
+                select(Member)
+                .where(Member.tenant_id == tenant_id)
+                .order_by(cast(Any, Member.id).asc())
+                .execution_options(populate_existing=True)
+            ).all()
+        )
     if not members:
         return WithdrawalFilter()
 

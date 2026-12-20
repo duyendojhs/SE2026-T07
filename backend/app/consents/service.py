@@ -20,11 +20,11 @@ creates a new row and history is kept.
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import Any, cast
 
 from sqlmodel import Session, select
 
-from app.models import Commit, Consent, Member, PullRequest, utcnow
+from app.models import Commit, Consent, Member, PullRequest, Tenant, utcnow
 
 SCOPE_INGESTION = "ingestion"
 SCOPE_CONTRIBUTION_MAP = "contribution_map"
@@ -63,6 +63,52 @@ def alias_for(scope: str) -> str:
     return _ALIAS_BY_SCOPE[scope]
 
 
+def lock_tenant_members(
+    session: Session, tenant_id: uuid.UUID
+) -> list[Member]:
+    """Lock the tenant row and currently visible member rows in ascending id order.
+
+    Acquires ``Tenant`` with ``FOR NO KEY UPDATE`` and then existing ``Member``
+    rows for the tenant with ``FOR UPDATE`` (``populate_existing=True``).
+
+    Guarantees and limits under PostgreSQL ``READ COMMITTED``:
+    - **Cooperating callers:** serializes paths that acquire this helper first
+      (``execute_member_purge``, ``run_retention``,
+      ``reconcile_legacy_withdrawal``, and ``load_withdrawal_filter`` with
+      ``lock_members=True`` used by webhook intake, replay, and backfill),
+      including when the tenant currently has 0 ``Member`` rows, preventing
+      cross-member lock inversions (e.g., ``M2.id < M1.id``) among those paths.
+    - **Existing rows:** blocks concurrent updates and ``lock_member`` calls
+      (``grant_consent``, ``withdraw_consent``, existing-member refresh in
+      ``ensure_member``) plus FK checks referencing the locked ``Member`` rows
+      until the holding transaction ends.
+    - **New inserts allowed:** ``FOR NO KEY UPDATE`` on ``Tenant`` is
+      compatible with FK ``FOR KEY SHARE`` checks, so this helper does **not**
+      block phantom ``Member`` inserts (nor subsequent consent writes on those
+      newly inserted rows).
+    - **Visibility timing:** newly inserted ``Member`` rows committed after
+      this statement's snapshot are absent from the returned list and unlocked
+      for the remainder of the current call.
+    - **Deferred obligations:** withdrawals recorded for concurrently inserted
+      members are handled by their queued purge job or a subsequent retention
+      sweep rather than the in-flight locked pass.
+    """
+    session.exec(
+        select(Tenant.id)
+        .where(Tenant.id == tenant_id)
+        .with_for_update(key_share=True)
+    ).first()
+    return list(
+        session.exec(
+            select(Member)
+            .where(Member.tenant_id == tenant_id)
+            .order_by(cast(Any, Member.id).asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).all()
+    )
+
+
 def lock_member(
     session: Session, tenant_id: uuid.UUID, member_id: uuid.UUID
 ) -> Member | None:
@@ -91,7 +137,11 @@ def active_consent(
     ]
     if tenant_id is not None:
         conditions.append(Consent.tenant_id == tenant_id)
-    return session.exec(select(Consent).where(*conditions)).first()
+    return session.exec(
+        select(Consent)
+        .where(*conditions)
+        .execution_options(populate_existing=True)
+    ).first()
 
 
 class InvalidConsentStateError(RuntimeError):

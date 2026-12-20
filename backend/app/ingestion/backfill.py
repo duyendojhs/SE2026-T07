@@ -331,34 +331,47 @@ class BackfillService:
     def _ingest_pr_commits(self, number: int) -> None:
         """Link PR commits to their PR and backfill real PR size fields.
 
-        Commit metrics must come from these original PR commits, not the
-        single squash commit left on the default branch (#101). The
-        ADR-013 gate applies exactly as in `_ingest_commits`.
+        Fetch size and commit pages BEFORE acquiring tenant member locks or
+        mutating ``pr`` (prevents PullRequest -> Member lock-order inversions,
+        including via SQLAlchemy implicit autoflush).
         """
         pr = self._get_pr(number)
         if pr is None:
             return
+        pr_id = pr.id
+        size: dict[str, Any] | None = None
         size_fetch = getattr(self.client, "pull_request_size", None)
         if size_fetch is not None:
             size = size_fetch(self.repo.full_name, number)
-            if size:
-                for size_field in ("additions", "deletions"):
-                    value = size.get(size_field)
-                    if isinstance(value, int):
-                        setattr(pr, size_field, value)
-                changed = size.get("changedFiles")
-                if isinstance(changed, int):
-                    pr.changed_files = changed
-                self.session.add(pr)
-                self.session.flush()
+        pages = list(
+            self.client.paginate(
+                f"/repos/{self.repo.full_name}/pulls/{number}/commits",
+                params={"per_page": 100},
+            )
+        )
+
+        # Acquire tenant Member locks FIRST before mutating PullRequest or Commit.
+        wf = self._current_withdrawal_filter()
+        ai_on = self._ai_enabled()
+        pr = self.session.exec(
+            select(PullRequest)
+            .where(PullRequest.id == pr_id)
+            .execution_options(populate_existing=True)
+        ).first()
+        if pr is None:
+            return
+        if size:
+            for size_field in ("additions", "deletions"):
+                value = size.get(size_field)
+                if isinstance(value, int):
+                    setattr(pr, size_field, value)
+            changed = size.get("changedFiles")
+            if isinstance(changed, int):
+                pr.changed_files = changed
+            self.session.add(pr)
         linked_shas: list[str] = []
         any_trailer = False
-        for page in self.client.paginate(
-            f"/repos/{self.repo.full_name}/pulls/{number}/commits",
-            params={"per_page": 100},
-        ):
-            wf = self._current_withdrawal_filter()
-            ai_on = self._ai_enabled()
+        for page in pages:
             for item in page:
                 data = normalize_commit(
                     item,
@@ -374,7 +387,7 @@ class BackfillService:
                 self._upsert_commit(data)
                 linked_shas.append(data["sha"])
                 self.counts["pr_commits_linked"] += 1
-        if any_trailer and self._ai_enabled() and not pr.ai_signal:
+        if any_trailer and ai_on and not pr.ai_signal:
             pr.ai_signal = True
             pr.ai_signal_reason = "trailer"
             self.session.add(pr)
