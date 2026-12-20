@@ -23,7 +23,7 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Any, cast
 
-from sqlalchemy import column, inspect, or_, table
+from sqlalchemy import column, func, inspect, or_, table
 from sqlalchemy import select as sa_select
 from sqlmodel import Session, select
 
@@ -38,6 +38,7 @@ from app.consents.service import (
 from app.ingestion.privacy import (
     canonical_payload_hash,
     filter_for_single_member,
+    is_withdrawn_placeholder_login,
     redact_payload_for_withdrawal,
 )
 from app.models import (
@@ -794,6 +795,13 @@ def execute_member_purge(
     try:
         login = member.login
         display_name = member.display_name
+        has_real_login = bool(login and not is_withdrawn_placeholder_login(login))
+        login_lower = login.lower() if has_real_login else None
+        display_name_lower = (
+            display_name.lower()
+            if display_name and not is_withdrawn_placeholder_login(display_name)
+            else None
+        )
         pulse_deleted = 0
         if doomed:
             for row in doomed:
@@ -809,33 +817,51 @@ def execute_member_purge(
             (Comment, "author_login", False),
             (Commit, "author_login", False),
         ):
-            column = getattr(model, login_attr)
+            targets: set[str] = set()
+            if login_lower is not None:
+                targets.add(login_lower)
+            if model is Commit and display_name_lower is not None:
+                targets.add(display_name_lower)
+            if not targets and not (clears_assignees and login_lower is not None):
+                continue
+
             tenant_column = cast(Any, model.tenant_id)
-            matched = session.exec(
-                select(model).where(tenant_column == tenant_id, column == login)
-            ).all()
-            touched: dict[uuid.UUID, Any] = {
-                cast(Any, item).id: item for item in matched
-            }
-            if clears_assignees:
+            touched: dict[uuid.UUID, Any] = {}
+            if targets:
+                column = getattr(model, login_attr)
+                matched = session.exec(
+                    select(model).where(
+                        tenant_column == tenant_id,
+                        func.lower(column).in_(sorted(targets)),
+                    )
+                ).all()
+                for item in matched:
+                    touched[cast(Any, item).id] = item
+            if clears_assignees and login_lower is not None:
                 candidates = session.exec(
                     select(model).where(tenant_column == tenant_id)
                 ).all()
                 for item in candidates:
                     assignees = list(cast(Any, item).assignee_logins or [])
-                    item_changed = False
-                    if login in assignees:
-                        cast(Any, item).assignee_logins = [
-                            entry for entry in assignees if entry != login
-                        ]
-                        item_changed = True
-                    if getattr(item, "closed_by_login", None) == login:
+                    filtered = [
+                        entry
+                        for entry in assignees
+                        if not (
+                            isinstance(entry, str) and entry.lower() == login_lower
+                        )
+                    ]
+                    item_changed = len(filtered) != len(assignees)
+                    if item_changed:
+                        cast(Any, item).assignee_logins = filtered
+                    closed_by = getattr(item, "closed_by_login", None)
+                    if isinstance(closed_by, str) and closed_by.lower() == login_lower:
                         item.closed_by_login = None
                         item_changed = True
                     if item_changed:
                         touched[cast(Any, item).id] = item
             for item in touched.values():
-                if getattr(item, login_attr) == login:
+                raw_val = getattr(item, login_attr)
+                if isinstance(raw_val, str) and raw_val.lower() in targets:
                     setattr(item, login_attr, None)
                 session.add(item)
             anonymized += len(touched)
