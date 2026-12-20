@@ -1347,3 +1347,56 @@ def test_f06_singular_actors_and_installation_account_intake_purge_replay(
         )
         assert old_ch is True and old_ev["requested_reviewer"] is None
         assert new_ch is False and new_ev["requested_reviewer"] == alice_obj
+
+
+def test_f05_stale_identity_map_refresh_and_lock_helper(session: Session, engine: Any) -> None:
+    """F05: execute_member_purge refreshes preloaded rows and active_consent avoids stale cache."""
+    from app.consents.service import active_consent, lock_tenant_members
+
+    tenant, _install, repo, alice, _bob = _seed_workspace(
+        session, slug="f05-stale", install_id=57101, repo_gh_id=67101
+    )
+    with Session(engine) as s1:
+        _c, _ = grant_consent(s1, tenant.id, alice.id, "ingestion")
+        s1.commit()
+        # Preload Consent into s1's identity map.
+        assert active_consent(s1, alice.id, "ingestion", tenant_id=tenant.id) is not None
+        now = datetime.now(UTC)
+        iss = Issue(
+            tenant_id=tenant.id,
+            repo_id=repo.id,
+            github_id=7501,
+            number=1,
+            title="Stale",
+            state="open",
+            author_login=None,
+            assignee_logins=[],
+            created_at=now,
+            updated_at=now,
+        )
+        s1.add(iss)
+        s1.commit()
+        # Cache iss with author_login=None in s1.
+        _ = iss.author_login
+
+        # External session withdraws consent and adds Alice onto the issue.
+        with Session(engine) as s2:
+            withdraw_consent(s2, tenant.id, alice.id, "ingestion")
+            iss2 = s2.exec(select(Issue).where(Issue.github_id == 7501)).one()
+            iss2.author_login = "alice"
+            iss2.assignee_logins = ["alice"]
+            s2.add(iss2)
+            s2.commit()
+
+        # s1 MUST observe the fresh withdrawn consent and fresh Issue PII.
+        assert active_consent(s1, alice.id, "ingestion", tenant_id=tenant.id) is None
+        locked = lock_tenant_members(s1, tenant.id)
+        assert [m.id for m in locked] == sorted(m.id for m in locked)
+        st, _ = execute_member_purge(
+            s1, tenant_id=tenant.id, member_id=alice.id, require_withdrawn_ingestion=True
+        )
+        assert st == "purged"
+
+    with Session(engine) as fresh:
+        iss_f = fresh.exec(select(Issue).where(Issue.github_id == 7501)).one()
+        assert iss_f.author_login is None and iss_f.assignee_logins == []

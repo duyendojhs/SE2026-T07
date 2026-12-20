@@ -2,11 +2,20 @@
 
 import uuid
 from datetime import UTC, date, datetime, timedelta
+from unittest.mock import patch
 
+import pytest
 from sqlmodel import Session, select
 
 from app.api.pulse import respondent_key_for
-from app.ingestion.retention import purge_member_personal_data, run_retention
+from app.audit.service import AuditService
+from app.consents.service import InvalidConsentStateError, grant_consent, withdraw_consent
+from app.ingestion import retention as retention_mod
+from app.ingestion.retention import (
+    execute_member_purge,
+    purge_member_personal_data,
+    run_retention,
+)
 from app.models import (
     AuditLog,
     Consent,
@@ -282,3 +291,343 @@ def test_purge_member_is_scoped_to_tenant_and_scrubs_assignees(session: Session)
         assert "member not found in tenant" in str(exc)
     else:  # pragma: no cover - defensive
         raise AssertionError("cross-tenant purge must be rejected")
+
+
+def test_run_retention_audit_failure_rolls_back_and_retry_succeeds(
+    engine: object, session: Session
+) -> None:
+    """F08 Exp A: Audit failure rolls back expired cleanup; retry deletes and audits."""
+    tenant, repo, member = _seed(session, "f08-audit-rollback")
+    old = NOW - timedelta(days=105)
+    session.add(
+        RawEvent(
+            tenant_id=tenant.id,
+            repo_id=repo.id,
+            delivery_id="f08-expired-raw",
+            event_type="issues",
+            payload_json={"action": "opened"},
+            payload_hash="h-f08",
+            received_at=old,
+        )
+    )
+    session.add(
+        PulseResponse(
+            tenant_id=tenant.id,
+            week_start=old.date(),
+            respondent_key=respondent_key_for(member.id, old.date()),
+            satisfaction=3,
+            learning=3,
+            support=3,
+            created_at=old,
+        )
+    )
+    session.commit()
+
+    with (
+        patch.object(AuditService, "append", side_effect=RuntimeError("audit unavailable")),
+        pytest.raises(RuntimeError, match="audit unavailable"),
+    ):
+        run_retention(session, now=NOW)
+
+    with Session(engine) as fresh:  # type: ignore[arg-type]
+        assert len(fresh.exec(select(RawEvent).where(RawEvent.tenant_id == tenant.id)).all()) == 1
+        assert len(fresh.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all()) == 1
+        assert len(fresh.exec(select(AuditLog).where(AuditLog.tenant_id == tenant.id)).all()) == 0
+
+    counts = run_retention(session, now=NOW)
+    assert counts["raw_events_deleted"] == 1
+    assert counts["pulse_deleted"] == 1
+
+    with Session(engine) as fresh:  # type: ignore[arg-type]
+        assert len(fresh.exec(select(RawEvent).where(RawEvent.tenant_id == tenant.id)).all()) == 0
+        assert len(fresh.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all()) == 0
+        audits = fresh.exec(select(AuditLog).where(AuditLog.tenant_id == tenant.id)).all()
+        assert [a.action for a in audits] == ["retention.run"]
+
+
+def test_run_retention_second_purge_failure_rolls_back_entire_sweep(
+    engine: object, session: Session
+) -> None:
+    """F08 Exp B: Failure during second purge rolls back expired rows and first purge."""
+    tenant, repo, alice = _seed(session, "f08-partial-purge")
+    bob = session.exec(
+        select(Member).where(Member.tenant_id == tenant.id, Member.login == "bob-member")
+    ).one()
+    old = NOW - timedelta(days=105)
+    session.add(
+        RawEvent(
+            tenant_id=tenant.id,
+            repo_id=repo.id,
+            delivery_id="f08-partial-raw",
+            event_type="issues",
+            payload_json={"action": "opened"},
+            payload_hash="h-f08-p",
+            received_at=old,
+        )
+    )
+    session.add(
+        PulseResponse(
+            tenant_id=tenant.id,
+            week_start=old.date(),
+            respondent_key=respondent_key_for(alice.id, old.date()),
+            satisfaction=4,
+            learning=4,
+            support=4,
+            created_at=old,
+        )
+    )
+    for member in (alice, bob):
+        grant_consent(session, tenant.id, member.id, "ingestion")
+        withdraw_consent(session, tenant.id, member.id, "ingestion")
+    session.commit()
+
+    calls = 0
+
+    def _fail_second(*args: object, **kwargs: object) -> tuple[str, dict[str, int]]:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("second purge fault")
+        return execute_member_purge(*args, **kwargs)  # type: ignore[arg-type]
+
+    with (
+        patch.object(retention_mod, "execute_member_purge", side_effect=_fail_second),
+        pytest.raises(RuntimeError, match="second purge fault"),
+    ):
+        run_retention(session, now=NOW)
+
+    with Session(engine) as fresh:  # type: ignore[arg-type]
+        assert len(fresh.exec(select(RawEvent).where(RawEvent.tenant_id == tenant.id)).all()) == 1
+        assert len(fresh.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all()) == 1
+        consents = fresh.exec(select(Consent).where(Consent.tenant_id == tenant.id)).all()
+        assert sum(c.purged_at is not None for c in consents) == 0
+        assert fresh.exec(select(AuditLog).where(AuditLog.tenant_id == tenant.id)).all() == []
+
+
+def test_execute_member_purge_eligibility_error_respects_commit_ownership(
+    engine: object, session: Session
+) -> None:
+    """commit=True rolls back on eligibility error; commit=False preserves caller tx."""
+    tenant, repo, alice = _seed(session, "f08-elig-owner")
+    grant_consent(session, tenant.id, alice.id, "ingestion")
+    withdraw_consent(session, tenant.id, alice.id, "ingestion")
+    session.commit()
+
+    with (
+        patch.object(
+            retention_mod,
+            "ingestion_purge_eligibility",
+            side_effect=InvalidConsentStateError("corrupt state"),
+        ),
+        pytest.raises(InvalidConsentStateError),
+    ):
+        execute_member_purge(
+            session,
+            tenant_id=tenant.id,
+            member_id=alice.id,
+            require_withdrawn_ingestion=True,
+            commit=True,
+        )
+
+    # Caller-owned transaction (commit=False) must NOT rollback unrelated pending work.
+    sentinel = _issue(tenant.id, repo.id, 99901, NOW, "keep-me")
+    session.add(sentinel)
+    session.flush()
+    with (
+        patch.object(
+            retention_mod,
+            "ingestion_purge_eligibility",
+            side_effect=InvalidConsentStateError("corrupt state"),
+        ),
+        pytest.raises(InvalidConsentStateError),
+    ):
+        execute_member_purge(
+            session,
+            tenant_id=tenant.id,
+            member_id=alice.id,
+            require_withdrawn_ingestion=True,
+            commit=False,
+        )
+    session.commit()
+
+    with Session(engine) as fresh:  # type: ignore[arg-type]
+        kept = fresh.exec(select(Issue).where(Issue.github_id == 99901)).first()
+        assert kept is not None and kept.author_login == "keep-me"
+
+
+def test_run_retention_anonymizes_issue_fields_under_autoflush_false(
+    engine: object,
+) -> None:
+    """Single-pass Issue anonymization preserves counts even with autoflush=False."""
+    with Session(engine, autoflush=False) as s:  # type: ignore[arg-type]
+        tenant, repo, _alice = _seed(s, "f05-autoflush-off")
+        old = NOW - timedelta(days=400)
+        issue = Issue(
+            tenant_id=tenant.id,
+            repo_id=repo.id,
+            github_id=77701,
+            number=1,
+            title="Old issue",
+            state="closed",
+            author_login="alice-member",
+            closed_by_login="bob-member",
+            assignee_logins=["alice-member", "bob-member"],
+            created_at=old,
+            updated_at=old,
+        )
+        s.add(issue)
+        s.commit()
+
+        counts = run_retention(s, now=NOW)
+        assert counts["logins_anonymized"] == 3
+
+    with Session(engine) as fresh:  # type: ignore[arg-type]
+        row = fresh.exec(select(Issue).where(Issue.github_id == 77701)).one()
+        assert row.author_login is None
+        assert row.closed_by_login is None
+        assert row.assignee_logins == []
+
+
+def test_run_retention_empty_sweep_closes_transaction_and_no_warning(
+    engine: object,
+) -> None:
+    """Empty sweep emits no legacy warning and leaves no open transaction."""
+    with patch.object(retention_mod.logger, "warning") as warn, Session(engine) as s:  # type: ignore[arg-type]
+        counts = run_retention(s, now=NOW)
+        assert counts == {
+            "raw_events_deleted": 0,
+            "pulse_deleted": 0,
+            "metrics_daily_deleted": 0,
+            "summaries_deleted": 0,
+            "findings_soft_deleted": 0,
+            "logins_anonymized": 0,
+            "members_purged": 0,
+        }
+        assert s.in_transaction() is False
+        assert warn.call_count == 0
+
+
+def test_run_retention_f09_global_legacy_warning_and_session_state(
+    engine: object,
+) -> None:
+    """F09: Global legacy warning stays visible across tenants with zero PII."""
+    old = NOW - timedelta(days=105)
+    with Session(engine) as s:  # type: ignore[arg-type]
+        ta = Tenant(slug="f09-a", name="F09 A")
+        s.add(ta)
+        s.flush()
+        ma = Member(tenant_id=ta.id, github_id=9101, login="legacy-alice", active=False)
+        s.add(ma)
+        s.flush()
+        grant_consent(s, ta.id, ma.id, "ingestion")
+        ca, _ = withdraw_consent(s, ta.id, ma.id, "ingestion")
+        ca.legacy_unreconciled = True
+        s.add(ca)
+        s.commit()
+        ta_id, ma_id, ca_id = ta.id, ma.id, ca.id
+
+    # 1. Legacy-only tenant: warns once with count 1 and closes empty transaction.
+    with patch.object(retention_mod.logger, "warning") as warn, Session(engine) as s:  # type: ignore[arg-type]
+        counts = run_retention(s, now=NOW)
+        assert counts["members_purged"] == 0
+        assert s.in_transaction() is False
+        assert warn.call_count == 1
+        assert warn.call_args[0][1] == 1
+
+    # 2. Legacy-only tenant A + expired RawEvent tenant B: warning MUST remain 1.
+    with Session(engine) as s:  # type: ignore[arg-type]
+        tb = Tenant(slug="f09-b", name="F09 B")
+        s.add(tb)
+        s.flush()
+        inst_b = Installation(tenant_id=tb.id, installation_id=9201, account_login="f09-org-b")
+        s.add(inst_b)
+        s.flush()
+        repo_b = Repository(
+            tenant_id=tb.id,
+            installation_id=inst_b.id,
+            github_id=9301,
+            full_name="f09-org-b/repo",
+        )
+        s.add(repo_b)
+        s.flush()
+        s.add(
+            RawEvent(
+                tenant_id=tb.id,
+                repo_id=repo_b.id,
+                delivery_id="f09-exp-b",
+                event_type="issues",
+                payload_json={"action": "opened"},
+                payload_hash="h-f09-b",
+                received_at=old,
+            )
+        )
+        s.commit()
+        tb_id = tb.id
+
+    with patch.object(retention_mod.logger, "warning") as warn, Session(engine) as s:  # type: ignore[arg-type]
+        counts = run_retention(s, now=NOW)
+        assert counts["raw_events_deleted"] == 1
+        assert counts["members_purged"] == 0
+        assert s.in_transaction() is False
+        assert warn.call_count == 1
+        msg = warn.call_args[0][0] % warn.call_args[0][1:]
+        assert "1 ambiguous legacy withdrawal" in msg
+        for secret in (str(ta_id), str(ma_id), str(ca_id), "legacy-alice"):
+            assert secret not in msg
+
+    # 3 & 4. Multiple tenants with legacy rows + ordinary pending withdrawal mixed in.
+    with Session(engine) as s:  # type: ignore[arg-type]
+        tc = Tenant(slug="f09-c", name="F09 C")
+        s.add(tc)
+        s.flush()
+        mc1 = Member(tenant_id=tc.id, github_id=9401, login="legacy-c1", active=False)
+        mc2 = Member(tenant_id=tc.id, github_id=9402, login="ordinary-c2", active=True)
+        s.add_all([mc1, mc2])
+        s.flush()
+        grant_consent(s, tc.id, mc1.id, "ingestion")
+        c_leg_c, _ = withdraw_consent(s, tc.id, mc1.id, "ingestion")
+        c_leg_c.legacy_unreconciled = True
+        s.add(c_leg_c)
+        grant_consent(s, tc.id, mc2.id, "ingestion")
+        withdraw_consent(s, tc.id, mc2.id, "ingestion")
+        s.commit()
+        c_leg_c_id = c_leg_c.id
+
+    with patch.object(retention_mod.logger, "warning") as warn, Session(engine) as s:  # type: ignore[arg-type]
+        counts = run_retention(s, now=NOW)
+        assert counts["members_purged"] == 1
+        assert s.in_transaction() is False
+        assert warn.call_count == 1
+        assert warn.call_args[0][1] == 2
+
+    # 6. Repeated sweep keeps accurate warning count and never reconciles/purges legacy.
+    with patch.object(retention_mod.logger, "warning") as warn, Session(engine) as s:  # type: ignore[arg-type]
+        counts = run_retention(s, now=NOW)
+        assert counts["members_purged"] == 0
+        assert s.in_transaction() is False
+        assert warn.call_count == 1
+        assert warn.call_args[0][1] == 2
+
+    with Session(engine) as fresh:  # type: ignore[arg-type]
+        assert fresh.exec(select(AuditLog).where(AuditLog.tenant_id == ta_id)).all() == []
+        assert [a.action for a in fresh.exec(select(AuditLog).where(AuditLog.tenant_id == tb_id)).all()] == [
+            "retention.run"
+        ]
+        for lid in (ca_id, c_leg_c_id):
+            row = fresh.get(Consent, lid)
+            assert row is not None and row.legacy_unreconciled is True and row.purged_at is None
+
+    # 5. Once legacy rows are cleared, warning count drops to 0.
+    with Session(engine) as s:  # type: ignore[arg-type]
+        for lid in (ca_id, c_leg_c_id):
+            row = s.get(Consent, lid)
+            assert row is not None
+            row.legacy_unreconciled = False
+            row.purged_at = NOW
+            s.add(row)
+        s.commit()
+
+    with patch.object(retention_mod.logger, "warning") as warn, Session(engine) as s:  # type: ignore[arg-type]
+        run_retention(s, now=NOW)
+        assert s.in_transaction() is False
+        assert warn.call_count == 0
