@@ -110,8 +110,9 @@ async def github_webhook(
     # worker is unavailable (local dev without compose), process inline
     # so the event is never silently dropped.
     if not await enqueue_webhook_event(x_github_delivery):
-        process_raw_event(session, event)
-        session.commit()
+        result = process_raw_event(session, event, skip_if_processed=True)
+        if result != "error":
+            session.commit()
         # Inline fallback path has no worker/Redis: refresh findings now.
         execute_rules(session, installation.tenant_id)
     return {"status": "accepted"}

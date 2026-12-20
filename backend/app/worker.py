@@ -35,9 +35,10 @@ async def process_webhook_event(ctx: dict[str, Any], delivery_id: str) -> str:
             return "not_found"
         if event.processed_at is not None:
             return "already_processed"
-        result = process_raw_event(session, event)
-        session.commit()
         tenant_id = event.tenant_id
+        result = process_raw_event(session, event, skip_if_processed=True)
+        if result != "error":
+            session.commit()
     # Debounced rule run; when Redis scheduling fails run inline so the
     # findings still converge to the new facts.
     if tenant_id is not None and not await enqueue_tenant_rules(

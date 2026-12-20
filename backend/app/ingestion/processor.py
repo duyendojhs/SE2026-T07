@@ -7,41 +7,20 @@ so both paths behave identically.
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from sqlmodel import Session, select
 
 from app.ingestion.normalizer import (
+    _actor_login,
     is_pull_request_payload,
     normalize_issue,
     normalize_pull_request,
 )
 from app.ingestion.privacy import (
-    WithdrawalFilter,
     canonical_payload_hash,
     load_withdrawal_filter,
     redact_payload_for_withdrawal,
 )
 from app.models import Issue, PullRequest, RawEvent, Repository, utcnow
-
-
-def _sender_login(
-    payload: dict,
-    withdrawal_filter: WithdrawalFilter | None = None,
-    event_received_at: datetime | None = None,
-) -> str | None:
-    sender = payload.get("sender")
-    if isinstance(sender, dict):
-        if (
-            withdrawal_filter is not None
-            and withdrawal_filter.is_actor_suppressed(
-                sender, event_received_at=event_received_at
-            )
-        ):
-            return None
-        login = sender.get("login")
-        return str(login) if login else None
-    return None
 
 
 def _upsert(session: Session, model: type, *conditions: object, data: dict) -> None:
@@ -54,13 +33,42 @@ def _upsert(session: Session, model: type, *conditions: object, data: dict) -> N
     session.add(existing)
 
 
-def process_raw_event(session: Session, event: RawEvent) -> str:
+def process_raw_event(
+    session: Session,
+    event: RawEvent,
+    *,
+    skip_if_processed: bool = False,
+) -> str:
     """Normalize one webhook payload into metadata rows.
 
     Returns a short result token. Never raises for unsupported events:
     unknown types are marked processed and reported as ``ignored``.
+    Lock order is strictly ``Member -> RawEvent -> activity`` so a stale
+    in-memory ``RawEvent`` can never overwrite a concurrent purge.
     Caller owns commit/rollback.
     """
+    event_id = event.id
+    tenant_id = event.tenant_id
+
+    # 1. Lock tenant members FIRST (matches execute_member_purge / consents)
+    #    and reload current withdrawal state fresh from DB.
+    wf = load_withdrawal_filter(session, tenant_id, lock_members=True)
+
+    # 2. Lock and refresh RawEvent strictly AFTER member locks so we never
+    #    read stale payload_json, received_at, repo_id, or processed_at from
+    #    SQLAlchemy's identity map.
+    fresh_event = session.exec(
+        select(RawEvent)
+        .where(RawEvent.id == event_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).first()
+    if fresh_event is None:
+        return "not_found"
+    if skip_if_processed and fresh_event.processed_at is not None:
+        return "already_processed"
+    event = fresh_event
+
     if event.repo_id is None:
         event.processed_at = utcnow()
         session.add(event)
@@ -72,9 +80,6 @@ def process_raw_event(session: Session, event: RawEvent) -> str:
         return "skipped_no_repo"
 
     raw_payload = event.payload_json or {}
-    # Lock tenant members FIRST (matches execute_member_purge / consents lock
-    # order) and recheck current withdrawal state before writing any rows.
-    wf = load_withdrawal_filter(session, event.tenant_id, lock_members=True)
     event_received_at = event.received_at
     if not wf.is_empty and raw_payload:
         redacted, raw_changed = redact_payload_for_withdrawal(
@@ -115,8 +120,8 @@ def process_raw_event(session: Session, event: RawEvent) -> str:
                     if sender_suppressed:
                         data["closed_by_login"] = None
                     else:
-                        closer = _sender_login(
-                            payload, wf, event_received_at
+                        closer = _actor_login(
+                            sender_obj, wf, event_received_at
                         ) or data.get("closed_by_login")
                         if closer:
                             data["closed_by_login"] = closer
