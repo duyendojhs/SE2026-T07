@@ -7,6 +7,8 @@ so both paths behave identically.
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from sqlmodel import Session, select
 
 from app.ingestion.normalizer import (
@@ -14,12 +16,29 @@ from app.ingestion.normalizer import (
     normalize_issue,
     normalize_pull_request,
 )
+from app.ingestion.privacy import (
+    WithdrawalFilter,
+    canonical_payload_hash,
+    load_withdrawal_filter,
+    redact_payload_for_withdrawal,
+)
 from app.models import Issue, PullRequest, RawEvent, Repository, utcnow
 
 
-def _sender_login(payload: dict) -> str | None:
+def _sender_login(
+    payload: dict,
+    withdrawal_filter: WithdrawalFilter | None = None,
+    event_received_at: datetime | None = None,
+) -> str | None:
     sender = payload.get("sender")
     if isinstance(sender, dict):
+        if (
+            withdrawal_filter is not None
+            and withdrawal_filter.is_actor_suppressed(
+                sender, event_received_at=event_received_at
+            )
+        ):
+            return None
         login = sender.get("login")
         return str(login) if login else None
     return None
@@ -52,7 +71,24 @@ def process_raw_event(session: Session, event: RawEvent) -> str:
         session.add(event)
         return "skipped_no_repo"
 
-    payload = event.payload_json or {}
+    raw_payload = event.payload_json or {}
+    # Lock tenant members FIRST (matches execute_member_purge / consents lock
+    # order) and recheck current withdrawal state before writing any rows.
+    wf = load_withdrawal_filter(session, event.tenant_id, lock_members=True)
+    event_received_at = event.received_at
+    if not wf.is_empty and raw_payload:
+        redacted, raw_changed = redact_payload_for_withdrawal(
+            raw_payload, wf, event_received_at=event_received_at
+        )
+        if raw_changed:
+            event.payload_json = redacted
+            event.payload_hash = canonical_payload_hash(redacted)
+            payload = redacted
+        else:
+            payload = raw_payload
+    else:
+        payload = raw_payload
+
     try:
         if event.event_type == "issues":
             issue_payload = payload.get("issue") or {}
@@ -60,23 +96,43 @@ def process_raw_event(session: Session, event: RawEvent) -> str:
                 result = "pull_request_in_issues_skipped"
             else:
                 data = normalize_issue(
-                    issue_payload, tenant_id=event.tenant_id, repo_id=repo.id
+                    issue_payload,
+                    tenant_id=event.tenant_id,
+                    repo_id=repo.id,
+                    withdrawal_filter=wf,
+                    event_received_at=event_received_at,
                 )
                 action = str(payload.get("action") or "")
+                sender_obj = raw_payload.get("sender")
+                sender_suppressed = wf.is_actor_suppressed(
+                    sender_obj, event_received_at=event_received_at
+                )
+                raw_closed_by = (raw_payload.get("issue") or {}).get("closed_by")
+                closed_by_suppressed = wf.is_actor_suppressed(
+                    raw_closed_by, event_received_at=event_received_at
+                )
                 if action == "closed":
-                    # The webhook sender is the account that closed the issue;
-                    # the embedded issue payload may come from a different actor.
-                    closer = _sender_login(payload) or data.get("closed_by_login")
-                    if closer:
-                        data["closed_by_login"] = closer
+                    if sender_suppressed:
+                        data["closed_by_login"] = None
                     else:
-                        data.pop("closed_by_login", None)
+                        closer = _sender_login(
+                            payload, wf, event_received_at
+                        ) or data.get("closed_by_login")
+                        if closer:
+                            data["closed_by_login"] = closer
+                        elif closed_by_suppressed:
+                            data["closed_by_login"] = None
+                        else:
+                            data.pop("closed_by_login", None)
                 elif action == "reopened":
                     data["closed_by_login"] = None
                 elif data.get("closed_by_login") is None:
-                    # Later events (label, edit, assign) often omit `closed_by`;
-                    # never wipe an attribution already recorded.
-                    data.pop("closed_by_login", None)
+                    if closed_by_suppressed:
+                        data["closed_by_login"] = None
+                    else:
+                        # Later events (label, edit, assign) often omit `closed_by`;
+                        # never wipe an attribution already recorded.
+                        data.pop("closed_by_login", None)
                 if action == "milestoned":
                     data["milestone_assigned_at"] = utcnow()
                 elif action == "demilestoned":
@@ -97,6 +153,8 @@ def process_raw_event(session: Session, event: RawEvent) -> str:
                 payload.get("pull_request") or {},
                 tenant_id=event.tenant_id,
                 repo_id=repo.id,
+                withdrawal_filter=wf,
+                event_received_at=event_received_at,
             )
             _upsert(
                 session,

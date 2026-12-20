@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 
 from fastapi import APIRouter, Header, HTTPException, Request, status
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 
 from app.api.deps import DbSession
@@ -13,9 +13,14 @@ from app.audit.service import AuditService
 from app.core.config import settings
 from app.github.allowed_endpoints import strip_payload
 from app.github.webhook import verify_signature
+from app.ingestion.privacy import (
+    canonical_payload_hash,
+    load_withdrawal_filter,
+    redact_payload_for_withdrawal,
+)
 from app.ingestion.processor import process_raw_event
 from app.ingestion.queue import enqueue_webhook_event
-from app.models import Installation, ProcessedDelivery, RawEvent, Repository
+from app.models import Installation, ProcessedDelivery, RawEvent, Repository, utcnow
 from app.rules.runner import execute_rules
 
 router = APIRouter(prefix="/api/v1/webhooks", tags=["webhooks"])
@@ -66,15 +71,23 @@ async def github_webhook(
             )
         ).first()
 
+    received_at = utcnow()
     clean, _ = strip_payload(payload)
-    encoded = json.dumps(clean, sort_keys=True, separators=(",", ":"), default=str)
+    # Lock tenant members before checking consent and sanitizing the payload
+    # so concurrent withdrawal cannot slip withdrawn identifiers into RawEvent.
+    wf = load_withdrawal_filter(session, installation.tenant_id, lock_members=True)
+    if not wf.is_empty:
+        clean, _ = redact_payload_for_withdrawal(
+            clean, wf, event_received_at=received_at
+        )
     event = RawEvent(
         tenant_id=installation.tenant_id,
         repo_id=repo.id if repo else None,
         delivery_id=x_github_delivery,
         event_type=x_github_event[:100],
         payload_json=clean,
-        payload_hash=hashlib.sha256(encoded.encode("utf-8")).hexdigest(),
+        payload_hash=canonical_payload_hash(clean),
+        received_at=received_at,
     )
     session.add(event)
     session.add(ProcessedDelivery(delivery_id=x_github_delivery))
@@ -86,7 +99,13 @@ async def github_webhook(
         resource=x_github_event[:100],
         request_payload={"delivery_id": x_github_delivery, "event": x_github_event},
     )
-    session.commit()
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        if session.get(ProcessedDelivery, x_github_delivery) is not None:
+            return {"status": "duplicate"}
+        raise
     # Async path: the worker normalizes the stored event. If Redis/the
     # worker is unavailable (local dev without compose), process inline
     # so the event is never silently dropped.
