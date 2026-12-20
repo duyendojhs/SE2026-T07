@@ -743,3 +743,400 @@ def test_failed_event_retry_rechecks_withdrawal_before_writing(
     issue = session.exec(select(Issue).where(Issue.github_id == 6001)).one()
     assert issue.author_login is None
     assert issue.assignee_logins == []
+
+
+def test_f02_case_insensitive_purge_immediately_after_purge(session: Session) -> None:
+    """F02: Member.login='alice' must purge 'Alice'/'ALICE' across all fields immediately."""
+    t1, _i1, r1, alice, _bob = _seed_workspace(
+        session, slug="f02-t1", install_id=56001, repo_gh_id=66011
+    )
+    t2, _i2, r2, _a2, _b2 = _seed_workspace(
+        session, slug="f02-t2", install_id=56002, repo_gh_id=66012, alice_login="Alice"
+    )
+    grant_consent(session, t1.id, alice.id, "ingestion")
+    session.commit()
+
+    now = datetime.now(UTC)
+    pr1 = PullRequest(
+        tenant_id=t1.id,
+        repo_id=r1.id,
+        github_id=7101,
+        number=1,
+        title="Case PR",
+        state="open",
+        author_login="Alice",
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(pr1)
+    session.flush()
+    session.add_all(
+        [
+            Issue(
+                tenant_id=t1.id,
+                repo_id=r1.id,
+                github_id=7001,
+                number=1,
+                title="Case issue",
+                state="closed",
+                author_login="Alice",
+                closed_by_login="ALICE",
+                assignee_logins=["Alice", "bob"],
+                created_at=now,
+                updated_at=now,
+            ),
+            Review(
+                tenant_id=t1.id,
+                pr_id=pr1.id,
+                github_id=7201,
+                reviewer_login="aLiCe",
+                state="APPROVED",
+                submitted_at=now,
+            ),
+            Comment(
+                tenant_id=t1.id,
+                repo_id=r1.id,
+                github_id=7301,
+                parent_type="issue",
+                parent_id=1,
+                author_login="ALICE",
+                created_at=now,
+                updated_at=now,
+            ),
+            Commit(
+                tenant_id=t1.id,
+                repo_id=r1.id,
+                sha="case-sha-1",
+                author_login="Alice",
+                committed_at=now,
+                message_subject="login case",
+            ),
+            Commit(
+                tenant_id=t1.id,
+                repo_id=r1.id,
+                sha="case-sha-2",
+                author_login="alice example",  # matches display_name case-insensitively
+                committed_at=now,
+                message_subject="display name case",
+            ),
+            # Unrelated tenant row must stay untouched.
+            Issue(
+                tenant_id=t2.id,
+                repo_id=r2.id,
+                github_id=7999,
+                number=1,
+                title="Other tenant",
+                state="open",
+                author_login="Alice",
+                closed_by_login="Alice",
+                assignee_logins=["Alice"],
+                created_at=now,
+                updated_at=now,
+            ),
+        ]
+    )
+    session.commit()
+
+    withdraw_consent(session, t1.id, alice.id, "ingestion")
+    session.commit()
+    status, counts = execute_member_purge(
+        session, tenant_id=t1.id, member_id=alice.id, require_withdrawn_ingestion=True
+    )
+    assert status == "purged"
+    # Issue counts once despite matching author_login, closed_by_login, and assignee_logins.
+    assert counts["logins_anonymized"] == 6
+    session.expire_all()
+
+    iss1 = session.exec(select(Issue).where(Issue.github_id == 7001)).one()
+    assert (iss1.author_login, iss1.closed_by_login, iss1.assignee_logins) == (
+        None,
+        None,
+        ["bob"],
+    )
+    assert session.exec(select(PullRequest).where(PullRequest.github_id == 7101)).one().author_login is None
+    assert session.exec(select(Review).where(Review.github_id == 7201)).one().reviewer_login is None
+    assert session.exec(select(Comment).where(Comment.github_id == 7301)).one().author_login is None
+    assert session.exec(select(Commit).where(Commit.sha == "case-sha-1")).one().author_login is None
+    assert session.exec(select(Commit).where(Commit.sha == "case-sha-2")).one().author_login is None
+
+    # Tenant 2 untouched.
+    iss2 = session.exec(select(Issue).where(Issue.github_id == 7999)).one()
+    assert (iss2.author_login, iss2.closed_by_login, iss2.assignee_logins) == (
+        "Alice",
+        "Alice",
+        ["Alice"],
+    )
+
+
+def test_f02_repeat_purge_placeholder_login_does_not_scrub_literal_withdrawn(
+    session: Session,
+) -> None:
+    tenant, _install, repo, alice, _bob = _seed_workspace(
+        session, slug="f02-ph", install_id=56003, repo_gh_id=66013
+    )
+    grant_consent(session, tenant.id, alice.id, "ingestion")
+    withdraw_consent(session, tenant.id, alice.id, "ingestion")
+    session.commit()
+    execute_member_purge(
+        session, tenant_id=tenant.id, member_id=alice.id, require_withdrawn_ingestion=True
+    )
+    session.refresh(alice)
+    assert is_withdrawn_placeholder_login(alice.login)
+    placeholder = alice.login
+
+    # Seed an unrelated row carrying the placeholder literal, then re-grant + re-withdraw + re-purge.
+    now = datetime.now(UTC)
+    session.add(
+        Issue(
+            tenant_id=tenant.id,
+            repo_id=repo.id,
+            github_id=7401,
+            number=99,
+            title="Literal placeholder",
+            state="open",
+            author_login=placeholder,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    grant_consent(session, tenant.id, alice.id, "ingestion")
+    withdraw_consent(session, tenant.id, alice.id, "ingestion")
+    session.commit()
+    execute_member_purge(
+        session, tenant_id=tenant.id, member_id=alice.id, require_withdrawn_ingestion=True
+    )
+    session.expire_all()
+    assert session.exec(select(Issue).where(Issue.github_id == 7401)).one().author_login == placeholder
+
+
+def test_f01_original_fake_github_client_login_only_backfill_after_purge(
+    session: Session, engine: Any
+) -> None:
+    """F01: Original FakeGitHubClient (no numeric IDs) stays cleared after purge."""
+    from test_backfill import FakeGitHubClient  # keep original fixture untouched!
+
+    tenant, _install, repo, alice, _bob = _seed_workspace(
+        session, slug="f01-orig", install_id=56011, repo_gh_id=66021
+    )
+    t_other, _i2, r_other, _a2, _b2 = _seed_workspace(
+        session, slug="f01-other", install_id=56012, repo_gh_id=66022
+    )
+    grant_consent(session, tenant.id, alice.id, "ingestion")
+    session.commit()
+
+    BackfillService(session, FakeGitHubClient(), tenant_id=tenant.id, repo=repo).run()
+    assert session.exec(select(Issue).where(Issue.repo_id == repo.id, Issue.github_id == 1001)).one().author_login == "alice"
+
+    withdraw_consent(session, tenant.id, alice.id, "ingestion")
+    session.commit()
+    assert execute_member_purge(
+        session, tenant_id=tenant.id, member_id=alice.id, require_withdrawn_ingestion=True
+    )[0] == "purged"
+
+    # Repeat backfill with original login-only FakeGitHubClient (no re-grant).
+    assert BackfillService(session, FakeGitHubClient(), tenant_id=tenant.id, repo=repo).run().status == "ready"
+    # Unrelated tenant with NO purged member retains normal login-only behavior.
+    assert BackfillService(session, FakeGitHubClient(), tenant_id=t_other.id, repo=r_other).run().status == "ready"
+
+    # Verify in a completely fresh DB session.
+    with Session(engine) as fresh:
+        iss = fresh.exec(select(Issue).where(Issue.repo_id == repo.id, Issue.github_id == 1001)).one()
+        assert iss.author_login is None
+        assert iss.assignee_logins == []  # scoped Option 3 tradeoff for login-only actors
+        assert iss.title is not None and iss.created_at is not None  # aggregates kept
+        cm = fresh.exec(select(Commit).where(Commit.repo_id == repo.id)).all()
+        assert cm and all(c.author_login is None for c in cm)
+        for ev in fresh.exec(select(RawEvent).where(RawEvent.tenant_id == tenant.id)).all():
+            assert '"alice"' not in json.dumps(ev.payload_json).lower()
+            assert ev.payload_hash == canonical_payload_hash(ev.payload_json)
+
+        other_iss = fresh.exec(select(Issue).where(Issue.repo_id == r_other.id, Issue.github_id == 1001)).one()
+        assert other_iss.author_login == "alice"
+
+
+def test_f01_mixed_numeric_bob_preserved_and_malformed_ids_suppressed(
+    client: TestClient, session: Session, engine: Any, monkeypatch: Any
+) -> None:
+    """After purge, numeric-ID bob is kept while malformed/zero/negative/bool/string IDs & push authors are suppressed."""
+    tenant, install, repo, alice, _bob = _seed_workspace(
+        session, slug="f01-mix", install_id=56021, repo_gh_id=66031
+    )
+    grant_consent(session, tenant.id, alice.id, "ingestion")
+    withdraw_consent(session, tenant.id, alice.id, "ingestion")
+    session.commit()
+    execute_member_purge(
+        session, tenant_id=tenant.id, member_id=alice.id, require_withdrawn_ingestion=True
+    )
+
+    monkeypatch.setattr(settings, "github_webhook_secret", "whsec-f01")
+
+    async def _no_redis(_d: str) -> bool:
+        return False
+
+    monkeypatch.setattr("app.api.webhooks.enqueue_webhook_event", _no_redis)
+
+    # 1. Mixed issue payload: eligible numeric-ID bob + malformed/missing IDs
+    issue_payload = {
+        "action": "closed",
+        "installation": {"id": install.installation_id},
+        "repository": {"id": repo.github_id, "full_name": repo.full_name},
+        "sender": {"id": "9001", "login": "alice"},  # stringified ID -> untrusted
+        "issue": {
+            "id": 8801,
+            "number": 1,
+            "title": "Mixed",
+            "state": "closed",
+            "user": {"id": 0, "login": "alice"},  # zero ID -> untrusted
+            "assignees": [
+                {"id": 9002, "login": "bob"},  # trusted numeric ID -> preserved
+                {"id": -1, "login": "alice"},  # negative ID -> suppressed
+                {"id": True, "login": "alice"},  # bool ID -> suppressed
+                {"id": None, "login": "alice"},  # null ID -> suppressed
+                {"login": "carol"},  # login-only in purged tenant -> suppressed
+            ],
+            "closed_by": {"id": "bad", "login": "alice"},
+            "created_at": "2026-12-01T00:00:00Z",
+            "updated_at": "2026-12-02T00:00:00Z",
+        },
+    }
+    raw1 = json.dumps(issue_payload).encode("utf-8")
+    r1 = client.post(
+        "/api/v1/webhooks/github",
+        content=raw1,
+        headers={
+            "X-GitHub-Event": "issues",
+            "X-GitHub-Delivery": "f01-mix-1",
+            "X-Hub-Signature-256": _sign(raw1, "whsec-f01"),
+        },
+    )
+    assert r1.status_code == 202
+
+    # 2. Push webhook AFTER purge: author, committer, and pusher must be redacted.
+    push_payload = {
+        "installation": {"id": install.installation_id},
+        "repository": {"id": repo.github_id, "full_name": repo.full_name},
+        "pusher": {"name": "Alice Example", "email": "alice@example.invalid"},
+        "commits": [
+            {
+                "id": "push-sha-1",
+                "author": {
+                    "name": "Alice Example",
+                    "username": "alice",
+                    "email": "alice@example.invalid",
+                },
+                "committer": {
+                    "name": "Alice Example",
+                    "username": "alice",
+                    "email": "alice@example.invalid",
+                },
+                "timestamp": "2026-12-02T00:00:00Z",
+            }
+        ],
+    }
+    raw2 = json.dumps(push_payload).encode("utf-8")
+    r2 = client.post(
+        "/api/v1/webhooks/github",
+        content=raw2,
+        headers={
+            "X-GitHub-Event": "push",
+            "X-GitHub-Delivery": "f01-mix-push",
+            "X-Hub-Signature-256": _sign(raw2, "whsec-f01"),
+        },
+    )
+    assert r2.status_code == 202
+
+    with Session(engine) as fresh:
+        iss = fresh.exec(select(Issue).where(Issue.github_id == 8801)).one()
+        assert iss.author_login is None
+        assert iss.closed_by_login is None
+        assert iss.assignee_logins == ["bob"]
+
+        ev_issue = fresh.exec(select(RawEvent).where(RawEvent.delivery_id == "f01-mix-1")).one()
+        assert "alice" not in json.dumps(ev_issue.payload_json).lower()
+        assert "carol" not in json.dumps(ev_issue.payload_json).lower()
+        assert ev_issue.payload_hash == canonical_payload_hash(ev_issue.payload_json)
+
+        ev_push = fresh.exec(select(RawEvent).where(RawEvent.delivery_id == "f01-mix-push")).one()
+        push_blob = json.dumps(ev_push.payload_json).lower()
+        assert "alice" not in push_blob
+        assert "alice@example.invalid" not in push_blob
+        assert ev_push.payload_hash == canonical_payload_hash(ev_push.payload_json)
+
+
+def test_f01_regrant_suppresses_pre_regrant_login_only_queued_event(
+    session: Session, engine: Any
+) -> None:
+    """Purged member re-granted at T: older login-only queued event (< T) stays suppressed."""
+    tenant, _install, repo, alice, _bob = _seed_workspace(
+        session, slug="f01-reg", install_id=56031, repo_gh_id=66041
+    )
+    grant_consent(session, tenant.id, alice.id, "ingestion")
+    withdraw_consent(session, tenant.id, alice.id, "ingestion")
+    session.commit()
+    execute_member_purge(
+        session, tenant_id=tenant.id, member_id=alice.id, require_withdrawn_ingestion=True
+    )
+
+    old_ts = datetime.now(UTC) - timedelta(hours=2)
+    session.add(
+        RawEvent(
+            tenant_id=tenant.id,
+            repo_id=repo.id,
+            delivery_id="f01-old-lo",
+            event_type="issues",
+            payload_json={
+                "action": "opened",
+                "issue": {
+                    "id": 9801,
+                    "number": 1,
+                    "title": "Old login-only",
+                    "state": "open",
+                    "user": {"login": "alice"},
+                    "created_at": "2026-12-01T00:00:00Z",
+                    "updated_at": "2026-12-01T00:00:00Z",
+                },
+            },
+            payload_hash="init",
+            received_at=old_ts,
+        )
+    )
+    session.commit()
+
+    # Explicit re-grant occurs AFTER old_ts.
+    grant_consent(session, tenant.id, alice.id, "ingestion")
+    session.commit()
+
+    ev = session.exec(select(RawEvent).where(RawEvent.delivery_id == "f01-old-lo")).one()
+    assert process_raw_event(session, ev, skip_if_processed=True) == "issue_upserted"
+    session.commit()
+
+    with Session(engine) as fresh:
+        iss = fresh.exec(select(Issue).where(Issue.github_id == 9801)).one()
+        assert iss.author_login is None
+        ev_after = fresh.exec(select(RawEvent).where(RawEvent.delivery_id == "f01-old-lo")).one()
+        assert "alice" not in json.dumps(ev_after.payload_json).lower()
+        assert ev_after.payload_hash == canonical_payload_hash(ev_after.payload_json)
+
+
+def test_f01_commit_absent_platform_author_never_uses_free_text_name(
+    session: Session,
+) -> None:
+    from app.ingestion.normalizer import normalize_commit
+
+    tenant, _install, repo, _alice, _bob = _seed_workspace(
+        session, slug="f01-ft", install_id=56041, repo_gh_id=66051
+    )
+    row = normalize_commit(
+        {
+            "sha": "ft-sha-1",
+            "author": None,
+            "commit": {
+                "message": "feat: x",
+                "author": {"name": "alice", "date": datetime.now(UTC).isoformat()},
+            },
+        },
+        tenant_id=tenant.id,
+        repo_id=repo.id,
+    )
+    assert row["author_login"] is None
+    assert row["committed_at"] is not None
