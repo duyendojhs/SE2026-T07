@@ -36,6 +36,10 @@ class Settings(BaseSettings):
 
     audit_hmac_secret: str = "dev-only-change-me-32-bytes-minimum"
     audit_checkpoint_path: str | None = None
+    # Withdrawal login marker key ring (dedicated secret; no insecure default).
+    withdrawal_marker_hmac_secret: str | None = None
+    withdrawal_marker_key_id: str = "v1"
+    withdrawal_marker_previous_secrets: str | None = None
     backfill_days: int = 90
     github_reserve_requests: int = 100
     llm_timeout_seconds: float = 20.0

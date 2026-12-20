@@ -1,6 +1,6 @@
 # Data Model — GitHub Project Coach (SE2026-T07)
 
-**Status:** matches the live schema in `backend/app/models.py` + migrations through `d5e6f7a8b9c0`. Tables not yet in code are listed separately - never drawn as existing.
+**Status:** matches the live schema in `backend/app/models.py` + migrations through `e6f7a8b9c0d1`. Tables not yet in code are listed separately - never drawn as existing.
 **Related:** [`architecture.md`](architecture.md) · [`consent-withdrawal-lifecycle.md`](consent-withdrawal-lifecycle.md) · [`../../docs/BUILD-CONTRACT.md`](../BUILD-CONTRACT.md) §4 · [`../../PRIVACY.md`](../../PRIVACY.md)
 
 ## 1. ERD (current schema)
@@ -193,6 +193,7 @@ Supporting tables without drawn relations: `raw_events` (filtered payload + `pay
 | `issues.closed_by_login` | Closer attribution for the contribution map | `a3b4c5d6e7f8` |
 | `consents.purged_at` (`TIMESTAMPTZ NULL`) | Durable per-withdrawal purge completion timestamp + `ck_consents_purged_requires_withdrawn` | `c4d5e6f7a8b9` |
 | `consents.legacy_unreconciled` (`BOOLEAN NOT NULL DEFAULT FALSE`) | Durable marker for pre-migration withdrawn ingestion rows awaiting explicit reconciliation + `ck_consents_legacy_unreconciled_state` | `d5e6f7a8b9c0` |
+| `withdrawal_login_markers` | Tenant-scoped keyed HMAC-SHA256 login markers (pseudonymous personal data, not anonymous) preventing login-only re-attribution after withdrawal purge | `e6f7a8b9c0d1` |
 
 ### `consents` constraints & partial indexes (`scope_item = "ingestion"`)
 
@@ -208,4 +209,32 @@ Key constraints and indexes:
 - `ck_consents_legacy_unreconciled_state`: `NOT legacy_unreconciled OR (scope_item = 'ingestion' AND withdrawn_at IS NOT NULL AND purged_at IS NULL)`.
 - `ix_consents_pending_ingestion_purge`: `(tenant_id, member_id) WHERE scope_item = 'ingestion' AND withdrawn_at IS NOT NULL AND purged_at IS NULL AND NOT legacy_unreconciled`.
 
-Full state transitions, reconciliation dispositions, and rollout procedures live in [`consent-withdrawal-lifecycle.md`](consent-withdrawal-lifecycle.md).
+### `withdrawal_login_markers` (pseudonymous personal data)
+
+Stores keyed HMAC-SHA256 digests of normalized withdrawn logins
+(`strip().lower()`), never raw logins, emails, display names, or GitHub numeric
+IDs. Classified as **pseudonymous personal data (not anonymous)**.
+
+Columns: `id`, `tenant_id`, `member_id`, `source_consent_id` (nullable),
+`source_consent_scope` (nullable `VARCHAR(32)`), `key_id` (`VARCHAR(32)`),
+`key_fingerprint` (`VARCHAR(64)`), `login_hmac` (`VARCHAR(64)`), `created_at`,
+`retired_at` (nullable).
+
+Constraints and indexes:
+- Parent unique keys: `uq_members_tenant_id` on `members(tenant_id, id)` and
+  `uq_consents_tenant_id_member_scope` on `consents(tenant_id, id, member_id, scope_item)`
+  (created as unique constraints on PostgreSQL and unique indexes on SQLite).
+- Composite FKs: `fk_wlm_tenant_member` -> `members(tenant_id, id)` and
+  `fk_wlm_tenant_consent_member_scope` -> `consents(tenant_id, id, member_id, scope_item)`.
+- `ck_wlm_source_consent_tuple`: both `source_consent_id` and
+  `source_consent_scope` are `NULL` (manual purge), or both are non-`NULL` with
+  `source_consent_scope = 'ingestion'`.
+- Format CHECKs on PostgreSQL (regex) and SQLite (`GLOB`): `ck_wlm_key_id_format`,
+  `ck_wlm_login_hmac_hex`, `ck_wlm_key_fingerprint_hex`.
+- Partial unique indexes: `uq_wlm_with_consent` (`WHERE source_consent_id IS NOT NULL`)
+  and `uq_wlm_no_consent` (`WHERE source_consent_id IS NULL`).
+- Partial active lookup indexes: `ix_wlm_tenant_active_lookup` and
+  `ix_wlm_tenant_member_active` (`WHERE retired_at IS NULL`).
+
+Full state transitions, key rotation, reconciliation dispositions, and rollout
+procedures live in [`consent-withdrawal-lifecycle.md`](consent-withdrawal-lifecycle.md).

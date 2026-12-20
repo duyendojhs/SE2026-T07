@@ -29,6 +29,7 @@ Identity correlation policy (single authoritative source):
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import uuid
 from dataclasses import dataclass, field
@@ -69,6 +70,13 @@ _ACTOR_LIST_KEYS: frozenset[str] = frozenset(
     }
 )
 _WITHDRAWN_LOGIN_PREFIX = "withdrawn-"
+
+
+def compute_marker_key_fingerprint(key_bytes: bytes) -> str:
+    """Non-secret domain-separated HMAC-SHA256 fingerprint for a marker key."""
+    return hmac.new(
+        key_bytes, b"withdrawal-marker-key-fp:v1", hashlib.sha256
+    ).hexdigest()
 
 
 def is_withdrawn_placeholder_login(login: str | None) -> bool:
