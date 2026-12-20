@@ -2,18 +2,28 @@
 
 Uses only existing ``Member`` (retained ``github_id``, current ``login``,
 ``display_name``) and ``Consent`` (``scope_item="ingestion"``) records — no
-new persistent identifiers or schema migrations.
+persistent login markers, new secrets, or schema migrations.
 
-Identity correlation rules:
-- When a GitHub actor object includes a numeric ``id`` (int, not bool),
-  matching uses ``Member.github_id`` **only**. It never falls back to
-  ``login``, so renamed accounts stay suppressed and reused logins belonging
-  to a different GitHub account are never falsely suppressed.
-- When an actor object omits numeric ``id`` (login-only payload), matching
-  can only consult un-purged withdrawn members whose original ``login`` is
-  still present on ``Member`` (i.e. not replaced with ``withdrawn-<hash>``).
-  Correlating a login-only payload to an already-purged member requires an
-  explicitly approved storage decision and is intentionally not guessed here.
+Identity correlation policy (single authoritative source):
+- When a GitHub actor object includes a trustworthy positive integer ``id``
+  (``int``, not ``bool``, ``> 0``), matching uses ``Member.github_id`` **only**.
+  It never falls back to ``login`` or the purged-tenant guard, so renamed
+  accounts stay suppressed and reused logins or unrelated eligible actors with
+  valid numeric IDs are preserved.
+- When an actor object lacks a trustworthy positive integer ``id`` (login-only,
+  malformed/null/bool/string/zero/negative ``id``, or free-text git author):
+  - If the tenant has a **purged** withdrawn ingestion member whose original
+    ``login`` has been replaced by ``withdrawn-<12hex>``, unresolved login-only
+    actors are suppressed (scoped fail-closed) because the original login is no
+    longer stored. Aggregates, timestamps, counts, repository relationships,
+    and numeric-ID eligible actors remain preserved.
+  - If a purged member has explicitly re-granted ingestion consent at
+    ``T_regrant``, unresolved login-only events received strictly before
+    ``T_regrant`` are likewise suppressed.
+  - When no purged withdrawn member exists in the tenant, un-purged withdrawn
+    members are still matched case-insensitively by their current ``login`` /
+    ``username`` (and ``display_name`` for free-text git author objects),
+    preserving unrelated login-only collaborators.
 """
 
 from __future__ import annotations
@@ -22,7 +32,7 @@ import hashlib
 import json
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, cast
 
 from sqlmodel import Session, select
@@ -61,10 +71,11 @@ def is_withdrawn_placeholder_login(login: str | None) -> bool:
     return len(suffix) == 12 and all(ch in "0123456789abcdef" for ch in suffix)
 
 
-def _extract_int_id(value: Any) -> int | None:
+def _extract_trusted_github_id(value: Any) -> int | None:
+    """Return a positive integer GitHub user ID, or ``None`` if absent/malformed."""
     if isinstance(value, dict):
         raw_id = value.get("id")
-        if isinstance(raw_id, int) and not isinstance(raw_id, bool):
+        if isinstance(raw_id, int) and not isinstance(raw_id, bool) and raw_id > 0:
             return raw_id
     return None
 
@@ -89,8 +100,6 @@ def _normalize_dt(value: datetime | None) -> datetime | None:
     if value is None:
         return None
     if value.tzinfo is None:
-        from datetime import UTC
-
         return value.replace(tzinfo=UTC)
     return value
 
@@ -102,21 +111,31 @@ class WithdrawalFilter:
     withdrawn_github_ids: frozenset[int] = field(default_factory=frozenset)
     withdrawn_unpurged_logins: frozenset[str] = field(default_factory=frozenset)
     withdrawn_unpurged_display_names: frozenset[str] = field(default_factory=frozenset)
-    # Active re-grants that follow an earlier withdrawal: events received strictly
-    # before ``granted_at`` must not resurrect pre-re-grant personal identifiers.
     regrant_cutoffs_by_github_id: dict[int, datetime] = field(default_factory=dict)
     regrant_cutoffs_by_login: dict[str, datetime] = field(default_factory=dict)
+    regrant_cutoffs_by_display_name: dict[str, datetime] = field(default_factory=dict)
+    # True when at least one currently withdrawn member has lost their original
+    # login to ``withdrawn-<12hex>``. Suppresses unresolved login-only actors in
+    # this tenant without affecting numeric-ID actors or other tenants.
+    has_purged_withdrawn_member: bool = False
+    # Max active ``granted_at`` across purged members who re-granted consent;
+    # suppresses unresolved login-only events received strictly before it.
+    purged_login_only_cutoff: datetime | None = None
 
     @property
     def is_empty(self) -> bool:
         return not (
             self.withdrawn_github_ids
             or self.withdrawn_unpurged_logins
+            or self.withdrawn_unpurged_display_names
             or self.regrant_cutoffs_by_github_id
             or self.regrant_cutoffs_by_login
+            or self.regrant_cutoffs_by_display_name
+            or self.has_purged_withdrawn_member
+            or self.purged_login_only_cutoff is not None
         )
 
-    def _is_before_regrant(
+    def _is_before_cutoff(
         self,
         cutoff: datetime | None,
         event_received_at: datetime | None,
@@ -128,28 +147,60 @@ class WithdrawalFilter:
         assert norm_event is not None and norm_cutoff is not None
         return norm_event < norm_cutoff
 
+    def should_suppress_unresolved_login_only(
+        self, *, event_received_at: datetime | None = None
+    ) -> bool:
+        """Return True when unresolved login-only actors must be suppressed."""
+        if self.has_purged_withdrawn_member:
+            return True
+        return self._is_before_cutoff(self.purged_login_only_cutoff, event_received_at)
+
     def is_actor_suppressed(
         self,
         actor: Any,
         *,
         event_received_at: datetime | None = None,
+        include_free_text_name: bool = False,
     ) -> bool:
-        """Return True if a GitHub actor dict belongs to a suppressed member."""
+        """Single authoritative check for GitHub actor and git-author dicts."""
         if not isinstance(actor, dict):
             return False
-        actor_id = _extract_int_id(actor)
+        actor_id = _extract_trusted_github_id(actor)
         if actor_id is not None:
-            # Strict numeric-ID correlation: never fall back to login.
+            # Strict numeric-ID correlation: never fall back to login or the
+            # purged-tenant login-only guard.
             if actor_id in self.withdrawn_github_ids:
                 return True
             cutoff = self.regrant_cutoffs_by_github_id.get(actor_id)
-            return self._is_before_regrant(cutoff, event_received_at)
+            return self._is_before_cutoff(cutoff, event_received_at)
+
+        if self.should_suppress_unresolved_login_only(
+            event_received_at=event_received_at
+        ):
+            return True
+
         login_lower = _extract_login_lower(actor)
         if login_lower is not None:
             if login_lower in self.withdrawn_unpurged_logins:
                 return True
             cutoff = self.regrant_cutoffs_by_login.get(login_lower)
-            return self._is_before_regrant(cutoff, event_received_at)
+            if self._is_before_cutoff(cutoff, event_received_at):
+                return True
+
+        if include_free_text_name:
+            name_lower = _extract_name_lower(actor)
+            if name_lower is not None:
+                if (
+                    name_lower in self.withdrawn_unpurged_logins
+                    or name_lower in self.withdrawn_unpurged_display_names
+                ):
+                    return True
+                cutoff = self.regrant_cutoffs_by_login.get(
+                    name_lower
+                ) or self.regrant_cutoffs_by_display_name.get(name_lower)
+                if self._is_before_cutoff(cutoff, event_received_at):
+                    return True
+
         return False
 
     def is_free_text_git_name_suppressed(
@@ -158,35 +209,13 @@ class WithdrawalFilter:
         *,
         event_received_at: datetime | None = None,
     ) -> bool:
-        """Return True when free-text ``commit.author.name`` matches an un-purged withdrawn member."""
+        """Check a free-text git author name string against the same policy."""
         if not name:
             return False
-        norm = name.lower()
-        if norm in self.withdrawn_unpurged_logins:
-            return True
-        if norm in self.withdrawn_unpurged_display_names:
-            return True
-        cutoff = self.regrant_cutoffs_by_login.get(norm)
-        return self._is_before_regrant(cutoff, event_received_at)
-
-    def is_git_author_dict_suppressed(
-        self,
-        author_dict: Any,
-        *,
-        event_received_at: datetime | None = None,
-    ) -> bool:
-        """Check git commit author/committer dict (e.g. push webhook ``{name, email, username}``)."""
-        if not isinstance(author_dict, dict):
-            return False
-        if _extract_int_id(author_dict) is not None:
-            return self.is_actor_suppressed(
-                author_dict, event_received_at=event_received_at
-            )
-        if self.is_actor_suppressed(author_dict, event_received_at=event_received_at):
-            return True
-        return self.is_free_text_git_name_suppressed(
-            _extract_name_lower(author_dict),
+        return self.is_actor_suppressed(
+            {"name": name},
             event_received_at=event_received_at,
+            include_free_text_name=True,
         )
 
 
@@ -201,7 +230,7 @@ def filter_for_single_member(
     names: set[str] = set()
     if login and not is_withdrawn_placeholder_login(login):
         logins.add(login.lower())
-    if display_name:
+    if display_name and not is_withdrawn_placeholder_login(display_name):
         names.add(display_name.lower())
     return WithdrawalFilter(
         withdrawn_github_ids=frozenset({github_id}),
@@ -256,6 +285,9 @@ def load_withdrawal_filter(
     withdrawn_names: set[str] = set()
     regrant_ids: dict[int, datetime] = {}
     regrant_logins: dict[str, datetime] = {}
+    regrant_names: dict[str, datetime] = {}
+    has_purged_withdrawn = False
+    purged_cutoffs: list[datetime] = []
 
     for member in members:
         history = by_member.get(member.id)
@@ -265,28 +297,34 @@ def load_withdrawal_filter(
         withdrawn_rows = [row for row in history if row.withdrawn_at is not None]
         if not withdrawn_rows:
             continue
-        has_real_login = bool(
-            member.login and not is_withdrawn_placeholder_login(member.login)
+        is_placeholder = is_withdrawn_placeholder_login(member.login)
+        has_real_login = bool(member.login and not is_placeholder)
+        has_real_name = bool(
+            member.display_name and not is_withdrawn_placeholder_login(member.display_name)
         )
         if active_rows:
-            # Explicit re-grant under ADR-013: new eligible data is allowed,
-            # but queued events received strictly before the active grant's
-            # ``granted_at`` must not resurrect pre-re-grant identifiers.
             grant_times = [
                 ts
                 for r in active_rows
-                if r.granted_at is not None and (ts := _normalize_dt(r.granted_at)) is not None
+                if r.granted_at is not None
+                and (ts := _normalize_dt(r.granted_at)) is not None
             ]
             latest_grant = max(grant_times, default=None)
             if latest_grant is not None:
                 regrant_ids[member.github_id] = latest_grant
                 if has_real_login:
                     regrant_logins[member.login.lower()] = latest_grant
+                if has_real_name and member.display_name is not None:
+                    regrant_names[member.display_name.lower()] = latest_grant
+                if is_placeholder:
+                    purged_cutoffs.append(latest_grant)
         else:
             withdrawn_ids.add(member.github_id)
-            if has_real_login:
+            if is_placeholder:
+                has_purged_withdrawn = True
+            elif has_real_login:
                 withdrawn_logins.add(member.login.lower())
-            if member.display_name:
+            if has_real_name and member.display_name is not None:
                 withdrawn_names.add(member.display_name.lower())
 
     return WithdrawalFilter(
@@ -295,11 +333,14 @@ def load_withdrawal_filter(
         withdrawn_unpurged_display_names=frozenset(withdrawn_names),
         regrant_cutoffs_by_github_id=regrant_ids,
         regrant_cutoffs_by_login=regrant_logins,
+        regrant_cutoffs_by_display_name=regrant_names,
+        has_purged_withdrawn_member=has_purged_withdrawn,
+        purged_login_only_cutoff=max(purged_cutoffs, default=None),
     )
 
 
 def _scrub_git_metadata_node(node: dict[str, Any]) -> tuple[dict[str, Any], bool]:
-    """Remove personal ``name``/``email`` while preserving ``date``."""
+    """Remove personal ``name``/``email``/``username``/``login`` while preserving ``date``."""
     changed = False
     out = dict(node)
     for key in ("name", "email", "username", "login"):
@@ -318,8 +359,8 @@ def redact_payload_for_withdrawal(
     """Recursively redact suppressed member identifiers from a cleaned payload.
 
     Returns ``(new_payload, changed)``. Preserves non-personal aggregate fields
-    (timestamps, numbers, labels, states, titles, commit SHAs) and unrelated
-    actors in the same payload.
+    (timestamps, numbers, labels, states, titles, commit SHAs) and eligible
+    numeric-ID actors in the same payload.
     """
     if wf.is_empty:
         return payload, False
@@ -340,14 +381,15 @@ def redact_payload_for_withdrawal(
     changed = False
     new_dict: dict[str, Any] = {}
 
-    # Detect REST commit payloads whose top-level ``author`` / ``committer``
-    # identifies a withdrawn member by numeric id so nested git ``commit.author``
-    # name/email are also scrubbed while keeping ``commit.author.date``.
     scrub_nested_git_author = wf.is_actor_suppressed(
-        payload.get("author"), event_received_at=event_received_at
+        payload.get("author"),
+        event_received_at=event_received_at,
+        include_free_text_name=True,
     )
     scrub_nested_git_committer = wf.is_actor_suppressed(
-        payload.get("committer"), event_received_at=event_received_at
+        payload.get("committer"),
+        event_received_at=event_received_at,
+        include_free_text_name=True,
     )
 
     for key, value in payload.items():
@@ -373,13 +415,12 @@ def redact_payload_for_withdrawal(
                 new_dict[key] = value
         elif key in _ACTOR_DICT_KEYS and isinstance(value, dict):
             if wf.is_actor_suppressed(
-                value, event_received_at=event_received_at
-            ) or wf.is_git_author_dict_suppressed(
-                value, event_received_at=event_received_at
+                value,
+                event_received_at=event_received_at,
+                include_free_text_name=True,
             ):
                 changed = True
                 if "date" in value and value.get("date") is not None:
-                    # Keep commit timestamp for aggregate metrics.
                     new_dict[key] = {"date": value["date"]}
                 else:
                     new_dict[key] = None
@@ -391,13 +432,20 @@ def redact_payload_for_withdrawal(
                     changed = True
                 new_dict[key] = sub
         elif key == "pusher" and isinstance(value, dict):
-            if wf.is_git_author_dict_suppressed(
-                value, event_received_at=event_received_at
+            if wf.is_actor_suppressed(
+                value,
+                event_received_at=event_received_at,
+                include_free_text_name=True,
             ):
                 changed = True
                 new_dict[key] = None
             else:
-                new_dict[key] = value
+                sub, sub_changed = redact_payload_for_withdrawal(
+                    value, wf, event_received_at=event_received_at
+                )
+                if sub_changed:
+                    changed = True
+                new_dict[key] = sub
         elif key == "commit" and isinstance(value, dict):
             commit_copy = dict(value)
             commit_changed = False
@@ -408,14 +456,25 @@ def redact_payload_for_withdrawal(
                 git_val = commit_copy.get(git_key)
                 if isinstance(git_val, dict) and (
                     force_scrub
-                    or wf.is_git_author_dict_suppressed(
-                        git_val, event_received_at=event_received_at
+                    or wf.is_actor_suppressed(
+                        git_val,
+                        event_received_at=event_received_at,
+                        include_free_text_name=True,
                     )
                 ):
                     scrubbed, s_changed = _scrub_git_metadata_node(git_val)
                     if s_changed:
                         commit_copy[git_key] = scrubbed
                         commit_changed = True
+            for sub_key, sub_val in list(commit_copy.items()):
+                if sub_key in ("author", "committer"):
+                    continue
+                sub_red, sub_changed = redact_payload_for_withdrawal(
+                    sub_val, wf, event_received_at=event_received_at
+                )
+                if sub_changed:
+                    commit_copy[sub_key] = sub_red
+                    commit_changed = True
             if commit_changed:
                 changed = True
                 new_dict[key] = commit_copy

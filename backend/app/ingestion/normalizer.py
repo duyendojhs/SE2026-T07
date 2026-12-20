@@ -237,31 +237,9 @@ def normalize_commit(
     commit = payload.get("commit") or {}
     author = payload.get("author") or {}
     commit_author = commit.get("author") or {}
-    author_suppressed = (
-        withdrawal_filter is not None
-        and withdrawal_filter.is_actor_suppressed(
-            author, event_received_at=event_received_at
-        )
-    )
-    if author_suppressed:
-        # Never fall back to free-text git author name when the platform
-        # author identity matches a withdrawn member.
-        resolved_author: str | None = None
-    else:
-        resolved_author = _login(author)
-        if resolved_author is None:
-            raw_name = commit_author.get("name")
-            name_str = str(raw_name) if raw_name else None
-            if (
-                name_str
-                and withdrawal_filter is not None
-                and withdrawal_filter.is_free_text_git_name_suppressed(
-                    name_str, event_received_at=event_received_at
-                )
-            ):
-                resolved_author = None
-            else:
-                resolved_author = name_str
+    # Treat only platform GitHub actor objects (payload.author) as author
+    # logins — never promote free-text git commit.author.name into author_login.
+    resolved_author = _actor_login(author, withdrawal_filter, event_received_at)
     return {
         "tenant_id": tenant_id,
         "repo_id": repo_id,
