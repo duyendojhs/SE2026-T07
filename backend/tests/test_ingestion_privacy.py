@@ -1140,3 +1140,210 @@ def test_f01_commit_absent_platform_author_never_uses_free_text_name(
     )
     assert row["author_login"] is None
     assert row["committed_at"] is not None
+
+
+def test_f06_singular_actors_and_installation_account_intake_purge_replay(
+    client: TestClient, session: Session, engine: Any, monkeypatch: Any
+) -> None:
+    """F06: Redact requested_reviewer, member, dismissed_by, suspended_by, and personal installation.account."""
+    from app.ingestion.privacy import load_withdrawal_filter, redact_payload_for_withdrawal
+
+    t1, install1, repo1, alice, _bob = _seed_workspace(
+        session, slug="f06-t1", install_id=57001, repo_gh_id=67001
+    )
+    t2, install2, repo2, a2, _b2 = _seed_workspace(
+        session, slug="f06-t2", install_id=57002, repo_gh_id=67002
+    )
+    grant_consent(session, t1.id, alice.id, "ingestion")
+    grant_consent(session, t2.id, a2.id, "ingestion")
+    session.commit()
+
+    monkeypatch.setattr(settings, "github_webhook_secret", "whsec-f06")
+    monkeypatch.setattr(worker, "engine", engine)
+    queued: list[str] = []
+
+    async def _capture(delivery_id: str) -> bool:
+        queued.append(delivery_id)
+        return True
+
+    async def _no_rules(*_args: Any, **_kwargs: Any) -> bool:
+        return True
+
+    monkeypatch.setattr("app.api.webhooks.enqueue_webhook_event", _capture)
+    monkeypatch.setattr(worker, "enqueue_tenant_rules", _no_rules)
+
+    def _post(event: str, delivery: str, body_dict: dict[str, Any], sig_override: str | None = None) -> Any:
+        raw = json.dumps(body_dict).encode("utf-8")
+        return client.post(
+            "/api/v1/webhooks/github",
+            content=raw,
+            headers={
+                "X-GitHub-Event": event,
+                "X-GitHub-Delivery": delivery,
+                "X-Hub-Signature-256": sig_override or _sign(raw, "whsec-f06"),
+            },
+        )
+
+    alice_obj = {"id": 9001, "login": "alice", "avatar_url": "https://avatars.invalid/alice"}
+    bob_obj = {"id": 9002, "login": "bob", "avatar_url": "https://avatars.invalid/bob"}
+    reused_obj = {"id": 9999, "login": "alice"}
+
+    # Pre-withdrawal queued event (must be scrubbed on replay after purge).
+    pre_rr = {
+        "action": "review_requested",
+        "installation": {"id": install1.installation_id, "account": {"id": 9001, "login": "alice", "type": "User"}},
+        "repository": {"id": repo1.github_id, "full_name": "alice/alice-app", "name": "alice-app"},
+        "organization": {"id": 50001, "login": "alice"},
+        "enterprise": {"id": 60001, "slug": "alice"},
+        "requested_reviewer": alice_obj,
+        "requested_team": {"id": 70001, "slug": "alice-team", "name": "Alice Team"},
+        "billing": {"account": {"id": 9001, "login": "alice", "type": "Organization"}},
+        "sender": bob_obj,
+        "pull_request": {
+            "id": 9101,
+            "number": 8,
+            "title": "PR F06",
+            "state": "open",
+            "user": bob_obj,
+            "base": {"ref": "main"},
+            "head": {"ref": "alice/feat", "sha": "sha1"},
+            "requested_reviewers": [alice_obj, bob_obj],
+            "labels": [{"name": "backend"}],
+            "created_at": "2026-12-01T00:00:00Z",
+            "updated_at": "2026-12-02T00:00:00Z",
+        },
+    }
+    assert _post("pull_request", "f06-pre-queued", pre_rr).status_code == 202
+
+    # Pre-withdrawal existing RawEvent for member, dismissed_by, and suspended_by (must be scrubbed on purge).
+    pre_member = {
+        "action": "added",
+        "installation": {"id": install1.installation_id, "suspended_by": alice_obj},
+        "repository": {"id": repo1.github_id, "full_name": "alice/alice-app"},
+        "member": alice_obj,
+        "review": {"id": 8201, "state": "DISMISSED", "user": bob_obj, "dismissed_by": alice_obj},
+        "sender": bob_obj,
+    }
+    assert _post("member", "f06-pre-member", pre_member).status_code == 202
+
+    # Withdraw and purge Alice in tenant 1 (tenant 2 remains active).
+    withdraw_consent(session, t1.id, alice.id, "ingestion")
+    session.commit()
+    assert execute_member_purge(
+        session, tenant_id=t1.id, member_id=alice.id, require_withdrawn_ingestion=True
+    )[0] == "purged"
+
+    # Bad signature rejected.
+    assert _post("pull_request", "f06-bad-sig", pre_rr, sig_override="sha256=bad").status_code == 401
+
+    # Intake after purge: singular requested_reviewer redacted; duplicate delivery returns duplicate.
+    assert _post("pull_request", "f06-post-rr", pre_rr).status_code == 202
+    dup = _post("pull_request", "f06-post-rr", pre_rr)
+    assert dup.status_code == 202 and dup.json() == {"status": "duplicate"}
+
+    # Organization installation.account (even sharing login "alice") preserved.
+    org_payload = {
+        "action": "created",
+        "installation": {"id": install1.installation_id, "account": {"id": 88001, "login": "alice", "type": "Organization"}},
+        "repository": {"id": repo1.github_id, "full_name": "alice/alice-app"},
+        "requested_reviewer": reused_obj,  # different positive numeric ID -> preserved!
+        "sender": bob_obj,
+    }
+    assert _post("installation", "f06-org-reused", org_payload).status_code == 202
+
+    # Cross-tenant (tenant 2 active): all positions retained verbatim.
+    t2_payload = {
+        "action": "review_requested",
+        "installation": {"id": install2.installation_id, "account": {"id": 9001, "login": "alice", "type": "User"}},
+        "repository": {"id": repo2.github_id, "full_name": repo2.full_name},
+        "requested_reviewer": alice_obj,
+        "member": alice_obj,
+        "sender": bob_obj,
+        "pull_request": {
+            "id": 9201,
+            "number": 1,
+            "title": "T2 PR",
+            "state": "open",
+            "user": bob_obj,
+            "requested_reviewers": [alice_obj, bob_obj],
+            "created_at": "2026-12-01T00:00:00Z",
+            "updated_at": "2026-12-02T00:00:00Z",
+        },
+    }
+    assert _post("pull_request", "f06-t2", t2_payload).status_code == 202
+
+    # Replay pre-withdrawal queued event via real worker coroutine.
+    assert asyncio.run(worker.process_webhook_event({}, "f06-pre-queued")) == "pull_request_upserted"
+
+    with Session(engine) as fresh:
+        for deliv in ("f06-pre-queued", "f06-post-rr"):
+            ev = fresh.exec(select(RawEvent).where(RawEvent.delivery_id == deliv)).one()
+            pj = ev.payload_json
+            assert pj["requested_reviewer"] is None
+            assert pj["installation"]["account"] is None
+            assert pj["pull_request"]["requested_reviewers"] == [bob_obj]
+            # Non-personal & non-installation metadata preserved even when containing "alice".
+            assert pj["repository"]["full_name"] == "alice/alice-app"
+            assert pj["pull_request"]["head"]["ref"] == "alice/feat"
+            assert pj["requested_team"] == {"id": 70001, "slug": "alice-team", "name": "Alice Team"}
+            assert pj["organization"] == {"id": 50001, "login": "alice"}
+            assert pj["enterprise"] == {"id": 60001, "slug": "alice"}
+            assert pj["billing"]["account"] == {"id": 9001, "login": "alice", "type": "Organization"}
+            assert ev.payload_hash == canonical_payload_hash(pj)
+
+        ev_mem = fresh.exec(select(RawEvent).where(RawEvent.delivery_id == "f06-pre-member")).one()
+        assert ev_mem.payload_json["member"] is None
+        assert ev_mem.payload_json["review"]["dismissed_by"] is None
+        assert ev_mem.payload_json["review"]["user"] == bob_obj
+        assert ev_mem.payload_json["installation"]["suspended_by"] is None
+        assert ev_mem.payload_hash == canonical_payload_hash(ev_mem.payload_json)
+
+        ev_org = fresh.exec(select(RawEvent).where(RawEvent.delivery_id == "f06-org-reused")).one()
+        assert ev_org.payload_json["installation"]["account"] == {"id": 88001, "login": "alice", "type": "Organization"}
+        assert ev_org.payload_json["requested_reviewer"] == reused_obj
+        assert ev_org.payload_hash == canonical_payload_hash(ev_org.payload_json)
+
+        ev_t2 = fresh.exec(select(RawEvent).where(RawEvent.delivery_id == "f06-t2")).one()
+        assert ev_t2.payload_json["requested_reviewer"] == alice_obj
+        assert ev_t2.payload_json["member"] == alice_obj
+        assert ev_t2.payload_json["installation"]["account"]["login"] == "alice"
+
+        # Unknown / missing / malformed account types & non-dict values never crash and fail closed.
+        wf = load_withdrawal_filter(fresh, t1.id)
+        for bad_acct in (
+            {"id": 9001, "login": "alice"},  # missing type
+            {"id": 9001, "login": "alice", "type": "Enterprise"},  # unknown type
+            {"id": 9001, "login": "alice", "type": 123},  # non-string type
+            {"id": 9001, "login": "alice", "type": None},  # null type
+            {"login": "carol", "type": ["Organization"]},  # malformed list type in purged tenant
+        ):
+            out, changed = redact_payload_for_withdrawal({"installation": {"id": 1, "account": bad_acct}}, wf)
+            assert changed is True and out["installation"]["account"] is None
+
+        for non_dict_acct in (None, 123, ["alice"], "alice"):
+            out, _ = redact_payload_for_withdrawal({"installation": {"id": 1, "account": non_dict_acct}}, wf)
+            assert out["installation"]["account"] == non_dict_acct
+
+        # Idempotency check on already-redacted {"date": ...} actor dict.
+        red_date, ch_date = redact_payload_for_withdrawal(
+            {"commit": {"author": {"date": "2026-12-01T00:00:00Z"}}, "author": {"date": "2026-12-01T00:00:00Z"}},
+            wf,
+        )
+        assert ch_date is False and red_date["author"] == {"date": "2026-12-01T00:00:00Z"}
+
+        # Explicit re-grant: pre-re-grant requested_reviewer stays suppressed; post-re-grant attributed.
+        grant_consent(fresh, t1.id, alice.id, "ingestion")
+        fresh.commit()
+        wf_rg = load_withdrawal_filter(fresh, t1.id)
+        old_ev, old_ch = redact_payload_for_withdrawal(
+            {"installation": {"id": 1}, "requested_reviewer": alice_obj},
+            wf_rg,
+            event_received_at=datetime.now(UTC) - timedelta(hours=1),
+        )
+        new_ev, new_ch = redact_payload_for_withdrawal(
+            {"installation": {"id": 1}, "requested_reviewer": alice_obj},
+            wf_rg,
+            event_received_at=datetime.now(UTC) + timedelta(seconds=5),
+        )
+        assert old_ch is True and old_ev["requested_reviewer"] is None
+        assert new_ch is False and new_ev["requested_reviewer"] == alice_obj

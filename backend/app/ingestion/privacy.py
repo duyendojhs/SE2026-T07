@@ -52,6 +52,10 @@ _ACTOR_DICT_KEYS: frozenset[str] = frozenset(
         "creator",
         "owner",
         "assignee",
+        "requested_reviewer",
+        "member",
+        "dismissed_by",
+        "suspended_by",
     }
 )
 _ACTOR_LIST_KEYS: frozenset[str] = frozenset(
@@ -419,10 +423,15 @@ def redact_payload_for_withdrawal(
                 event_received_at=event_received_at,
                 include_free_text_name=True,
             ):
-                changed = True
                 if "date" in value and value.get("date") is not None:
-                    new_dict[key] = {"date": value["date"]}
+                    date_only = {"date": value["date"]}
+                    if value == date_only:
+                        new_dict[key] = value
+                    else:
+                        changed = True
+                        new_dict[key] = date_only
                 else:
+                    changed = True
                     new_dict[key] = None
             else:
                 sub, sub_changed = redact_payload_for_withdrawal(
@@ -431,6 +440,38 @@ def redact_payload_for_withdrawal(
                 if sub_changed:
                     changed = True
                 new_dict[key] = sub
+        elif key == "installation" and isinstance(value, dict):
+            # Scope ``account`` handling strictly to ``installation`` objects
+            # so non-installation objects named ``account`` are untouched.
+            inst_copy: dict[str, Any] = {}
+            inst_changed = False
+            for sub_key, sub_val in value.items():
+                if sub_key == "account" and isinstance(sub_val, dict):
+                    acct_type = sub_val.get("type")
+                    is_org = isinstance(acct_type, str) and acct_type == "Organization"
+                    if is_org:
+                        inst_copy[sub_key] = sub_val
+                    elif wf.is_actor_suppressed(
+                        sub_val, event_received_at=event_received_at
+                    ):
+                        inst_changed = True
+                        inst_copy[sub_key] = None
+                    else:
+                        inst_copy[sub_key] = sub_val
+                else:
+                    sub_wrapped, sub_changed = redact_payload_for_withdrawal(
+                        {sub_key: sub_val}, wf, event_received_at=event_received_at
+                    )
+                    if sub_changed:
+                        inst_changed = True
+                        inst_copy[sub_key] = sub_wrapped[sub_key]
+                    else:
+                        inst_copy[sub_key] = sub_val
+            if inst_changed:
+                changed = True
+                new_dict[key] = inst_copy
+            else:
+                new_dict[key] = value
         elif key == "pusher" and isinstance(value, dict):
             if wf.is_actor_suppressed(
                 value,
