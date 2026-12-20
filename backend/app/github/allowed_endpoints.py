@@ -95,15 +95,82 @@ def is_allowed(path_or_url: str) -> bool:
     return True
 
 
+_GIT_IDENTITY_DROP_KEYS: frozenset[str] = frozenset({"name", "email"})
+
+
+def _minimize_git_identity_dict(node: dict[str, Any]) -> tuple[dict[str, Any] | None, int]:
+    """Drop unsupported free-text git ``name``/``email`` fields.
+
+    Preserves non-personal metadata (such as ``date``/``timestamp``) and
+    platform handles (``username``/``login``) for withdrawal filtering.
+    Collapses empty dicts to ``None``.
+    """
+    clean: dict[str, Any] = {}
+    stripped = 0
+    for sub_key, sub_val in node.items():
+        if str(sub_key).lower() in _GIT_IDENTITY_DROP_KEYS:
+            stripped += 1
+            continue
+        cleaned_sub, sub_stripped = strip_payload(sub_val)
+        clean[sub_key] = cleaned_sub
+        stripped += sub_stripped
+    return (clean or None), stripped
+
+
+def _strip_git_commit_object(value: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    clean: dict[str, Any] = {}
+    stripped = 0
+    for key, child in value.items():
+        key_lower = str(key).lower()
+        if key_lower in BANNED_KEYS:
+            stripped += 1
+            continue
+        if key_lower in {"author", "committer"} and isinstance(child, dict):
+            minimized, child_stripped = _minimize_git_identity_dict(child)
+            clean[key] = minimized
+            stripped += child_stripped
+            continue
+        cleaned_child, child_stripped = strip_payload(child)
+        clean[key] = cleaned_child
+        stripped += child_stripped
+    return clean, stripped
+
+
 def strip_payload(value: Any) -> tuple[Any, int]:
-    """Recursively remove banned keys and return (clean_value, stripped_count)."""
+    """Recursively remove banned keys and minimize unsupported git identity fields."""
 
     if isinstance(value, dict):
         clean: dict[str, Any] = {}
         stripped = 0
         for key, child in value.items():
-            if str(key).lower() in BANNED_KEYS:
+            key_lower = str(key).lower()
+            if key_lower in BANNED_KEYS:
                 stripped += 1
+                continue
+            if key_lower == "pusher" and isinstance(child, dict):
+                minimized, child_stripped = _minimize_git_identity_dict(child)
+                clean[key] = minimized
+                stripped += child_stripped
+                continue
+            if key_lower in {"commit", "head_commit"} and isinstance(child, dict):
+                cleaned_child, child_stripped = _strip_git_commit_object(child)
+                clean[key] = cleaned_child
+                stripped += child_stripped
+                continue
+            if key_lower == "commits" and isinstance(child, list):
+                clean_commits: list[Any] = []
+                commits_stripped = 0
+                for item in child:
+                    if isinstance(item, dict):
+                        c_item, c_stripped = _strip_git_commit_object(item)
+                        clean_commits.append(c_item)
+                        commits_stripped += c_stripped
+                    else:
+                        c_item, c_stripped = strip_payload(item)
+                        clean_commits.append(c_item)
+                        commits_stripped += c_stripped
+                clean[key] = clean_commits
+                stripped += commits_stripped
                 continue
             cleaned_child, child_stripped = strip_payload(child)
             clean[key] = cleaned_child

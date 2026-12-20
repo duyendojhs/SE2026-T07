@@ -357,15 +357,28 @@ def load_withdrawal_filter(
     )
 
 
-def _scrub_git_metadata_node(node: dict[str, Any]) -> tuple[dict[str, Any], bool]:
-    """Remove personal ``name``/``email``/``username``/``login`` while preserving ``date``."""
+def _minimize_git_identity_node(
+    node: dict[str, Any], *, drop_handles: bool = False
+) -> tuple[dict[str, Any] | None, bool]:
+    """Drop unsupported free-text git ``name``/``email`` (and handles when requested).
+
+    Preserves non-personal keys such as ``date``/``timestamp``. Collapses an
+    empty result dict to ``None``.
+    """
+    keys_to_drop = (
+        ("name", "email", "username", "login")
+        if drop_handles
+        else ("name", "email")
+    )
     changed = False
     out = dict(node)
-    for key in ("name", "email", "username", "login"):
-        if key in out and out[key] is not None:
+    for key in keys_to_drop:
+        if key in out:
             out.pop(key, None)
             changed = True
-    return out, changed
+    if not out:
+        return None, True
+    return (out, True) if changed else (node, False)
 
 
 def redact_payload_for_withdrawal(
@@ -495,13 +508,18 @@ def redact_payload_for_withdrawal(
                 changed = True
                 new_dict[key] = None
             else:
-                sub, sub_changed = redact_payload_for_withdrawal(
-                    value, wf, event_received_at=event_received_at
-                )
-                if sub_changed:
+                minimized, min_changed = _minimize_git_identity_node(value)
+                if minimized is None:
                     changed = True
-                new_dict[key] = sub
-        elif key == "commit" and isinstance(value, dict):
+                    new_dict[key] = None
+                else:
+                    sub, sub_changed = redact_payload_for_withdrawal(
+                        minimized, wf, event_received_at=event_received_at
+                    )
+                    if min_changed or sub_changed:
+                        changed = True
+                    new_dict[key] = sub
+        elif key in ("commit", "head_commit") and isinstance(value, dict):
             commit_copy = dict(value)
             commit_changed = False
             for git_key, force_scrub in (
@@ -509,17 +527,17 @@ def redact_payload_for_withdrawal(
                 ("committer", scrub_nested_git_committer),
             ):
                 git_val = commit_copy.get(git_key)
-                if isinstance(git_val, dict) and (
-                    force_scrub
-                    or wf.is_actor_suppressed(
+                if isinstance(git_val, dict):
+                    is_suppressed = force_scrub or wf.is_actor_suppressed(
                         git_val,
                         event_received_at=event_received_at,
                         include_free_text_name=True,
                     )
-                ):
-                    scrubbed, s_changed = _scrub_git_metadata_node(git_val)
-                    if s_changed:
-                        commit_copy[git_key] = scrubbed
+                    minimized, m_changed = _minimize_git_identity_node(
+                        git_val, drop_handles=is_suppressed
+                    )
+                    if m_changed:
+                        commit_copy[git_key] = minimized
                         commit_changed = True
             for sub_key, sub_val in list(commit_copy.items()):
                 if sub_key in ("author", "committer"):
@@ -533,6 +551,53 @@ def redact_payload_for_withdrawal(
             if commit_changed:
                 changed = True
                 new_dict[key] = commit_copy
+            else:
+                new_dict[key] = value
+        elif key == "commits" and isinstance(value, list):
+            new_commits: list[Any] = []
+            commits_changed = False
+            for item in value:
+                if not isinstance(item, dict):
+                    sub, sub_changed = redact_payload_for_withdrawal(
+                        item, wf, event_received_at=event_received_at
+                    )
+                    if sub_changed:
+                        commits_changed = True
+                    new_commits.append(sub)
+                    continue
+                item_copy = dict(item)
+                item_changed = False
+                for git_key in ("author", "committer"):
+                    git_val = item_copy.get(git_key)
+                    if isinstance(git_val, dict):
+                        is_suppressed = wf.is_actor_suppressed(
+                            git_val,
+                            event_received_at=event_received_at,
+                            include_free_text_name=True,
+                        )
+                        minimized, m_changed = _minimize_git_identity_node(
+                            git_val, drop_handles=is_suppressed
+                        )
+                        if m_changed:
+                            item_copy[git_key] = minimized
+                            item_changed = True
+                for sub_key, sub_val in list(item_copy.items()):
+                    if sub_key in ("author", "committer"):
+                        continue
+                    sub_red, sub_changed = redact_payload_for_withdrawal(
+                        sub_val, wf, event_received_at=event_received_at
+                    )
+                    if sub_changed:
+                        item_copy[sub_key] = sub_red
+                        item_changed = True
+                if item_changed:
+                    commits_changed = True
+                    new_commits.append(item_copy)
+                else:
+                    new_commits.append(item)
+            if commits_changed:
+                changed = True
+                new_dict[key] = new_commits
             else:
                 new_dict[key] = value
         else:

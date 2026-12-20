@@ -2,20 +2,76 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
 from sqlalchemy import event, text
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, SQLModel, create_engine
+from sqlmodel import Session, SQLModel, create_engine, select
 
-from app.consents.service import grant_consent
-from app.ingestion.privacy import compute_marker_key_fingerprint
-from app.models import Member, Tenant, WithdrawalLoginMarker
+from app.consents.service import grant_consent, withdraw_consent
+from app.core.config import settings
+from app.ingestion.backfill import BackfillService
+from app.ingestion.privacy import (
+    canonical_payload_hash,
+    compute_marker_key_fingerprint,
+    load_withdrawal_filter,
+    redact_payload_for_withdrawal,
+)
+from app.ingestion.retention import execute_member_purge
+from app.models import (
+    Commit,
+    Installation,
+    Member,
+    RawEvent,
+    Repository,
+    Tenant,
+    WithdrawalLoginMarker,
+)
 
 KEY_V1 = "synthetic-marker-key-v1-disposable-only"
 
 KEY_V2 = "synthetic-marker-key-v2-disposable-only"
+
+def _seed_ws(
+    session: Session,
+    *,
+    slug: str,
+    install_id: int,
+    repo_gh_id: int,
+    alice_id: int = 9001,
+    alice_login: str = "alice",
+) -> tuple[Tenant, Installation, Repository, Member]:
+    tenant = Tenant(slug=slug, name=slug)
+    session.add(tenant)
+    session.flush()
+    install = Installation(
+        tenant_id=tenant.id,
+        installation_id=install_id,
+        account_login=f"{slug}-org",
+    )
+    session.add(install)
+    session.flush()
+    repo = Repository(
+        tenant_id=tenant.id,
+        installation_id=install.id,
+        github_id=repo_gh_id,
+        full_name=f"{slug}-org/repo",
+        default_branch="main",
+        private=False,
+    )
+    alice = Member(
+        tenant_id=tenant.id,
+        github_id=alice_id,
+        login=alice_login,
+        display_name="Alice Example",
+        role="owner",
+        active=True,
+    )
+    session.add_all([repo, alice])
+    session.flush()
+    return tenant, install, repo, alice
 
 def test_sqlite_composite_foreign_keys_checks_and_uniqueness() -> None:
     fk_engine = create_engine("sqlite://")
@@ -102,3 +158,92 @@ def test_sqlite_composite_foreign_keys_checks_and_uniqueness() -> None:
             s.rollback()
         assert s.exec(text("SELECT count(*) FROM withdrawal_login_markers")).scalar() == 2
     fk_engine.dispose()
+
+def test_outer_numeric_commit_author_preserved_while_git_pii_minimized(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Minimizing commit.author.{name,email} preserves date and outer numeric author."""
+    monkeypatch.setattr(settings, "withdrawal_marker_hmac_secret", KEY_V1)
+    monkeypatch.setattr(settings, "withdrawal_marker_key_id", "v1")
+    monkeypatch.setattr(settings, "withdrawal_marker_previous_secrets", None)
+    tenant, _inst, repo, alice = _seed_ws(
+        session, slug="wm-git-min", install_id=91005, repo_gh_id=92005
+    )
+    bob = Member(
+        tenant_id=tenant.id,
+        github_id=9002,
+        login="bob",
+        display_name="Bob Example",
+        role="member",
+        active=True,
+    )
+    session.add(bob)
+    session.flush()
+    grant_consent(session, tenant.id, alice.id, "ingestion")
+    withdraw_consent(session, tenant.id, alice.id, "ingestion")
+    session.commit()
+    execute_member_purge(
+        session,
+        tenant_id=tenant.id,
+        member_id=alice.id,
+        require_withdrawn_ingestion=True,
+    )
+
+    class _RestCommitClient:
+        def paginate(
+            self, path: str, params: dict[str, Any] | None = None
+        ) -> list[list[dict[str, Any]]]:
+            if path.endswith("/commits"):
+                return [
+                    [
+                        {
+                            "sha": "f" * 40,
+                            "author": {"id": 9002, "login": "bob"},
+                            "commit": {
+                                "message": "feat: preserve outer bob",
+                                "author": {
+                                    "name": "Alice Example",
+                                    "email": "alice@example.invalid",
+                                    "date": "2026-12-01T12:00:00Z",
+                                },
+                                "committer": {
+                                    "name": "Bob Example",
+                                    "email": "bob@example.invalid",
+                                    "date": "2026-12-01T12:05:00Z",
+                                },
+                            },
+                        }
+                    ]
+                ]
+            return []
+
+        def get(
+            self, path: str, params: dict[str, Any] | None = None
+        ) -> dict[str, Any]:
+            return {}
+
+    res = BackfillService(
+        session, _RestCommitClient(), tenant_id=tenant.id, repo=repo
+    ).run()
+    assert res.status == "ready"
+    cm = session.exec(select(Commit).where(Commit.sha == "f" * 40)).one()
+    assert cm.author_login == "bob"
+    assert cm.committed_at is not None
+
+    ev = session.exec(
+        select(RawEvent).where(
+            RawEvent.tenant_id == tenant.id, RawEvent.event_type == "backfill.commit"
+        )
+    ).one()
+    blob = json.dumps(ev.payload_json).lower()
+    assert "alice example" not in blob
+    assert "alice@example.invalid" not in blob
+    assert "bob example" not in blob
+    assert "bob@example.invalid" not in blob
+    assert ev.payload_json["commit"]["author"] == {"date": "2026-12-01T12:00:00Z"}
+    assert ev.payload_json["commit"]["committer"] == {"date": "2026-12-01T12:05:00Z"}
+    assert ev.payload_hash == canonical_payload_hash(ev.payload_json)
+
+    wf = load_withdrawal_filter(session, tenant.id)
+    _, changed = redact_payload_for_withdrawal(ev.payload_json, wf)
+    assert changed is False
