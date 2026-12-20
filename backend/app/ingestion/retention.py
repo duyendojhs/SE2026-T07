@@ -35,6 +35,11 @@ from app.consents.service import (
     ingestion_purge_eligibility,
     lock_member,
 )
+from app.ingestion.privacy import (
+    canonical_payload_hash,
+    filter_for_single_member,
+    redact_payload_for_withdrawal,
+)
 from app.models import (
     AuditLog,
     Comment,
@@ -625,16 +630,27 @@ def run_retention(session: Session, *, now: datetime | None = None) -> dict[str,
         session.add(finding)
     session.flush()
 
+    # Run consent withdrawal purges BEFORE 1-year activity anonymization so
+    # lock ordering stays Member -> activity rows across all callers.
+    purged_members = _purge_withdrawn_ingestion_members(session)
+
     meta_cutoff = current - timedelta(days=METADATA_ANONYMIZE_DAYS)
     anonymized = 0
     anonymized += _anonymize_logins(session, Issue, "author_login", "created_at", meta_cutoff)
+    anonymized += _anonymize_logins(session, Issue, "closed_by_login", "created_at", meta_cutoff)
+    old_issues = session.exec(
+        select(Issue).where(cast(Any, Issue.created_at) < meta_cutoff)
+    ).all()
+    for old_issue in old_issues:
+        if old_issue.assignee_logins:
+            old_issue.assignee_logins = []
+            session.add(old_issue)
+            anonymized += 1
     anonymized += _anonymize_logins(session, PullRequest, "author_login", "created_at", meta_cutoff)
     anonymized += _anonymize_logins(session, Review, "reviewer_login", "submitted_at", meta_cutoff)
     anonymized += _anonymize_logins(session, Comment, "author_login", "created_at", meta_cutoff)
     anonymized += _anonymize_logins(session, Commit, "author_login", "committed_at", meta_cutoff)
     session.flush()
-
-    purged_members = _purge_withdrawn_ingestion_members(session)
 
     counts = {
         "raw_events_deleted": len(raw_rows),
@@ -777,6 +793,7 @@ def execute_member_purge(
 
     try:
         login = member.login
+        display_name = member.display_name
         pulse_deleted = 0
         if doomed:
             for row in doomed:
@@ -806,16 +823,42 @@ def execute_member_purge(
                 ).all()
                 for item in candidates:
                     assignees = list(cast(Any, item).assignee_logins or [])
+                    item_changed = False
                     if login in assignees:
                         cast(Any, item).assignee_logins = [
                             entry for entry in assignees if entry != login
                         ]
+                        item_changed = True
+                    if getattr(item, "closed_by_login", None) == login:
+                        item.closed_by_login = None
+                        item_changed = True
+                    if item_changed:
                         touched[cast(Any, item).id] = item
             for item in touched.values():
                 if getattr(item, login_attr) == login:
                     setattr(item, login_attr, None)
                 session.add(item)
             anonymized += len(touched)
+        session.flush()
+
+        raw_filter = filter_for_single_member(
+            github_id=member.github_id,
+            login=login,
+            display_name=display_name,
+        )
+        raw_events = session.exec(
+            select(RawEvent).where(RawEvent.tenant_id == tenant_id)
+        ).all()
+        for raw_event in raw_events:
+            if not raw_event.payload_json:
+                continue
+            redacted, raw_changed = redact_payload_for_withdrawal(
+                raw_event.payload_json, raw_filter
+            )
+            if raw_changed:
+                raw_event.payload_json = redacted
+                raw_event.payload_hash = canonical_payload_hash(redacted)
+                session.add(raw_event)
         session.flush()
 
         now = utcnow()
