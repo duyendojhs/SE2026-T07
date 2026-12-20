@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 from arq import Retry
+from fastapi.testclient import TestClient
 from sqlalchemy import event, text
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, SQLModel, create_engine, select
+from test_consents_api import _login, _seed_member, _seed_tenant
 
 from app import worker
 from app.consents import preflight
@@ -30,6 +33,7 @@ from app.ingestion.privacy import (
 )
 from app.ingestion.retention import execute_member_purge, run_retention
 from app.models import (
+    AuditLog,
     Commit,
     Consent,
     Installation,
@@ -41,8 +45,8 @@ from app.models import (
 )
 
 KEY_V1 = "synthetic-marker-key-v1-disposable-only"
-
 KEY_V2 = "synthetic-marker-key-v2-disposable-only"
+
 
 def _seed_ws(
     session: Session,
@@ -82,6 +86,7 @@ def _seed_ws(
     session.add_all([repo, alice])
     session.flush()
     return tenant, install, repo, alice
+
 
 def test_replaced_secret_under_same_key_id_fails_closed_read_and_write(
     session: Session, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
@@ -152,6 +157,7 @@ def test_replaced_secret_under_same_key_id_fails_closed_read_and_write(
     assert report["mismatched_key_ids"] == ["v1"]
     assert KEY_V1 not in json.dumps(report)
     assert KEY_V2 not in json.dumps(report)
+
 
 def test_rotation_with_v1_and_v2_markers_and_malformed_key_rings(
     session: Session, monkeypatch: pytest.MonkeyPatch
@@ -263,6 +269,7 @@ def test_rotation_with_v1_and_v2_markers_and_malformed_key_rings(
         with pytest.raises(WithdrawalMarkerKeyError):
             active_withdrawal_marker_key()
 
+
 def test_cross_tenant_hmac_isolation_and_retired_marker_behavior(
     session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -295,6 +302,80 @@ def test_cross_tenant_hmac_isolation_and_retired_marker_behavior(
     assert report["status"] == "pass"
     assert report["active_distinct_keys"] == 0
     assert a2.login == "alice"
+
+
+def test_missing_secret_returns_503_preserves_intent_and_recovers_on_retry(
+    client: TestClient, session: Session, engine: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant, _repo = _seed_tenant(session)
+    _seed_member(session, tenant, 9001, "alice")
+    _login(client, 9001, "owner")
+    url = "/api/v1/tenants/consent-test/me/consents"
+
+    async def _no_redis(*_args: Any) -> bool:
+        return False
+
+    invalidated: list[uuid.UUID] = []
+    monkeypatch.setattr("app.api.consents.enqueue_member_purge", _no_redis)
+    monkeypatch.setattr(
+        "app.api.consents.invalidate_dashboard_cache",
+        lambda tid: invalidated.append(tid),
+    )
+    monkeypatch.setattr(settings, "withdrawal_marker_hmac_secret", None)
+    monkeypatch.setattr(settings, "withdrawal_marker_key_id", "v1")
+    monkeypatch.setattr(settings, "withdrawal_marker_previous_secrets", None)
+
+    assert client.post(url, json={"scope": "a"}).status_code == 200
+    invalidated.clear()
+
+    r1 = client.post(url + "/a/withdraw")
+    assert r1.status_code == 503
+    b1 = r1.json()
+    assert b1["granted"] is False
+    assert b1["changed"] is True
+    assert b1["withdrawn_at"] is not None
+    assert b1["purge"] == "pending_unavailable"
+    assert b1["retryable"] is True
+    assert len(invalidated) == 1
+
+    r2 = client.post(url + "/a/withdraw")
+    assert r2.status_code == 503
+    b2 = r2.json()
+    assert b2["changed"] is False
+    assert b2["withdrawn_at"] == b1["withdrawn_at"]
+    assert b2["purge"] == "pending_unavailable"
+    assert b2["retryable"] is True
+
+    with Session(engine) as s:
+        c = s.exec(select(Consent)).one()
+        assert c.withdrawn_at is not None and c.purged_at is None
+        assert s.exec(select(Member)).one().login == "alice"
+        assert len(s.exec(select(AuditLog).where(AuditLog.action == "consent.withdrawn")).all()) == 1
+
+    monkeypatch.setattr(settings, "withdrawal_marker_hmac_secret", KEY_V1)
+    r3 = client.post(url + "/a/withdraw")
+    assert r3.status_code == 200
+    b3 = r3.json()
+    assert b3["changed"] is False
+    assert b3["purge"] == "completed"
+    assert b3["withdrawn_at"] == b1["withdrawn_at"]
+
+    r4 = client.post(url + "/a/withdraw")
+    assert r4.status_code == 200
+    assert r4.json()["purge"] == "already_purged"
+
+    with Session(engine) as s:
+        c = s.exec(select(Consent)).one()
+        m = s.exec(select(Member)).one()
+        assert c.purged_at is not None
+        assert m.login.startswith("withdrawn-")
+        assert len(s.exec(select(WithdrawalLoginMarker)).all()) == 1
+        assert len(s.exec(select(AuditLog).where(AuditLog.action == "consent.withdrawn")).all()) == 1
+        assert (
+            len(s.exec(select(AuditLog).where(AuditLog.action == "member.personal_data_purged")).all())
+            == 1
+        )
+
 
 def test_worker_retry_and_retention_rollback_recovery(
     engine: Any, session: Session, monkeypatch: pytest.MonkeyPatch
@@ -341,6 +422,7 @@ def test_worker_retry_and_retention_rollback_recovery(
         c = fresh.exec(select(Consent).where(Consent.id == consent.id)).one()
         assert c.purged_at is not None
         assert len(fresh.exec(select(WithdrawalLoginMarker)).all()) == 1
+
 
 def test_preflight_cli_states_missing_table_unset_secret_and_mismatch(
     engine: Any, session: Session, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -394,6 +476,7 @@ def test_preflight_cli_states_missing_table_unset_secret_and_mismatch(
     out_drop = capsys.readouterr().out
     assert json.loads(out_drop)["withdrawal_markers"]["reason"] == "missing_table"
     no_wlm_engine.dispose()
+
 
 def test_sqlite_composite_foreign_keys_checks_and_uniqueness() -> None:
     fk_engine = create_engine("sqlite://")
@@ -480,6 +563,7 @@ def test_sqlite_composite_foreign_keys_checks_and_uniqueness() -> None:
             s.rollback()
         assert s.exec(text("SELECT count(*) FROM withdrawal_login_markers")).scalar() == 2
     fk_engine.dispose()
+
 
 def test_outer_numeric_commit_author_preserved_while_git_pii_minimized(
     session: Session, monkeypatch: pytest.MonkeyPatch

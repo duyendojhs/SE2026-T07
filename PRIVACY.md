@@ -49,7 +49,7 @@ actor is an HMAC hash, no raw identity).
 
 | Brief item | Scope | What it enables | Effect of withdrawal |
 |---|---|---|---|
-| (a) | `ingestion` | Processing the member's personal metadata (logins on issues, PRs, reviews, comments, commits) | Deletes/anonymizes the member's personal data: pulse responses deleted, logins on activity metadata cleared, member row anonymized, consents withdrawn. Enqueued to the worker immediately (inline if the worker/Redis is unavailable) with a 24-hour retention-sweep backstop. |
+| (a) | `ingestion` | Processing the member's personal metadata (logins on issues, PRs, reviews, comments, commits) | Deletes/anonymizes the member's personal data: pulse responses deleted, logins on activity metadata cleared, member row anonymized, consents withdrawn, and a tenant-scoped keyed HMAC login marker persisted (pseudonymous personal data, never raw login/email/display name/GitHub ID) so login-only payloads cannot re-attribute the withdrawn login. Unsupported free-text Git `name`/`email` fields are minimized on intake and redaction. Enqueued to the worker immediately (inline if the worker/Redis is unavailable) with a 24-hour retention-sweep backstop; if marker key configuration is unavailable or a prior purge job is terminal-failed, withdrawal intent is persisted and the endpoint returns HTTP `503` (`pending_unavailable`, retryable). |
 | (b) | `contribution_map` | Showing the member's raw activity counts (PRs opened, reviews, issues closed, commits) on the contribution map and graph | The member's row disappears immediately from the contribution map, graph and readiness views; team dashboards, findings and exports stay available. |
 | (c) | `ai_signal` | Workspace-wide AI annotation flag; when on, self-declared AI signals (branch prefix, `Co-authored-by` trailer) annotate PRs/commits and `review_too_fast` findings may carry an `ai_annotation` | The workspace flag turns off, stored `ai_signal`, `ai_signal_reason` and `ai_coauthored` values are cleared for the tenant, and rules rerun without annotations. `review_too_fast` still fires, with no AI annotation. Re-granting does not backfill signals until the next sync. |
 
@@ -113,8 +113,14 @@ rankings.
   deleted mid-chain.
 - Personal data withdrawal (scope a) and deletion requests: completed
   within 24 hours, with the daily retention sweep as a backstop. If the
-  worker/Redis is unavailable the purge completes inline during the
-  withdrawal request. Audit keeps only the HMAC actor hash.
+  worker/Redis is unavailable the purge runs inline during the withdrawal
+  request (or returns HTTP `503` `pending_unavailable` while preserving the
+  withdrawal intent if marker key configuration is unavailable). Post-purge
+  suppression retains only a tenant-scoped keyed HMAC-SHA256 login marker
+  (pseudonymous personal data, not anonymous; no raw login, email, display
+  name, or GitHub ID). Audit keeps only the HMAC actor hash. Detailed lifecycle,
+  key rotation, and recovery rules live in
+  [`docs/02-architecture/consent-withdrawal-lifecycle.md`](docs/02-architecture/consent-withdrawal-lifecycle.md).
 
 ## 8. Legal reference
 
