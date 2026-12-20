@@ -942,7 +942,9 @@ def test_f01_original_fake_github_client_login_only_backfill_after_purge(
     with Session(engine) as fresh:
         iss = fresh.exec(select(Issue).where(Issue.repo_id == repo.id, Issue.github_id == 1001)).one()
         assert iss.author_login is None
-        assert iss.assignee_logins == []  # scoped Option 3 tradeoff for login-only actors
+        # Active tenant-scoped HMAC marker suppresses withdrawn Alice only,
+        # preserving unrelated login-only Bob.
+        assert iss.assignee_logins == ["bob"]
         assert iss.title is not None and iss.created_at is not None  # aggregates kept
         cm = fresh.exec(select(Commit).where(Commit.repo_id == repo.id)).all()
         assert cm and all(c.author_login is None for c in cm)
@@ -957,7 +959,7 @@ def test_f01_original_fake_github_client_login_only_backfill_after_purge(
 def test_f01_mixed_numeric_bob_preserved_and_malformed_ids_suppressed(
     client: TestClient, session: Session, engine: Any, monkeypatch: Any
 ) -> None:
-    """After purge, numeric-ID bob is kept while malformed/zero/negative/bool/string IDs & push authors are suppressed."""
+    """With active HMAC marker, numeric-ID bob and unrelated login-only carol survive while malformed/withdrawn alice IDs are suppressed."""
     tenant, install, repo, alice, _bob = _seed_workspace(
         session, slug="f01-mix", install_id=56021, repo_gh_id=66031
     )
@@ -975,7 +977,7 @@ def test_f01_mixed_numeric_bob_preserved_and_malformed_ids_suppressed(
 
     monkeypatch.setattr("app.api.webhooks.enqueue_webhook_event", _no_redis)
 
-    # 1. Mixed issue payload: eligible numeric-ID bob + malformed/missing IDs
+    # Mixed issue payload: eligible numeric-ID bob + unrelated login-only carol + malformed alice IDs
     issue_payload = {
         "action": "closed",
         "installation": {"id": install.installation_id},
@@ -992,7 +994,7 @@ def test_f01_mixed_numeric_bob_preserved_and_malformed_ids_suppressed(
                 {"id": -1, "login": "alice"},  # negative ID -> suppressed
                 {"id": True, "login": "alice"},  # bool ID -> suppressed
                 {"id": None, "login": "alice"},  # null ID -> suppressed
-                {"login": "carol"},  # login-only in purged tenant -> suppressed
+                {"login": "carol"},  # unrelated login-only -> preserved with active marker
             ],
             "closed_by": {"id": "bad", "login": "alice"},
             "created_at": "2026-12-01T00:00:00Z",
@@ -1011,7 +1013,39 @@ def test_f01_mixed_numeric_bob_preserved_and_malformed_ids_suppressed(
     )
     assert r1.status_code == 202
 
-    # 2. Push webhook AFTER purge: author, committer, and pusher must be redacted.
+    with Session(engine) as fresh:
+        iss = fresh.exec(select(Issue).where(Issue.github_id == 8801)).one()
+        assert iss.author_login is None
+        assert iss.closed_by_login is None
+        assert iss.assignee_logins == ["bob", "carol"]
+
+        ev_issue = fresh.exec(select(RawEvent).where(RawEvent.delivery_id == "f01-mix-1")).one()
+        assert "alice" not in json.dumps(ev_issue.payload_json).lower()
+        assert "carol" in json.dumps(ev_issue.payload_json).lower()
+        assert ev_issue.payload_hash == canonical_payload_hash(ev_issue.payload_json)
+
+
+def test_f01_push_webhook_after_purge_minimizes_git_identity_and_redacts_alice(
+    client: TestClient, session: Session, engine: Any, monkeypatch: Any
+) -> None:
+    """Standalone push RawEvent test (split from mixed issue test so earlier failures cannot mask it)."""
+    tenant, install, repo, alice, _bob = _seed_workspace(
+        session, slug="f01-push", install_id=56025, repo_gh_id=66035
+    )
+    grant_consent(session, tenant.id, alice.id, "ingestion")
+    withdraw_consent(session, tenant.id, alice.id, "ingestion")
+    session.commit()
+    execute_member_purge(
+        session, tenant_id=tenant.id, member_id=alice.id, require_withdrawn_ingestion=True
+    )
+
+    monkeypatch.setattr(settings, "github_webhook_secret", "whsec-f01")
+
+    async def _no_redis(_d: str) -> bool:
+        return False
+
+    monkeypatch.setattr("app.api.webhooks.enqueue_webhook_event", _no_redis)
+
     push_payload = {
         "installation": {"id": install.installation_id},
         "repository": {"id": repo.github_id, "full_name": repo.full_name},
@@ -1030,8 +1064,34 @@ def test_f01_mixed_numeric_bob_preserved_and_malformed_ids_suppressed(
                     "email": "alice@example.invalid",
                 },
                 "timestamp": "2026-12-02T00:00:00Z",
-            }
+            },
+            {
+                "id": "push-sha-2",
+                "author": {
+                    "name": "Alice Example",
+                    "email": "alice@example.invalid",
+                },
+                "committer": {
+                    "name": "Bob Example",
+                    "username": "bob",
+                    "email": "bob@example.invalid",
+                },
+                "timestamp": "2026-12-02T00:05:00Z",
+            },
         ],
+        "head_commit": {
+            "id": "push-sha-2",
+            "author": {
+                "name": "Alice Example",
+                "email": "alice@example.invalid",
+            },
+            "committer": {
+                "name": "Bob Example",
+                "username": "bob",
+                "email": "bob@example.invalid",
+            },
+            "timestamp": "2026-12-02T00:05:00Z",
+        },
     }
     raw2 = json.dumps(push_payload).encode("utf-8")
     r2 = client.post(
@@ -1046,21 +1106,23 @@ def test_f01_mixed_numeric_bob_preserved_and_malformed_ids_suppressed(
     assert r2.status_code == 202
 
     with Session(engine) as fresh:
-        iss = fresh.exec(select(Issue).where(Issue.github_id == 8801)).one()
-        assert iss.author_login is None
-        assert iss.closed_by_login is None
-        assert iss.assignee_logins == ["bob"]
-
-        ev_issue = fresh.exec(select(RawEvent).where(RawEvent.delivery_id == "f01-mix-1")).one()
-        assert "alice" not in json.dumps(ev_issue.payload_json).lower()
-        assert "carol" not in json.dumps(ev_issue.payload_json).lower()
-        assert ev_issue.payload_hash == canonical_payload_hash(ev_issue.payload_json)
-
         ev_push = fresh.exec(select(RawEvent).where(RawEvent.delivery_id == "f01-mix-push")).one()
-        push_blob = json.dumps(ev_push.payload_json).lower()
+        pj = ev_push.payload_json
+        push_blob = json.dumps(pj).lower()
         assert "alice" not in push_blob
         assert "alice@example.invalid" not in push_blob
-        assert ev_push.payload_hash == canonical_payload_hash(ev_push.payload_json)
+        assert "bob@example.invalid" not in push_blob
+        assert "bob example" not in push_blob
+        assert pj["pusher"] is None
+        assert pj["commits"][0]["author"] is None
+        assert pj["commits"][0]["committer"] is None
+        assert pj["commits"][0]["timestamp"] == "2026-12-02T00:00:00Z"
+        assert pj["commits"][1]["author"] is None
+        assert pj["commits"][1]["committer"] == {"username": "bob"}
+        assert pj["head_commit"]["author"] is None
+        assert pj["head_commit"]["committer"] == {"username": "bob"}
+        assert pj["repository"]["full_name"] == repo.full_name
+        assert ev_push.payload_hash == canonical_payload_hash(pj)
 
 
 def test_f01_regrant_suppresses_pre_regrant_login_only_queued_event(
@@ -1315,10 +1377,17 @@ def test_f06_singular_actors_and_installation_account_intake_purge_replay(
             {"id": 9001, "login": "alice", "type": "Enterprise"},  # unknown type
             {"id": 9001, "login": "alice", "type": 123},  # non-string type
             {"id": 9001, "login": "alice", "type": None},  # null type
-            {"login": "carol", "type": ["Organization"]},  # malformed list type in purged tenant
+            {"login": "alice", "type": ["Organization"]},  # malformed list type for withdrawn alice
         ):
             out, changed = redact_payload_for_withdrawal({"installation": {"id": 1, "account": bad_acct}}, wf)
             assert changed is True and out["installation"]["account"] is None
+
+        # Unrelated login-only carol stays preserved while active HMAC marker verifies.
+        carol_out, carol_changed = redact_payload_for_withdrawal(
+            {"installation": {"id": 1, "account": {"login": "carol", "type": ["Organization"]}}},
+            wf,
+        )
+        assert carol_changed is False and carol_out["installation"]["account"]["login"] == "carol"
 
         for non_dict_acct in (None, 123, ["alice"], "alice"):
             out, _ = redact_payload_for_withdrawal({"installation": {"id": 1, "account": non_dict_acct}}, wf)

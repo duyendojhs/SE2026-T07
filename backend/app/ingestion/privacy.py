@@ -1,8 +1,9 @@
 """Tenant-scoped consent-withdrawal filtering for ingestion and purge paths.
 
-Uses only existing ``Member`` (retained ``github_id``, current ``login``,
-``display_name``) and ``Consent`` (``scope_item="ingestion"``) records — no
-persistent login markers, new secrets, or schema migrations.
+Uses ``Member`` (retained ``github_id``, current ``login``, ``display_name``),
+``Consent`` (``scope_item="ingestion"``), and tenant-scoped keyed HMAC-SHA256
+``WithdrawalLoginMarker`` records created before a purged member's login is
+replaced with ``withdrawn-<12hex>``.
 
 Identity correlation policy (single authoritative source):
 - When a GitHub actor object includes a trustworthy positive integer ``id``
@@ -13,17 +14,17 @@ Identity correlation policy (single authoritative source):
 - When an actor object lacks a trustworthy positive integer ``id`` (login-only,
   malformed/null/bool/string/zero/negative ``id``, or free-text git author):
   - If the tenant has a **purged** withdrawn ingestion member whose original
-    ``login`` has been replaced by ``withdrawn-<12hex>``, unresolved login-only
-    actors are suppressed (scoped fail-closed) because the original login is no
-    longer stored. Aggregates, timestamps, counts, repository relationships,
-    and numeric-ID eligible actors remain preserved.
-  - If a purged member has explicitly re-granted ingestion consent at
-    ``T_regrant``, unresolved login-only events received strictly before
-    ``T_regrant`` are likewise suppressed.
-  - When no purged withdrawn member exists in the tenant, un-purged withdrawn
-    members are still matched case-insensitively by their current ``login`` /
-    ``username`` (and ``display_name`` for free-text git author objects),
-    preserving unrelated login-only collaborators.
+    ``login`` has been replaced by ``withdrawn-<12hex>`` **and** lacks a
+    verifiable active HMAC marker (missing historical marker, missing/invalid
+    key, or key fingerprint mismatch), unresolved login-only actors are
+    suppressed (scoped fail-closed). Aggregates, timestamps, counts, repository
+    relationships, and numeric-ID eligible actors remain preserved.
+  - When verifiable active HMAC markers exist for every purged withdrawn
+    member, matching compares tenant-scoped HMAC-SHA256 digests so withdrawn
+    logins stay suppressed while unrelated login-only collaborators remain
+    preserved.
+  - Un-purged withdrawn members are matched case-insensitively by current
+    ``login`` / ``username`` (and ``display_name`` for free-text git nodes).
 """
 
 from __future__ import annotations
@@ -31,6 +32,8 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -43,7 +46,8 @@ from app.consents.service import (
     SCOPE_INGESTION,
     lock_tenant_members,
 )
-from app.models import Consent, Member
+from app.core.config import settings
+from app.models import Consent, Member, WithdrawalLoginMarker
 
 # Keys whose value is a GitHub actor object or list of actor objects.
 _ACTOR_DICT_KEYS: frozenset[str] = frozenset(
@@ -70,6 +74,39 @@ _ACTOR_LIST_KEYS: frozenset[str] = frozenset(
     }
 )
 _WITHDRAWN_LOGIN_PREFIX = "withdrawn-"
+_KEY_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
+_MIN_MARKER_SECRET_LEN = 16
+logger = logging.getLogger(__name__)
+
+
+class WithdrawalMarkerKeyError(RuntimeError):
+    """Raised when purge cannot persist a required HMAC login marker safely."""
+
+
+def normalize_login_for_marker(login: str | None) -> str | None:
+    """Normalize a GitHub login for HMAC marker storage and comparison."""
+    if not login:
+        return None
+    cleaned = login.strip().lower()
+    if not cleaned or is_withdrawn_placeholder_login(cleaned):
+        return None
+    return cleaned
+
+
+def _lp(part: bytes) -> bytes:
+    return len(part).to_bytes(4, "big") + part
+
+
+def compute_login_marker_hmac(
+    key_bytes: bytes, tenant_id: uuid.UUID, normalized_login: str
+) -> str:
+    """Length-prefixed tenant-scoped HMAC-SHA256 hex digest (64 lowercase chars)."""
+    message = (
+        _lp(b"withdrawal-login-marker:v1")
+        + _lp(str(tenant_id).encode("ascii"))
+        + _lp(normalized_login.encode("utf-8"))
+    )
+    return hmac.new(key_bytes, message, hashlib.sha256).hexdigest()
 
 
 def compute_marker_key_fingerprint(key_bytes: bytes) -> str:
@@ -77,6 +114,158 @@ def compute_marker_key_fingerprint(key_bytes: bytes) -> str:
     return hmac.new(
         key_bytes, b"withdrawal-marker-key-fp:v1", hashlib.sha256
     ).hexdigest()
+
+
+def _parse_marker_key_ring() -> tuple[dict[str, bytes], dict[str, str], list[str]]:
+    """Parse active and previous marker HMAC keys strictly without leaking secrets.
+
+    Returns ``(ring, fingerprints, errors)`` where ``errors`` contains only
+    non-secret diagnostic codes (never key material or raw JSON).
+    """
+    ring: dict[str, bytes] = {}
+    fingerprints: dict[str, str] = {}
+    errors: list[str] = []
+
+    current_secret = settings.withdrawal_marker_hmac_secret
+    current_key_id = settings.withdrawal_marker_key_id
+    if current_secret is not None:
+        if current_secret == "":
+            errors.append("current_secret_empty")
+        elif current_secret != current_secret.strip():
+            errors.append("current_secret_whitespace")
+        elif not _KEY_ID_RE.match(current_key_id):
+            errors.append("current_key_id_invalid")
+        else:
+            secret_bytes = current_secret.encode("utf-8")
+            if len(secret_bytes) < _MIN_MARKER_SECRET_LEN:
+                errors.append("current_secret_too_short")
+            else:
+                ring[current_key_id] = secret_bytes
+                fingerprints[current_key_id] = compute_marker_key_fingerprint(
+                    secret_bytes
+                )
+
+    raw_prev = settings.withdrawal_marker_previous_secrets
+    if raw_prev is not None and raw_prev != "":
+        try:
+            parsed = json.loads(raw_prev)
+        except json.JSONDecodeError:
+            errors.append("previous_secrets_invalid_json")
+            parsed = None
+        if parsed is not None and not isinstance(parsed, dict):
+            errors.append("previous_secrets_not_object")
+        elif isinstance(parsed, dict):
+            seen_prev_ids: set[str] = set()
+            for key_id, secret_val in parsed.items():
+                if not isinstance(key_id, str) or not _KEY_ID_RE.match(key_id):
+                    errors.append("previous_key_id_invalid")
+                    continue
+                if key_id in ring or key_id in seen_prev_ids:
+                    errors.append(f"duplicate_key_id:{key_id}")
+                    # Invalidate any shadowed key_id so read path fails closed
+                    # rather than silently trusting the wrong secret bytes.
+                    ring.pop(key_id, None)
+                    fingerprints.pop(key_id, None)
+                    continue
+                seen_prev_ids.add(key_id)
+                if not isinstance(secret_val, str):
+                    errors.append(f"previous_secret_invalid_type:{key_id}")
+                    continue
+                if secret_val != secret_val.strip():
+                    errors.append(f"previous_secret_whitespace:{key_id}")
+                    continue
+                secret_bytes = secret_val.encode("utf-8")
+                if len(secret_bytes) < _MIN_MARKER_SECRET_LEN:
+                    errors.append(f"previous_secret_too_short:{key_id}")
+                    continue
+                ring[key_id] = secret_bytes
+                fingerprints[key_id] = compute_marker_key_fingerprint(secret_bytes)
+    return ring, fingerprints, errors
+
+
+def load_withdrawal_marker_key_ring() -> dict[str, bytes]:
+    """Load valid active and retained previous HMAC keys without leaking secrets."""
+    ring, _fps, errors = _parse_marker_key_ring()
+    if errors:
+        logger.error(
+            "withdrawal marker key ring validation errors: %s",
+            ",".join(sorted(set(errors))),
+        )
+    return ring
+
+
+def active_withdrawal_marker_key() -> tuple[str, bytes]:
+    """Return the active (key_id, key_bytes) pair or raise fail-closed."""
+    secret = settings.withdrawal_marker_hmac_secret
+    key_id = settings.withdrawal_marker_key_id
+    if secret is None or not secret:
+        raise WithdrawalMarkerKeyError(
+            "withdrawal_marker_hmac_secret is not configured"
+        )
+    if secret != secret.strip():
+        raise WithdrawalMarkerKeyError(
+            "withdrawal_marker_hmac_secret must not have leading or trailing whitespace"
+        )
+    secret_bytes = secret.encode("utf-8")
+    if len(secret_bytes) < _MIN_MARKER_SECRET_LEN:
+        raise WithdrawalMarkerKeyError(
+            "withdrawal_marker_hmac_secret is shorter than minimum length"
+        )
+    if not _KEY_ID_RE.match(key_id):
+        raise WithdrawalMarkerKeyError("withdrawal_marker_key_id is invalid")
+    ring, _fps, errors = _parse_marker_key_ring()
+    if errors or key_id not in ring:
+        raise WithdrawalMarkerKeyError(
+            "withdrawal marker key ring configuration is invalid"
+        )
+    return key_id, secret_bytes
+
+
+def verify_marker_key_fingerprint_compatibility(
+    session: Session, *, key_id: str, key_fingerprint: str
+) -> None:
+    """Reject writing a marker if ``key_id`` is already bound to another key."""
+    rows = session.exec(
+        select(WithdrawalLoginMarker.key_fingerprint)
+        .where(WithdrawalLoginMarker.key_id == key_id)
+        .distinct()
+        .execution_options(populate_existing=True)
+    ).all()
+    for stored_fp in rows:
+        if stored_fp is None or not hmac.compare_digest(stored_fp, key_fingerprint):
+            logger.error(
+                "withdrawal marker key_fingerprint mismatch for key_id=%s", key_id
+            )
+            raise WithdrawalMarkerKeyError(
+                "withdrawal marker key_fingerprint mismatch for configured key_id"
+            )
+
+
+def check_withdrawal_marker_key_integrity(session: Session) -> dict[str, Any]:
+    """Zero-PII, zero-secret preflight check for marker key ring and stored rows."""
+    ring, fps, errors = _parse_marker_key_ring()
+    missing_key_ids: set[str] = set()
+    mismatched_key_ids: set[str] = set()
+    active_rows = session.exec(
+        select(WithdrawalLoginMarker.key_id, WithdrawalLoginMarker.key_fingerprint)
+        .where(WithdrawalLoginMarker.retired_at == None)
+        .distinct()
+    ).all()
+    for row_key_id, row_fp in active_rows:
+        if row_key_id not in ring or row_key_id not in fps:
+            missing_key_ids.add(row_key_id)
+            continue
+        if row_fp is None or not hmac.compare_digest(fps[row_key_id], row_fp):
+            mismatched_key_ids.add(row_key_id)
+    blocking = bool(errors or missing_key_ids or mismatched_key_ids)
+    return {
+        "status": "blocked" if blocking else "pass",
+        "key_ring_error_count": len(errors),
+        "key_ring_errors": sorted(set(errors)),
+        "missing_key_ids": sorted(missing_key_ids),
+        "mismatched_key_ids": sorted(mismatched_key_ids),
+        "active_distinct_keys": len(active_rows),
+    }
 
 
 def is_withdrawn_placeholder_login(login: str | None) -> bool:
@@ -96,19 +285,26 @@ def _extract_trusted_github_id(value: Any) -> int | None:
     return None
 
 
-def _extract_login_lower(value: Any) -> str | None:
-    if isinstance(value, dict):
-        raw_login = value.get("login") or value.get("username")
-        if isinstance(raw_login, str) and raw_login:
-            return raw_login.lower()
-    return None
+def _extract_login_candidates_lower(value: Any) -> tuple[str, ...]:
+    """Extract all distinct normalized values from ``login`` and ``username``."""
+    if not isinstance(value, dict):
+        return ()
+    out: list[str] = []
+    for key in ("login", "username"):
+        raw = value.get(key)
+        if isinstance(raw, str):
+            norm = raw.strip().lower()
+            if norm and norm not in out:
+                out.append(norm)
+    return tuple(out)
 
 
 def _extract_name_lower(value: Any) -> str | None:
     if isinstance(value, dict):
         raw_name = value.get("name")
-        if isinstance(raw_name, str) and raw_name:
-            return raw_name.lower()
+        if isinstance(raw_name, str):
+            norm = raw_name.strip().lower()
+            return norm or None
     return None
 
 
@@ -124,18 +320,24 @@ def _normalize_dt(value: datetime | None) -> datetime | None:
 class WithdrawalFilter:
     """Point-in-time snapshot of withdrawn ingestion members for one tenant."""
 
+    tenant_id: uuid.UUID | None = None
     withdrawn_github_ids: frozenset[int] = field(default_factory=frozenset)
     withdrawn_unpurged_logins: frozenset[str] = field(default_factory=frozenset)
     withdrawn_unpurged_display_names: frozenset[str] = field(default_factory=frozenset)
+    withdrawn_login_markers: frozenset[tuple[str, str]] = field(default_factory=frozenset)
     regrant_cutoffs_by_github_id: dict[int, datetime] = field(default_factory=dict)
     regrant_cutoffs_by_login: dict[str, datetime] = field(default_factory=dict)
     regrant_cutoffs_by_display_name: dict[str, datetime] = field(default_factory=dict)
+    regrant_cutoffs_by_login_marker: dict[tuple[str, str], datetime] = field(
+        default_factory=dict
+    )
+    active_marker_key_ids: frozenset[str] = field(default_factory=frozenset)
+    marker_key_ring: dict[str, bytes] = field(default_factory=dict, repr=False)
     # True when at least one currently withdrawn member has lost their original
-    # login to ``withdrawn-<12hex>``. Suppresses unresolved login-only actors in
-    # this tenant without affecting numeric-ID actors or other tenants.
+    # login to ``withdrawn-<12hex>`` without a verifiable active HMAC marker.
     has_purged_withdrawn_member: bool = False
-    # Max active ``granted_at`` across purged members who re-granted consent;
-    # suppresses unresolved login-only events received strictly before it.
+    # Max active ``granted_at`` across purged members lacking a verifiable
+    # marker who re-granted consent.
     purged_login_only_cutoff: datetime | None = None
 
     @property
@@ -144,12 +346,52 @@ class WithdrawalFilter:
             self.withdrawn_github_ids
             or self.withdrawn_unpurged_logins
             or self.withdrawn_unpurged_display_names
+            or self.withdrawn_login_markers
             or self.regrant_cutoffs_by_github_id
             or self.regrant_cutoffs_by_login
             or self.regrant_cutoffs_by_display_name
+            or self.regrant_cutoffs_by_login_marker
             or self.has_purged_withdrawn_member
             or self.purged_login_only_cutoff is not None
         )
+
+    def _matches_marker_set(
+        self, candidate_lower: str, markers: frozenset[tuple[str, str]]
+    ) -> bool:
+        if self.tenant_id is None or not markers or not self.active_marker_key_ids:
+            return False
+        for key_id in self.active_marker_key_ids:
+            key_bytes = self.marker_key_ring.get(key_id)
+            if key_bytes is None:
+                continue
+            digest = compute_login_marker_hmac(key_bytes, self.tenant_id, candidate_lower)
+            for mk_id, mk_digest in markers:
+                if mk_id == key_id and hmac.compare_digest(mk_digest, digest):
+                    return True
+        return False
+
+    def _is_marker_before_cutoff(
+        self, candidate_lower: str, event_received_at: datetime | None
+    ) -> bool:
+        if (
+            self.tenant_id is None
+            or not self.regrant_cutoffs_by_login_marker
+            or not self.active_marker_key_ids
+        ):
+            return False
+        for key_id in self.active_marker_key_ids:
+            key_bytes = self.marker_key_ring.get(key_id)
+            if key_bytes is None:
+                continue
+            digest = compute_login_marker_hmac(key_bytes, self.tenant_id, candidate_lower)
+            for (mk_id, mk_digest), cutoff in self.regrant_cutoffs_by_login_marker.items():
+                if (
+                    mk_id == key_id
+                    and hmac.compare_digest(mk_digest, digest)
+                    and self._is_before_cutoff(cutoff, event_received_at)
+                ):
+                    return True
+        return False
 
     def _is_before_cutoff(
         self,
@@ -195,12 +437,15 @@ class WithdrawalFilter:
         ):
             return True
 
-        login_lower = _extract_login_lower(actor)
-        if login_lower is not None:
+        for login_lower in _extract_login_candidates_lower(actor):
             if login_lower in self.withdrawn_unpurged_logins:
+                return True
+            if self._matches_marker_set(login_lower, self.withdrawn_login_markers):
                 return True
             cutoff = self.regrant_cutoffs_by_login.get(login_lower)
             if self._is_before_cutoff(cutoff, event_received_at):
+                return True
+            if self._is_marker_before_cutoff(login_lower, event_received_at):
                 return True
 
         if include_free_text_name:
@@ -211,10 +456,14 @@ class WithdrawalFilter:
                     or name_lower in self.withdrawn_unpurged_display_names
                 ):
                     return True
+                if self._matches_marker_set(name_lower, self.withdrawn_login_markers):
+                    return True
                 cutoff = self.regrant_cutoffs_by_login.get(
                     name_lower
                 ) or self.regrant_cutoffs_by_display_name.get(name_lower)
                 if self._is_before_cutoff(cutoff, event_received_at):
+                    return True
+                if self._is_marker_before_cutoff(name_lower, event_received_at):
                     return True
 
         return False
@@ -298,12 +547,48 @@ def load_withdrawal_filter(
     for row in consents:
         by_member.setdefault(row.member_id, []).append(row)
 
+    key_ring, key_fingerprints, key_ring_errors = _parse_marker_key_ring()
+    if key_ring_errors:
+        logger.error(
+            "withdrawal marker key ring validation errors: %s",
+            ",".join(sorted(set(key_ring_errors))),
+        )
+    marker_rows = list(
+        session.exec(
+            select(WithdrawalLoginMarker)
+            .where(
+                WithdrawalLoginMarker.tenant_id == tenant_id,
+                WithdrawalLoginMarker.retired_at == None,
+            )
+            .execution_options(populate_existing=True)
+        ).all()
+    )
+    markers_by_member: dict[uuid.UUID, list[WithdrawalLoginMarker]] = {}
+    for marker in marker_rows:
+        markers_by_member.setdefault(marker.member_id, []).append(marker)
+
+    def _is_marker_verifiable(marker: WithdrawalLoginMarker) -> bool:
+        expected_fp = key_fingerprints.get(marker.key_id)
+        if marker.key_id not in key_ring or expected_fp is None:
+            return False
+        stored_fp = marker.key_fingerprint
+        if not stored_fp or not hmac.compare_digest(expected_fp, stored_fp):
+            logger.error(
+                "withdrawal marker key_fingerprint mismatch for key_id=%s",
+                marker.key_id,
+            )
+            return False
+        return True
+
     withdrawn_ids: set[int] = set()
     withdrawn_logins: set[str] = set()
     withdrawn_names: set[str] = set()
+    withdrawn_markers: set[tuple[str, str]] = set()
     regrant_ids: dict[int, datetime] = {}
     regrant_logins: dict[str, datetime] = {}
     regrant_names: dict[str, datetime] = {}
+    regrant_markers: dict[tuple[str, str], datetime] = {}
+    active_key_ids: set[str] = set()
     has_purged_withdrawn = False
     purged_cutoffs: list[datetime] = []
 
@@ -320,6 +605,9 @@ def load_withdrawal_filter(
         has_real_name = bool(
             member.display_name and not is_withdrawn_placeholder_login(member.display_name)
         )
+        member_markers = markers_by_member.get(member.id, [])
+        verifiable_markers = [m for m in member_markers if _is_marker_verifiable(m)]
+        has_unverifiable_marker = len(verifiable_markers) < len(member_markers)
         if active_rows:
             grant_times = [
                 ts
@@ -331,27 +619,47 @@ def load_withdrawal_filter(
             if latest_grant is not None:
                 regrant_ids[member.github_id] = latest_grant
                 if has_real_login:
-                    regrant_logins[member.login.lower()] = latest_grant
+                    regrant_logins[member.login.strip().lower()] = latest_grant
                 if has_real_name and member.display_name is not None:
-                    regrant_names[member.display_name.lower()] = latest_grant
-                if is_placeholder:
+                    regrant_names[member.display_name.strip().lower()] = latest_grant
+                for m in verifiable_markers:
+                    pair = (m.key_id, m.login_hmac)
+                    prev = regrant_markers.get(pair)
+                    if prev is None or latest_grant > prev:
+                        regrant_markers[pair] = latest_grant
+                    active_key_ids.add(m.key_id)
+                if is_placeholder and (not verifiable_markers or has_unverifiable_marker):
                     purged_cutoffs.append(latest_grant)
         else:
             withdrawn_ids.add(member.github_id)
             if is_placeholder:
-                has_purged_withdrawn = True
+                if verifiable_markers and not has_unverifiable_marker:
+                    for m in verifiable_markers:
+                        withdrawn_markers.add((m.key_id, m.login_hmac))
+                        active_key_ids.add(m.key_id)
+                else:
+                    # Missing historical marker or rotated-out/unavailable key -> fail closed.
+                    has_purged_withdrawn = True
             elif has_real_login:
-                withdrawn_logins.add(member.login.lower())
+                withdrawn_logins.add(member.login.strip().lower())
+                for m in verifiable_markers:
+                    withdrawn_markers.add((m.key_id, m.login_hmac))
+                    active_key_ids.add(m.key_id)
             if has_real_name and member.display_name is not None:
-                withdrawn_names.add(member.display_name.lower())
+                withdrawn_names.add(member.display_name.strip().lower())
 
     return WithdrawalFilter(
+        tenant_id=tenant_id,
         withdrawn_github_ids=frozenset(withdrawn_ids),
         withdrawn_unpurged_logins=frozenset(withdrawn_logins),
         withdrawn_unpurged_display_names=frozenset(withdrawn_names),
+        withdrawn_login_markers=frozenset(withdrawn_markers),
         regrant_cutoffs_by_github_id=regrant_ids,
         regrant_cutoffs_by_login=regrant_logins,
         regrant_cutoffs_by_display_name=regrant_names,
+        regrant_cutoffs_by_login_marker=regrant_markers,
+        active_marker_key_ids=frozenset(active_key_ids),
+        marker_key_ring=key_ring,
         has_purged_withdrawn_member=has_purged_withdrawn,
         purged_login_only_cutoff=max(purged_cutoffs, default=None),
     )

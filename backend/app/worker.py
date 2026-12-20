@@ -7,22 +7,27 @@ service has applied them (same image, overridden command).
 
 from __future__ import annotations
 
+import logging
 import uuid
 from typing import Any, ClassVar
 
+from arq import Retry
 from arq.connections import RedisSettings
 from arq.cron import cron
 from sqlmodel import Session, select
 
 from app.core.config import settings
 from app.db import engine
+from app.ingestion.privacy import WithdrawalMarkerKeyError
 from app.ingestion.processor import process_raw_event
 from app.ingestion.queue import enqueue_tenant_rules
 from app.ingestion.retention import execute_member_purge, run_retention
 from app.models import RawEvent, Tenant
 from app.rules.runner import execute_rules
 
+logger = logging.getLogger(__name__)
 RULES_DEBOUNCE_SECONDS = 30
+PURGE_KEY_RETRY_DEFER_SECONDS = 60
 
 
 async def process_webhook_event(ctx: dict[str, Any], delivery_id: str) -> str:
@@ -104,6 +109,11 @@ async def purge_member_job(
                 require_withdrawn_ingestion=True,
                 allow_multiple_pending=False,
             )
+        except WithdrawalMarkerKeyError:
+            logger.error(
+                "member purge deferred due to unavailable or invalid withdrawal marker key configuration"
+            )
+            raise Retry(defer=PURGE_KEY_RETRY_DEFER_SECONDS) from None
         except ValueError:
             return {"status": "not_found"}
     return {"status": status, **counts}
