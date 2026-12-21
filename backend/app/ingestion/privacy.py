@@ -84,7 +84,7 @@ def _parse_json_object_pairs(raw_prev: str) -> tuple[list[tuple[Any, Any]] | Non
 
     try:
         parsed = json.loads(raw_prev, object_pairs_hook=_hook)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, ValueError):
         return None, False
     if not isinstance(parsed, dict):
         return None, True
@@ -111,14 +111,18 @@ def _parse_marker_key_ring() -> tuple[dict[str, bytes], dict[str, str], list[str
         elif not _KEY_ID_RE.fullmatch(current_key_id):
             errors.append("current_key_id_invalid")
         else:
-            secret_bytes = current_secret.encode("utf-8")
-            if len(secret_bytes) < _MIN_MARKER_SECRET_LEN:
-                errors.append("current_secret_too_short")
+            try:
+                secret_bytes = current_secret.encode("utf-8")
+            except UnicodeEncodeError:
+                errors.append("current_secret_invalid_encoding")
             else:
-                ring[current_key_id] = secret_bytes
-                fingerprints[current_key_id] = compute_marker_key_fingerprint(
-                    secret_bytes
-                )
+                if len(secret_bytes) < _MIN_MARKER_SECRET_LEN:
+                    errors.append("current_secret_too_short")
+                else:
+                    ring[current_key_id] = secret_bytes
+                    fingerprints[current_key_id] = compute_marker_key_fingerprint(
+                        secret_bytes
+                    )
 
     raw_prev = settings.withdrawal_marker_previous_secrets
     if raw_prev is not None and raw_prev != "":
@@ -134,7 +138,7 @@ def _parse_marker_key_ring() -> tuple[dict[str, bytes], dict[str, str], list[str
                     errors.append("previous_key_id_invalid")
                     continue
                 if key_id in ring or key_id in seen_prev_ids:
-                    errors.append(f"duplicate_key_id:{key_id}")
+                    errors.append("duplicate_key_id")
                     # Invalidate any shadowed key_id so readers fail closed
                     # rather than trusting the wrong secret bytes.
                     ring.pop(key_id, None)
@@ -142,14 +146,18 @@ def _parse_marker_key_ring() -> tuple[dict[str, bytes], dict[str, str], list[str
                     continue
                 seen_prev_ids.add(key_id)
                 if not isinstance(secret_val, str):
-                    errors.append(f"previous_secret_invalid_type:{key_id}")
+                    errors.append("previous_secret_invalid_type")
                     continue
                 if secret_val != secret_val.strip():
-                    errors.append(f"previous_secret_whitespace:{key_id}")
+                    errors.append("previous_secret_whitespace")
                     continue
-                secret_bytes = secret_val.encode("utf-8")
+                try:
+                    secret_bytes = secret_val.encode("utf-8")
+                except UnicodeEncodeError:
+                    errors.append("previous_secret_invalid_encoding")
+                    continue
                 if len(secret_bytes) < _MIN_MARKER_SECRET_LEN:
-                    errors.append(f"previous_secret_too_short:{key_id}")
+                    errors.append("previous_secret_too_short")
                     continue
                 ring[key_id] = secret_bytes
                 fingerprints[key_id] = compute_marker_key_fingerprint(secret_bytes)
@@ -161,7 +169,8 @@ def load_withdrawal_marker_key_ring() -> dict[str, bytes]:
     ring, _fps, errors = _parse_marker_key_ring()
     if errors:
         logger.error(
-            "withdrawal marker key ring validation errors: %s",
+            "withdrawal marker key ring validation failed (error_count=%d, codes=%s)",
+            len(errors),
             ",".join(sorted(set(errors))),
         )
     return ring
@@ -179,7 +188,12 @@ def active_withdrawal_marker_key() -> tuple[str, bytes]:
         raise WithdrawalMarkerKeyError(
             "withdrawal_marker_hmac_secret must not have leading or trailing whitespace"
         )
-    secret_bytes = secret.encode("utf-8")
+    try:
+        secret_bytes = secret.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise WithdrawalMarkerKeyError(
+            "withdrawal_marker_hmac_secret contains invalid encoding"
+        ) from exc
     if len(secret_bytes) < _MIN_MARKER_SECRET_LEN:
         raise WithdrawalMarkerKeyError(
             "withdrawal_marker_hmac_secret is shorter than minimum length"
@@ -207,7 +221,7 @@ def verify_marker_key_fingerprint_compatibility(
     for stored_fp in rows:
         if stored_fp is None or not hmac.compare_digest(stored_fp, key_fingerprint):
             logger.error(
-                "withdrawal marker key_fingerprint mismatch for key_id=%s", key_id
+                "withdrawal marker key_fingerprint mismatch for configured key_id"
             )
             raise WithdrawalMarkerKeyError(
                 "withdrawal marker key_fingerprint mismatch for configured key_id"

@@ -128,21 +128,37 @@ def test_valid_and_rotated_key_ring(monkeypatch: pytest.MonkeyPatch) -> None:
         (KEY_V1, "v1", "[]", "previous_secrets_not_object"),
         (KEY_V1, "v1", json.dumps({"bad id": KEY_V2}), "previous_key_id_invalid"),
         (KEY_V1, "v1", json.dumps({"v0\n": KEY_V2}), "previous_key_id_invalid"),
-        (KEY_V1, "v1", json.dumps({"v1": KEY_V2}), "duplicate_key_id:v1"),
+        (KEY_V1, "v1", json.dumps({"v1": KEY_V2}), "duplicate_key_id"),
         (
             KEY_V2,
             "v2",
             '{"v1":"' + KEY_V1 + '","v1":"' + KEY_V3 + '"}',
-            "duplicate_key_id:v1",
+            "duplicate_key_id",
         ),
-        (KEY_V2, "v2", json.dumps({"v1": 123}), "previous_secret_invalid_type:v1"),
-        (KEY_V2, "v2", json.dumps({"v1": f" {KEY_V1}"}), "previous_secret_whitespace:v1"),
-        (KEY_V2, "v2", json.dumps({"v1": "short"}), "previous_secret_too_short:v1"),
+        (KEY_V2, "v2", json.dumps({"v1": 123}), "previous_secret_invalid_type"),
+        (KEY_V2, "v2", json.dumps({"v1": f" {KEY_V1}"}), "previous_secret_whitespace"),
+        (KEY_V2, "v2", json.dumps({"v1": "short"}), "previous_secret_too_short"),
+        (KEY_V2, "v2", json.dumps({KEY_V1: "v1"}), "previous_key_id_invalid"),
+        (
+            KEY_V2,
+            "v2",
+            json.dumps({"SYNTHETIC-CANARY-REV": "v1"}),
+            "previous_secret_too_short",
+        ),
+        (
+            KEY_V2,
+            "v2",
+            json.dumps({"SYNTHETIC-CANARY-REV": " v1"}),
+            "previous_secret_whitespace",
+        ),
+        (KEY_V2, "v2", r'{"v1":"\ud800"}', "previous_secret_invalid_encoding"),
+        (KEY_V2, "v2", r'{"\ud800":"' + KEY_V1 + '"}', "previous_key_id_invalid"),
+        ("bad-\ud800-secret-16b", "v1", None, "current_secret_invalid_encoding"),
         (
             KEY_V2,
             "v2",
             json.dumps({"v1": [{"nested": KEY_V1}]}),
-            "previous_secret_invalid_type:v1",
+            "previous_secret_invalid_type",
         ),
     ],
 )
@@ -158,7 +174,7 @@ def test_invalid_key_configurations_fail_closed_without_secret_leaks(
     _set_keys(monkeypatch, secret=secret, key_id=key_id, previous=previous)
     caplog.set_level(logging.ERROR)
 
-    with pytest.raises(WithdrawalMarkerKeyError):
+    with pytest.raises(WithdrawalMarkerKeyError) as exc_info:
         active_withdrawal_marker_key()
 
     ring = load_withdrawal_marker_key_ring()
@@ -167,12 +183,24 @@ def test_invalid_key_configurations_fail_closed_without_secret_leaks(
     assert report["active_key_configured"] is False
     if expected_error is not None:
         assert expected_error in report["key_ring_errors"]
-    if expected_error == "duplicate_key_id:v1":
+        assert report["key_ring_error_count"] >= 1
+    if expected_error == "duplicate_key_id":
         assert "v1" not in ring
 
-    combined_output = json.dumps(report) + "\n" + caplog.text
-    for sensitive in (KEY_V1, KEY_V2, KEY_V3, "too-short"):
+    combined_output = (
+        json.dumps(report) + "\n" + str(exc_info.value) + "\n" + caplog.text
+    )
+    for sensitive in (
+        KEY_V1,
+        KEY_V2,
+        KEY_V3,
+        "SYNTHETIC-CANARY-REV",
+        "too-short",
+        "bad-\ud800-secret-16b",
+        "\\ud800",
+    ):
         assert sensitive not in combined_output
+    assert "v1" not in json.dumps(report["key_ring_errors"])
 
 
 def test_preflight_checks_active_mismatched_and_historical_retired_keys(
@@ -354,3 +382,39 @@ def test_preflight_cli_preserves_empty_schema_without_marker_secret(
             s, require_active_key=True
         )
         assert strict["status"] == "blocked"
+
+
+@pytest.mark.parametrize(
+    ("previous", "expected_code"),
+    [
+        (json.dumps({"SYNTHETIC-CANARY-REV": "v1"}), "previous_secret_too_short"),
+        (json.dumps({"SYNTHETIC-CANARY-REV": " v1"}), "previous_secret_whitespace"),
+        (r'{"v1":"\ud800"}', "previous_secret_invalid_encoding"),
+    ],
+)
+def test_preflight_cli_invalid_previous_secrets_blocked_without_leak_or_traceback(
+    engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+    previous: str,
+    expected_code: str,
+) -> None:
+    monkeypatch.setattr(preflight, "engine", engine)
+    _set_keys(monkeypatch, secret=KEY_V2, key_id="v2", previous=previous)
+    caplog.set_level(logging.ERROR)
+
+    rc = preflight.main(["--require-migrated"])
+    captured = capsys.readouterr()
+    assert rc == 2
+    assert "Traceback" not in captured.err
+    payload = json.loads(captured.out)
+    assert payload["status"] == "blocked"
+    wm = payload["withdrawal_markers"]
+    assert wm["status"] == "blocked"
+    assert wm["key_ring_error_count"] == 1
+    assert wm["key_ring_errors"] == [expected_code]
+
+    combined = captured.out + "\n" + captured.err + "\n" + caplog.text
+    for canary in ("SYNTHETIC-CANARY-REV", KEY_V2, "\ud800"):
+        assert canary not in combined
