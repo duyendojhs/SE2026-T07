@@ -11,11 +11,14 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from alembic.config import Config
 from sqlalchemy import create_engine, text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import URL, Engine, make_url
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.pool import NullPool
 from sqlmodel import Session, select
 
+from alembic import command
 from app.audit.service import AuditService
 from app.consents.service import (
     CONSENT_VERSION,
@@ -38,26 +41,97 @@ from app.models import (
 )
 
 
-@pytest.fixture
-def pg_engine() -> Generator[Engine, None, None]:
-    url = settings.database_url
-    if not url.startswith("postgresql"):
-        pytest.skip("PostgreSQL DATABASE_URL not configured")
-    engine = create_engine(url, pool_size=6, max_overflow=0, pool_pre_ping=True)
+def _drop_disposable_database(parent_url: URL, db_name: str) -> None:
+    """Terminate stray connections and drop only the test-owned disposable DB."""
+    admin_engine = create_engine(
+        parent_url, isolation_level="AUTOCOMMIT", poolclass=NullPool
+    )
     try:
-        with engine.connect() as connection:
+        with admin_engine.connect() as conn:
+            conn.execute(
+                text(
+                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                    "WHERE datname = :db_name AND pid <> pg_backend_pid()"
+                ),
+                {"db_name": db_name},
+            )
+            conn.execute(text(f'DROP DATABASE IF EXISTS "{db_name}"'))
+    finally:
+        admin_engine.dispose()
+
+
+@pytest.fixture
+def pg_engine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Generator[Engine, None, None]:
+    """Provide an isolated, freshly migrated disposable PostgreSQL database per test.
+
+    Never connects tests to application tables or runs global cleanup against
+    the configured parent database.
+    """
+    parent_url_str = settings.database_url
+    if not parent_url_str.startswith("postgresql"):
+        pytest.skip("PostgreSQL DATABASE_URL not configured")
+    parent_url = make_url(parent_url_str)
+    probe_engine = create_engine(parent_url, poolclass=NullPool, pool_pre_ping=True)
+    try:
+        with probe_engine.connect() as connection:
             connection.execute(text("SELECT 1"))
     except OperationalError:
-        engine.dispose()
         pytest.skip("PostgreSQL is not reachable")
-    yield engine
-    engine.dispose()
+    finally:
+        probe_engine.dispose()
+
+    db_name = f"test_ret_{uuid.uuid4().hex[:12]}"
+    isolated_url = parent_url.set(database=db_name)
+    isolated_url_str = isolated_url.render_as_string(hide_password=False)
+    created_db = False
+    engine: Engine | None = None
+
+    admin_engine = create_engine(
+        parent_url, isolation_level="AUTOCOMMIT", poolclass=NullPool
+    )
+    try:
+        with admin_engine.connect() as conn:
+            conn.execute(text(f'CREATE DATABASE "{db_name}"'))
+            created_db = True
+    finally:
+        admin_engine.dispose()
+
+    try:
+        monkeypatch.setattr(settings, "database_url", isolated_url_str)
+        monkeypatch.setenv("DATABASE_URL", isolated_url_str)
+        monkeypatch.setattr(settings, "audit_checkpoint_path", str(tmp_path))
+
+        alembic_dir = Path(__file__).resolve().parents[1] / "alembic"
+        cfg = Config()
+        cfg.set_main_option("script_location", str(alembic_dir))
+        command.upgrade(cfg, "head")
+
+        engine = create_engine(
+            isolated_url_str, pool_size=6, max_overflow=0, pool_pre_ping=True
+        )
+        with engine.connect() as check_conn:
+            active_db = str(
+                check_conn.execute(text("SELECT current_database()")).scalar_one()
+            )
+        if active_db != db_name:
+            raise RuntimeError(
+                f"expected isolated database {db_name!r}, connected to {active_db!r}"
+            )
+        yield engine
+    finally:
+        if engine is not None:
+            engine.dispose()
+        settings.database_url = parent_url_str
+        if created_db:
+            _drop_disposable_database(parent_url, db_name)
 
 
 def _wait_for_blocker(engine: Engine, blocking_pid: int, future: object) -> bool:
     """Wait with bounded polling until another backend blocks on a lock held by blocking_pid."""
     deadline = time.monotonic() + 4.0
-    with engine.connect() as observer:
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as observer:
         while time.monotonic() < deadline:
             blocked = observer.execute(
                 text(
@@ -78,15 +152,6 @@ def _wait_for_blocker(engine: Engine, blocking_pid: int, future: object) -> bool
 
 def _unique_installation_id() -> int:
     return 100_000 + (uuid.uuid4().int % 1_000_000_000)
-
-
-def _settle_prior_pending(
-    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Redirect checkpoint anchors to tmp_path and drain pending rows from prior tests."""
-    monkeypatch.setattr(settings, "audit_checkpoint_path", str(tmp_path))
-    with Session(engine) as prep:
-        run_retention(prep)
 
 
 def _assert_no_login_in_audit(audit_rows: Sequence[AuditLog], *logins: str) -> None:
@@ -136,10 +201,9 @@ def _seed_two_withdrawn_members(
 
 
 def test_pg_retention_sweep_and_concurrent_regrant_do_not_deadlock(
-    pg_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    pg_engine: Engine,
 ) -> None:
     """Reproduces the #180 40P01 cycle and verifies deterministic completion."""
-    _settle_prior_pending(pg_engine, tmp_path, monkeypatch)
     tenant_id, first_member_id, second_member_id = _seed_two_withdrawn_members(
         pg_engine, "pg-lock-order", github_base=17701
     )
@@ -222,10 +286,9 @@ def test_pg_retention_sweep_and_concurrent_regrant_do_not_deadlock(
 
 
 def test_pg_retention_sweep_and_regrant_reversed_member_order(
-    pg_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    pg_engine: Engine,
 ) -> None:
     """Re-granting the smaller UUID member while the larger is purged stays deadlock-free."""
-    _settle_prior_pending(pg_engine, tmp_path, monkeypatch)
     tenant_id, first_member_id, second_member_id = _seed_two_withdrawn_members(
         pg_engine, "pg-lock-rev", github_base=17711
     )
@@ -334,11 +397,9 @@ def test_pg_retention_sweep_and_regrant_reversed_member_order(
 
 
 def test_pg_retention_sweep_multiple_tenants_concurrent_regrant(
-    pg_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    pg_engine: Engine,
 ) -> None:
     """Multi-tenant sweep locks globally in order and isolates unaffected tenants."""
-    _settle_prior_pending(pg_engine, tmp_path, monkeypatch)
-
     t1_id, t1_first, t1_second = _seed_two_withdrawn_members(
         pg_engine, "pg-mt-a", github_base=17721
     )
@@ -492,11 +553,8 @@ def test_pg_retention_sweep_multiple_tenants_concurrent_regrant(
         )
 
 
-def test_pg_concurrent_purge_job_preserves_regrant(
-    pg_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_pg_concurrent_purge_job_preserves_regrant(pg_engine: Engine) -> None:
     """A standalone purge overlapping a re-grant blocks cleanly and skips purge."""
-    _settle_prior_pending(pg_engine, tmp_path, monkeypatch)
     withdrawn_at = datetime.now(UTC) - timedelta(hours=1)
     with Session(pg_engine) as seed:
         tenant = Tenant(slug=f"pg-purge-race-{uuid.uuid4().hex[:8]}", name="pg-purge-race")
@@ -597,7 +655,6 @@ def test_pg_retention_sweep_rollback_after_first_purge_and_retry(
     pg_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Failure after the second member purge flush rolls back the entire sweep cleanly."""
-    _settle_prior_pending(pg_engine, tmp_path, monkeypatch)
     tenant_id, first_member_id, second_member_id = _seed_two_withdrawn_members(
         pg_engine, "pg-rollback", github_base=17761
     )
@@ -727,7 +784,6 @@ def test_pg_retention_sweep_rollback_after_audit_append_drops_anchor(
     pg_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Failure during step-4 audit appends rolls back rows, checkpoints, and pending anchors."""
-    _settle_prior_pending(pg_engine, tmp_path, monkeypatch)
     withdrawn_at = datetime.now(UTC) - timedelta(hours=1)
     now = datetime.now(UTC)
     with Session(pg_engine) as seed:
