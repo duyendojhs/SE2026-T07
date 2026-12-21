@@ -11,7 +11,7 @@ with Should/Could/Stretch kept separate from Must.
 | FR | Requirement | Priority | Module/file | Test / evidence | Status |
 |---|---|---|---|---|---|
 | FR-01 | GitHub OAuth login, create workspace | Must | `backend/app/auth/`, `api/auth.py` | `test_auth_session.py`, `test_auth_multitenant.py` | Done |
-| FR-02 | Install GitHub App, verify `installation_id` belongs to user | Must | `github/app_auth.py`, `auth/service.py`, `api/auth.py` | `test_github_app_auth.py`, `test_auth_multitenant.py` | Partial — code + tests done; live install needs the GitHub App setting "Request user authorization during installation" and a browser run |
+| FR-02 | Install GitHub App, verify `installation_id` belongs to user | Must | `github/app_auth.py`, `auth/service.py`, `api/auth.py` | `test_github_app_auth.py`, `test_auth_multitenant.py` | Done — OAuth login + existing installation `175162542` synced `duyendojhs/SE2026-T07` (`sync_status=ready`); fresh install flow needs GitHub sudo confirmation in a browser |
 | FR-03 | 90-day metadata backfill (configurable), resumable | Must | `ingestion/backfill.py` | `test_backfill.py`, `test_milestones.py` | Done |
 | FR-04 | Idempotent webhook intake | Must | `github/webhook.py`, `api/webhooks.py`, `worker.py` | `test_webhook.py`, `test_worker.py` | Done |
 | FR-05 | Normalize issue/PR/review/commit; filter PRs from issues | Must | `ingestion/normalizer.py`, `ingestion/processor.py` | `test_normalizer.py`, `test_allowlist.py`, `test_milestones.py`, `test_closed_by_attribution.py` | Done |
@@ -19,7 +19,7 @@ with Should/Could/Stretch kept separate from Must.
 | FR-07 | Rule engine (YAML DSL, ADR-004) | Must | `rules/` (`engine.py`, `registry.py`, `loader.py`, `runner.py`) | `tests/rules/*`, `test_rule_runner_e2e.py` | Done |
 | FR-08 | Findings API + evidence | Must | `models.Finding`, `rules/runner.py`, `api/findings.py` | `test_findings_api.py`, `test_rule_runner_e2e.py` | Done |
 | FR-09 | Overview dashboard | Must | `api/dashboard.py`, `metrics/cache.py`, `frontend/src/features/dashboard/` | `test_dashboard_progress_api.py`, `frontend/tests/dashboard-page.test.tsx` | Done — API (KPIs, weak signal, top 3, cache, fallback) and `/` page |
-| FR-10 | Weekly summary with citations | Must | `ai/` (`facts.py`, `prompt.py`, `validator.py`, `service.py`, `providers.py`, `eval.py`), `api/summary.py` | `test_weekly_summary_api.py`, `test_weekly_summary_facts.py`, `test_weekly_summary_service.py`, `test_llm_providers.py`, `docs/04-quality/llm-eval-results.md` | Done (template path default; LLM provider adapters + eval done, LLM stays off until a funded real key passes the eval) |
+| FR-10 | Weekly summary with citations | Must | `ai/` (`facts.py`, `prompt.py`, `validator.py`, `service.py`, `providers.py`, `eval.py`), `api/summary.py` | `test_weekly_summary_api.py`, `test_weekly_summary_facts.py`, `test_weekly_summary_service.py`, `test_llm_providers.py`, `docs/04-quality/llm-eval-results.md` | Done (template path default and `LLM_ENABLED=false` in code; OpenRouter free-model eval passed 20/20 on 2026-12-17, so the LLM path can be enabled by env) |
 | FR-11 | Audit log + privacy statement | Must | `audit/service.py`, `consents/service.py`, `api/consents.py`, `PRIVACY.md`, `frontend/content/PRIVACY.md` | `test_audit.py`, `test_audit_api.py`, `test_fixtures_privacy.py`, `test_consents_api.py`, `frontend/tests/privacy-page.test.tsx` | Done — audit, consents, `PRIVACY.md` and the static `/privacy` page (byte-identical copy check) |
 | FR-12 | Rate-limit handling + retry | Must | `github/client.py` | `test_rate_limit.py` | Done |
 | FR-13 | Offline mocks + rule tests | Must | `backend/tests/fixtures/`, `mocks/`, `tests/rules/` | `test_backfill.py`, `test_webhook.py`, `test_mock_github_client.py`, `tests/rules/*` | Done |
@@ -76,7 +76,7 @@ never stored or logged (`test_fixtures_privacy.py`, `test_allowlist.py`,
 
 ## 5. Open items
 
-1. FR-02: confirm live installation with the real GitHub App credential (manual App setting + browser run). Offline tests cover ownership rejection; the browser step is not automatable here.
-2. FR-10: run the 20-case eval against a funded real model and enable `LLM_ENABLED=true` only if the recorded targets pass; otherwise the template path remains. The 2026-12-16 gateway run returned HTTP 402 for every model, so the LLM stays off (see `docs/04-quality/llm-eval-results.md`).
+1. FR-02: live OAuth login and sync are confirmed on 2026-12-17 (`installation_id=175162542`, tenant `se2026-t07`, repo `duyendojhs/SE2026-T07`, `sync_status=ready`, 71 issues / 95 PRs / 101 reviews / 195 comments / 83 commits, 0 errors). Re-running the install callback/settings page still needs GitHub sudo confirmation in a browser; the App setting "Request user authorization during installation" is enabled.
+2. FR-10: the 20-case eval passed 20/20 on 2026-12-17 against the OpenRouter free model `z-ai/glm-5.3:free` (faithfulness 1.000, citation 1.000, refusal 1.000), so the documented opt-in is to set `LLM_ENABLED=true` with the model/key env vars. `LLM_ENABLED=false` remains the safe default in code and `.env.example` (see `docs/04-quality/llm-eval-results.md`).
 3. NFR-12: tenant-isolation tests cover auth/install ownership, findings, dashboard/progress, summary, consents, retention, purge and the contribution map; keep adding a case for every new `tenant_id` table.
 4. Docker Compose end-to-end demo depends on Docker Desktop being running locally; CI verifies compose configuration and images, not the full browser flow.

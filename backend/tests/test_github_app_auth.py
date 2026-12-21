@@ -9,7 +9,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
-from app.auth.oauth import GitHubOAuth
+from app.auth.oauth import GitHubOAuth, GitHubOAuthError
 from app.github.app_auth import GitHubAppAuth
 from app.models import Installation
 
@@ -123,6 +123,21 @@ def test_list_user_installations_paginates_and_keeps_token_transient() -> None:
     assert [item["id"] for item in installations] == [101, 202]
     assert len(pages) == 2
     assert "transient-token" not in repr(installations)
+
+
+def test_oauth_timeout_is_reported_as_oauth_error() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    oauth = GitHubOAuth(
+        client_id="client-id",
+        client_secret="client-secret",
+        oauth_url="https://github.com/login/oauth",
+        api_url="https://api.github.com",
+        transport=httpx.MockTransport(handler),
+    )
+    with pytest.raises(GitHubOAuthError):
+        oauth.list_user_installations("transient-token")
 
 
 def test_install_callback_persists_active_and_suspended_installation_fixtures(

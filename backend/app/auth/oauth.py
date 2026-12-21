@@ -62,12 +62,17 @@ class GitHubOAuth:
         }
         if redirect_uri is not None:
             data["redirect_uri"] = redirect_uri
-        with httpx.Client(timeout=30, transport=self.transport) as client:
-            response = client.post(
-                f"{self.oauth_url}/access_token",
-                data=data,
-                headers={"Accept": "application/json"},
-            )
+        try:
+            with httpx.Client(timeout=30, transport=self.transport) as client:
+                response = client.post(
+                    f"{self.oauth_url}/access_token",
+                    data=data,
+                    headers={"Accept": "application/json"},
+                )
+        except httpx.HTTPError as exc:
+            raise GitHubOAuthError(
+                f"OAuth exchange failed: {type(exc).__name__}"
+            ) from exc
         if response.status_code >= 400:
             raise GitHubOAuthError(f"OAuth exchange failed with {response.status_code}")
         payload: dict[str, Any] = response.json()
@@ -84,11 +89,16 @@ class GitHubOAuth:
         }
 
     def get_user(self, token: str) -> dict[str, Any]:
-        with httpx.Client(timeout=30, transport=self.transport) as client:
-            response = client.get(
-                f"{self.api_url}/user",
-                headers=self._user_headers(token),
-            )
+        try:
+            with httpx.Client(timeout=30, transport=self.transport) as client:
+                response = client.get(
+                    f"{self.api_url}/user",
+                    headers=self._user_headers(token),
+                )
+        except httpx.HTTPError as exc:
+            raise GitHubOAuthError(
+                f"GitHub user lookup failed: {type(exc).__name__}"
+            ) from exc
         if response.status_code >= 400:
             raise GitHubOAuthError(f"GitHub user lookup failed with {response.status_code}")
         payload: dict[str, Any] = response.json()
@@ -100,18 +110,25 @@ class GitHubOAuth:
         """List App installations visible to the user token (in-memory only)."""
         installations: list[dict[str, Any]] = []
         url: str | None = f"{self.api_url}/user/installations?per_page=100"
-        with httpx.Client(timeout=30, transport=self.transport) as client:
-            for _ in range(max_pages):
-                if url is None:
-                    break
-                assert_allowed(url)
-                response = client.get(url, headers=self._user_headers(token))
-                if response.status_code >= 400:
-                    raise GitHubOAuthError(
-                        f"GitHub installation lookup failed with {response.status_code}"
+        try:
+            with httpx.Client(timeout=30, transport=self.transport) as client:
+                for _ in range(max_pages):
+                    if url is None:
+                        break
+                    assert_allowed(url)
+                    response = client.get(url, headers=self._user_headers(token))
+                    if response.status_code >= 400:
+                        raise GitHubOAuthError(
+                            f"GitHub installation lookup failed with {response.status_code}"
+                        )
+                    payload: dict[str, Any] = response.json()
+                    items = payload.get("installations") or []
+                    installations.extend(
+                        item for item in items if isinstance(item, dict)
                     )
-                payload: dict[str, Any] = response.json()
-                items = payload.get("installations") or []
-                installations.extend(item for item in items if isinstance(item, dict))
-                url = response.links.get("next", {}).get("url")
+                    url = response.links.get("next", {}).get("url")
+        except httpx.HTTPError as exc:
+            raise GitHubOAuthError(
+                f"GitHub installation lookup failed: {type(exc).__name__}"
+            ) from exc
         return installations

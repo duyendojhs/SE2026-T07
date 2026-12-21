@@ -73,7 +73,7 @@ by offline tests.
 | Audit hash chain + verify API | Present — canonical JSON + external checkpoint | Maintain archive policy | `backend/app/audit/` |
 | Schema + migrations | Present through `a3b4c5d6e7f8` (milestones, findings soft delete, consents, `pr_files`, AI columns, `closed_by_login`) | Add a chained migration for every schema change | `backend/app/models.py`, `backend/alembic/` |
 | Metrics / contributions / rules | Present — snapshots, weak-signal `n < 6`, rules registry/runner, contribution map (consent-gated) | Keep rule tests and determinism | `backend/app/{metrics,contributions,rules}/` |
-| AI narration + fallback | Present — facts, prompt, validator, Mock/OpenAI/Gemini adapters, daily budget, 20-case eval; template default with LLM off | Funded real-model eval | `backend/app/ai/` |
+| AI narration + fallback | Present - facts, prompt, validator, Mock/OpenAI/Gemini adapters, daily budget, 20-case eval; template default with LLM off, OpenRouter free-model eval passed 20/20 | Keep eval report current | `backend/app/ai/` |
 | Workspace frontend | Present — `/`, `/progress`, `/findings`, `/findings/[id]`, `/contribution-map`, `/weekly-summary`, `/settings/consents`, `/transparency`, `/privacy`, `/login`, `/install`, `/not-authorized`; offline tests | Browser/Docker runtime acceptance | `frontend/src/`, `frontend/tests/` |
 | ARQ worker service in compose | Present | Keep retry/backoff coverage | `compose.yml`, `backend/app/worker.py` |
 | Web service in compose | Present — `NEXT_PUBLIC_API_ORIGIN` build arg, Dockerfile | Runtime acceptance | `compose.yml`, `frontend/` |
@@ -202,7 +202,7 @@ pushes and pull requests.
 |---|---|---|---|
 | Table names | `repos`, `reviews` | `repositories`, `pr_reviews` | Keep code; mapping in data-model |
 | HTTP mock | Guide says respx | `httpx.MockTransport` | Keep current |
-| LLM enabled | Optional real model | Default `LLM_ENABLED=false`; template + MockProvider unless a real key passes the eval | Intentional, documented in `docs/04-quality/llm-eval-results.md` |
+| LLM enabled | Optional real model | Default `LLM_ENABLED=false`; template + MockProvider unless the operator enables it with a real key, including OpenRouter free models with a reasoning cap | Intentional, documented in `docs/04-quality/llm-eval-results.md` |
 | Next.js / React | Baseline pins | Next.js 16.4.5 with React 18 (deprecation warning) | Keep baseline; upgrade separately |
 
 Remaining limitations: the live GitHub App install needs the manual App setting

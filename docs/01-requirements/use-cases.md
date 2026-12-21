@@ -54,12 +54,12 @@ flowchart LR
 | ID | Name | Actor | FR | Status |
 |---|---|---|---|---|
 | UC-01 | GitHub OAuth login | Lead, Member | FR-01 | Done (S1) |
-| UC-02 | Install GitHub App, select repo | Lead | FR-02 | Partial — code + offline tests; live install unconfirmed |
+| UC-02 | Install GitHub App, select repo | Lead | FR-02 | Done — OAuth login + installation `175162542` synced `duyendojhs/SE2026-T07`; fresh install flow waits for GitHub sudo confirmation |
 | UC-03 | Sync metadata (backfill + webhook) | System / Lead on demand | FR-03, FR-04, FR-05 | Done (S1) |
 | UC-04 | View dashboard and findings | Member, Lead | FR-08, FR-09 | Done — API + `/`, `/findings`, `/findings/[id]` |
 | UC-05 | View contribution map | Member, Lead | FR-16 | Done — API + `/contribution-map` (consent-gated rows) |
 | UC-06 | View progress report | Member, Lead | FR-24 | Done — API + `/progress` |
-| UC-07 | View weekly summary | Member, Lead | FR-10 | Done — API + `/weekly-summary` (template path default; LLM off until funded eval passes) |
+| UC-07 | View weekly summary | Member, Lead | FR-10 | Done — API + `/weekly-summary` (template path default; OpenRouter free-model eval passed, LLM opt-in via `LLM_ENABLED=true`) |
 | UC-08 | Manage / withdraw consent | Member | FR-11 | Done — API + `/settings/consents` (grant, withdrawal notices, viewer read-only) |
 | UC-09 | Verify audit and transparency | Lead, Member | FR-19 | Done — `/audit/verify` + `/transparency` |
 
