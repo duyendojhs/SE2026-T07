@@ -1,10 +1,28 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FindingDetailView } from "@/features/finding-detail/FindingDetailView";
 import { ME_READY, stubApi } from "./mockApi";
 
 afterEach(() => vi.unstubAllGlobals());
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+  } as Response;
+}
 
 const finding = {
   id: "f-1",
@@ -67,6 +85,301 @@ describe("finding detail page", () => {
         screen.queryByRole("button", { name: "Acknowledge finding" }),
       ).not.toBeInTheDocument(),
     );
-    expect(screen.getByText(/acknowledged/)).toBeVisible();
+    expect(screen.getByText(/warning · acknowledged/)).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Finding acknowledged.",
+    );
+  });
+
+  it("wraps long tokens and stacks metric definition pairs cleanly", async () => {
+    const longTitle = "X".repeat(64);
+    const longRule = "long_unbreakable_rule_identifier_for_mobile_reflow";
+    const longScope = "repo:organization-name/very-long-repository-identifier";
+    const longKey = "long_data_field_with_no_spaces_for_mobile";
+    const longUrl =
+      "https://github.com/organization-name/very-long-repository-identifier/pull/1234567890";
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/findings/f-long": () => ({
+        body: {
+          ...finding,
+          id: "f-long",
+          title: longTitle,
+          rule_id: longRule,
+          scope: longScope,
+          metrics: {
+            n: 3,
+            [longKey]: { nested_key: "value_without_spaces_1234567890" },
+          },
+          evidence_links: [longUrl],
+        },
+      }),
+    });
+    render(<FindingDetailView findingId="f-long" />);
+
+    const heading = await screen.findByRole("heading", { name: longTitle });
+    expect(heading).toHaveClass("break-words", "[overflow-wrap:anywhere]");
+
+    const dt = screen.getByText(longKey);
+    const dl = dt.closest("dl");
+    expect(dl).toHaveClass("grid-cols-1");
+    expect(dl).not.toHaveClass("grid-cols-2");
+    expect(dt).toHaveClass(
+      "min-w-0",
+      "break-words",
+      "[overflow-wrap:anywhere]",
+    );
+    expect(dt.nextElementSibling).toHaveClass(
+      "min-w-0",
+      "break-words",
+      "[overflow-wrap:anywhere]",
+    );
+
+    const evidenceLink = screen.getByRole("link", { name: /1234567890/ });
+    expect(evidenceLink).toHaveClass("break-all");
+    expect(evidenceLink).toHaveAttribute("rel", "noopener noreferrer");
+    expect(evidenceLink).toHaveTextContent("(opens in a new tab)");
+  });
+
+  it("keeps focus off BODY during Enter acknowledge and prevents double submit", async () => {
+    const postDeferred = deferred<Response>();
+    const refreshDeferred = deferred<Response>();
+    let getCount = 0;
+    let postCount = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (url.endsWith("/api/v1/me")) {
+          return Promise.resolve(jsonResponse(ME_READY));
+        }
+        if (method === "POST" && url.endsWith("/acknowledge")) {
+          postCount += 1;
+          return postDeferred.promise;
+        }
+        getCount += 1;
+        if (getCount === 1) {
+          return Promise.resolve(jsonResponse(finding));
+        }
+        return refreshDeferred.promise;
+      }),
+    );
+
+    const user = userEvent.setup();
+    render(<FindingDetailView findingId="f-1" />);
+
+    const button = await screen.findByRole("button", {
+      name: "Acknowledge finding",
+    });
+    button.focus();
+    expect(button).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    expect(button).toHaveFocus();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).toHaveAttribute("aria-busy", "true");
+    expect(button).toHaveTextContent("Acknowledging…");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Acknowledging finding…",
+    );
+
+    // Rapid second activation while POST is in flight must not submit again.
+    await user.click(button);
+    expect(postCount).toBe(1);
+
+    await act(async () => {
+      postDeferred.resolve(
+        jsonResponse({ ...finding, status: "acknowledged" }),
+      );
+      await Promise.resolve();
+    });
+
+    // View must not unmount back to "Loading finding..." while GET refreshes.
+    const heading = screen.getByRole("heading", {
+      name: "Stale open pull requests",
+    });
+    expect(
+      screen.queryByRole("button", { name: /Acknowledg/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText(/warning · acknowledged/)).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Finding acknowledged.",
+    );
+    expect(heading).toHaveFocus();
+
+    // Unrelated focus move before refreshed GET completes must not be stolen.
+    const backLink = screen.getByRole("link", { name: "Back to findings" });
+    backLink.focus();
+    await act(async () => {
+      refreshDeferred.resolve(
+        jsonResponse({ ...finding, status: "acknowledged" }),
+      );
+      await Promise.resolve();
+    });
+    expect(backLink).toHaveFocus();
+  });
+
+  it("retains button focus on failed POST and recovers on retry", async () => {
+    let attempts = 0;
+    let status = "open";
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/findings/f-1": () => ({
+        body: { ...finding, status },
+      }),
+      "POST /api/v1/tenants/acme/findings/f-1/acknowledge": () => {
+        attempts += 1;
+        if (attempts === 1) {
+          return {
+            status: 500,
+            body: { detail: "Temporary database outage" },
+          };
+        }
+        status = "acknowledged";
+        return { body: { ...finding, status } };
+      },
+    });
+    const user = userEvent.setup();
+    render(<FindingDetailView findingId="f-1" />);
+
+    const button = await screen.findByRole("button", {
+      name: "Acknowledge finding",
+    });
+    button.focus();
+    await user.keyboard("{Enter}");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Temporary database outage");
+    expect(button).toHaveFocus();
+    expect(button).not.toHaveAttribute("aria-disabled", "true");
+    expect(button).toHaveAttribute("aria-describedby", alert.id);
+
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: /Acknowledg/i }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(
+      screen.getByRole("heading", { name: "Stale open pull requests" }),
+    ).toHaveFocus();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Finding acknowledged.",
+    );
+  });
+
+  it("announces initial GET errors and restores focus across Retry", async () => {
+    let getCount = 0;
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/findings/f-1": () => {
+        getCount += 1;
+        if (getCount <= 2) {
+          return { status: 500, body: { detail: "Service unavailable" } };
+        }
+        return { body: finding };
+      },
+    });
+    const user = userEvent.setup();
+    render(<FindingDetailView findingId="f-1" />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Service unavailable",
+    );
+    const retry = screen.getByRole("button", { name: "Retry" });
+    retry.focus();
+    await user.keyboard("{Enter}");
+
+    await waitFor(() => expect(getCount).toBe(2));
+    const retryAgain = await screen.findByRole("button", { name: "Retry" });
+    expect(retryAgain).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    const heading = await screen.findByRole("heading", {
+      name: "Stale open pull requests",
+    });
+    expect(heading).toHaveFocus();
+  });
+
+  it("does not steal focus on initial load and respects viewer/member roles", async () => {
+    const getDeferred = deferred<Response>();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/v1/me")) {
+          return Promise.resolve(jsonResponse({ ...ME_READY, role: "viewer" }));
+        }
+        return getDeferred.promise;
+      }),
+    );
+
+    const { unmount } = render(
+      <div>
+        <button type="button">Outside control</button>
+        <FindingDetailView findingId="f-1" />
+      </div>,
+    );
+    const outside = screen.getByRole("button", { name: "Outside control" });
+    outside.focus();
+
+    await act(async () => {
+      getDeferred.resolve(jsonResponse({ ...finding, evidence_links: [] }));
+      await Promise.resolve();
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "Stale open pull requests" }),
+    ).toBeVisible();
+    expect(outside).toHaveFocus();
+    expect(screen.getByText("No direct links.")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Acknowledge finding" }),
+    ).not.toBeInTheDocument();
+    unmount();
+
+    stubApi({
+      "GET /api/v1/me": () => ({ body: { ...ME_READY, role: "member" } }),
+      "GET /api/v1/tenants/acme/findings/f-1": () => ({ body: finding }),
+    });
+    render(<FindingDetailView findingId="f-1" />);
+    expect(
+      await screen.findByRole("button", { name: "Acknowledge finding" }),
+    ).toBeVisible();
+  });
+
+  it("resets local acknowledge state when switching findings", async () => {
+    const secondFinding = {
+      ...finding,
+      id: "f-2",
+      title: "Second open finding",
+      status: "open",
+    };
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/findings/f-1": () => ({ body: finding }),
+      "GET /api/v1/tenants/acme/findings/f-2": () => ({ body: secondFinding }),
+      "POST /api/v1/tenants/acme/findings/f-1/acknowledge": () => ({
+        body: { ...finding, status: "acknowledged" },
+      }),
+    });
+    const user = userEvent.setup();
+    const { rerender } = render(<FindingDetailView findingId="f-1" />);
+    await user.click(
+      await screen.findByRole("button", { name: "Acknowledge finding" }),
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Finding acknowledged.",
+    );
+
+    rerender(<FindingDetailView findingId="f-2" />);
+    expect(
+      await screen.findByRole("heading", { name: "Second open finding" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Acknowledge finding" }),
+    ).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent("");
   });
 });

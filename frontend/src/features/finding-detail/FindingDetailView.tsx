@@ -1,13 +1,26 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ApiError, apiPost } from "@/shared/api/http";
 import { useApi } from "@/shared/api/useApi";
 import type { Finding } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
 import { isWeakSignal, metaNumber } from "@/shared/lib/format";
+
+function isFindingPayload(value: unknown): value is Finding {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as Partial<Finding>;
+  return (
+    typeof candidate.id === "string" &&
+    typeof candidate.status === "string" &&
+    typeof candidate.title === "string" &&
+    typeof candidate.metrics === "object" &&
+    candidate.metrics !== null &&
+    Array.isArray(candidate.evidence_links)
+  );
+}
 
 function MetricList({ finding }: { finding: Finding }): React.JSX.Element {
   const entries = Object.entries(finding.metrics);
@@ -41,11 +54,16 @@ function MetricList({ finding }: { finding: Finding }): React.JSX.Element {
         </p>
       ) : null}
       {entries.length > 0 ? (
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-1">
+        <dl className="grid grid-cols-1 gap-y-2 sm:gap-y-1">
           {entries.map(([key, value]) => (
-            <div key={key} className="contents">
-              <dt className="muted">{key}</dt>
-              <dd>
+            <div
+              key={key}
+              className="grid min-w-0 grid-cols-1 gap-x-4 sm:grid-cols-2"
+            >
+              <dt className="muted min-w-0 break-words [overflow-wrap:anywhere]">
+                {key}
+              </dt>
+              <dd className="min-w-0 break-words [overflow-wrap:anywhere]">
                 {typeof value === "object" && value !== null
                   ? JSON.stringify(value)
                   : String(value)}
@@ -71,36 +89,103 @@ function FindingDetailContent({
     `/api/v1/tenants/${slug}/findings/${findingId}`,
   );
   const [actionError, setActionError] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState("");
+  const [ackOverride, setAckOverride] = useState<Finding | null>(null);
   const [busy, setBusy] = useState(false);
+  const inFlightRef = useRef(false);
+  const activeRef = useRef(true);
+  const pendingFocusRef = useRef<"acknowledged" | "retry" | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const retryButtonRef = useRef<HTMLButtonElement>(null);
+  const notFoundRef = useRef<HTMLParagraphElement>(null);
+  const actionErrorId = useId();
   const canAcknowledge = role === "owner" || role === "member";
+  const activeData = data ?? ackOverride;
+
+  useEffect(() => {
+    activeRef.current = true;
+    return () => {
+      activeRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending) return;
+    if (pending === "acknowledged" && activeData?.status === "acknowledged") {
+      pendingFocusRef.current = null;
+      headingRef.current?.focus();
+      return;
+    }
+    if (pending === "retry" && !loading) {
+      pendingFocusRef.current = null;
+      if (error) {
+        retryButtonRef.current?.focus();
+      } else if (activeData) {
+        headingRef.current?.focus();
+      } else {
+        notFoundRef.current?.focus();
+      }
+    }
+  }, [activeData, error, loading]);
+
+  function handleRetry(): void {
+    pendingFocusRef.current = "retry";
+    reload();
+  }
 
   async function acknowledge(): Promise<void> {
+    if (
+      inFlightRef.current ||
+      busy ||
+      !canAcknowledge ||
+      activeData?.status === "acknowledged"
+    ) {
+      return;
+    }
+    inFlightRef.current = true;
     setBusy(true);
     setActionError(null);
+    setStatusMessage("Acknowledging finding…");
     try {
-      await apiPost<Finding>(
+      const updated = await apiPost<Finding>(
         `/api/v1/tenants/${slug}/findings/${findingId}/acknowledge`,
       );
-      reload();
+      if (!activeRef.current) return;
+      if (isFindingPayload(updated) && updated.status === "acknowledged") {
+        setAckOverride(updated);
+        setStatusMessage("Finding acknowledged.");
+        pendingFocusRef.current = "acknowledged";
+        reload();
+      } else {
+        setStatusMessage("");
+        setActionError("Could not confirm finding acknowledgement.");
+      }
     } catch (reason) {
+      if (!activeRef.current) return;
+      setStatusMessage("");
       setActionError(
         reason instanceof ApiError
           ? reason.message
           : "Could not acknowledge finding.",
       );
     } finally {
-      setBusy(false);
+      inFlightRef.current = false;
+      if (activeRef.current) setBusy(false);
     }
   }
 
-  if (loading) return <p role="status">Loading finding…</p>;
-  if (error) {
+  if (loading && !activeData) return <p role="status">Loading finding…</p>;
+  if (error && !activeData) {
     return (
       <Panel>
-        <p>{error}</p>
+        <p role="alert" className="break-words [overflow-wrap:anywhere]">
+          {error}
+        </p>
         <button
+          ref={retryButtonRef}
           type="button"
-          onClick={reload}
+          onClick={handleRetry}
           className="mt-4 rounded border border-[var(--border)] px-4 py-2"
         >
           Retry
@@ -108,64 +193,103 @@ function FindingDetailContent({
       </Panel>
     );
   }
-  if (!data) return <Panel>Finding not found.</Panel>;
+  if (!activeData) {
+    return (
+      <Panel>
+        <p ref={notFoundRef} tabIndex={-1}>
+          Finding not found.
+        </p>
+      </Panel>
+    );
+  }
 
   return (
     <div className="space-y-6">
       <Panel>
-        <h2 className="text-2xl font-semibold">{data.title}</h2>
-        <p className="muted mt-2 text-sm">
-          {data.severity} · {data.status} · {data.rule_id}@v
-          {data.rule_version} · scope: {data.scope ?? "n/a"} · confidence:{" "}
-          {data.confidence}
+        <h2
+          ref={headingRef}
+          tabIndex={-1}
+          className="break-words text-2xl font-semibold [overflow-wrap:anywhere]"
+        >
+          {activeData.title}
+        </h2>
+        <p className="muted mt-2 break-words text-sm [overflow-wrap:anywhere]">
+          {activeData.severity} · {activeData.status} · {activeData.rule_id}@v
+          {activeData.rule_version} · scope: {activeData.scope ?? "n/a"} ·
+          confidence: {activeData.confidence}
         </p>
-        <p className="mt-4 leading-relaxed">{data.description}</p>
-        <MetricList finding={data} />
-        {data.status !== "acknowledged" && canAcknowledge ? (
+        <p className="mt-4 break-words leading-relaxed [overflow-wrap:anywhere]">
+          {activeData.description}
+        </p>
+        <MetricList finding={activeData} />
+        {activeData.status !== "acknowledged" && canAcknowledge ? (
           <button
             type="button"
-            disabled={busy}
+            aria-disabled={busy}
+            aria-busy={busy}
+            aria-describedby={actionError ? actionErrorId : undefined}
             onClick={() => void acknowledge()}
-            className="mt-5 rounded bg-[var(--primary)] px-4 py-2 font-semibold text-white"
+            className={`mt-5 rounded bg-[var(--primary)] px-4 py-2 font-semibold text-white${
+              busy ? " cursor-wait opacity-70" : ""
+            }`}
           >
-            Acknowledge finding
+            {busy ? "Acknowledging…" : "Acknowledge finding"}
           </button>
         ) : null}
+        <p
+          role="status"
+          aria-live="polite"
+          className={statusMessage ? "mt-3 text-sm" : "sr-only"}
+        >
+          {statusMessage}
+        </p>
         {actionError ? (
-          <p role="alert" className="mt-3">
+          <p
+            id={actionErrorId}
+            role="alert"
+            className="mt-3 break-words [overflow-wrap:anywhere]"
+          >
             {actionError}
+          </p>
+        ) : null}
+        {error ? (
+          <p role="alert" className="mt-3 break-words [overflow-wrap:anywhere]">
+            {error}
           </p>
         ) : null}
       </Panel>
       <Panel>
         <h2 className="text-xl font-semibold">Why this finding exists</h2>
         <dl className="mt-3 space-y-3 text-sm">
-          <div>
+          <div className="min-w-0">
             <dt className="font-semibold">Suggested action</dt>
-            <dd className="muted mt-1">{data.action ?? "Not available."}</dd>
-          </div>
-          <div>
-            <dt className="font-semibold">Falsification</dt>
-            <dd className="muted mt-1">
-              {data.falsification ?? "Not available."}
+            <dd className="muted mt-1 min-w-0 break-words [overflow-wrap:anywhere]">
+              {activeData.action ?? "Not available."}
             </dd>
           </div>
-          <div>
+          <div className="min-w-0">
+            <dt className="font-semibold">Falsification</dt>
+            <dd className="muted mt-1 min-w-0 break-words [overflow-wrap:anywhere]">
+              {activeData.falsification ?? "Not available."}
+            </dd>
+          </div>
+          <div className="min-w-0">
             <dt className="font-semibold">Evidence</dt>
-            <dd className="muted mt-1">
-              {data.evidence_links.length === 0 ? (
+            <dd className="muted mt-1 min-w-0">
+              {activeData.evidence_links.length === 0 ? (
                 "No direct links."
               ) : (
                 <ul className="space-y-1">
-                  {data.evidence_links.map((link) => (
-                    <li key={link}>
+                  {activeData.evidence_links.map((link) => (
+                    <li key={link} className="min-w-0">
                       <a
-                        className="text-[var(--primary)] underline"
+                        className="inline-block min-h-[24px] break-all py-1 text-[var(--primary)] underline [overflow-wrap:anywhere]"
                         href={link}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                       >
                         {link}
+                        <span className="sr-only"> (opens in a new tab)</span>
                       </a>
                     </li>
                   ))}
@@ -176,7 +300,7 @@ function FindingDetailContent({
         </dl>
         <Link
           href="/findings"
-          className="mt-5 inline-block text-sm text-[var(--primary)] underline"
+          className="mt-5 inline-flex min-h-[24px] items-center text-sm text-[var(--primary)] underline"
         >
           Back to findings
         </Link>
@@ -194,6 +318,7 @@ export function FindingDetailView({
     <RequireTenant>
       {({ slug, me }) => (
         <FindingDetailContent
+          key={`${slug}:${findingId}`}
           slug={slug}
           findingId={findingId}
           role={me.role}
