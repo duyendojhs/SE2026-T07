@@ -30,6 +30,7 @@ flowchart LR
     UC7([UC-07 View weekly summary])
     UC8([UC-08 Manage / withdraw consent])
     UC9([UC-09 Verify audit])
+    UC10([UC-10 Ask questions about facts])
   end
   MEM --- UC1
   LEAD --- UC1
@@ -46,6 +47,8 @@ flowchart LR
   LEAD --- UC8
   MEM --- UC9
   LEAD --- UC9
+  MEM --- UC10
+  UC10 -. "fixed allowlisted facts + citations" .-> LLM
   UC3 --> UC4
 ```
 
@@ -62,6 +65,7 @@ flowchart LR
 | UC-07 | View weekly summary | Member, Lead | FR-10 | Done — API + `/weekly-summary` (template path default; OpenRouter free-model eval passed, LLM opt-in via `LLM_ENABLED=true`) |
 | UC-08 | Manage / withdraw consent | Member | FR-11 | Done — API + `/settings/consents` (grant, withdrawal notices, viewer read-only) |
 | UC-09 | Verify audit and transparency | Lead, Member | FR-19 | Done — `/audit/verify` + `/transparency` |
+| UC-10 | Ask questions about facts | Member, Lead | FR-21 | Implemented as a Stretch endpoint; only fixed metric and active-findings lookups, with citations and refusal when data is missing |
 
 ## 4. Core use cases
 
@@ -110,3 +114,12 @@ flowchart LR
 
 - **Main flow:** open Transparency/audit → `GET /tenants/{slug}/audit/verify` walks the hash chain; edited/deleted entry → verification fails; external checkpoint mismatch → fails.
 - **Bound:** audit holds `actor_hash` (pseudonymous) only — no login or email.
+
+### UC-10 — Ask questions about facts (Stretch)
+
+- **Precondition:** user is authenticated in the tenant workspace.
+- **Main flow:** submit a question → a deterministic resolver selects one fixed team-metric or active-findings lookup → the lookup derives facts using the authenticated tenant ID → the response cites each answer fact.
+- **Alternative:** unsupported question or missing metric observations → refuse without calling the provider; invalid/provider-failed output → deterministic cited template.
+- **Bound:** no arbitrary SQL, caller-supplied field/path dispatch, comment content, finding titles/descriptions/evidence, source code, or person-level data is provided to the provider. The resolver never forwards the raw question to the provider.
+- **Allowlist:** `cycle_time_hours`, `prs_awaiting_review`, `throughput_per_week`, `wip_count`, `stale_pr_count`, `stale_issue_count`, and active team/module findings only.
+- **Evidence:** `backend/tests/test_qa_api.py` covers citation grounding, missing-data refusal, tenant/role boundaries, and adversarial question/finding-title content.

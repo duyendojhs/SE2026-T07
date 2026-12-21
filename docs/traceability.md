@@ -31,7 +31,7 @@ with Should/Could/Stretch kept separate from Must.
 | FR-18 | Synthetic teams + benchmark | Could | `benchmark/generator.py` | `tests/benchmark/` | Partial (generator done, benchmark harness pending) |
 | FR-19 | Transparency + hash-chain verify | Should | `audit/service.py`, `api/audit.py` | `test_audit_api.py` | Done |
 | FR-20 | Markdown/PDF export | Could | `exports/service.py`, `api/exports.py` | `test_exports.py` | Done (Markdown progress export) |
-| FR-21 | Q&A on facts | Stretch | — | — | Planned if time (S5) |
+| FR-21 | Q&A on facts: fixed metrics/findings lookups, citations, missing-data refusal | Stretch | `ai/qa.py`, `api/qa.py` | `test_qa_api.py` (grounding, refusal, tenant/role, injection) | Implemented on separate issue branch; S3–S4a gate remains unverified |
 | FR-22 | Weekly pulse + Perception Gap | Should | `api/pulse.py`, `ingestion/retention.py` | `test_pulse_api.py`, `test_retention.py` | Done (API) |
 | FR-23 | Repo Replay timeline | Could | — | — | Planned if time (S5) |
 | FR-24 | Progress report (issues/PRs/milestone) | Must | `api/dashboard.py` (`/progress`), `metrics/service.py`, `frontend/src/features/progress/` | `test_dashboard_progress_api.py`, `test_metrics.py`, `frontend/tests/progress-page.test.tsx` | Done — API (4-week series, milestones `x/y`, hidden empty, no-milestone fallback, `scope_change` unknown) and `/progress` page |
