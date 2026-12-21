@@ -189,6 +189,7 @@ Implemented modules:
 - Async webhook processing via ARQ worker with inline fallback (#38)
 - GraphQL PR file metadata (`pr_files`: path/additions/deletions only, never patch) (#61)
 - AI-signal schema gated by unanimous consent (ADR-013) (#49)
+- Stretch FR-21 Q&A over a fixed allowlist of team metrics and active findings, with citations and missing-data refusal (#77)
 - Audit: canonical-JSON hashes, per-tenant checkpoint anchor files, verify endpoint (#58)
 - Agreements + intervention ledger with before/after effect endpoint (#66)
 - Pulse: pseudonymous submissions, n≥3-suppressed aggregates, Perception Gap (#67)
@@ -215,6 +216,7 @@ GET  /api/v1/tenants/{slug}/interventions/{id}/effect
 POST /api/v1/tenants/{slug}/pulse/responses  (respondent key never returned)
 GET  /api/v1/tenants/{slug}/pulse/aggregate
 GET  /api/v1/tenants/{slug}/pulse/perception-gap
+POST /api/v1/tenants/{slug}/ask               (allowlisted facts only; citations/refusal)
 POST /api/v1/webhooks/github
 ```
 
