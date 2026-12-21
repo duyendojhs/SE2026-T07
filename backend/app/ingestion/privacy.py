@@ -108,7 +108,7 @@ def _parse_marker_key_ring() -> tuple[dict[str, bytes], dict[str, str], list[str
             errors.append("current_secret_empty")
         elif current_secret != current_secret.strip():
             errors.append("current_secret_whitespace")
-        elif not _KEY_ID_RE.match(current_key_id):
+        elif not _KEY_ID_RE.fullmatch(current_key_id):
             errors.append("current_key_id_invalid")
         else:
             secret_bytes = current_secret.encode("utf-8")
@@ -130,7 +130,7 @@ def _parse_marker_key_ring() -> tuple[dict[str, bytes], dict[str, str], list[str
         else:
             seen_prev_ids: set[str] = set()
             for key_id, secret_val in pairs:
-                if not isinstance(key_id, str) or not _KEY_ID_RE.match(key_id):
+                if not isinstance(key_id, str) or not _KEY_ID_RE.fullmatch(key_id):
                     errors.append("previous_key_id_invalid")
                     continue
                 if key_id in ring or key_id in seen_prev_ids:
@@ -184,7 +184,7 @@ def active_withdrawal_marker_key() -> tuple[str, bytes]:
         raise WithdrawalMarkerKeyError(
             "withdrawal_marker_hmac_secret is shorter than minimum length"
         )
-    if not _KEY_ID_RE.match(key_id):
+    if not _KEY_ID_RE.fullmatch(key_id):
         raise WithdrawalMarkerKeyError("withdrawal_marker_key_id is invalid")
     ring, _fps, errors = _parse_marker_key_ring()
     if errors or key_id not in ring:
@@ -246,6 +246,11 @@ def check_withdrawal_marker_key_integrity(
         .where(WithdrawalLoginMarker.retired_at != None)
         .distinct()
     ).all()
+    for row_key_id, row_fp in retired_rows:
+        if row_key_id in ring and row_key_id in fps and (
+            row_fp is None or not hmac.compare_digest(fps[row_key_id], row_fp)
+        ):
+            mismatched_key_ids.add(row_key_id)
 
     blocking = bool(
         errors

@@ -123,9 +123,11 @@ def test_valid_and_rotated_key_ring(monkeypatch: pytest.MonkeyPatch) -> None:
         (f"{KEY_V1}\n", "v1", None, "current_secret_whitespace"),
         ("too-short", "v1", None, "current_secret_too_short"),
         (KEY_V1, "bad key!", None, "current_key_id_invalid"),
+        (KEY_V1, "v1\n", None, "current_key_id_invalid"),
         (KEY_V1, "v1", "not-json", "previous_secrets_invalid_json"),
         (KEY_V1, "v1", "[]", "previous_secrets_not_object"),
         (KEY_V1, "v1", json.dumps({"bad id": KEY_V2}), "previous_key_id_invalid"),
+        (KEY_V1, "v1", json.dumps({"v0\n": KEY_V2}), "previous_key_id_invalid"),
         (KEY_V1, "v1", json.dumps({"v1": KEY_V2}), "duplicate_key_id:v1"),
         (
             KEY_V2,
@@ -245,6 +247,17 @@ def test_preflight_checks_active_mismatched_and_historical_retired_keys(
     assert mismatch_report["status"] == "blocked"
     assert mismatch_report["mismatched_key_ids"] == ["v1"]
 
+    # Reusing retired historical key_id v0 with wrong bytes also blocks preflight.
+    _set_keys(
+        monkeypatch,
+        secret=KEY_V2,
+        key_id="v0",
+        previous=json.dumps({"v1": KEY_V1}),
+    )
+    retired_mismatch = check_withdrawal_marker_key_integrity(session)
+    assert retired_mismatch["status"] == "blocked"
+    assert retired_mismatch["mismatched_key_ids"] == ["v0"]
+
     # Missing active key v1 blocks preflight even without require_active_key.
     _set_keys(monkeypatch, secret=KEY_V2, key_id="v2", previous=None)
     missing_report = check_withdrawal_marker_key_integrity(session)
@@ -303,6 +316,21 @@ def test_preflight_cli_with_legacy_data_and_missing_marker_table(
     assert rc_missing == 2
     assert out_missing["status"] == "blocked"
     assert out_missing["withdrawal_markers"]["reason"] == "missing_table"
+
+    # Incompatible draft table missing key_fingerprint/retired_at blocks cleanly.
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TABLE withdrawal_login_markers (id TEXT PRIMARY KEY, key_id TEXT NOT NULL)"
+        )
+    rc_incompat = preflight.main(["--require-migrated"])
+    out_incompat = json.loads(capsys.readouterr().out)
+    assert rc_incompat == 2
+    assert out_incompat["status"] == "blocked"
+    assert out_incompat["withdrawal_markers"]["reason"] == "incompatible_schema"
+    assert out_incompat["withdrawal_markers"]["missing_columns"] == [
+        "key_fingerprint",
+        "retired_at",
+    ]
 
 
 def test_preflight_cli_preserves_empty_schema_without_marker_secret(

@@ -37,12 +37,27 @@ def main(argv: list[str] | None = None) -> int:
         report = check_legacy_withdrawal_rollout(
             session, require_migrated=args.require_migrated
         )
-        tables = set(inspect(session.connection()).get_table_names())
+        inspector = inspect(session.connection())
+        tables = set(inspector.get_table_names())
         if "withdrawal_login_markers" in tables:
-            marker_report = check_withdrawal_marker_key_integrity(session)
-            report["withdrawal_markers"] = marker_report
-            if marker_report["status"] != "pass":
+            marker_cols = {
+                col["name"] for col in inspector.get_columns("withdrawal_login_markers")
+            }
+            missing_cols = sorted(
+                {"key_id", "key_fingerprint", "retired_at"} - marker_cols
+            )
+            if missing_cols:
+                report["withdrawal_markers"] = {
+                    "status": "blocked",
+                    "reason": "incompatible_schema",
+                    "missing_columns": missing_cols,
+                }
                 report["status"] = "blocked"
+            else:
+                marker_report = check_withdrawal_marker_key_integrity(session)
+                report["withdrawal_markers"] = marker_report
+                if marker_report["status"] != "pass":
+                    report["status"] = "blocked"
         elif args.require_migrated:
             report["withdrawal_markers"] = {
                 "status": "blocked",
