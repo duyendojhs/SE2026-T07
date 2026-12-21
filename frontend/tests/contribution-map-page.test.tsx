@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ContributionMapPage from "@/app/(workspace)/contribution-map/page";
 import { ME_READY, stubApi } from "./mockApi";
@@ -199,5 +200,254 @@ describe("contribution map page", () => {
         String(input).includes("/contribution-map"),
       ),
     ).toHaveLength(2);
+  });
+
+  it("exposes an accessible focusable scroll region and table semantics", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/contribution-map": () => ({
+        body: {
+          members: [
+            {
+              login: "alice",
+              prs_opened: 2,
+              reviews: 5,
+              issues_closed: 1,
+              commits: 9,
+            },
+            {
+              login: "bob",
+              prs_opened: 7,
+              reviews: 1,
+              issues_closed: 4,
+              commits: 3,
+            },
+          ],
+          commits_reliable: true,
+          commits_unreliable_reasons: [],
+        },
+      }),
+    });
+    render(<ContributionMapPage />);
+
+    const region = await screen.findByRole("region", {
+      name: "Contribution map",
+    });
+    expect(region).toHaveAttribute("tabindex", "0");
+    expect(region).toHaveClass("overflow-x-auto");
+    expect(region).toHaveClass("rounded");
+    expect(region).toHaveClass("focus-visible:outline-offset-2");
+
+    const table = screen.getByRole("table", {
+      name: "Contribution map activity counts",
+    });
+    expect(region).toContainElement(table);
+    expect(
+      screen.getByText("Contribution map activity counts", {
+        selector: "caption",
+      }),
+    ).toHaveClass("sr-only");
+
+    for (const columnHeader of screen.getAllByRole("columnheader")) {
+      expect(columnHeader).toHaveAttribute("scope", "col");
+    }
+
+    const rowHeaders = screen.getAllByRole("rowheader");
+    expect(rowHeaders.map((cell) => cell.textContent)).toEqual([
+      "alice",
+      "bob",
+    ]);
+    for (const rowHeader of rowHeaders) {
+      expect(rowHeader).toHaveAttribute("scope", "row");
+    }
+
+    expect(screen.getByText("Weak signal")).toBeVisible();
+  });
+
+  it("does not steal focus from an outside element on initial load", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/contribution-map": () => ({
+        body: {
+          members: [
+            {
+              login: "alice",
+              prs_opened: 2,
+              reviews: 5,
+              issues_closed: 1,
+              commits: 9,
+            },
+          ],
+          commits_reliable: true,
+          commits_unreliable_reasons: [],
+        },
+      }),
+    });
+    render(
+      <div>
+        <button type="button">Outside control</button>
+        <ContributionMapPage />
+      </div>,
+    );
+
+    const outsideButton = screen.getByRole("button", {
+      name: "Outside control",
+    });
+    outsideButton.focus();
+    expect(outsideButton).toHaveFocus();
+
+    await screen.findByRole("table", {
+      name: "Contribution map activity counts",
+    });
+    expect(outsideButton).toHaveFocus();
+  });
+
+  it("announces errors with role=alert and refocuses Retry on double failure", async () => {
+    const user = userEvent.setup();
+    let calls = 0;
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/contribution-map": () => {
+        calls += 1;
+        return {
+          status: 500,
+          body: { detail: `Failure ${calls}` },
+        };
+      },
+    });
+    render(<ContributionMapPage />);
+
+    const firstAlert = await screen.findByRole("alert");
+    expect(firstAlert).toHaveTextContent("Failure 1");
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    const secondAlert = await screen.findByRole("alert");
+    expect(secondAlert).toHaveTextContent("Failure 2");
+    expect(screen.getByRole("button", { name: "Retry" })).toHaveFocus();
+  });
+
+  it("restores focus to the Contribution map region when Retry recovers with members", async () => {
+    const user = userEvent.setup();
+    let fail = true;
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/contribution-map": () => {
+        if (fail) {
+          fail = false;
+          return { status: 500, body: { detail: "Temporary error" } };
+        }
+        return {
+          body: {
+            members: [
+              {
+                login: "alice",
+                prs_opened: 1,
+                reviews: 2,
+                issues_closed: 3,
+                commits: 4,
+              },
+            ],
+            commits_reliable: true,
+            commits_unreliable_reasons: [],
+          },
+        };
+      },
+    });
+    render(<ContributionMapPage />);
+
+    await screen.findByRole("alert");
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    const region = await screen.findByRole("region", {
+      name: "Contribution map",
+    });
+    expect(region).toHaveFocus();
+  });
+
+  it("restores focus to the empty-state message when Retry recovers with 0 members", async () => {
+    const user = userEvent.setup();
+    let fail = true;
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/contribution-map": () => {
+        if (fail) {
+          fail = false;
+          return { status: 500, body: { detail: "Temporary error" } };
+        }
+        return {
+          body: {
+            members: [],
+            commits_reliable: true,
+            commits_unreliable_reasons: [],
+          },
+        };
+      },
+    });
+    render(<ContributionMapPage />);
+
+    await screen.findByRole("alert");
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    const emptyMessage = await screen.findByText(
+      /No members have opted in to the contribution map yet/,
+    );
+    expect(emptyMessage).toHaveAttribute("tabindex", "-1");
+    expect(emptyMessage).toHaveFocus();
+  });
+
+  it("restores focus to the fallback message when Retry recovers with no data", async () => {
+    const user = userEvent.setup();
+    let fail = true;
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/contribution-map": () => {
+        if (fail) {
+          fail = false;
+          return { status: 500, body: { detail: "Temporary error" } };
+        }
+        return { body: null };
+      },
+    });
+    render(<ContributionMapPage />);
+
+    await screen.findByRole("alert");
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    const fallbackMessage = await screen.findByText("No contribution data.");
+    expect(fallbackMessage).toHaveAttribute("tabindex", "-1");
+    expect(fallbackMessage).toHaveFocus();
+  });
+
+  it("applies wrapping classes to long member logins and unreliable reasons", async () => {
+    const longLogin = "very-long-unspaced-member-identifier-".repeat(3);
+    const longReason = "commits_without_verifiable_author_login_".repeat(3);
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/contribution-map": () => ({
+        body: {
+          members: [
+            {
+              login: longLogin,
+              prs_opened: 1,
+              reviews: 0,
+              issues_closed: 0,
+              commits: 0,
+            },
+          ],
+          commits_reliable: false,
+          commits_unreliable_reasons: [longReason],
+        },
+      }),
+    });
+    render(<ContributionMapPage />);
+
+    const loginCell = await screen.findByRole("rowheader", { name: longLogin });
+    expect(loginCell).toHaveClass("break-words");
+    expect(loginCell).toHaveClass("[overflow-wrap:anywhere]");
+
+    const reasonText = screen.getByText(new RegExp(longReason));
+    expect(reasonText).toHaveClass("break-words");
+    expect(reasonText).toHaveClass("[overflow-wrap:anywhere]");
   });
 });
