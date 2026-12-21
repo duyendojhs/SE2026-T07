@@ -1,11 +1,12 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { usePathname } from "next/navigation";
 import { describe, expect, it, vi } from "vitest";
 import { AppShell } from "@/shared/components/layout/AppShell";
 import { navigation } from "@/shared/config/navigation";
 import { setDesktop } from "./setup";
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
+vi.mock("next/navigation", () => ({ usePathname: vi.fn(() => "/") }));
 
 function navigationDialog(): HTMLDialogElement {
   const dialog =
@@ -139,5 +140,74 @@ describe("foundation shell", () => {
     expect(trigger).toHaveFocus();
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     expect(document.body.style.overflow).toBe("clip");
+  });
+  it("makes desktop and mobile navigation scrollable and insets main focus ring", () => {
+    render(<AppShell>Content</AppShell>);
+    const aside = document.querySelector("aside");
+    expect(aside).toHaveClass("overflow-y-auto");
+    const dialog = navigationDialog();
+    expect(dialog).toHaveClass("p-0", "border-0");
+    expect(dialog.firstElementChild).toHaveClass("overflow-y-auto");
+    const main = screen.getByRole("main");
+    expect(main).toHaveAttribute("id", "main-content");
+    expect(main).toHaveAttribute("tabindex", "-1");
+    expect(main).toHaveClass("focus-visible:outline-offset-[-4px]");
+  });
+  it("keeps the mobile drawer open when clicking inside the panel", async () => {
+    const user = userEvent.setup();
+    render(<AppShell>Content</AppShell>);
+    const trigger = screen.getByRole("button", { name: "Open navigation" });
+    const dialog = navigationDialog();
+    await user.click(trigger);
+    expect(dialog.open).toBe(true);
+    await user.click(
+      within(dialog).getByText("Metadata-only collaboration insights"),
+    );
+    expect(dialog.open).toBe(true);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(document.body.style.overflow).toBe("hidden");
+  });
+  it("marks nested routes active in both desktop and mobile navigation", async () => {
+    vi.mocked(usePathname).mockReturnValue("/findings/f-1");
+    try {
+      const user = userEvent.setup();
+      render(<AppShell>Content</AppShell>);
+      const aside = document.querySelector("aside");
+      if (!aside) throw new Error("Desktop sidebar is missing");
+      expect(
+        within(aside).getByRole("link", { name: "Findings" }),
+      ).toHaveAttribute("aria-current", "page");
+      expect(
+        within(aside).getByRole("link", { name: "Overview" }),
+      ).not.toHaveAttribute("aria-current");
+      await user.click(screen.getByRole("button", { name: "Open navigation" }));
+      const dialog = navigationDialog();
+      expect(
+        within(dialog).getByRole("link", { name: "Findings" }),
+      ).toHaveAttribute("aria-current", "page");
+    } finally {
+      vi.mocked(usePathname).mockReturnValue("/");
+    }
+  });
+  it("restores body overflow when unmounted with the drawer open", async () => {
+    document.body.style.overflow = "scroll";
+    const user = userEvent.setup();
+    const { unmount } = render(<AppShell>Content</AppShell>);
+    await user.click(screen.getByRole("button", { name: "Open navigation" }));
+    expect(document.body.style.overflow).toBe("hidden");
+    unmount();
+    expect(document.body.style.overflow).toBe("scroll");
+  });
+  it("closes and restores focus when choosing a non-active drawer link", async () => {
+    const user = userEvent.setup();
+    render(<AppShell>Content</AppShell>);
+    const trigger = screen.getByRole("button", { name: "Open navigation" });
+    const dialog = navigationDialog();
+    await user.click(trigger);
+    await user.click(within(dialog).getByRole("link", { name: "Privacy" }));
+    expect(dialog.open).toBe(false);
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(trigger).toHaveFocus();
+    expect(document.body.style.overflow).toBe("");
   });
 });

@@ -44,7 +44,7 @@ export function AppShell({
       >
         Skip to content
       </a>
-      <aside className="surface shell-border fixed inset-y-0 left-0 hidden w-64 border-r lg:block">
+      <aside className="surface shell-border fixed inset-y-0 left-0 hidden w-64 overflow-y-auto border-r lg:block">
         <Sidebar />
       </aside>
       <dialog
@@ -55,9 +55,9 @@ export function AppShell({
         onClick={(event) => {
           if (event.target === event.currentTarget) setOpen(false);
         }}
-        className="surface fixed inset-y-0 left-0 m-0 h-dvh max-h-none w-80 max-w-[90vw] p-0"
+        className="surface fixed inset-y-0 left-0 m-0 h-dvh max-h-none w-80 max-w-[90vw] border-0 p-0"
       >
-        <div className="relative h-full">
+        <div className="relative h-full overflow-y-auto">
           <button
             type="button"
             autoFocus
@@ -79,7 +79,7 @@ export function AppShell({
         <main
           id="main-content"
           tabIndex={-1}
-          className="mx-auto max-w-6xl p-6 sm:p-10"
+          className="mx-auto max-w-6xl p-6 focus-visible:outline-offset-[-4px] sm:p-10"
         >
           {children}
         </main>
