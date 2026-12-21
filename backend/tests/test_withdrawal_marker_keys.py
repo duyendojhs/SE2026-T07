@@ -1,0 +1,328 @@
+"""Unit and preflight tests for withdrawal marker HMAC key validation (#177)."""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+from sqlalchemy.engine import Engine
+from sqlmodel import Session
+
+from app.consents import preflight
+from app.consents.service import grant_consent, withdraw_consent
+from app.core.config import settings
+from app.ingestion.privacy import (
+    WithdrawalMarkerKeyError,
+    active_withdrawal_marker_key,
+    check_withdrawal_marker_key_integrity,
+    compute_login_marker_hmac,
+    compute_marker_key_fingerprint,
+    is_withdrawn_placeholder_login,
+    load_withdrawal_marker_key_ring,
+    normalize_login_for_marker,
+    verify_marker_key_fingerprint_compatibility,
+)
+from app.models import Consent, Member, Tenant, WithdrawalLoginMarker
+
+KEY_V1 = "synthetic-marker-key-v1-disposable-only"
+KEY_V2 = "synthetic-marker-key-v2-disposable-only"
+KEY_V3 = "synthetic-marker-key-v3-disposable-only"
+
+
+def _set_keys(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    secret: str | None = KEY_V1,
+    key_id: str = "v1",
+    previous: str | None = None,
+) -> None:
+    monkeypatch.setattr(settings, "withdrawal_marker_hmac_secret", secret)
+    monkeypatch.setattr(settings, "withdrawal_marker_key_id", key_id)
+    monkeypatch.setattr(settings, "withdrawal_marker_previous_secrets", previous)
+
+
+def _seed_tenant_member_consent(
+    session: Session, *, slug: str = "t1", github_id: int = 1, login: str = "alice"
+) -> tuple[Tenant, Member, Consent]:
+    tenant = Tenant(slug=slug, name=slug.upper())
+    session.add(tenant)
+    session.flush()
+    member = Member(tenant_id=tenant.id, github_id=github_id, login=login, role="owner")
+    session.add(member)
+    session.flush()
+    consent, _ = grant_consent(session, tenant.id, member.id, "ingestion")
+    session.commit()
+    return tenant, member, consent
+
+
+def test_placeholder_login_detection_and_normalization() -> None:
+    assert is_withdrawn_placeholder_login("withdrawn-0123456789ab") is True
+    assert is_withdrawn_placeholder_login("WITHDRAWN-0123456789AB") is True
+    assert is_withdrawn_placeholder_login("  withdrawn-deadbeefcafe  ") is True
+    assert is_withdrawn_placeholder_login("withdrawn-user") is False
+    assert is_withdrawn_placeholder_login("withdrawn-0123456789a") is False
+    assert is_withdrawn_placeholder_login("withdrawn-zzzzzzzzzzzz") is False
+    assert is_withdrawn_placeholder_login(None) is False
+    assert is_withdrawn_placeholder_login("") is False
+
+    assert normalize_login_for_marker("  Alice  ") == "alice"
+    assert normalize_login_for_marker("withdrawn-0123456789ab") is None
+    assert normalize_login_for_marker("WITHDRAWN-0123456789AB") is None
+    assert normalize_login_for_marker("   ") is None
+    assert normalize_login_for_marker(None) is None
+    assert normalize_login_for_marker("withdrawn-user") == "withdrawn-user"
+
+
+def test_hmac_tenant_isolation_and_fingerprint_domain_separation(
+    session: Session,
+) -> None:
+    t1, _m1, _c1 = _seed_tenant_member_consent(session, slug="tenant-a", github_id=1)
+    t2, _m2, _c2 = _seed_tenant_member_consent(session, slug="tenant-b", github_id=2)
+
+    d1 = compute_login_marker_hmac(KEY_V1.encode(), t1.id, "alice")
+    d2 = compute_login_marker_hmac(KEY_V1.encode(), t2.id, "alice")
+    d_v2 = compute_login_marker_hmac(KEY_V2.encode(), t1.id, "alice")
+    fp1 = compute_marker_key_fingerprint(KEY_V1.encode())
+    fp2 = compute_marker_key_fingerprint(KEY_V2.encode())
+
+    assert len(d1) == 64
+    assert len(fp1) == 64
+    assert d1 != d2
+    assert d1 != d_v2
+    assert d1 != fp1
+    assert fp1 != fp2
+
+
+def test_valid_and_rotated_key_ring(monkeypatch: pytest.MonkeyPatch) -> None:
+    _set_keys(monkeypatch, secret=KEY_V1, key_id="v1", previous=None)
+    assert active_withdrawal_marker_key() == ("v1", KEY_V1.encode("utf-8"))
+    assert load_withdrawal_marker_key_ring() == {"v1": KEY_V1.encode("utf-8")}
+
+    _set_keys(
+        monkeypatch,
+        secret=KEY_V2,
+        key_id="v2",
+        previous=json.dumps({"v1": KEY_V1}),
+    )
+    assert active_withdrawal_marker_key() == ("v2", KEY_V2.encode("utf-8"))
+    assert load_withdrawal_marker_key_ring() == {
+        "v1": KEY_V1.encode("utf-8"),
+        "v2": KEY_V2.encode("utf-8"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("secret", "key_id", "previous", "expected_error"),
+    [
+        (None, "v1", None, None),
+        ("", "v1", None, "current_secret_empty"),
+        (f" {KEY_V1}", "v1", None, "current_secret_whitespace"),
+        (f"{KEY_V1}\n", "v1", None, "current_secret_whitespace"),
+        ("too-short", "v1", None, "current_secret_too_short"),
+        (KEY_V1, "bad key!", None, "current_key_id_invalid"),
+        (KEY_V1, "v1", "not-json", "previous_secrets_invalid_json"),
+        (KEY_V1, "v1", "[]", "previous_secrets_not_object"),
+        (KEY_V1, "v1", json.dumps({"bad id": KEY_V2}), "previous_key_id_invalid"),
+        (KEY_V1, "v1", json.dumps({"v1": KEY_V2}), "duplicate_key_id:v1"),
+        (
+            KEY_V2,
+            "v2",
+            '{"v1":"' + KEY_V1 + '","v1":"' + KEY_V3 + '"}',
+            "duplicate_key_id:v1",
+        ),
+        (KEY_V2, "v2", json.dumps({"v1": 123}), "previous_secret_invalid_type:v1"),
+        (KEY_V2, "v2", json.dumps({"v1": f" {KEY_V1}"}), "previous_secret_whitespace:v1"),
+        (KEY_V2, "v2", json.dumps({"v1": "short"}), "previous_secret_too_short:v1"),
+        (
+            KEY_V2,
+            "v2",
+            json.dumps({"v1": [{"nested": KEY_V1}]}),
+            "previous_secret_invalid_type:v1",
+        ),
+    ],
+)
+def test_invalid_key_configurations_fail_closed_without_secret_leaks(
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    secret: str | None,
+    key_id: str,
+    previous: str | None,
+    expected_error: str | None,
+) -> None:
+    _set_keys(monkeypatch, secret=secret, key_id=key_id, previous=previous)
+    caplog.set_level(logging.ERROR)
+
+    with pytest.raises(WithdrawalMarkerKeyError):
+        active_withdrawal_marker_key()
+
+    ring = load_withdrawal_marker_key_ring()
+    report = check_withdrawal_marker_key_integrity(session, require_active_key=True)
+    assert report["status"] == "blocked"
+    assert report["active_key_configured"] is False
+    if expected_error is not None:
+        assert expected_error in report["key_ring_errors"]
+    if expected_error == "duplicate_key_id:v1":
+        assert "v1" not in ring
+
+    combined_output = json.dumps(report) + "\n" + caplog.text
+    for sensitive in (KEY_V1, KEY_V2, KEY_V3, "too-short"):
+        assert sensitive not in combined_output
+
+
+def test_preflight_checks_active_mismatched_and_historical_retired_keys(
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    tenant, member, consent = _seed_tenant_member_consent(session)
+    fp_v1 = compute_marker_key_fingerprint(KEY_V1.encode())
+    fp_v2 = compute_marker_key_fingerprint(KEY_V2.encode())
+    fp_old = compute_marker_key_fingerprint(KEY_V3.encode())
+
+    # Active marker with v1 and retired historical marker with v0.
+    session.add_all(
+        [
+            WithdrawalLoginMarker(
+                tenant_id=tenant.id,
+                member_id=member.id,
+                source_consent_id=consent.id,
+                source_consent_scope="ingestion",
+                key_id="v1",
+                key_fingerprint=fp_v1,
+                login_hmac=compute_login_marker_hmac(KEY_V1.encode(), tenant.id, "alice"),
+            ),
+            WithdrawalLoginMarker(
+                tenant_id=tenant.id,
+                member_id=member.id,
+                source_consent_id=None,
+                source_consent_scope=None,
+                key_id="v0",
+                key_fingerprint=fp_old,
+                login_hmac=compute_login_marker_hmac(KEY_V3.encode(), tenant.id, "alice"),
+                retired_at=datetime.now(UTC),
+            ),
+        ]
+    )
+    session.commit()
+
+    # Retired v0 dropped from key ring does not block preflight, while active v1+v2 pass.
+    _set_keys(
+        monkeypatch,
+        secret=KEY_V2,
+        key_id="v2",
+        previous=json.dumps({"v1": KEY_V1}),
+    )
+    ok_report = check_withdrawal_marker_key_integrity(session, require_active_key=True)
+    assert ok_report["status"] == "pass"
+    assert ok_report["active_key_configured"] is True
+    assert ok_report["active_distinct_keys"] == 1
+    assert ok_report["retired_distinct_keys"] == 1
+    assert ok_report["missing_key_ids"] == []
+    assert ok_report["mismatched_key_ids"] == []
+
+    # Reusing active key_id v1 with wrong bytes fails compatibility and preflight.
+    caplog.set_level(logging.ERROR)
+    with pytest.raises(WithdrawalMarkerKeyError, match="mismatch"):
+        verify_marker_key_fingerprint_compatibility(
+            session, key_id="v1", key_fingerprint=fp_v2
+        )
+    # Reusing retired historical key_id v0 with different bytes is also rejected.
+    with pytest.raises(WithdrawalMarkerKeyError, match="mismatch"):
+        verify_marker_key_fingerprint_compatibility(
+            session, key_id="v0", key_fingerprint=fp_v2
+        )
+    # Matching fingerprint passes compatibility check.
+    verify_marker_key_fingerprint_compatibility(
+        session, key_id="v1", key_fingerprint=fp_v1
+    )
+
+    _set_keys(monkeypatch, secret=KEY_V2, key_id="v1", previous=None)
+    mismatch_report = check_withdrawal_marker_key_integrity(session)
+    assert mismatch_report["status"] == "blocked"
+    assert mismatch_report["mismatched_key_ids"] == ["v1"]
+
+    # Missing active key v1 blocks preflight even without require_active_key.
+    _set_keys(monkeypatch, secret=KEY_V2, key_id="v2", previous=None)
+    missing_report = check_withdrawal_marker_key_integrity(session)
+    assert missing_report["status"] == "blocked"
+    assert missing_report["missing_key_ids"] == ["v1"]
+
+    combined = json.dumps(mismatch_report) + json.dumps(missing_report) + caplog.text
+    for sensitive in (KEY_V1, KEY_V2, KEY_V3):
+        assert sensitive not in combined
+
+
+def test_preflight_cli_with_legacy_data_and_missing_marker_table(
+    engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(preflight, "engine", engine)
+    _set_keys(monkeypatch, secret=KEY_V1, key_id="v1", previous=None)
+
+    with Session(engine) as s:
+        tenant, member, _consent = _seed_tenant_member_consent(s)
+        withdrawn, _ = withdraw_consent(s, tenant.id, member.id, "ingestion")
+        assert withdrawn is not None
+        withdrawn_id = withdrawn.id
+        withdrawn.legacy_unreconciled = True
+        s.add(withdrawn)
+        s.commit()
+
+    # Valid marker keys do NOT mask unresolved legacy withdrawal blockers.
+    rc = preflight.main(["--require-migrated"])
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 2
+    assert out["status"] == "blocked"
+    assert out["blockers"]["legacy_unreconciled_rows"] == 1
+    assert out["withdrawal_markers"]["status"] == "pass"
+    assert KEY_V1 not in json.dumps(out)
+
+    # Clear legacy flag -> CLI passes.
+    with Session(engine) as s:
+        row = s.get(Consent, withdrawn_id)
+        assert row is not None
+        row.legacy_unreconciled = False
+        s.add(row)
+        s.commit()
+    rc_ok = preflight.main(["--require-migrated"])
+    out_ok = json.loads(capsys.readouterr().out)
+    assert rc_ok == 0
+    assert out_ok["status"] == "pass"
+    assert out_ok["withdrawal_markers"]["status"] == "pass"
+
+    # Drop withdrawal_login_markers -> --require-migrated blocks on missing_table.
+    with engine.begin() as conn:
+        conn.exec_driver_sql("DROP TABLE withdrawal_login_markers")
+    rc_missing = preflight.main(["--require-migrated"])
+    out_missing = json.loads(capsys.readouterr().out)
+    assert rc_missing == 2
+    assert out_missing["status"] == "blocked"
+    assert out_missing["withdrawal_markers"]["reason"] == "missing_table"
+
+
+def test_preflight_cli_preserves_empty_schema_without_marker_secret(
+    engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Preserves #180/#194 empty-table preflight while keeping require_active_key strict."""
+    monkeypatch.setattr(preflight, "engine", engine)
+    _set_keys(monkeypatch, secret=None, key_id="v1", previous=None)
+
+    rc = preflight.main(["--require-migrated"])
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    assert out["status"] == "pass"
+    assert out["withdrawal_markers"]["active_key_configured"] is False
+    assert out["withdrawal_markers"]["active_distinct_keys"] == 0
+
+    with Session(engine) as s:
+        strict: dict[str, Any] = check_withdrawal_marker_key_integrity(
+            s, require_active_key=True
+        )
+        assert strict["status"] == "blocked"
