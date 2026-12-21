@@ -371,4 +371,87 @@ describe("overview dashboard", () => {
     const calledPaths = fetchMock.mock.calls.map(([input]) => String(input));
     expect(calledPaths.some((path) => path.includes("/tenants/"))).toBe(false);
   });
+
+  it("announces dashboard error, keeps Retry focus on failure/recovery, and prevents long-token overflow", async () => {
+    let dashAttempts = 0;
+    let repoAttempts = 0;
+    const longReason = "milestone_fallback_" + "unbreakable_".repeat(8);
+    const longRule = "R1_" + "VERY_LONG_RULE_ID_".repeat(6);
+    const longStatus = "syncing_" + "long_status_token_".repeat(5);
+    const payload = dashboardPayload({
+      has_milestones: false,
+      milestone_fallback: {
+        metric: kpi("throughput_per_week", 2, "prs/week", 8),
+        reason: longReason,
+      },
+    });
+    payload.top_findings[0].rule_id = longRule;
+
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/dashboard": () => {
+        dashAttempts += 1;
+        return dashAttempts <= 2
+          ? { status: 500, body: { detail: "Dashboard down" } }
+          : { body: payload };
+      },
+      "GET /api/v1/tenants/acme/repos": () => {
+        repoAttempts += 1;
+        return repoAttempts <= 2
+          ? { status: 500, body: { detail: "Repos down" } }
+          : {
+              body: [
+                {
+                  ...repositories[0],
+                  sync_status: longStatus,
+                },
+              ],
+            };
+      },
+    });
+    const user = userEvent.setup();
+    render(<HomePage />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Dashboard down",
+    );
+    const dashRetry = screen.getByRole("button", { name: "Retry" });
+    expect(dashRetry).toHaveClass("border-[#7c8aa0]");
+    dashRetry.focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("button", { name: "Retry" })).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    const kpiValue = await screen.findByTestId("kpi-prs_awaiting_review");
+    expect(kpiValue.closest("div[tabindex='-1']")).toHaveFocus();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Repos down");
+    const syncRetry = screen.getByRole("button", {
+      name: "Retry repository sync",
+    });
+    expect(syncRetry).toHaveClass("border-[#7c8aa0]");
+    syncRetry.focus();
+    await user.keyboard("{Enter}");
+    expect(
+      await screen.findByRole("button", { name: "Retry repository sync" }),
+    ).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    await screen.findByText("org/alpha");
+    expect(
+      screen.getByRole("heading", { name: "Repository sync status" }),
+    ).toHaveFocus();
+    expect(screen.getByText(longReason)).toHaveClass(
+      "break-words",
+      "[overflow-wrap:anywhere]",
+    );
+    expect(screen.getByText(new RegExp(longRule))).toHaveClass(
+      "break-words",
+      "[overflow-wrap:anywhere]",
+    );
+    expect(screen.getByText(new RegExp(longStatus))).toHaveClass(
+      "break-words",
+      "[overflow-wrap:anywhere]",
+    );
+  });
 });
