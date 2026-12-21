@@ -9,15 +9,23 @@ afterEach(() => vi.unstubAllGlobals());
 function state(granted: Record<string, boolean>) {
   return {
     version: 1,
-    scopes: ["ingestion", "contribution_map", "ai_signal"].map((scope) => ({
-      scope,
-      alias:
-        scope === "ingestion" ? "a" : scope === "contribution_map" ? "b" : "c",
-      version: 1,
-      granted: granted[scope] ?? false,
-      granted_at: granted[scope] ? "2026-12-10T10:00:00+00:00" : null,
-      withdrawn_at: granted[scope] ? null : null,
-    })),
+    scopes: ["ingestion", "contribution_map", "ai_signal", "pulse"].map(
+      (scope) => ({
+        scope,
+        alias:
+          scope === "ingestion"
+            ? "a"
+            : scope === "contribution_map"
+              ? "b"
+              : scope === "ai_signal"
+                ? "c"
+                : "d",
+        version: 1,
+        granted: granted[scope] ?? false,
+        granted_at: granted[scope] ? "2026-12-10T10:00:00+00:00" : null,
+        withdrawn_at: granted[scope] ? null : null,
+      }),
+    ),
   };
 }
 
@@ -39,7 +47,7 @@ describe("consents page", () => {
     render(<ConsentsPage />);
 
     const checkboxes = await screen.findAllByRole("checkbox");
-    expect(checkboxes).toHaveLength(3);
+    expect(checkboxes).toHaveLength(4);
     for (const box of checkboxes) expect(box).not.toBeChecked();
     expect(
       screen.queryByRole("button", { name: /^Withdraw/ }),
@@ -115,5 +123,38 @@ describe("consents page", () => {
       screen.getByRole("button", { name: "Withdraw ingestion" }),
     ).toBeDisabled();
     expect(screen.getByText(/Viewers can review consent states/)).toBeVisible();
+  });
+
+  it("grants and withdraws separate pulse consent with an immediate-deletion notice", async () => {
+    const granted: Record<string, boolean> = { pulse: true };
+    const calls: string[] = [];
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/me/consents": () => ({ body: state(granted) }),
+      "POST /api/v1/tenants/acme/me/consents/pulse/withdraw": () => {
+        calls.push("withdraw-pulse");
+        granted.pulse = false;
+        return {
+          body: { scope: "pulse", granted: false, pulse_rows_deleted: 1 },
+        };
+      },
+    });
+    const user = userEvent.setup();
+    render(<ConsentsPage />);
+
+    const checkbox = await screen.findByRole("checkbox", {
+      name: /Pulse survey \(d\)/,
+    });
+    expect(checkbox).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Withdraw pulse" }));
+    await waitFor(() => expect(calls).toEqual(["withdraw-pulse"]));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /pulse responses are deleted immediately/i,
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("checkbox", { name: /Pulse survey \(d\)/ }),
+      ).not.toBeChecked(),
+    );
   });
 });

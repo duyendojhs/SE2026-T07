@@ -31,6 +31,13 @@ const SCOPE_INFO: Record<
     withdrawal:
       "The workspace AI flag is off. Stored AI signals are cleared and rules rerun without annotations; review_too_fast still fires without an AI annotation. Re-granting does not backfill until the next sync.",
   },
+  pulse: {
+    title: "Pulse survey (d) — separate weekly check-in",
+    description:
+      "Allows you to submit the optional pseudonymous weekly pulse survey. Team aggregates are shown only when at least 3 teammates respond.",
+    withdrawal:
+      "Your pulse responses are deleted immediately. Team aggregates recompute and may be hidden when fewer than 3 respondents remain. Re-granting does not restore past answers.",
+  },
 };
 
 function ConsentsContent({
@@ -148,8 +155,9 @@ function ConsentsContent({
       <Panel>
         <h2 className="text-xl font-semibold">My consent scopes</h2>
         <p className="muted mt-2 text-sm">
-          Nothing is consented by default. Withdrawal takes effect within 24
-          hours at most; consent-map hiding is immediate.
+          Nothing is consented by default. Withdrawal is immediate for the
+          contribution map and pulse responses; the ingestion purge completes
+          within 24 hours at most.
         </p>
         <ul className="mt-5 space-y-5">
           {scopes.map((state) => {

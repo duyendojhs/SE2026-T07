@@ -6,10 +6,12 @@ from typing import Any
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
-from app.api.pulse import respondent_key_for
+from app.api.pulse import _current_week_start, respondent_key_for
 from app.auth.session import SessionData, create_session_token
+from app.consents.service import CONSENT_VERSION, SCOPE_PULSE
 from app.models import (
     Agreement,
+    Consent,
     Installation,
     Member,
     PullRequest,
@@ -77,10 +79,23 @@ def _seed_pr(
     return pr
 
 
+def _grant_pulse(session: Session, tenant: Tenant, member: Member) -> None:
+    session.add(
+        Consent(
+            tenant_id=tenant.id,
+            member_id=member.id,
+            scope_item=SCOPE_PULSE,
+            consent_version=CONSENT_VERSION,
+        )
+    )
+    session.commit()
+
+
 def test_submit_hides_respondent_key_and_dedupes(
     client: TestClient, session: Session
 ) -> None:
-    _tenant, _repo, members = _seed(session)
+    tenant, _repo, members = _seed(session)
+    _grant_pulse(session, tenant, members[1])
     _login(client, "pulse-test", 9102, "member1", "member")
 
     payload = {"satisfaction": 4, "learning": 5, "support": 3}
@@ -97,6 +112,98 @@ def test_submit_hides_respondent_key_and_dedupes(
 
     second = client.post("/api/v1/tenants/pulse-test/pulse/responses", json=payload)
     assert second.status_code == 409
+
+
+def test_submit_requires_separate_pulse_consent(
+    client: TestClient, session: Session
+) -> None:
+    tenant, _repo, _members = _seed(session, slug="pulse-consent")
+    _login(client, "pulse-consent", 9102, "member1", "member")
+    payload = {"satisfaction": 4, "learning": 5, "support": 3}
+
+    # No pulse grant: submission is rejected and nothing is stored.
+    denied = client.post("/api/v1/tenants/pulse-consent/pulse/responses", json=payload)
+    assert denied.status_code == 403
+    assert session.exec(select(PulseResponse)).all() == []
+    # Aggregates stay readable without pulse consent (team-level, n>=3 floor).
+    assert (
+        client.get("/api/v1/tenants/pulse-consent/pulse/aggregate").status_code == 200
+    )
+
+    # Explicit opt-in via brief alias "d" enables submission.
+    granted = client.post(
+        "/api/v1/tenants/pulse-consent/me/consents", json={"scope": "d"}
+    )
+    assert granted.status_code == 200
+    assert granted.json()["scope"] == SCOPE_PULSE
+    assert granted.json()["alias"] == "d"
+    assert granted.json()["granted"] is True
+
+    allowed = client.post("/api/v1/tenants/pulse-consent/pulse/responses", json=payload)
+    assert allowed.status_code == 201
+    assert len(session.exec(select(PulseResponse)).all()) == 1
+    assert tenant.id == session.exec(select(PulseResponse)).one().tenant_id
+
+
+def test_withdrawal_deletes_pulse_rows_and_drops_below_floor(
+    client: TestClient, session: Session
+) -> None:
+    tenant, _repo, members = _seed(session, slug="pulse-withdraw-consent")
+    _grant_pulse(session, tenant, members[0])
+    _grant_pulse(session, tenant, members[1])
+    _grant_pulse(session, tenant, members[2])
+    week = _current_week_start(tenant)
+    for member, answers in zip(
+        members, [(5, 5, 5), (4, 4, 4), (3, 3, 3)], strict=True
+    ):
+        session.add(
+            PulseResponse(
+                tenant_id=tenant.id,
+                week_start=week,
+                respondent_key=respondent_key_for(member.id, week),
+                satisfaction=answers[0],
+                learning=answers[1],
+                support=answers[2],
+            )
+        )
+    session.commit()
+
+    _login(client, "pulse-withdraw-consent", 9102, "member1", "member")
+    before = _aggregate(client, "pulse-withdraw-consent", week)
+    assert before["respondents"] == 3 and before["suppressed"] is False
+
+    withdrawn = client.post(
+        "/api/v1/tenants/pulse-withdraw-consent/me/consents/pulse/withdraw"
+    )
+    assert withdrawn.status_code == 200
+    body = withdrawn.json()
+    assert body["scope"] == SCOPE_PULSE
+    assert body["changed"] is True
+    assert body["pulse_rows_deleted"] == 1
+
+    remaining = session.exec(select(PulseResponse)).all()
+    assert len(remaining) == 2
+    assert all(
+        row.respondent_key
+        != respondent_key_for(members[1].id, week)
+        for row in remaining
+    )
+    after = _aggregate(client, "pulse-withdraw-consent", week)
+    assert after["respondents"] is None
+    assert after["suppressed"] is True
+    assert after["questions"]["satisfaction"]["mean"] is None
+
+    # Withdrawing again is a no-op; re-granting does not backfill pulse rows.
+    again = client.post(
+        "/api/v1/tenants/pulse-withdraw-consent/me/consents/pulse/withdraw"
+    )
+    assert again.json()["changed"] is False
+    regranted = client.post(
+        "/api/v1/tenants/pulse-withdraw-consent/me/consents",
+        json={"scope": "pulse"},
+    )
+    assert regranted.json()["granted"] is True
+    assert len(session.exec(select(PulseResponse)).all()) == 2
 
 
 def test_viewer_cannot_submit(client: TestClient, session: Session) -> None:
