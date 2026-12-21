@@ -28,7 +28,7 @@ with Should/Could/Stretch kept separate from Must.
 | FR-16 | Contribution map (symmetric, score-free, ADR-009) | Must | `contributions/service.py`, `api/contribution_map.py`, `frontend/src/features/contribution-map/` | `test_contribution_map.py`, `test_closed_by_attribution.py`, `test_consents_api.py`, `frontend/tests/contribution-map-page.test.tsx` | Done — API and `/contribution-map` page |
 | FR-16b | Collaboration graph | Should | `graph/service.py`, `api/collaboration_graph.py` | `test_collaboration_graph.py` | Done (API) |
 | FR-17 | Simulator + backtest | Could | — | — | Planned (S4b) |
-| FR-18 | Synthetic teams + benchmark | Could | `benchmark/generator.py` | `tests/benchmark/` | Partial (generator done, benchmark harness pending) |
+| FR-18 | Synthetic teams + benchmark | Could | `backend/app/benchmark/` | `backend/tests/benchmark/`, `docs/04-quality/benchmark-results.md` | Partial — runner/report done; ground truth remains pending human approval, so no level-5 claim |
 | FR-19 | Transparency + hash-chain verify | Should | `audit/service.py`, `api/audit.py` | `test_audit_api.py` | Done |
 | FR-20 | Markdown/PDF export | Could | `exports/service.py`, `api/exports.py` | `test_exports.py` | Done (Markdown progress export) |
 | FR-21 | Q&A on facts: fixed metrics/findings lookups, citations, missing-data refusal | Stretch | `ai/qa.py`, `api/qa.py` | `test_qa_api.py` (grounding, refusal, tenant/role, injection) | Implemented on separate issue branch; S3–S4a gate remains unverified |
