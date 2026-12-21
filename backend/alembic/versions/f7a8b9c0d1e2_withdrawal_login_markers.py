@@ -41,29 +41,31 @@ def _assert_compatible_schema(bind: sa.Connection) -> None:
             "table 'withdrawal_login_markers' already exists (possible draft revision "
             "sharing e6f7a8b9c0d1)."
         )
-    if "audit_logs" in tables:
-        audit_cols = {col["name"] for col in inspector.get_columns("audit_logs")}
-        if "seq" not in audit_cols:
-            raise RuntimeError(
-                "Incompatible schema detected before creating withdrawal_login_markers: "
-                "audit_logs.seq is missing (expected merged revision e6f7a8b9c0d1)."
-            )
-    if "consents" in tables:
-        consent_cols = {col["name"] for col in inspector.get_columns("consents")}
-        missing = sorted({"purged_at", "legacy_unreconciled"} - consent_cols)
-        if missing:
-            raise RuntimeError(
-                "Incompatible schema detected before creating withdrawal_login_markers: "
-                f"consents missing required column(s): {', '.join(missing)}."
-            )
-    if "members" in tables and _has_unique_object(
-        inspector, "members", "uq_members_tenant_id"
-    ):
+    missing_tables = sorted({"audit_logs", "members", "consents"} - tables)
+    if missing_tables:
+        raise RuntimeError(
+            "Incompatible schema detected before creating withdrawal_login_markers: "
+            f"missing required table(s): {', '.join(missing_tables)}."
+        )
+    audit_cols = {col["name"] for col in inspector.get_columns("audit_logs")}
+    if "seq" not in audit_cols:
+        raise RuntimeError(
+            "Incompatible schema detected before creating withdrawal_login_markers: "
+            "audit_logs.seq is missing (expected merged revision e6f7a8b9c0d1)."
+        )
+    consent_cols = {col["name"] for col in inspector.get_columns("consents")}
+    missing = sorted({"purged_at", "legacy_unreconciled"} - consent_cols)
+    if missing:
+        raise RuntimeError(
+            "Incompatible schema detected before creating withdrawal_login_markers: "
+            f"consents missing required column(s): {', '.join(missing)}."
+        )
+    if _has_unique_object(inspector, "members", "uq_members_tenant_id"):
         raise RuntimeError(
             "Incompatible schema detected before creating withdrawal_login_markers: "
             "uq_members_tenant_id already exists on members."
         )
-    if "consents" in tables and _has_unique_object(
+    if _has_unique_object(
         inspector, "consents", "uq_consents_tenant_id_member_scope"
     ):
         raise RuntimeError(

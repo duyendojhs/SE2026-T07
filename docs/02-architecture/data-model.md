@@ -236,10 +236,11 @@ Constraints and indexes:
 - Partial active lookup indexes: `ix_wlm_tenant_active_lookup` and
   `ix_wlm_tenant_member_active` (`WHERE retired_at IS NULL`).
 - Migration `f7a8b9c0d1e2` chains from merged revision `e6f7a8b9c0d1` and
-  checks before any DDL write that no incompatible draft schema already
-  exists (`withdrawal_login_markers`, missing `audit_logs.seq`, missing
-  `consents.purged_at` / `legacy_unreconciled`, or pre-existing parent unique
-  keys). Downgrading a non-empty table requires
+  checks before any DDL write that prerequisite tables (`audit_logs`,
+  `members`, `consents`) exist and that no incompatible draft schema is
+  present (existing `withdrawal_login_markers`, missing `audit_logs.seq`,
+  missing `consents.purged_at` / `legacy_unreconciled`, or pre-existing parent
+  unique keys). Downgrading a non-empty table requires
   `ALLOW_LOSSY_MARKER_DOWNGRADE=1`.
 
 Full state transitions, reconciliation dispositions, and rollout procedures live in [`consent-withdrawal-lifecycle.md`](consent-withdrawal-lifecycle.md).

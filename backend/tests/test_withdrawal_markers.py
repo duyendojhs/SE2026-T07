@@ -440,6 +440,24 @@ def test_pg_populated_upgrade_constraints_and_lossy_downgrade_guard(
         )
 
 
+def _assert_no_marker_ddl_applied(db_engine: Engine) -> None:
+    """Confirm revision stayed at e6 and no marker table or parent UQs were added."""
+    with db_engine.connect() as conn:
+        assert (
+            conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+            == PARENT_REVISION
+        )
+        assert (
+            conn.execute(text("SELECT to_regclass('withdrawal_login_markers')")).scalar_one()
+            is None
+        )
+        inspector = inspect(conn)
+        member_uqs = {c["name"] for c in inspector.get_unique_constraints("members")}
+        consent_uqs = {c["name"] for c in inspector.get_unique_constraints("consents")}
+        assert "uq_members_tenant_id" not in member_uqs
+        assert "uq_consents_tenant_id_member_scope" not in consent_uqs
+
+
 def test_pg_detects_incompatible_draft_schema_before_writes(
     pg_disposable_db: tuple[str, Engine],
 ) -> None:
@@ -458,27 +476,54 @@ def test_pg_detects_incompatible_draft_schema_before_writes(
             conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
             == PARENT_REVISION
         )
-        member_uqs = {c["name"] for c in inspect(conn).get_unique_constraints("members")}
+        inspector = inspect(conn)
+        member_uqs = {c["name"] for c in inspector.get_unique_constraints("members")}
+        consent_uqs = {c["name"] for c in inspector.get_unique_constraints("consents")}
         assert "uq_members_tenant_id" not in member_uqs
+        assert "uq_consents_tenant_id_member_scope" not in consent_uqs
     with db_engine.begin() as conn:
         conn.execute(text("DROP TABLE withdrawal_login_markers"))
 
-    # Case 2: audit_logs missing seq (draft branch ran without audit merge).
+    # Case 2: missing audit_logs table completely.
+    with db_engine.begin() as conn:
+        conn.execute(text("ALTER TABLE audit_logs RENAME TO missing_audit_logs"))
+    with pytest.raises(RuntimeError, match=r"missing required table\(s\): audit_logs"):
+        command.upgrade(cfg, "head")
+    _assert_no_marker_ddl_applied(db_engine)
+    with db_engine.begin() as conn:
+        conn.execute(text("ALTER TABLE missing_audit_logs RENAME TO audit_logs"))
+
+    # Case 3: audit_logs missing seq (draft branch ran without audit merge).
     with db_engine.begin() as conn:
         conn.execute(text("ALTER TABLE audit_logs DROP COLUMN seq"))
     with pytest.raises(RuntimeError, match=r"audit_logs\.seq is missing"):
         command.upgrade(cfg, "head")
-    with db_engine.connect() as conn:
-        assert (
-            conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            == PARENT_REVISION
-        )
-        member_uqs = {c["name"] for c in inspect(conn).get_unique_constraints("members")}
-        assert "uq_members_tenant_id" not in member_uqs
+    _assert_no_marker_ddl_applied(db_engine)
     with db_engine.begin() as conn:
         conn.execute(text("ALTER TABLE audit_logs ADD COLUMN seq bigint NOT NULL DEFAULT 1"))
 
-    # Case 3: pre-existing uq_members_tenant_id constraint.
+    # Case 4: consents missing lifecycle columns (purged_at / legacy_unreconciled).
+    with db_engine.begin() as conn:
+        conn.execute(text("ALTER TABLE consents DROP CONSTRAINT ck_consents_legacy_unreconciled_state"))
+        conn.execute(text("ALTER TABLE consents DROP CONSTRAINT ck_consents_purged_requires_withdrawn"))
+        conn.execute(text("DROP INDEX ix_consents_pending_ingestion_purge"))
+        conn.execute(text("ALTER TABLE consents DROP COLUMN legacy_unreconciled"))
+        conn.execute(text("ALTER TABLE consents DROP COLUMN purged_at"))
+    with pytest.raises(
+        RuntimeError,
+        match=r"consents missing required column\(s\): legacy_unreconciled, purged_at",
+    ):
+        command.upgrade(cfg, "head")
+    _assert_no_marker_ddl_applied(db_engine)
+    with db_engine.begin() as conn:
+        conn.execute(text("ALTER TABLE consents ADD COLUMN purged_at timestamptz"))
+        conn.execute(
+            text(
+                "ALTER TABLE consents ADD COLUMN legacy_unreconciled boolean NOT NULL DEFAULT false"
+            )
+        )
+
+    # Case 5: pre-existing uq_members_tenant_id constraint.
     with db_engine.begin() as conn:
         conn.execute(
             text("ALTER TABLE members ADD CONSTRAINT uq_members_tenant_id UNIQUE (tenant_id, id)")
@@ -494,3 +539,67 @@ def test_pg_detects_incompatible_draft_schema_before_writes(
             conn.execute(text("SELECT to_regclass('withdrawal_login_markers')")).scalar_one()
             is None
         )
+        consent_uqs = {c["name"] for c in inspect(conn).get_unique_constraints("consents")}
+        assert "uq_consents_tenant_id_member_scope" not in consent_uqs
+    with db_engine.begin() as conn:
+        conn.execute(text("ALTER TABLE members DROP CONSTRAINT uq_members_tenant_id"))
+
+    # Case 6: pre-existing uq_consents_tenant_id_member_scope constraint.
+    with db_engine.begin() as conn:
+        conn.execute(
+            text(
+                "ALTER TABLE consents ADD CONSTRAINT uq_consents_tenant_id_member_scope "
+                "UNIQUE (tenant_id, id, member_id, scope_item)"
+            )
+        )
+    with pytest.raises(
+        RuntimeError, match="uq_consents_tenant_id_member_scope already exists"
+    ):
+        command.upgrade(cfg, "head")
+    with db_engine.connect() as conn:
+        assert (
+            conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+            == PARENT_REVISION
+        )
+        assert (
+            conn.execute(text("SELECT to_regclass('withdrawal_login_markers')")).scalar_one()
+            is None
+        )
+        member_uqs = {c["name"] for c in inspect(conn).get_unique_constraints("members")}
+        assert "uq_members_tenant_id" not in member_uqs
+
+
+def test_sqlite_migration_rejects_missing_prerequisite_tables() -> None:
+    """SQLite branch also fails before any DDL when prerequisite tables are absent."""
+    import importlib.util
+
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+
+    mig_path = (
+        Path(__file__).resolve().parents[1]
+        / "alembic"
+        / "versions"
+        / "f7a8b9c0d1e2_withdrawal_login_markers.py"
+    )
+    spec = importlib.util.spec_from_file_location("wlm_mig_missing", mig_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    eng = create_engine("sqlite://")
+    try:
+        with eng.begin() as conn:
+            ctx = MigrationContext.configure(conn)
+            with (
+                Operations.context(ctx),
+                pytest.raises(
+                    RuntimeError,
+                    match=r"missing required table\(s\): audit_logs, consents, members",
+                ),
+            ):
+                mod.upgrade()
+        with eng.connect() as conn:
+            assert "withdrawal_login_markers" not in set(inspect(conn).get_table_names())
+    finally:
+        eng.dispose()
