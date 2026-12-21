@@ -14,6 +14,7 @@ from sqlalchemy import (
     CheckConstraint,
     Column,
     DateTime,
+    ForeignKeyConstraint,
     Index,
     String,
     UniqueConstraint,
@@ -94,7 +95,10 @@ class Repository(SQLModel, table=True):
 
 class Member(SQLModel, table=True):
     __tablename__ = "members"
-    __table_args__ = (UniqueConstraint("tenant_id", "github_id"),)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "github_id"),
+        UniqueConstraint("tenant_id", "id", name="uq_members_tenant_id"),
+    )
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     tenant_id: uuid.UUID = Field(foreign_key="tenants.id", index=True)
@@ -122,6 +126,13 @@ class Consent(SQLModel, table=True):
 
     __tablename__ = "consents"
     __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "id",
+            "member_id",
+            "scope_item",
+            name="uq_consents_tenant_id_member_scope",
+        ),
         CheckConstraint(
             "purged_at IS NULL OR withdrawn_at IS NOT NULL",
             name="ck_consents_purged_requires_withdrawn",
@@ -505,5 +516,116 @@ class Summary(SQLModel, table=True):
         default_factory=dict, sa_column=Column(JSON_TYPE, nullable=False)
     )
     created_at: datetime = Field(default_factory=utcnow, sa_column=created_at_column())
+
+
+_WLM_WITH_CONSENT_WHERE = "source_consent_id IS NOT NULL"
+_WLM_NO_CONSENT_WHERE = "source_consent_id IS NULL"
+_WLM_ACTIVE_WHERE = "retired_at IS NULL"
+
+
+class WithdrawalLoginMarker(SQLModel, table=True):
+    """Tenant-scoped keyed HMAC-SHA256 marker for purged withdrawn logins.
+
+    Stores pseudonymous personal data (NOT anonymous): no raw login, email,
+    display_name, or GitHub numeric ID is ever persisted in this table.
+    """
+
+    __tablename__ = "withdrawal_login_markers"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "member_id"],
+            ["members.tenant_id", "members.id"],
+            name="fk_wlm_tenant_member",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "source_consent_id", "member_id", "source_consent_scope"],
+            [
+                "consents.tenant_id",
+                "consents.id",
+                "consents.member_id",
+                "consents.scope_item",
+            ],
+            name="fk_wlm_tenant_consent_member_scope",
+        ),
+        CheckConstraint(
+            "(source_consent_id IS NULL AND source_consent_scope IS NULL) OR "
+            "(source_consent_id IS NOT NULL AND source_consent_scope IS NOT NULL "
+            "AND source_consent_scope = 'ingestion')",
+            name="ck_wlm_source_consent_tuple",
+        ),
+        CheckConstraint(
+            "key_id ~ '^[A-Za-z0-9._-]{1,32}$'",
+            name="ck_wlm_key_id_format",
+        ).ddl_if(dialect="postgresql"),
+        CheckConstraint(
+            "length(key_id) BETWEEN 1 AND 32 AND key_id NOT GLOB '*[^A-Za-z0-9._-]*'",
+            name="ck_wlm_key_id_format",
+        ).ddl_if(dialect="sqlite"),
+        CheckConstraint(
+            "login_hmac ~ '^[0-9a-f]{64}$'",
+            name="ck_wlm_login_hmac_hex",
+        ).ddl_if(dialect="postgresql"),
+        CheckConstraint(
+            "length(login_hmac) = 64 AND login_hmac NOT GLOB '*[^0-9a-f]*'",
+            name="ck_wlm_login_hmac_hex",
+        ).ddl_if(dialect="sqlite"),
+        CheckConstraint(
+            "key_fingerprint ~ '^[0-9a-f]{64}$'",
+            name="ck_wlm_key_fingerprint_hex",
+        ).ddl_if(dialect="postgresql"),
+        CheckConstraint(
+            "length(key_fingerprint) = 64 AND key_fingerprint NOT GLOB '*[^0-9a-f]*'",
+            name="ck_wlm_key_fingerprint_hex",
+        ).ddl_if(dialect="sqlite"),
+        Index(
+            "uq_wlm_with_consent",
+            "tenant_id",
+            "member_id",
+            "source_consent_id",
+            "key_id",
+            "login_hmac",
+            unique=True,
+            sqlite_where=text(_WLM_WITH_CONSENT_WHERE),
+            postgresql_where=text(_WLM_WITH_CONSENT_WHERE),
+        ),
+        Index(
+            "uq_wlm_no_consent",
+            "tenant_id",
+            "member_id",
+            "key_id",
+            "login_hmac",
+            unique=True,
+            sqlite_where=text(_WLM_NO_CONSENT_WHERE),
+            postgresql_where=text(_WLM_NO_CONSENT_WHERE),
+        ),
+        Index(
+            "ix_wlm_tenant_active_lookup",
+            "tenant_id",
+            "key_id",
+            "login_hmac",
+            sqlite_where=text(_WLM_ACTIVE_WHERE),
+            postgresql_where=text(_WLM_ACTIVE_WHERE),
+        ),
+        Index(
+            "ix_wlm_tenant_member_active",
+            "tenant_id",
+            "member_id",
+            sqlite_where=text(_WLM_ACTIVE_WHERE),
+            postgresql_where=text(_WLM_ACTIVE_WHERE),
+        ),
+    )
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    tenant_id: uuid.UUID = Field(index=True)
+    member_id: uuid.UUID = Field(index=True)
+    source_consent_id: uuid.UUID | None = Field(default=None, index=True)
+    source_consent_scope: str | None = Field(default=None, max_length=32)
+    key_id: str = Field(max_length=32)
+    key_fingerprint: str = Field(max_length=64)
+    login_hmac: str = Field(max_length=64)
+    created_at: datetime = Field(default_factory=utcnow, sa_column=created_at_column())
+    retired_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
 
 
