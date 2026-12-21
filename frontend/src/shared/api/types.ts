@@ -198,7 +198,8 @@ export interface PulseQuestionAggregate {
 
 export interface PulseAggregatePayload {
   week_start: string;
-  respondents: number;
+  /** `0` when nobody answered, `null` when 1-2 answered (ADR-011), or `>= 3`. */
+  respondents: number | null;
   suppressed: boolean;
   questions: Record<PulseQuestionKey, PulseQuestionAggregate>;
 }

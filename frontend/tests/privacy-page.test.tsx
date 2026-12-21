@@ -144,13 +144,15 @@ describe("privacy page", () => {
     }
 
     const rows = within(table).getAllByRole("row").slice(1);
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(4);
     expect(rows[0]).toHaveTextContent("ingestion");
     expect(rows[0]).toHaveTextContent("24 hours");
     expect(rows[1]).toHaveTextContent("contribution_map");
     expect(rows[1]).toHaveTextContent("disappears immediately");
     expect(rows[2]).toHaveTextContent("ai_signal");
     expect(rows[2]).toHaveTextContent("workspace flag turns off");
+    expect(rows[3]).toHaveTextContent("pulse");
+    expect(rows[3]).toHaveTextContent("deleted immediately");
   });
 
   it("keeps multiline list items merged inside one semantic list", () => {

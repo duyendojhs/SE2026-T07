@@ -14,6 +14,7 @@ from app.api import (
     findings,
     health,
     pulse,
+    qa,
     readiness,
     summary,
     tenants,
@@ -45,6 +46,7 @@ app.include_router(collaboration_graph.router)
 app.include_router(readiness.router)
 app.include_router(exports.router)
 app.include_router(pulse.router)
+app.include_router(qa.router)
 app.include_router(consents.router)
 app.include_router(dashboard.router)
 app.include_router(summary.router)

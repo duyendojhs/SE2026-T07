@@ -42,6 +42,36 @@ describe("pulse aggregate privacy evaluation", () => {
     }
   });
 
+  it("treats respondents=null below the floor as suppressed with count withheld", () => {
+    const result = evaluatePulseAggregate({
+      week_start: "2026-12-21",
+      respondents: null,
+      suppressed: true,
+      questions: makeQuestions(null, true),
+    });
+    expect(result).toEqual({
+      status: "suppressed",
+      weekStart: "2026-12-21",
+      belowFloor: true,
+    });
+    expect("respondents" in result).toBe(false);
+
+    const unsuppressedNull = evaluatePulseAggregate({
+      week_start: "2026-12-21",
+      respondents: null,
+      suppressed: false,
+      questions: makeQuestions(4.0, false),
+    });
+    expect(unsuppressedNull.status).toBe("invalid");
+
+    const missingCount = evaluatePulseAggregate({
+      week_start: "2026-12-21",
+      suppressed: true,
+      questions: makeQuestions(null, true),
+    });
+    expect(missingCount.status).toBe("invalid");
+  });
+
   it("exposes exact counts for n>=3 and marks 3..5 as small sample", () => {
     const atFloor = evaluatePulseAggregate({
       week_start: "2026-12-21",

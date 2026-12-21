@@ -10,11 +10,14 @@ from typing import Any
 from sqlalchemy import (
     JSON,
     BigInteger,
+    Boolean,
+    CheckConstraint,
     Column,
     DateTime,
     Index,
     String,
     UniqueConstraint,
+    false,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -104,14 +107,30 @@ class Member(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow, sa_column=created_at_column())
 
 
+_PENDING_INGESTION_PURGE_WHERE = (
+    "scope_item = 'ingestion' AND withdrawn_at IS NOT NULL "
+    "AND purged_at IS NULL AND NOT legacy_unreconciled"
+)
+
+
 class Consent(SQLModel, table=True):
     """Per-member consent records (ADR-013). One row per grant; withdrawal
-    stamps `withdrawn_at` instead of deleting history. Only one active grant
-    per (member, scope, version) may exist, so a scope can be re-granted
-    after withdrawal."""
+    stamps `withdrawn_at` and purge completion stamps `purged_at` instead of
+    deleting history. `legacy_unreconciled` durably marks pre-migration
+    withdrawn ingestion rows whose purge completion cannot be proven. Only one
+    active grant per (member, scope, version) may exist."""
 
     __tablename__ = "consents"
     __table_args__ = (
+        CheckConstraint(
+            "purged_at IS NULL OR withdrawn_at IS NOT NULL",
+            name="ck_consents_purged_requires_withdrawn",
+        ),
+        CheckConstraint(
+            "NOT legacy_unreconciled OR "
+            "(scope_item = 'ingestion' AND withdrawn_at IS NOT NULL AND purged_at IS NULL)",
+            name="ck_consents_legacy_unreconciled_state",
+        ),
         Index(
             "uq_consents_active_scope",
             "member_id",
@@ -120,6 +139,13 @@ class Consent(SQLModel, table=True):
             unique=True,
             sqlite_where=text("withdrawn_at IS NULL"),
             postgresql_where=text("withdrawn_at IS NULL"),
+        ),
+        Index(
+            "ix_consents_pending_ingestion_purge",
+            "tenant_id",
+            "member_id",
+            sqlite_where=text(_PENDING_INGESTION_PURGE_WHERE),
+            postgresql_where=text(_PENDING_INGESTION_PURGE_WHERE),
         ),
     )
 
@@ -131,6 +157,13 @@ class Consent(SQLModel, table=True):
     granted_at: datetime = Field(default_factory=utcnow, sa_column=created_at_column())
     withdrawn_at: datetime | None = Field(
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
+    purged_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
+    legacy_unreconciled: bool = Field(
+        default=False,
+        sa_column=Column(Boolean, nullable=False, server_default=false()),
     )
 
 
@@ -332,10 +365,12 @@ class AuditLog(SQLModel, table=True):
     __table_args__ = (
         Index("ix_audit_logs_tenant_created", "tenant_id", "created_at"),
         UniqueConstraint("tenant_id", "prev_hash"),
+        UniqueConstraint("tenant_id", "seq", name="uq_audit_logs_tenant_seq"),
     )
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     tenant_id: uuid.UUID = Field(foreign_key="tenants.id", index=True)
+    seq: int = Field(sa_column=Column(BigInteger, nullable=False))
     actor_hash: str = Field(max_length=64)
     action: str = Field(max_length=100)
     resource: str = Field(max_length=500)

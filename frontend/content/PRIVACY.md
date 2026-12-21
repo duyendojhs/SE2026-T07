@@ -41,16 +41,17 @@ GitHub REST and GraphQL APIs:
   the presence of code blocks (`has_code_block`). The original text is
   discarded and is not persisted or logged. Review-depth evaluation uses
   comment counts and approval timing, not comment text.
-- **Pulse survey (optional)**: three **pseudonymous** 1-5 items per week
-  stored with an HMAC `respondent_key` (pseudonymous to the server, which
-  can recompute it for withdrawal deletion; anonymous to teammates and
-  never exposed by any API). Only team-level aggregates are shown when at
-  least 3 members respond. Submissions emit `pulse.submitted` audit rows
-  with an HMAC actor hash.
+- **Pulse survey (optional, separate consent)**: three **pseudonymous**
+  1-5 items per week stored with an HMAC `respondent_key` (pseudonymous to
+  the server, which can recompute it for withdrawal deletion; anonymous to
+  teammates and never exposed by any API). Only members with an active
+  `pulse` consent grant can submit. Only team-level aggregates are shown
+  when at least 3 members respond. Submissions emit `pulse.submitted`
+  audit rows with an HMAC actor hash.
 
 ## 3. Consent scopes (opt-in only, ADR-013)
 
-Nothing is consented by default: a new member has all three scopes
+Nothing is consented by default: a new member has all four scopes
 ungranted. Each member grants or withdraws their own scopes through
 `GET/POST /api/v1/tenants/{slug}/me/consents` and
 `POST /api/v1/tenants/{slug}/me/consents/{scope}/withdraw`. Scopes are
@@ -63,6 +64,7 @@ actor is HMAC-hashed and `resource` is `consent:<scope>`).
 | (a) | `ingestion` | Processing the member's personal metadata (logins on issues, PRs, reviews, comments, commits) | Policy target: delete/anonymize the member's personal data within 24 hours (pulse responses deleted, logins on activity metadata cleared, member login replaced with `withdrawn-<sha256(member_id)[:12]>`, display name cleared, membership deactivated, consents withdrawn; internal member ID and GitHub account ID remain on the membership record). Current implementation enqueues a worker purge job (with inline fallback when the worker/Redis is unavailable) and uses a daily retention sweep as a backstop. Known gaps: `Issue.closed_by_login` and `RawEvent` payloads (up to 30 days) are not yet cleared by withdrawal purge, and a confirmed SQLite backfill bug (#177) can restore `author_login` after withdrawal until ingestion-time consent filtering is fixed. |
 | (b) | `contribution_map` | Showing the member's raw activity counts (PRs opened, reviews, issues closed, commits) on the contribution map and graph | The member's row disappears immediately from the contribution map, graph and readiness views; team dashboards, findings and exports stay available. |
 | (c) | `ai_signal` | Workspace-wide AI annotation flag; when on, self-declared AI signals (branch prefix, `Co-authored-by:` trailer, or bot author) annotate PRs/commits and `review_too_fast` / `module_coverage_risk` findings may carry an `ai_annotation` | The workspace flag turns off, stored `ai_signal`, `ai_signal_reason` and `ai_coauthored` values are cleared for the tenant, and rules rerun without annotations. `review_too_fast` still fires without an AI annotation. Known gap: `pull_request` webhook normalization does not yet gate stored `ai_signal` columns on consent (rule annotations remain gated at evaluation time). Re-granting does not backfill signals until the next sync. |
+| (d) | `pulse` | Submitting the optional weekly pseudonymous pulse survey (`POST /api/v1/tenants/{slug}/pulse/responses` requires an active `pulse` grant; returns 403 without it). Team aggregates (`GET .../pulse/aggregate`) stay readable by tenant roles and remain subject to the `n >= 3` floor. | The member's pulse rows are deleted immediately by recomputing respondent keys; aggregates recompute and may drop below the reporting floor and be suppressed. Re-granting does not restore past answers. On rollout of this scope, pulse responses collected before separate consent existed were purged by a data migration. Withdrawing `ingestion` still purges pulse rows as part of personal-data deletion; withdrawing `pulse` does not affect activity metadata. |
 
 Re-granting after withdrawal creates a new consent record and keeps the
 previous history (withdrawn rows stay for audit). A grant is explicit and
@@ -132,8 +134,9 @@ verification.
 
 - Raw ingested/webhook events (`raw_events`): hard-deleted after 30 days
   (no separate persisted aggregate table is created during deletion).
-- Pulse responses: hard-deleted after 90 days (no separate persisted
-  aggregate table is created during deletion).
+- Pulse responses: hard-deleted after 90 days, and immediately when the
+  member withdraws `pulse` consent (or on ingestion-withdrawal purge) (no
+  separate persisted aggregate table is created during deletion).
 - Metrics and summaries: 1 year.
 - Findings: soft-deleted after 1 year (row kept with `deleted_at`).
 - Commit/comment/issue/PR activity metadata: 1 year, then

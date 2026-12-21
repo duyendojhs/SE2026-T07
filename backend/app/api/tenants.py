@@ -107,7 +107,7 @@ def audit_log(
     entries = session.exec(
         select(AuditLog)
         .where(AuditLog.tenant_id == tenant_id)
-        .order_by(cast(Any, AuditLog.created_at).desc())
+        .order_by(cast(Any, AuditLog.seq).desc())
         .limit(min(max(limit, 1), 500))
     ).all()
     return [
@@ -117,6 +117,7 @@ def audit_log(
             "action": entry.action,
             "resource": entry.resource,
             "request_hash": entry.request_hash,
+            "seq": entry.seq,
             "prev_hash": entry.prev_hash,
             "entry_hash": entry.entry_hash,
             "created_at": entry.created_at,

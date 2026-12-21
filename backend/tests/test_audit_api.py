@@ -31,7 +31,8 @@ def test_audit_api_returns_hash_not_login(
 
     assert response.status_code == 200
     entry = response.json()[0]
-    assert set(entry) >= {"actor_hash", "entry_hash", "prev_hash", "created_at"}
+    assert set(entry) >= {"actor_hash", "entry_hash", "prev_hash", "created_at", "seq"}
+    assert entry["seq"] == 1
     assert "alice" not in str(entry)
     assert "example.com" not in str(entry)
     assert verify.status_code == 200

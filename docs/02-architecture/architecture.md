@@ -1,7 +1,7 @@
 # Architecture — GitHub Project Coach (SE2026-T07)
 
 **Status:** in-repo architecture document, reconciled after P0–P2. Backend modules (metrics, rules, AI, contributions, consents, dashboard, summary) and the workspace frontend pages are implemented; future extensions are marked as targets, not implemented capabilities.
-**Related:** [`data-model.md`](data-model.md) · [`sequences.md`](sequences.md) · [`../01-requirements/use-cases.md`](../01-requirements/use-cases.md) · [`../adr/`](../adr/README.md) · [`../BUILD-CONTRACT.md`](../BUILD-CONTRACT.md)
+**Related:** [`data-model.md`](data-model.md) · [`consent-withdrawal-lifecycle.md`](consent-withdrawal-lifecycle.md) · [`sequences.md`](sequences.md) · [`../01-requirements/use-cases.md`](../01-requirements/use-cases.md) · [`../adr/`](../adr/README.md) · [`../BUILD-CONTRACT.md`](../BUILD-CONTRACT.md)
 
 Foundations: [ADR-001 modular monolith](../adr/ADR-001-modular-monolith.md) · [ADR-006 PostgreSQL](../adr/ADR-006-postgresql.md) · [ADR-003 metadata-only](../adr/ADR-003-metadata-only.md).
 
@@ -66,14 +66,14 @@ by offline tests.
 
 | Area | Documented implementation | Target | Location |
 |---|---|---|---|
-| API (`/health`, `/ready`, `/api/v1/...`) | Present — auth, repos/sync, findings, dashboard, progress, contribution map, consents, summary, audit, graph, readiness, coaching, pulse, exports | Maintain contracts | `backend/app/api/` |
+| API (`/health`, `/ready`, `/api/v1/...`) | Present — auth, repos/sync, findings, dashboard, progress, contribution map, consents, summary, audit, graph, readiness, coaching, pulse, exports, allowlisted Q&A | Maintain contracts | `backend/app/api/` |
 | OAuth auth + session + tenant resolution | Present — ownership check on install; tenant from session | Live browser install confirmation | `backend/app/auth/` |
 | GitHub client: rate limit, retry, allowlist, ETag | Present | GraphQL `pr_files` only if readiness map needs it | `backend/app/github/` |
 | Ingestion: 90-day backfill, webhook, normalizer + strip | Present — PR filtering, milestones, closer attribution (`closed_by_login`), AI trailer detection | Keep event coverage tests | `backend/app/ingestion/` |
 | Audit hash chain + verify API | Present — canonical JSON + external checkpoint | Maintain archive policy | `backend/app/audit/` |
-| Schema + migrations | Present through `a3b4c5d6e7f8` (milestones, findings soft delete, consents, `pr_files`, AI columns, `closed_by_login`) | Add a chained migration for every schema change | `backend/app/models.py`, `backend/alembic/` |
+| Schema + migrations | Present through `d5e6f7a8b9c0` (milestones, findings soft delete, consents history with `purged_at` and `legacy_unreconciled`, `pr_files`, AI columns, `closed_by_login`) | Add a chained migration for every schema change | `backend/app/models.py`, `backend/alembic/` |
 | Metrics / contributions / rules | Present — snapshots, weak-signal `n < 6`, rules registry/runner, contribution map (consent-gated) | Keep rule tests and determinism | `backend/app/{metrics,contributions,rules}/` |
-| AI narration + fallback | Present - facts, prompt, validator, Mock/OpenAI/Gemini adapters, daily budget, 20-case eval; template default with LLM off, OpenRouter free-model eval passed 20/20 | Keep eval report current | `backend/app/ai/` |
+| AI narration + fallback | Present - facts, prompt, validator, Mock/OpenAI/Gemini adapters, daily budget, 20-case eval; template default with LLM off, OpenRouter free-model eval passed 20/20; FR-21 Q&A uses fixed metric/findings lookups, safe facts, citations, and refusal | Keep eval report current; preserve the unverified S3–S4a gate caveat for Stretch FR-21 | `backend/app/ai/`, `backend/app/api/qa.py` |
 | Workspace frontend | Present — `/`, `/progress`, `/findings`, `/findings/[id]`, `/contribution-map`, `/weekly-summary`, `/settings/consents`, `/transparency`, `/privacy`, `/login`, `/install`, `/not-authorized`; offline tests | Browser/Docker runtime acceptance | `frontend/src/`, `frontend/tests/` |
 | ARQ worker service in compose | Present | Keep retry/backoff coverage | `compose.yml`, `backend/app/worker.py` |
 | Web service in compose | Present — `NEXT_PUBLIC_API_ORIGIN` build arg, Dockerfile | Runtime acceptance | `compose.yml`, `frontend/` |
