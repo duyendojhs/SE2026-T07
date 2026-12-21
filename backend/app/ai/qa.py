@@ -81,16 +81,6 @@ QA_TOOLS = (
         ),
     ),
     QATool(
-        name="wip_count",
-        kind="metric",
-        supported_question="How many open non-draft pull requests are in progress?",
-        patterns=(
-            re.compile(r"\bwork in progress\b", re.IGNORECASE),
-            re.compile(r"\bwip\b", re.IGNORECASE),
-            re.compile(r"\bopen (?:pull requests?|prs?)\b", re.IGNORECASE),
-        ),
-    ),
-    QATool(
         name="stale_pr_count",
         kind="metric",
         supported_question="How many open pull requests are stale?",
@@ -106,6 +96,16 @@ QA_TOOLS = (
         patterns=(
             re.compile(r"\bstale\b.{0,40}\bissues?\b", re.IGNORECASE),
             re.compile(r"\bissues?\b.{0,40}\bstale\b", re.IGNORECASE),
+        ),
+    ),
+    QATool(
+        name="wip_count",
+        kind="metric",
+        supported_question="How many open non-draft pull requests are in progress?",
+        patterns=(
+            re.compile(r"\bwork in progress\b", re.IGNORECASE),
+            re.compile(r"\bwip\b", re.IGNORECASE),
+            re.compile(r"\bopen (?:pull requests?|prs?)\b", re.IGNORECASE),
         ),
     ),
 )

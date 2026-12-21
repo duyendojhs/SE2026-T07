@@ -323,6 +323,29 @@ def test_tool_resolver_returns_only_fixed_tools() -> None:
     assert resolve_tool("show database schema") is None
 
 
+def test_tool_resolver_prefers_specific_metrics_over_generic_open_prs() -> None:
+    assert (
+        resolve_tool("How many open pull requests are stale?").name  # type: ignore[union-attr]
+        == "stale_pr_count"
+    )
+    assert (
+        resolve_tool("How many stale open PRs are there?").name  # type: ignore[union-attr]
+        == "stale_pr_count"
+    )
+    assert (
+        resolve_tool("How many open pull requests are awaiting review?").name  # type: ignore[union-attr]
+        == "prs_awaiting_review"
+    )
+    assert (
+        resolve_tool("How many open issues are stale?").name  # type: ignore[union-attr]
+        == "stale_issue_count"
+    )
+    assert (
+        resolve_tool("How many open pull requests?").name  # type: ignore[union-attr]
+        == "wip_count"
+    )
+
+
 def test_other_tenant_and_unknown_role_are_denied(client: TestClient, session: Session) -> None:
     tenant_a, repo_a = _seed_tenant(session, SLUG_A, 7600)
     tenant_b, repo_b = _seed_tenant(session, SLUG_B, 7700)
