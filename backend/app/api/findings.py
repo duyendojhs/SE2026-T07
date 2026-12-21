@@ -19,6 +19,7 @@ from app.audit.service import AuditService
 from app.auth.dependencies import require_role, require_session, require_tenant
 from app.metrics.cache import invalidate_dashboard_cache
 from app.models import Finding, Repository, Tenant
+from app.rules.review_depth import parse_review_depth_dedupe_key
 from app.rules.runner import lookup_rule_meta
 
 router = APIRouter(prefix="/api/v1/tenants/{slug}", tags=["findings"])
@@ -40,6 +41,32 @@ def _repo_full_name(session: DbSession, repo_id: uuid.UUID | None) -> str | None
 
 def _evidence_links(finding: Finding, repo_full_name: str | None) -> list[str]:
     evidence = dict(finding.evidence_json)
+    if finding.rule_id == "review_too_fast":
+        identity = parse_review_depth_dedupe_key(
+            finding.rule_id, finding.rule_version, finding.dedupe_key
+        )
+        if identity is None:
+            return []
+        repo_id, pr_number = identity
+        explicit_names = {
+            evidence[key]
+            for key in ("repo_full_name", "repo")
+            if isinstance(evidence.get(key), str) and evidence[key]
+        }
+        if len(explicit_names) > 1:
+            return []
+        explicit_repo = next(iter(explicit_names), None)
+        if repo_id is None:
+            repo = explicit_repo
+        else:
+            if repo_id != finding.repo_id or repo_full_name is None:
+                return []
+            if explicit_repo is not None and explicit_repo != repo_full_name:
+                return []
+            repo = repo_full_name
+        if not repo:
+            return []
+        return [f"https://github.com/{repo}/pull/{pr_number}"]
     repo = evidence.get("repo") if isinstance(evidence.get("repo"), str) else repo_full_name
     if not repo:
         return []
@@ -90,11 +117,7 @@ def _finding_dict(finding: Finding, repo_full_name: str | None = None) -> dict[s
 
 def _get_finding(session: DbSession, tenant_id: uuid.UUID, finding_id: uuid.UUID) -> Finding:
     finding = session.get(Finding, finding_id)
-    if (
-        finding is None
-        or finding.tenant_id != tenant_id
-        or finding.deleted_at is not None
-    ):
+    if finding is None or finding.tenant_id != tenant_id or finding.deleted_at is not None:
         raise HTTPException(status_code=404, detail="finding not found")
     return finding
 

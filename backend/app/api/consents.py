@@ -24,6 +24,7 @@ from app.consents.service import (
     CONSENT_VERSION,
     SCOPE_AI_SIGNAL,
     SCOPE_INGESTION,
+    SCOPE_PULSE,
     alias_for,
     clear_tenant_ai_signals,
     consent_state,
@@ -33,7 +34,10 @@ from app.consents.service import (
     withdraw_consent,
 )
 from app.ingestion.queue import enqueue_member_purge
-from app.ingestion.retention import execute_member_purge
+from app.ingestion.retention import (
+    execute_member_purge,
+    purge_member_pulse_responses,
+)
 from app.metrics.cache import invalidate_dashboard_cache
 from app.models import Member, Tenant
 from app.rules.runner import execute_rules
@@ -146,6 +150,15 @@ async def withdraw_my_consent(
         _result, error = execute_rules(session, tenant_id)
         response["ai_signals_cleared"] = cleared
         response["rules_error"] = error
+    elif changed and canonical == SCOPE_PULSE:
+        # Scope (d): remove this member's pulse rows inline by recomputed
+        # keys. Aggregates recompute and may drop below the floor; re-grant
+        # does not backfill answers.
+        deleted = purge_member_pulse_responses(
+            session, tenant_id=tenant_id, member_id=member_id
+        )
+        session.commit()
+        response["pulse_rows_deleted"] = deleted
     elif changed and consent is not None and canonical == SCOPE_INGESTION:
         # Scope (a): purge now via the worker, with the retention sweep as
         # the 24h backstop. Without Redis, purge inline so nothing waits.

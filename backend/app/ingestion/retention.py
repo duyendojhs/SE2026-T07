@@ -660,6 +660,29 @@ def run_retention(session: Session, *, now: datetime | None = None) -> dict[str,
     return counts
 
 
+def purge_member_pulse_responses(
+    session: Session, *, tenant_id: uuid.UUID, member_id: uuid.UUID
+) -> int:
+    """Delete one member's pulse rows by recomputing respondent keys.
+
+    Used by both pulse-consent withdrawal (inline) and ingestion withdrawal.
+    Does not commit; caller commits.
+    """
+    tenant_pulse_rows = session.exec(
+        select(PulseResponse).where(PulseResponse.tenant_id == tenant_id)
+    ).all()
+    keys = {
+        respondent_key_for(member_id, row.week_start) for row in tenant_pulse_rows
+    }
+    if not keys:
+        return 0
+    doomed = [row for row in tenant_pulse_rows if row.respondent_key in keys]
+    for row in doomed:
+        session.delete(row)
+    session.flush()
+    return len(doomed)
+
+
 def execute_member_purge(
     session: Session,
     *,

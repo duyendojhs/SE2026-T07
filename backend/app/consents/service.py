@@ -1,6 +1,6 @@
 """Per-member consent records and withdrawal semantics (ADR-013, #145).
 
-Three scopes, each opt-in only (no default consent):
+Four scopes, each opt-in only (no default consent):
 
 - ``ingestion`` (brief item a): personal metadata processing. Withdrawal
   schedules deletion/anonymization within 24h (worker job + retention
@@ -12,6 +12,10 @@ Three scopes, each opt-in only (no default consent):
   flag is on only when every active member holds an active grant.
   Withdrawal turns the flag off, clears stored self-declared signals for
   the tenant and rule re-evaluation follows with annotations removed.
+- ``pulse`` (brief item d, separate weekly Pulse consent): submitting the
+  pseudonymous weekly pulse survey. Withdrawal deletes that member's pulse
+  rows inline by recomputing respondent keys; aggregates recompute and may
+  drop below the reporting floor. Re-granting does not backfill answers.
 
 One row per grant; withdrawal stamps ``withdrawn_at`` so re-granting
 creates a new row and history is kept.
@@ -29,10 +33,12 @@ from app.models import Commit, Consent, Member, PullRequest, utcnow
 SCOPE_INGESTION = "ingestion"
 SCOPE_CONTRIBUTION_MAP = "contribution_map"
 SCOPE_AI_SIGNAL = "ai_signal"
+SCOPE_PULSE = "pulse"
 CONSENT_SCOPES: tuple[str, ...] = (
     SCOPE_INGESTION,
     SCOPE_CONTRIBUTION_MAP,
     SCOPE_AI_SIGNAL,
+    SCOPE_PULSE,
 )
 CONSENT_VERSION = 1
 
@@ -40,19 +46,22 @@ SCOPE_ALIASES: dict[str, str] = {
     "a": SCOPE_INGESTION,
     "b": SCOPE_CONTRIBUTION_MAP,
     "c": SCOPE_AI_SIGNAL,
+    "d": SCOPE_PULSE,
     SCOPE_INGESTION: SCOPE_INGESTION,
     SCOPE_CONTRIBUTION_MAP: SCOPE_CONTRIBUTION_MAP,
     SCOPE_AI_SIGNAL: SCOPE_AI_SIGNAL,
+    SCOPE_PULSE: SCOPE_PULSE,
 }
 _ALIAS_BY_SCOPE = {
     SCOPE_INGESTION: "a",
     SCOPE_CONTRIBUTION_MAP: "b",
     SCOPE_AI_SIGNAL: "c",
+    SCOPE_PULSE: "d",
 }
 
 
 def resolve_scope(scope: str) -> str:
-    """Map a brief item alias (a/b/c) or canonical name to the scope."""
+    """Map a brief item alias (a/b/c/d) or canonical name to the scope."""
     key = scope.strip().lower()
     if key not in SCOPE_ALIASES:
         raise ValueError(f"unknown consent scope: {scope}")

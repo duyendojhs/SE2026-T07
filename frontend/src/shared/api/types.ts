@@ -79,6 +79,49 @@ export interface ContributionMapPayload {
   commits_unreliable_reasons: string[];
 }
 
+export type CollaborationNodeKind = "member" | "module";
+
+export interface CollaborationNode {
+  id: string;
+  kind: CollaborationNodeKind;
+  label: string;
+}
+
+export type CollaborationEdgeKind =
+  | "review"
+  | "authored_in_module"
+  | "co_change";
+
+export interface CollaborationEdge {
+  source: string;
+  target: string;
+  kind: CollaborationEdgeKind;
+  count: number;
+}
+
+export interface CollaborationGraphPayload {
+  nodes: CollaborationNode[];
+  edges: CollaborationEdge[];
+}
+
+export interface ReadinessMemberCell {
+  authored_prs: number;
+  reviewed: number;
+}
+
+export interface ReadinessModuleRow {
+  module: string;
+  author_count: number;
+  review_count: number;
+  pr_count: number;
+  members: Record<string, ReadinessMemberCell>;
+}
+
+export interface ReadinessMapPayload {
+  enabled: boolean;
+  modules: ReadinessModuleRow[];
+}
+
 export interface ConsentScopeState {
   scope: string;
   alias: string;
@@ -132,4 +175,31 @@ export interface MePayload {
   role: string | null;
   member_id: string | null;
   authorized: boolean;
+}
+
+export type PulseQuestionKey = "satisfaction" | "learning" | "support";
+
+export interface PulseSubmitPayload {
+  satisfaction: number;
+  learning: number;
+  support: number;
+}
+
+export interface PulseSubmitResponse {
+  id: string;
+  week_start: string;
+  submitted: boolean;
+}
+
+export interface PulseQuestionAggregate {
+  mean: number | null;
+  suppressed: boolean;
+}
+
+export interface PulseAggregatePayload {
+  week_start: string;
+  /** `0` when nobody answered, `null` when 1-2 answered (ADR-011), or `>= 3`. */
+  respondents: number | null;
+  suppressed: boolean;
+  questions: Record<PulseQuestionKey, PulseQuestionAggregate>;
 }

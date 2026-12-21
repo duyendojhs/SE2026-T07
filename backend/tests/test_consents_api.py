@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from app import worker as worker_module
+from app.api.pulse import respondent_key_for
 from app.auth.session import SessionData, create_session_token
 from app.consents.service import (
     CONSENT_VERSION,
     SCOPE_AI_SIGNAL,
     SCOPE_CONTRIBUTION_MAP,
     SCOPE_INGESTION,
+    SCOPE_PULSE,
     has_active_consent,
 )
 from app.ingestion.ai_signal import ai_flag_enabled
@@ -28,6 +30,7 @@ from app.models import (
     Issue,
     Member,
     PullRequest,
+    PulseResponse,
     Repository,
     Review,
     Tenant,
@@ -144,6 +147,7 @@ def test_new_member_has_no_opt_in_and_withdrawing_b_hides_map_row(
         SCOPE_INGESTION,
         SCOPE_CONTRIBUTION_MAP,
         SCOPE_AI_SIGNAL,
+        SCOPE_PULSE,
     ]
     assert all(scope["granted"] is False for scope in state["scopes"])
     assert all(
@@ -615,6 +619,7 @@ def test_second_cycle_and_completed_replay_use_purged_at(
         assert client.post(f"{base}/me/consents", json={"scope": "a"}).json()["changed"] is True
     if scenario != "empty_cycle2":
         assert client.post(f"{base}/me/consents", json={"scope": "b"}).json()["changed"] is True
+        assert client.post(f"{base}/me/consents", json={"scope": "d"}).json()["changed"] is True
         pulse_resp = client.post(
             f"{base}/pulse/responses",
             json={"satisfaction": 4, "learning": 4, "support": 4},
@@ -629,8 +634,8 @@ def test_second_cycle_and_completed_replay_use_purged_at(
         assert c1_after is not None and c1_after.purged_at == c1_purged_at
         pulse_count = len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all())
         active_b = has_active_consent(session, alice.id, SCOPE_CONTRIBUTION_MAP)
-        audits = len(session.exec(select(AuditLog).where(AuditLog.tenant_id == tenant.id, AuditLog.action == "member.personal_data_purged")).all())
-        assert (pulse_count, active_b, audits) == (1, True, 1)
+        audit_count = len(session.exec(select(AuditLog).where(AuditLog.tenant_id == tenant.id, AuditLog.action == "member.personal_data_purged")).all())
+        assert (pulse_count, active_b, audit_count) == (1, True, 1)
         return
 
     assert client.post(f"{base}/me/consents/a/withdraw").json()["purge"] == "scheduled"
@@ -695,6 +700,7 @@ def test_audit_failure_rolls_back_purge_and_retry_succeeds(
 
     assert client.post("/api/v1/tenants/consent-rollback/me/consents", json={"scope": "a"}).is_success
     assert client.post("/api/v1/tenants/consent-rollback/me/consents", json={"scope": "b"}).is_success
+    assert client.post("/api/v1/tenants/consent-rollback/me/consents", json={"scope": "d"}).is_success
     assert client.post(
         "/api/v1/tenants/consent-rollback/pulse/responses",
         json={"satisfaction": 5, "learning": 5, "support": 5},
@@ -784,6 +790,7 @@ def test_f07_ambiguous_legacy_withdrawal_is_never_replayed_destructively(
     if mode == "legacy_inline":
         assert client.post(f"{base}/me/consents", json={"scope": "a"}).json()["changed"] is True
     assert client.post(f"{base}/me/consents", json={"scope": "b"}).json()["changed"] is True
+    assert client.post(f"{base}/me/consents", json={"scope": "d"}).json()["changed"] is True
     assert client.post(
         f"{base}/pulse/responses",
         json={"satisfaction": 4, "learning": 4, "support": 4},
@@ -896,6 +903,7 @@ def test_f08_reconciled_legacy_history_allows_fresh_cycle2_exactly_once(
     # Fresh cycle-2 grant, scope b, Pulse, and withdrawal execute exactly once.
     assert client.post(f"{base}/me/consents", json={"scope": "a"}).json()["changed"] is True
     assert client.post(f"{base}/me/consents", json={"scope": "b"}).json()["changed"] is True
+    assert client.post(f"{base}/me/consents", json={"scope": "d"}).json()["changed"] is True
     assert client.post(
         f"{base}/pulse/responses",
         json={"satisfaction": 5, "learning": 4, "support": 5},
@@ -986,6 +994,7 @@ def test_f10_partial_reconciliation_isolates_three_legacy_rows(
 
     # Fresh scope b and Pulse must survive partial reconciliation & replays.
     assert client.post(f"{base}/me/consents", json={"scope": "b"}).json()["changed"] is True
+    assert client.post(f"{base}/me/consents", json={"scope": "d"}).json()["changed"] is True
     assert client.post(
         f"{base}/pulse/responses",
         json={"satisfaction": 4, "learning": 5, "support": 4},
@@ -1094,6 +1103,7 @@ def test_f11_mark_purged_succeeds_with_active_regrant_and_f12_restart_passes(
     assert client.post(f"{base}/me/consents", json={"scope": "a"}).json()["changed"] is True
     assert client.post(f"{base}/me/consents", json={"scope": "b"}).json()["changed"] is True
     assert client.post(f"{base}/me/consents", json={"scope": "c"}).json()["changed"] is True
+    assert client.post(f"{base}/me/consents", json={"scope": "d"}).json()["changed"] is True
     assert client.post(
         f"{base}/pulse/responses",
         json={"satisfaction": 5, "learning": 5, "support": 5},
@@ -1192,6 +1202,7 @@ def test_f13_reconcile_rejects_ordinary_pending_and_worker_completes_once(
     # Active grant target must be rejected with zero mutation/audit.
     assert client.post(f"{base}/me/consents", json={"scope": "a"}).json()["changed"] is True
     assert client.post(f"{base}/me/consents", json={"scope": "b"}).json()["changed"] is True
+    assert client.post(f"{base}/me/consents", json={"scope": "d"}).json()["changed"] is True
     assert client.post(
         f"{base}/pulse/responses",
         json={"satisfaction": 4, "learning": 4, "support": 4},
@@ -1314,6 +1325,7 @@ def test_f14_confirm_superseded_recovery_and_edge_cases(
     assert client.post(f"{base}/me/consents", json={"scope": "a"}).json()["changed"] is True
     assert client.post(f"{base}/me/consents", json={"scope": "b"}).json()["changed"] is True
     assert client.post(f"{base}/me/consents", json={"scope": "c"}).json()["changed"] is True
+    assert client.post(f"{base}/me/consents", json={"scope": "d"}).json()["changed"] is True
     assert client.post(
         f"{base}/pulse/responses",
         json={"satisfaction": 5, "learning": 4, "support": 5},
@@ -1429,3 +1441,44 @@ def test_f14_confirm_superseded_recovery_and_edge_cases(
     assert bob_still is not None and bob_still.legacy_unreconciled is True and bob_still.purged_at is None
     assert len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all()) == 0
     assert len(session.exec(select(AuditLog).where(AuditLog.tenant_id == tenant.id, AuditLog.action == "member.personal_data_purged")).all()) == 1
+
+
+def test_withdrawing_ingestion_still_deletes_pulse_rows_inline(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant, _repo = _seed_tenant(session, slug="consent-ingest-pulse")
+    alice = _seed_member(session, tenant, 9001, "alice")
+    week = date(2026, 12, 7)
+    session.add(
+        Consent(
+            tenant_id=tenant.id,
+            member_id=alice.id,
+            scope_item=SCOPE_INGESTION,
+            consent_version=CONSENT_VERSION,
+        )
+    )
+    session.add(
+        PulseResponse(
+            tenant_id=tenant.id,
+            week_start=week,
+            respondent_key=respondent_key_for(alice.id, week),
+            satisfaction=4,
+            learning=4,
+            support=4,
+        )
+    )
+    session.commit()
+
+    async def failing_enqueue(
+        tenant_id: str, member_id: str, withdrawn_consent_id: str
+    ) -> bool:
+        return False
+
+    monkeypatch.setattr("app.api.consents.enqueue_member_purge", failing_enqueue)
+    _login(client, 9001, "owner", slug="consent-ingest-pulse")
+    body = client.post(
+        "/api/v1/tenants/consent-ingest-pulse/me/consents/ingestion/withdraw"
+    ).json()
+    assert body["scope"] == SCOPE_INGESTION
+    assert body["purge"] == "completed"
+    assert session.exec(select(PulseResponse)).all() == []

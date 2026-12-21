@@ -365,10 +365,12 @@ class AuditLog(SQLModel, table=True):
     __table_args__ = (
         Index("ix_audit_logs_tenant_created", "tenant_id", "created_at"),
         UniqueConstraint("tenant_id", "prev_hash"),
+        UniqueConstraint("tenant_id", "seq", name="uq_audit_logs_tenant_seq"),
     )
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     tenant_id: uuid.UUID = Field(foreign_key="tenants.id", index=True)
+    seq: int = Field(sa_column=Column(BigInteger, nullable=False))
     actor_hash: str = Field(max_length=64)
     action: str = Field(max_length=100)
     resource: str = Field(max_length=500)

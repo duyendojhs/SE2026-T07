@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { useApi } from "@/shared/api/useApi";
 import type { AuditEntry, AuditVerifyPayload } from "@/shared/api/types";
@@ -24,17 +25,42 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
     `/api/v1/tenants/${slug}/audit/verify`,
   );
   const log = useApi<AuditEntry[]>(`/api/v1/tenants/${slug}/audit?limit=20`);
+  const verifyHeadingRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    if (window.location.hash !== "#audit-verification") return;
+    const heading = verifyHeadingRef.current;
+    if (!heading) return;
+    heading.scrollIntoView?.({ block: "start" });
+    heading.focus({ preventScroll: true });
+  }, []);
 
   return (
     <div className="space-y-6">
       <Panel>
-        <h2 className="text-xl font-semibold">Audit chain verification</h2>
+        <h2
+          id="audit-verification"
+          ref={verifyHeadingRef}
+          tabIndex={-1}
+          className="scroll-mt-6 text-xl font-semibold"
+        >
+          Audit chain verification
+        </h2>
         {verify.loading ? (
           <p role="status" className="mt-3">
             Verifying audit chain…
           </p>
         ) : verify.error ? (
-          <p className="mt-3">{verify.error}</p>
+          <div role="alert" className="mt-3 space-y-3">
+            <p>{verify.error}</p>
+            <button
+              type="button"
+              onClick={verify.reload}
+              className="rounded border border-[var(--border)] px-4 py-2 text-sm"
+            >
+              Retry
+            </button>
+          </div>
         ) : verify.data ? (
           <div className="mt-3 space-y-2 text-sm">
             <p>
@@ -69,16 +95,38 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
             Loading audit entries…
           </p>
         ) : log.error ? (
-          <p className="mt-3">{log.error}</p>
+          <div role="alert" className="mt-3 space-y-3">
+            <p>{log.error}</p>
+            <button
+              type="button"
+              onClick={log.reload}
+              className="rounded border border-[var(--border)] px-4 py-2 text-sm"
+            >
+              Retry
+            </button>
+          </div>
         ) : log.data && log.data.length > 0 ? (
-          <div className="mt-3 overflow-x-auto">
+          <div
+            className="mt-3 overflow-x-auto"
+            tabIndex={0}
+            role="region"
+            aria-label="Recent audit entries"
+          >
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="border-b border-[var(--border)]">
-                  <th className="py-2 pr-4">When</th>
-                  <th className="py-2 pr-4">Action</th>
-                  <th className="py-2 pr-4">Resource</th>
-                  <th className="py-2 pr-4">Actor hash</th>
+                  <th scope="col" className="py-2 pr-4">
+                    When
+                  </th>
+                  <th scope="col" className="py-2 pr-4">
+                    Action
+                  </th>
+                  <th scope="col" className="py-2 pr-4">
+                    Resource
+                  </th>
+                  <th scope="col" className="py-2 pr-4">
+                    Actor hash
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -91,7 +139,9 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
                     <td className="py-2 pr-4">{entry.action}</td>
                     <td className="py-2 pr-4">{entry.resource}</td>
                     <td className="py-2 pr-4 font-mono text-xs">
-                      {entry.actor_hash.slice(0, 16)}…
+                      {entry.actor_hash.length > 16
+                        ? `${entry.actor_hash.slice(0, 16)}…`
+                        : entry.actor_hash}
                     </td>
                   </tr>
                 ))}
