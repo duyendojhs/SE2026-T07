@@ -34,6 +34,7 @@ describe("foundation shell", () => {
       "/progress",
       "/findings",
       "/contribution-map",
+      "/collaboration-graph",
       "/weekly-summary",
       "/settings/consents",
       "/transparency",

@@ -1,0 +1,510 @@
+"use client";
+
+import { useId } from "react";
+import type { KeyboardEvent } from "react";
+import type { CollaborationEdgeKind } from "@/shared/api/types";
+import {
+  buildBipartiteLayout,
+  edgeCountText,
+  getEdgeBadgeRect,
+  resolveVisibleBadges,
+  type CollaborationSummary,
+  type PositionedNode,
+} from "./model";
+
+interface EdgeStyle {
+  stroke: string;
+  strokeDasharray?: string;
+  markerEnd?: string;
+}
+
+export function CollaborationGraphSvg({
+  summary,
+  selectedNodeId,
+  onSelectNode,
+  onClearSelection,
+}: {
+  summary: CollaborationSummary;
+  selectedNodeId: string | null;
+  onSelectNode: (nodeId: string) => void;
+  onClearSelection: () => void;
+}): React.JSX.Element {
+  const uid = useId().replace(/:/g, "");
+  const layout = buildBipartiteLayout(summary);
+
+  const reviewArrow = `${uid}-arrow-review`;
+  const authoredArrow = `${uid}-arrow-authored`;
+  const activeArrow = `${uid}-arrow-active`;
+
+  const edgeStyle = (
+    kind: CollaborationEdgeKind,
+    isHighlighted: boolean,
+  ): EdgeStyle => {
+    if (kind === "review") {
+      return {
+        stroke: isHighlighted ? "#1e3a8a" : "#244fba",
+        markerEnd: `url(#${isHighlighted ? activeArrow : reviewArrow})`,
+      };
+    }
+    if (kind === "authored_in_module") {
+      return {
+        stroke: isHighlighted ? "#115e59" : "#0f766e",
+        strokeDasharray: "6 4",
+        markerEnd: `url(#${isHighlighted ? activeArrow : authoredArrow})`,
+      };
+    }
+    return {
+      stroke: isHighlighted ? "#1e293b" : "#475569",
+      strokeDasharray: "2 4",
+    };
+  };
+
+  const connectedNodeIds = new Set<string>();
+  const incidentEdgeCounts = new Map<string, number>();
+  for (const edge of summary.edges) {
+    incidentEdgeCounts.set(
+      edge.source,
+      (incidentEdgeCounts.get(edge.source) ?? 0) + 1,
+    );
+    incidentEdgeCounts.set(
+      edge.target,
+      (incidentEdgeCounts.get(edge.target) ?? 0) + 1,
+    );
+    if (
+      selectedNodeId &&
+      (edge.source === selectedNodeId || edge.target === selectedNodeId)
+    ) {
+      connectedNodeIds.add(edge.source);
+      connectedNodeIds.add(edge.target);
+    }
+  }
+
+  const handleNodeKeyDown = (
+    event: KeyboardEvent<SVGGElement>,
+    nodeId: string,
+  ): void => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      onSelectNode(nodeId);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      onClearSelection();
+    }
+  };
+
+  const candidateEdges =
+    selectedNodeId === null
+      ? layout.edges
+      : layout.edges.filter(
+          (pos) =>
+            pos.edge.source === selectedNodeId ||
+            pos.edge.target === selectedNodeId,
+        );
+  const badgeVisibility = resolveVisibleBadges(candidateEdges);
+  const suppressedBadgeCount = badgeVisibility.suppressedKeys.size;
+
+  const nodeAriaLabel = (pos: PositionedNode): string => {
+    const connections = incidentEdgeCounts.get(pos.node.id) ?? 0;
+    const connText =
+      connections === 1 ? "1 connection" : `${connections} connections`;
+    if (pos.node.kind === "module") {
+      const risk = pos.isSingleTouch ? ", single-touch risk" : "";
+      return `Module ${pos.node.label}${risk}, ${connText}`;
+    }
+    return `Member ${pos.node.label}, ${connText}`;
+  };
+
+  return (
+    <div className="space-y-4">
+      <div
+        role="group"
+        className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[var(--muted)]"
+        aria-label="Graph legend"
+      >
+        <span className="inline-flex items-center gap-1.5">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <circle
+              cx="8"
+              cy="8"
+              r="5.5"
+              fill="#eaf0ff"
+              stroke="#244fba"
+              strokeWidth="2"
+            />
+          </svg>
+          Member (uniform size)
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <rect
+              x="2.5"
+              y="2.5"
+              width="11"
+              height="11"
+              rx="2.5"
+              fill="#f1f5f9"
+              stroke="#475569"
+              strokeWidth="2"
+            />
+          </svg>
+          Module
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <rect
+              x="2.5"
+              y="2.5"
+              width="11"
+              height="11"
+              rx="2.5"
+              fill="#fef3c7"
+              stroke="#b45309"
+              strokeWidth="2"
+            />
+            <text
+              x="8"
+              y="11"
+              textAnchor="middle"
+              fontSize="9"
+              fontWeight="700"
+              fill="#92400e"
+            >
+              !
+            </text>
+          </svg>
+          Single-touch module (1 author, 0 reviews)
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <svg width="26" height="12" viewBox="0 0 26 12" aria-hidden="true">
+            <line
+              x1="1"
+              y1="6"
+              x2="20"
+              y2="6"
+              stroke="#244fba"
+              strokeWidth="2"
+            />
+            <polygon points="19,2.5 25,6 19,9.5" fill="#244fba" />
+          </svg>
+          Review (member → member)
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <svg width="26" height="12" viewBox="0 0 26 12" aria-hidden="true">
+            <line
+              x1="1"
+              y1="6"
+              x2="20"
+              y2="6"
+              stroke="#0f766e"
+              strokeWidth="2"
+              strokeDasharray="4 3"
+            />
+            <polygon points="19,2.5 25,6 19,9.5" fill="#0f766e" />
+          </svg>
+          Authored in module (file changes)
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <svg width="26" height="12" viewBox="0 0 26 12" aria-hidden="true">
+            <line
+              x1="1"
+              y1="6"
+              x2="25"
+              y2="6"
+              stroke="#475569"
+              strokeWidth="2"
+              strokeDasharray="2 3"
+            />
+          </svg>
+          Co-change (shared PRs)
+        </span>
+      </div>
+
+      {layout.width > 420 && (
+        <p className="muted text-xs sm:hidden">
+          Swipe horizontally to view the full diagram, or select a chip below.
+        </p>
+      )}
+      <div className="overflow-x-auto rounded-lg border border-[var(--border)] bg-white p-2 sm:p-4">
+        <svg
+          role="group"
+          aria-label="Collaboration graph linking consented members and modules"
+          viewBox={`0 0 ${layout.width} ${layout.height}`}
+          className={`mx-auto h-auto w-full overflow-visible ${
+            layout.width <= 420
+              ? "max-w-[440px]"
+              : "min-w-[600px] max-w-full sm:min-w-0"
+          }`}
+        >
+          <defs>
+            <marker
+              id={reviewArrow}
+              viewBox="0 0 10 10"
+              refX="8"
+              refY="5"
+              markerWidth="6"
+              markerHeight="6"
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#244fba" />
+            </marker>
+            <marker
+              id={authoredArrow}
+              viewBox="0 0 10 10"
+              refX="8"
+              refY="5"
+              markerWidth="6"
+              markerHeight="6"
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#0f766e" />
+            </marker>
+            <marker
+              id={activeArrow}
+              viewBox="0 0 10 10"
+              refX="8"
+              refY="5"
+              markerWidth="7"
+              markerHeight="7"
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#17243a" />
+            </marker>
+          </defs>
+
+          {layout.memberNodes.length > 0 && (
+            <text
+              x={layout.memberNodes[0].labelX}
+              y="22"
+              textAnchor="end"
+              fontSize="11"
+              fontWeight="700"
+              fill="#526078"
+            >
+              MEMBERS (A–Z)
+            </text>
+          )}
+          {layout.moduleNodes.length > 0 && (
+            <text
+              x={layout.moduleNodes[0].labelX}
+              y="22"
+              textAnchor="start"
+              fontSize="11"
+              fontWeight="700"
+              fill="#526078"
+            >
+              MODULES (A–Z)
+            </text>
+          )}
+
+          {/* Edges */}
+          <g aria-hidden="true">
+            {layout.edges.map((pos) => {
+              const isIncident =
+                selectedNodeId !== null &&
+                (pos.edge.source === selectedNodeId ||
+                  pos.edge.target === selectedNodeId);
+              const isDimmed = selectedNodeId !== null && !isIncident;
+              const style = edgeStyle(pos.edge.kind, isIncident);
+              const strokeWidth = isIncident
+                ? 2.8
+                : pos.edge.kind === "authored_in_module"
+                  ? 1.7
+                  : 2;
+              const opacity = isDimmed
+                ? 0.2
+                : pos.edge.kind === "authored_in_module"
+                  ? 0.8
+                  : 0.95;
+
+              return (
+                <g key={pos.key} opacity={opacity}>
+                  <path
+                    d={pos.path}
+                    fill="none"
+                    stroke={style.stroke}
+                    strokeWidth={strokeWidth}
+                    strokeDasharray={style.strokeDasharray}
+                    markerEnd={style.markerEnd}
+                  />
+                  <title>
+                    {`${layout.nodesById.get(pos.edge.source)?.node.label ?? pos.edge.source} → ${layout.nodesById.get(pos.edge.target)?.node.label ?? pos.edge.target}: ${edgeCountText(pos.edge.kind, pos.edge.count)}`}
+                  </title>
+                </g>
+              );
+            })}
+          </g>
+
+          {/* Edge count badges rendered above lines when unambiguous */}
+          <g aria-hidden="true">
+            {candidateEdges.map((pos) => {
+              if (!badgeVisibility.visibleKeys.has(pos.key)) return null;
+              const isIncident = selectedNodeId !== null;
+              const label = String(pos.edge.count);
+              const rect = getEdgeBadgeRect(pos);
+              return (
+                <g key={`lbl-${pos.key}`} data-badge-edge={pos.key}>
+                  <rect
+                    x={rect.left}
+                    y={rect.top}
+                    width={rect.width}
+                    height={rect.height}
+                    rx={rect.height / 2}
+                    fill="#ffffff"
+                    stroke={isIncident ? "#17243a" : "#cbd3df"}
+                    strokeWidth={isIncident ? 1.5 : 1}
+                  />
+                  <text
+                    x={pos.labelX}
+                    y={pos.labelY + 4}
+                    textAnchor="middle"
+                    fontSize="11"
+                    fontWeight="600"
+                    fill="#17243a"
+                  >
+                    {label}
+                  </text>
+                </g>
+              );
+            })}
+          </g>
+
+          {/* Member nodes */}
+          {layout.memberNodes.map((pos) => {
+            const isSelected = selectedNodeId === pos.node.id;
+            const isDimmed =
+              selectedNodeId !== null &&
+              !isSelected &&
+              !connectedNodeIds.has(pos.node.id);
+            return (
+              <g
+                key={pos.node.id}
+                role="button"
+                tabIndex={0}
+                aria-pressed={isSelected}
+                aria-label={nodeAriaLabel(pos)}
+                onClick={() => onSelectNode(pos.node.id)}
+                onKeyDown={(e) => handleNodeKeyDown(e, pos.node.id)}
+                opacity={isDimmed ? 0.5 : 1}
+                className="cursor-pointer"
+                data-node-id={pos.node.id}
+              >
+                <title>{pos.node.label}</title>
+                <circle cx={pos.x} cy={pos.y} r="24" fill="transparent" />
+                <circle
+                  cx={pos.x}
+                  cy={pos.y}
+                  r="14"
+                  fill={isSelected ? "#244fba" : "#eaf0ff"}
+                  stroke={isSelected ? "#17243a" : "#244fba"}
+                  strokeWidth={isSelected ? 3 : 2}
+                />
+                <text
+                  x={pos.labelX}
+                  y={pos.labelY}
+                  textAnchor={pos.textAnchor}
+                  fontSize="12"
+                  fontWeight={isSelected ? "700" : "500"}
+                  fill="#17243a"
+                >
+                  {pos.displayLabel}
+                </text>
+              </g>
+            );
+          })}
+
+          {/* Module nodes */}
+          {layout.moduleNodes.map((pos) => {
+            const isSelected = selectedNodeId === pos.node.id;
+            const isDimmed =
+              selectedNodeId !== null &&
+              !isSelected &&
+              !connectedNodeIds.has(pos.node.id);
+            const fill = pos.isSingleTouch
+              ? isSelected
+                ? "#92400e"
+                : "#fef3c7"
+              : isSelected
+                ? "#334155"
+                : "#f1f5f9";
+            const stroke = pos.isSingleTouch
+              ? "#92400e"
+              : isSelected
+                ? "#17243a"
+                : "#475569";
+            return (
+              <g
+                key={pos.node.id}
+                role="button"
+                tabIndex={0}
+                aria-pressed={isSelected}
+                aria-label={nodeAriaLabel(pos)}
+                onClick={() => onSelectNode(pos.node.id)}
+                onKeyDown={(e) => handleNodeKeyDown(e, pos.node.id)}
+                opacity={isDimmed ? 0.5 : 1}
+                className="cursor-pointer"
+                data-node-id={pos.node.id}
+                data-single-touch={pos.isSingleTouch ? "true" : "false"}
+              >
+                <title>
+                  {pos.isSingleTouch
+                    ? `${pos.node.label} (single-touch: 1 author, 0 reviews)`
+                    : pos.node.label}
+                </title>
+                <rect
+                  x={pos.x - 22}
+                  y={pos.y - 22}
+                  width="44"
+                  height="44"
+                  fill="transparent"
+                />
+                <rect
+                  x={pos.x - 14}
+                  y={pos.y - 14}
+                  width="28"
+                  height="28"
+                  rx="6"
+                  fill={fill}
+                  stroke={stroke}
+                  strokeWidth={isSelected || pos.isSingleTouch ? 2.5 : 2}
+                />
+                {pos.isSingleTouch && (
+                  <text
+                    x={pos.x}
+                    y={pos.y + 4.5}
+                    textAnchor="middle"
+                    fontSize="13"
+                    fontWeight="700"
+                    fill={isSelected ? "#ffffff" : "#92400e"}
+                    aria-hidden="true"
+                  >
+                    !
+                  </text>
+                )}
+                <text
+                  x={pos.labelX}
+                  y={pos.labelY}
+                  textAnchor={pos.textAnchor}
+                  fontSize="12"
+                  fontWeight={isSelected || pos.isSingleTouch ? "700" : "500"}
+                  fill={pos.isSingleTouch ? "#92400e" : "#17243a"}
+                >
+                  {pos.displayLabel}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+      {suppressedBadgeCount > 0 && (
+        <p className="muted text-xs leading-relaxed">
+          {suppressedBadgeCount} overlapping edge count{" "}
+          {suppressedBadgeCount === 1 ? "label is" : "labels are"} hidden in the
+          diagram to avoid ambiguity.{" "}
+          {selectedNodeId === null
+            ? "Select a node or see Relationships below for exact counts."
+            : "See selected-node details or Relationships below for exact counts."}
+        </p>
+      )}
+    </div>
+  );
+}
