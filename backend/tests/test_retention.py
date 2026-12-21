@@ -2,11 +2,19 @@
 
 import uuid
 from datetime import UTC, date, datetime, timedelta
+from typing import Any
 
+import pytest
 from sqlmodel import Session, select
 
 from app.api.pulse import respondent_key_for
-from app.ingestion.retention import purge_member_personal_data, run_retention
+from app.audit.service import PENDING_ANCHORS_KEY
+from app.ingestion import retention as retention_module
+from app.ingestion.retention import (
+    execute_member_purge,
+    purge_member_personal_data,
+    run_retention,
+)
 from app.models import (
     AuditLog,
     Consent,
@@ -282,3 +290,159 @@ def test_purge_member_is_scoped_to_tenant_and_scrubs_assignees(session: Session)
         assert "member not found in tenant" in str(exc)
     else:  # pragma: no cover - defensive
         raise AssertionError("cross-tenant purge must be rejected")
+
+
+@pytest.mark.parametrize("explicit_commit", [None, True])
+def test_execute_member_purge_rejects_deferred_audits_with_commit(
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    explicit_commit: bool | None,
+) -> None:
+    tenant, repo, member = _seed(session, f"purge-defer-guard-{explicit_commit}")
+    issue = _issue(tenant.id, repo.id, 8401, NOW - timedelta(days=2), "alice-member")
+    session.add(issue)
+    consent = Consent(
+        tenant_id=tenant.id,
+        member_id=member.id,
+        scope_item="ingestion",
+        consent_version=1,
+        granted_at=NOW - timedelta(days=2),
+        withdrawn_at=NOW - timedelta(hours=1),
+    )
+    session.add(consent)
+    session.commit()
+
+    sentinel_anchor = (tenant.id, {"checkpoint_id": "keep-me"})
+    session.info[PENDING_ANCHORS_KEY] = [sentinel_anchor]
+    pending_row = _issue(
+        tenant.id, repo.id, 8402, NOW - timedelta(days=1), "bob-member"
+    )
+    session.add(pending_row)
+    session.flush()
+
+    def fail_called(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("guard must reject before locking or transaction control")
+
+    orig_rollback = session.rollback
+    monkeypatch.setattr(retention_module, "lock_tenants", fail_called)
+    monkeypatch.setattr(retention_module, "lock_member", fail_called)
+    monkeypatch.setattr(session, "commit", fail_called)
+    monkeypatch.setattr(session, "rollback", fail_called)
+
+    deferred: list[tuple[uuid.UUID, str, dict[str, Any]]] = []
+    kwargs: dict[str, Any] = {
+        "tenant_id": tenant.id,
+        "member_id": member.id,
+        "require_withdrawn_ingestion": True,
+        "deferred_audits": deferred,
+    }
+    if explicit_commit is not None:
+        kwargs["commit"] = explicit_commit
+
+    with pytest.raises(ValueError, match="deferred_audits requires commit=False"):
+        execute_member_purge(session, **kwargs)
+
+    # Also rejects before missing-member or eligibility lookups.
+    with pytest.raises(ValueError, match="deferred_audits requires commit=False"):
+        execute_member_purge(
+            session,
+            tenant_id=tenant.id,
+            member_id=uuid.uuid4(),
+            deferred_audits=deferred,
+            commit=True,
+        )
+
+    assert deferred == []
+    assert session.info[PENDING_ANCHORS_KEY] == [sentinel_anchor]
+    assert session.get(Issue, pending_row.id) is not None
+    session.info.pop(PENDING_ANCHORS_KEY, None)
+    monkeypatch.setattr(session, "rollback", orig_rollback)
+    session.rollback()
+
+    fresh_member = session.get(Member, member.id)
+    fresh_consent = session.get(Consent, consent.id)
+    fresh_issue = session.get(Issue, issue.id)
+    assert fresh_member is not None and fresh_member.active is True
+    assert fresh_member.login == "alice-member"
+    assert fresh_consent is not None and fresh_consent.purged_at is None
+    assert fresh_issue is not None and fresh_issue.author_login == "alice-member"
+    assert (
+        session.exec(
+            select(AuditLog).where(
+                AuditLog.tenant_id == tenant.id,
+                AuditLog.action == "member.personal_data_purged",
+            )
+        ).all()
+        == []
+    )
+
+
+def test_execute_member_purge_deferred_audits_with_commit_false_and_normal_retry(
+    session: Session,
+) -> None:
+    tenant, repo, member = _seed(session, "purge-defer-ok")
+    consent = Consent(
+        tenant_id=tenant.id,
+        member_id=member.id,
+        scope_item="ingestion",
+        consent_version=1,
+        granted_at=NOW - timedelta(days=2),
+        withdrawn_at=NOW - timedelta(hours=1),
+    )
+    session.add(consent)
+    session.add(_issue(tenant.id, repo.id, 8410, NOW - timedelta(days=2), "alice-member"))
+    session.commit()
+
+    # commit=False defers the audit payload and leaves rollback to the caller.
+    deferred: list[tuple[uuid.UUID, str, dict[str, Any]]] = []
+    status, _counts = execute_member_purge(
+        session,
+        tenant_id=tenant.id,
+        member_id=member.id,
+        require_withdrawn_ingestion=True,
+        commit=False,
+        deferred_audits=deferred,
+    )
+    assert status == "purged"
+    assert len(deferred) == 1
+    assert deferred[0][0] == tenant.id
+    assert deferred[0][1] == f"member:{member.id}"
+    assert (
+        session.exec(
+            select(AuditLog).where(
+                AuditLog.tenant_id == tenant.id,
+                AuditLog.action == "member.personal_data_purged",
+            )
+        ).all()
+        == []
+    )
+    session.rollback()
+
+    still = session.get(Member, member.id)
+    still_consent = session.get(Consent, consent.id)
+    assert still is not None and still.active is True
+    assert still_consent is not None and still_consent.purged_at is None
+
+    # Normal commit=True purge writes exactly one audit entry; retry writes none.
+    status_ok, _counts = execute_member_purge(
+        session,
+        tenant_id=tenant.id,
+        member_id=member.id,
+        require_withdrawn_ingestion=True,
+    )
+    assert status_ok == "purged"
+    retry_status, _counts = execute_member_purge(
+        session,
+        tenant_id=tenant.id,
+        member_id=member.id,
+        require_withdrawn_ingestion=True,
+    )
+    assert retry_status == "skipped_already_purged"
+    audits = session.exec(
+        select(AuditLog).where(
+            AuditLog.tenant_id == tenant.id,
+            AuditLog.action == "member.personal_data_purged",
+        )
+    ).all()
+    assert len(audits) == 1
+    assert audits[0].resource == f"member:{member.id}"
