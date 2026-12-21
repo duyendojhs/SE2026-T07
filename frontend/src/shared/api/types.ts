@@ -79,6 +79,49 @@ export interface ContributionMapPayload {
   commits_unreliable_reasons: string[];
 }
 
+export type CollaborationNodeKind = "member" | "module";
+
+export interface CollaborationNode {
+  id: string;
+  kind: CollaborationNodeKind;
+  label: string;
+}
+
+export type CollaborationEdgeKind =
+  | "review"
+  | "authored_in_module"
+  | "co_change";
+
+export interface CollaborationEdge {
+  source: string;
+  target: string;
+  kind: CollaborationEdgeKind;
+  count: number;
+}
+
+export interface CollaborationGraphPayload {
+  nodes: CollaborationNode[];
+  edges: CollaborationEdge[];
+}
+
+export interface ReadinessMemberCell {
+  authored_prs: number;
+  reviewed: number;
+}
+
+export interface ReadinessModuleRow {
+  module: string;
+  author_count: number;
+  review_count: number;
+  pr_count: number;
+  members: Record<string, ReadinessMemberCell>;
+}
+
+export interface ReadinessMapPayload {
+  enabled: boolean;
+  modules: ReadinessModuleRow[];
+}
+
 export interface ConsentScopeState {
   scope: string;
   alias: string;

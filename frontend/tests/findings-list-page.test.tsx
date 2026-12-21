@@ -1,0 +1,370 @@
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { FindingsListView } from "@/features/findings/FindingsListView";
+
+const me = {
+  github_id: 1,
+  login: "synthetic-member",
+  tenant_slug: "another-team",
+  role: "member",
+  member_id: null,
+  authorized: true,
+};
+const finding = (id: string, title: string) => ({
+  id,
+  title,
+  severity: "warning",
+  status: "open",
+  rule_id: "stale_pr",
+  rule_version: 1,
+  detected_at: "2026-12-10T00:00:00Z",
+});
+const first = finding(
+  "11111111-1111-4111-8111-111111111111",
+  "First team finding",
+);
+const second = finding(
+  "22222222-2222-4222-8222-222222222222",
+  "Second team finding",
+);
+const filtered = finding(
+  "33333333-3333-4333-8333-333333333333",
+  "Filtered team finding",
+);
+type RequestRecord = { url: URL; init?: RequestInit };
+
+function mockRequests(
+  findings: (url: URL, count: number) => Promise<Response> | Response,
+  session: Response = Response.json(me),
+) {
+  const requests: RequestRecord[] = [];
+  let listCount = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      requests.push({ url, init });
+      if (url.pathname === "/api/v1/me")
+        return Promise.resolve(session.clone());
+      if (url.pathname === "/api/v1/tenants/another-team/findings") {
+        return Promise.resolve(findings(url, ++listCount));
+      }
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    }),
+  );
+  return requests;
+}
+
+const lists = (requests: RequestRecord[]) =>
+  requests.filter(({ url }) => url.pathname.endsWith("/findings"));
+const query = (url: URL) => [...url.searchParams.entries()];
+afterEach(() => vi.unstubAllGlobals());
+
+describe("Findings list filters", () => {
+  it("uses the session tenant, keeps response order, and starts without query", async () => {
+    const requests = mockRequests(() => Response.json([second, first]));
+    render(<FindingsListView />);
+    await screen.findByRole("link", { name: second.title });
+    expect(
+      screen
+        .getAllByRole("link", { name: /team finding/i })
+        .map((link) => link.textContent),
+    ).toEqual([second.title, first.title]);
+    expect(screen.getByRole("link", { name: first.title })).toHaveAttribute(
+      "href",
+      `/findings/${first.id}`,
+    );
+    expect(screen.getByLabelText("Severity")).toHaveValue("");
+    expect(screen.getByLabelText("Status")).toHaveValue("");
+    expect(screen.getByLabelText("Severity")).toHaveAttribute(
+      "id",
+      "findings-severity",
+    );
+    expect(screen.getByLabelText("Status")).toHaveAttribute(
+      "id",
+      "findings-status",
+    );
+    expect(
+      screen.getByRole("button", { name: "Clear filters" }),
+    ).toBeDisabled();
+    expect(lists(requests)).toHaveLength(1);
+    expect(lists(requests)[0].url.pathname).toBe(
+      "/api/v1/tenants/another-team/findings",
+    );
+    expect(lists(requests)[0].url.search).toBe("");
+    expect(lists(requests)[0].init?.credentials).toBe("include");
+    expect(lists(requests)[0].init?.method).toBe("GET");
+  });
+
+  it("maps all options and sends only selected keys, including resolved", async () => {
+    const requests = mockRequests((url) =>
+      Response.json(url.search ? [filtered] : [first]),
+    );
+    const user = userEvent.setup();
+    render(<FindingsListView />);
+    await screen.findByRole("link", { name: first.title });
+    expect(
+      [...screen.getByLabelText<HTMLSelectElement>("Severity").options].map(
+        ({ value }) => value,
+      ),
+    ).toEqual(["", "critical", "high", "warning", "medium", "low", "info"]);
+    expect(
+      [...screen.getByLabelText<HTMLSelectElement>("Status").options].map(
+        ({ value }) => value,
+      ),
+    ).toEqual(["", "open", "acknowledged", "resolved"]);
+    await user.selectOptions(screen.getByLabelText("Severity"), "warning");
+    await screen.findByRole("link", { name: filtered.title });
+    expect(
+      screen.queryByRole("link", { name: first.title }),
+    ).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Status"), "acknowledged");
+    await waitFor(() =>
+      expect(query(lists(requests).at(-1)!.url)).toEqual([
+        ["severity", "warning"],
+        ["status", "acknowledged"],
+      ]),
+    );
+    await user.selectOptions(screen.getByLabelText("Severity"), "");
+    await waitFor(() =>
+      expect(query(lists(requests).at(-1)!.url)).toEqual([
+        ["status", "acknowledged"],
+      ]),
+    );
+    await user.selectOptions(screen.getByLabelText("Status"), "resolved");
+    await waitFor(() =>
+      expect(query(lists(requests).at(-1)!.url)).toEqual([
+        ["status", "resolved"],
+      ]),
+    );
+    for (const request of lists(requests))
+      expect(new Set(request.url.searchParams.keys()).size).toBe(
+        request.url.searchParams.size,
+      );
+  });
+
+  it("clears both filters in one request and distinguishes empty states", async () => {
+    const requests = mockRequests(() => Response.json([]));
+    const user = userEvent.setup();
+    render(<FindingsListView />);
+    expect(
+      await screen.findByText("No findings have been detected yet."),
+    ).toBeVisible();
+    await user.selectOptions(screen.getByLabelText("Severity"), "warning");
+    await screen.findByText("No findings match the selected filters.");
+    await user.selectOptions(screen.getByLabelText("Status"), "open");
+    await waitFor(() =>
+      expect(query(lists(requests).at(-1)!.url)).toEqual([
+        ["severity", "warning"],
+        ["status", "open"],
+      ]),
+    );
+    const before = lists(requests).length;
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(lists(requests)).toHaveLength(before + 1));
+    expect(lists(requests).at(-1)!.url.search).toBe("");
+    expect(
+      screen.getByRole("button", { name: "Clear filters" }),
+    ).toBeDisabled();
+  });
+
+  it("keeps selections on error and retries the same query", async () => {
+    const requests = mockRequests((url, count) =>
+      count === 2
+        ? Response.json({ detail: "Synthetic failure" }, { status: 503 })
+        : Response.json(url.search ? [filtered] : [first]),
+    );
+    const user = userEvent.setup();
+    render(<FindingsListView />);
+    await screen.findByRole("link", { name: first.title });
+    await user.selectOptions(screen.getByLabelText("Severity"), "warning");
+    await screen.findByText("Synthetic failure");
+    expect(screen.getByLabelText("Severity")).toHaveValue("warning");
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByRole("link", { name: filtered.title });
+    expect(lists(requests).at(-1)!.url.search).toBe("?severity=warning");
+  });
+
+  it("ignores an old response after a newer selection succeeds", async () => {
+    let finish: (response: Response) => void = () => {};
+    const requests = mockRequests((url, count) =>
+      count === 1
+        ? new Promise((resolve) => {
+            finish = resolve;
+          })
+        : Response.json(url.search ? [filtered] : [first]),
+    );
+    const user = userEvent.setup();
+    render(<FindingsListView />);
+    await waitFor(() => expect(lists(requests)).toHaveLength(1));
+    await user.selectOptions(screen.getByLabelText("Severity"), "warning");
+    await screen.findByRole("link", { name: filtered.title });
+    await act(async () => finish(Response.json([first])));
+    expect(
+      screen.queryByRole("link", { name: first.title }),
+    ).not.toBeInTheDocument();
+  });
+
+  it.each([401, 200])(
+    "does not request findings for unavailable tenant (%i)",
+    async (status) => {
+      const session =
+        status === 401
+          ? Response.json({ detail: "Unauthorized" }, { status })
+          : Response.json({ ...me, tenant_slug: null, authorized: false });
+      const requests = mockRequests(() => Response.json([first]), session);
+      render(<FindingsListView />);
+      await screen.findByRole("heading", {
+        name: status === 401 ? "Sign in required" : "No workspace authorized",
+      });
+      expect(lists(requests)).toHaveLength(0);
+    },
+  );
+
+  it("moves focus to severity selector when Clear filters is activated by click or Enter", async () => {
+    mockRequests((url) => Response.json(url.search ? [filtered] : [first]));
+    const user = userEvent.setup();
+    render(<FindingsListView />);
+    const severity = await screen.findByLabelText("Severity");
+    const clearButton = screen.getByRole("button", { name: "Clear filters" });
+
+    await user.selectOptions(severity, "warning");
+    await screen.findByRole("link", { name: filtered.title });
+    await user.click(clearButton);
+    expect(clearButton).toBeDisabled();
+    expect(severity).toHaveFocus();
+    expect(document.activeElement).not.toBe(document.body);
+    await screen.findByRole("link", { name: first.title });
+    expect(severity).toHaveFocus();
+
+    await user.selectOptions(severity, "high");
+    await screen.findByRole("link", { name: filtered.title });
+    clearButton.focus();
+    expect(clearButton).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(clearButton).toBeDisabled();
+    expect(severity).toHaveFocus();
+    expect(document.activeElement).not.toBe(document.body);
+    await screen.findByRole("link", { name: first.title });
+    expect(severity).toHaveFocus();
+  });
+
+  it("maintains a single persistent polite status region across all states", async () => {
+    const deferred: Array<(response: Response) => void> = [];
+    mockRequests(
+      () =>
+        new Promise((resolve) => {
+          deferred.push(resolve);
+        }),
+    );
+    const user = userEvent.setup();
+    render(<FindingsListView />);
+
+    await waitFor(() => expect(deferred).toHaveLength(1));
+    const initialStatuses = screen.getAllByRole("status");
+    expect(initialStatuses).toHaveLength(1);
+    const statusNode = initialStatuses[0];
+    expect(statusNode).toHaveAttribute("aria-live", "polite");
+    expect(statusNode).toHaveTextContent("Loading findings…");
+
+    await act(async () => deferred[0](Response.json([first, second])));
+    await screen.findByRole("link", { name: first.title });
+    expect(screen.getAllByRole("status")).toEqual([statusNode]);
+    expect(statusNode).toHaveTextContent("2 findings.");
+
+    const severity = screen.getByLabelText("Severity");
+    await user.selectOptions(severity, "warning");
+    await waitFor(() => expect(deferred).toHaveLength(2));
+    expect(screen.getAllByRole("status")).toEqual([statusNode]);
+    expect(statusNode).toHaveTextContent("Loading findings…");
+
+    await act(async () => deferred[1](Response.json([filtered])));
+    await screen.findByRole("link", { name: filtered.title });
+    expect(screen.getAllByRole("status")).toEqual([statusNode]);
+    expect(statusNode).toHaveTextContent(
+      "1 finding matching selected filters.",
+    );
+
+    await user.selectOptions(screen.getByLabelText("Status"), "resolved");
+    await waitFor(() => expect(deferred).toHaveLength(3));
+    await act(async () => deferred[2](Response.json([])));
+    expect(
+      await screen.findByText("No findings match the selected filters."),
+    ).toBeVisible();
+    expect(screen.getAllByRole("status")).toEqual([statusNode]);
+    expect(statusNode).toHaveTextContent(
+      "0 findings match the selected filters.",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(deferred).toHaveLength(4));
+    await act(async () => deferred[3](Response.json([])));
+    expect(
+      await screen.findByText("No findings have been detected yet."),
+    ).toBeVisible();
+    expect(screen.getAllByRole("status")).toEqual([statusNode]);
+    expect(statusNode).toHaveTextContent("0 findings detected yet.");
+
+    await user.selectOptions(severity, "high");
+    await waitFor(() => expect(deferred).toHaveLength(5));
+    await act(async () =>
+      deferred[4](
+        Response.json({ detail: "Synthetic failure" }, { status: 503 }),
+      ),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Synthetic failure",
+    );
+    expect(screen.getAllByRole("status")).toEqual([statusNode]);
+    expect(statusNode).toHaveTextContent("");
+  });
+
+  it("restores focus to Retry on repeated failure and to severity selector on recovery", async () => {
+    mockRequests((_url, count) => {
+      if (count === 2)
+        return Response.json({ detail: "First failure" }, { status: 503 });
+      if (count === 3)
+        return Response.json({ detail: "Second failure" }, { status: 503 });
+      return Response.json(count === 1 ? [first] : [filtered]);
+    });
+    const user = userEvent.setup();
+    render(<FindingsListView />);
+    const severity = await screen.findByLabelText("Severity");
+    await user.selectOptions(severity, "warning");
+    expect(await screen.findByRole("alert")).toHaveTextContent("First failure");
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Second failure",
+    );
+    const retryAfterRepeatFail = screen.getByRole("button", { name: "Retry" });
+    expect(retryAfterRepeatFail).toHaveFocus();
+
+    await user.click(retryAfterRepeatFail);
+    await screen.findByRole("link", { name: filtered.title });
+    expect(severity).toHaveFocus();
+  });
+
+  it("does not steal focus on initial load or unrelated filter refresh", async () => {
+    mockRequests((url) => Response.json(url.search ? [filtered] : [first]));
+    const user = userEvent.setup();
+    render(
+      <div>
+        <button type="button">Outside control</button>
+        <FindingsListView />
+      </div>,
+    );
+    const outside = screen.getByRole("button", { name: "Outside control" });
+    outside.focus();
+    expect(outside).toHaveFocus();
+
+    await screen.findByRole("link", { name: first.title });
+    expect(outside).toHaveFocus();
+
+    const status = screen.getByLabelText("Status");
+    await user.selectOptions(status, "open");
+    await screen.findByRole("link", { name: filtered.title });
+    expect(status).toHaveFocus();
+  });
+});

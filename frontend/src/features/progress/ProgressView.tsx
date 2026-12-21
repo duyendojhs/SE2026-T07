@@ -13,6 +13,11 @@ import {
   metaString,
 } from "@/shared/lib/format";
 
+function formatWeekStart(value: string): string {
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(value);
+  return match ? match[1] : value;
+}
+
 function MilestoneCard({
   metric,
 }: {
@@ -22,7 +27,7 @@ function MilestoneCard({
   const label = metaString(metric, "label") ?? `${metric.n} issues`;
   const percent = metaNumber(metric, "percent");
   const milestoneName = metaString(metric, "milestone") ?? "Milestone";
-  if (hidden || metric.value === null) return null;
+  if (hidden || metric.value === null || metric.n === 0) return null;
   return (
     <li className="surface shell-border rounded-lg border p-4">
       <p className="font-semibold">{milestoneName}</p>
@@ -32,14 +37,14 @@ function MilestoneCard({
       <p className="muted mt-1 text-sm" data-testid="milestone-label">
         {label}
       </p>
-      {isWeakSignal(metric) ? (
-        <p className="mt-2 text-xs">
+      <p className="mt-2 text-xs">
+        {isWeakSignal(metric) ? (
           <span className="rounded bg-amber-100 px-2 py-1 font-semibold text-amber-900">
             Weak signal
-          </span>{" "}
-          <span className="muted">n = {metric.n}</span>
-        </p>
-      ) : null}
+          </span>
+        ) : null}{" "}
+        <span className="muted">n = {metric.n}</span>
+      </p>
     </li>
   );
 }
@@ -70,7 +75,29 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
   const scopeStatus = metaString(scope, "status");
   const scopeUnknown = scope.value === null || scopeStatus === "unknown";
   const visibleMilestones = data.milestones.filter(
-    (metric) => metaBoolean(metric, "hidden") !== true && metric.value !== null,
+    (metric) =>
+      metaBoolean(metric, "hidden") !== true &&
+      metric.value !== null &&
+      metric.n > 0,
+  );
+  const weeklyMax = Math.max(
+    0,
+    ...data.series.flatMap((week) => [
+      week.issues_opened,
+      week.issues_closed,
+      week.prs_merged,
+    ]),
+  );
+  const weeklyBar = (count: number, color: string): React.JSX.Element => (
+    <div className="min-w-24">
+      <span>{count}</span>
+      <div className="mt-1 h-2 rounded bg-[var(--border)]" aria-hidden="true">
+        <div
+          className={`h-2 rounded ${color}`}
+          style={{ width: `${weeklyMax > 0 ? (count / weeklyMax) * 100 : 0}%` }}
+        />
+      </div>
+    </div>
   );
 
   return (
@@ -79,36 +106,70 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
         <h2 className="text-xl font-semibold">
           Last {data.weeks} weeks (issues and merged PRs)
         </h2>
-        <div className="mt-4 overflow-x-auto">
-          <table className="w-full text-left text-sm">
+        <p id="weekly-table-note" className="muted mt-2 text-sm">
+          Each weekly value is a count; its sample size n equals that count. All
+          bars share one scale.
+        </p>
+        <div className="mt-4 overflow-x-auto" data-testid="weekly-table-scroll">
+          <table
+            className="w-full text-left text-sm"
+            aria-describedby="weekly-table-note"
+          >
             <thead>
               <tr className="border-b border-[var(--border)]">
-                <th className="py-2 pr-4">Week starting</th>
-                <th className="py-2 pr-4">Issues opened</th>
-                <th className="py-2 pr-4">Issues closed</th>
-                <th className="py-2 pr-4">PRs merged</th>
+                <th scope="col" className="whitespace-nowrap py-2 pr-4">
+                  Week starting
+                </th>
+                <th scope="col" className="py-2 pr-4">
+                  Issues opened
+                </th>
+                <th scope="col" className="py-2 pr-4">
+                  Issues closed
+                </th>
+                <th scope="col" className="py-2 pr-4">
+                  PRs merged
+                </th>
               </tr>
             </thead>
             <tbody>
-              {data.series.map((week) => (
-                <tr
-                  key={week.week_start}
-                  className="border-b border-[var(--border)]"
-                >
-                  <td className="py-2 pr-4">{week.week_start}</td>
-                  <td className="py-2 pr-4">{week.issues_opened}</td>
-                  <td className="py-2 pr-4">{week.issues_closed}</td>
-                  <td className="py-2 pr-4">{week.prs_merged}</td>
-                </tr>
-              ))}
+              {data.series.map((week) => {
+                const weekLabel = formatWeekStart(week.week_start);
+                const isIsoDate = weekLabel !== week.week_start;
+                return (
+                  <tr
+                    key={week.week_start}
+                    className="border-b border-[var(--border)]"
+                  >
+                    <td
+                      className={`py-2 pr-4 ${isIsoDate ? "whitespace-nowrap" : "break-all"}`}
+                    >
+                      <time dateTime={week.week_start} title={week.week_start}>
+                        {weekLabel}
+                        {isIsoDate ? (
+                          <span className="sr-only"> ({week.week_start})</span>
+                        ) : null}
+                      </time>
+                    </td>
+                    <td className="py-2 pr-4">
+                      {weeklyBar(week.issues_opened, "bg-sky-700")}
+                    </td>
+                    <td className="py-2 pr-4">
+                      {weeklyBar(week.issues_closed, "bg-emerald-700")}
+                    </td>
+                    <td className="py-2 pr-4">
+                      {weeklyBar(week.prs_merged, "bg-violet-700")}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
       </Panel>
 
-      <Panel>
-        <h2 className="text-xl font-semibold">Milestones</h2>
-        {data.has_milestones && visibleMilestones.length > 0 ? (
+      {visibleMilestones.length > 0 ? (
+        <Panel>
+          <h2 className="text-xl font-semibold">Milestones</h2>
           <ul className="mt-4 grid gap-4 sm:grid-cols-2">
             {visibleMilestones.map((metric) => (
               <MilestoneCard
@@ -117,13 +178,13 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
               />
             ))}
           </ul>
-        ) : (
-          <p className="muted mt-3" data-testid="no-milestones">
-            {data.throughput_fallback?.reason ??
-              "No milestones found; showing weekly throughput instead."}
-          </p>
-        )}
-        {!data.has_milestones && data.throughput_fallback ? (
+        </Panel>
+      ) : null}
+
+      {data.throughput_fallback ? (
+        <Panel>
+          <h2 className="text-xl font-semibold">Weekly throughput</h2>
+          <p className="muted mt-3">{data.throughput_fallback.reason}</p>
           <p className="mt-2 text-sm">
             Throughput:{" "}
             <strong>
@@ -134,8 +195,8 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
               (n = {data.throughput_fallback.metric.n})
             </span>
           </p>
-        ) : null}
-      </Panel>
+        </Panel>
+      ) : null}
 
       <Panel>
         <h2 className="text-xl font-semibold">Scope change</h2>

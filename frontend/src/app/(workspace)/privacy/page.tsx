@@ -1,8 +1,12 @@
+import Link from "next/link";
 import { PrivacyDocument } from "@/features/privacy/PrivacyDocument";
 import { PageHeader } from "@/shared/components/layout/PageHeader";
 import { Panel } from "@/shared/components/ui/Panel";
 
 export const dynamic = "force-static";
+
+const CANONICAL_PRIVACY_URL =
+  "https://github.com/duyendojhs/SE2026-T07/blob/main/PRIVACY.md";
 
 interface BuiltinFs {
   readFileSync(path: string, encoding: string): string;
@@ -35,11 +39,43 @@ export default function PrivacyPage(): React.JSX.Element {
         title="Privacy"
         description="Metadata-only ingestion, consent scopes, withdrawal effects, retention, and audit guarantees."
       />
-      <Panel>
-        <article aria-label="Privacy statement">
-          <PrivacyDocument markdown={markdown} />
-        </article>
-      </Panel>
+      <div className="space-y-6">
+        <Panel>
+          <article aria-label="Privacy statement">
+            <PrivacyDocument markdown={markdown} />
+          </article>
+        </Panel>
+        <Panel>
+          <h2 className="text-xl font-semibold">Related records</h2>
+          <nav
+            aria-label="Privacy related links"
+            className="mt-3 space-y-2 text-sm sm:text-base"
+          >
+            <p className="max-w-[72ch] leading-relaxed">
+              Source of truth:{" "}
+              <a
+                href={CANONICAL_PRIVACY_URL}
+                rel="noopener noreferrer"
+                className="text-[var(--primary)] underline underline-offset-2"
+              >
+                Canonical PRIVACY.md on GitHub
+              </a>
+              .
+            </p>
+            <p className="max-w-[72ch] leading-relaxed">
+              Workspace verification:{" "}
+              <Link
+                href="/transparency#audit-verification"
+                className="text-[var(--primary)] underline underline-offset-2"
+              >
+                Audit chain verification
+              </Link>
+              . Viewing workspace-specific audit results requires authorized
+              access.
+            </p>
+          </nav>
+        </Panel>
+      </div>
     </>
   );
 }
