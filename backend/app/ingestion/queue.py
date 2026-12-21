@@ -32,11 +32,14 @@ async def enqueue_webhook_event(delivery_id: str) -> bool:
     return True
 
 
-async def enqueue_member_purge(tenant_id: str, member_id: str) -> bool:
-    """Queue the withdrawal purge for one member (scope a).
+async def enqueue_member_purge(
+    tenant_id: str, member_id: str, withdrawn_consent_id: str
+) -> bool:
+    """Queue the withdrawal purge for one consent withdrawal (scope a).
 
-    Deterministic job id `purge:<tenant>:<member>` avoids duplicate purges
-    of the same member. Returns False when Redis/the worker is unavailable.
+    Job id ``purge:<tenant>:<member>:<consent_id>`` deduplicates retries of
+    the same withdrawal without colliding across later grant/withdraw cycles.
+    Returns False when Redis/the worker is unavailable.
     """
     try:
         pool = await create_pool(RedisSettings.from_dsn(settings.redis_url))
@@ -45,7 +48,8 @@ async def enqueue_member_purge(tenant_id: str, member_id: str) -> bool:
                 "purge_member_job",
                 tenant_id,
                 member_id,
-                _job_id=f"purge:{tenant_id}:{member_id}",
+                withdrawn_consent_id,
+                _job_id=f"purge:{tenant_id}:{member_id}:{withdrawn_consent_id}",
             )
         finally:
             await pool.close()
