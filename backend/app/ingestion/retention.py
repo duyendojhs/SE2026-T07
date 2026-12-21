@@ -1005,7 +1005,13 @@ def execute_member_purge(
     - ``skipped_ambiguous_legacy``: inactive member with only pre-migration
       ``purged_at IS NULL`` rows (preserved for operator reconciliation).
     - ``skipped_stale``: no matching withdrawn ingestion obligation.
+
+    Passing ``deferred_audits`` requires ``commit=False`` so a caller cannot
+    commit a purge before its deferred audit record is persisted.
     """
+    if deferred_audits is not None and commit:
+        raise ValueError("deferred_audits requires commit=False")
+
     zero_counts = {
         "pulse_deleted": 0,
         "logins_anonymized": 0,
