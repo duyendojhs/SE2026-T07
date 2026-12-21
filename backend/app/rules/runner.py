@@ -15,7 +15,7 @@ LLM is never involved. Every run appends a `rules.evaluated` audit row.
 
 from __future__ import annotations
 
-import re
+import logging
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -43,7 +43,11 @@ from app.readiness.service import (
 from app.rules.engine import build_facts, evaluate_rules
 from app.rules.models import RuleDefinition, RuleFinding
 from app.rules.registry import RuleRegistry
-from app.rules.review_depth import PrReviewDepthFact, evaluate_review_depths
+from app.rules.review_depth import (
+    PrReviewDepthFact,
+    evaluate_review_depths,
+    parse_review_depth_dedupe_key,
+)
 
 DEFINITIONS = Path(rules_package.__file__).parent / "definitions"
 TEAM_RULES_MODULE = "module_coverage_risk"
@@ -212,16 +216,16 @@ def _coverage_payloads(
     )
 
 
-_LEGACY_REVIEW_DEPTH_KEY = re.compile(r"review_too_fast@v\d+:team:pr-(\d+)")
-
-
-class LegacyReviewDepthIdentityError(RuntimeError):
-    """An old PR-number-only finding cannot be mapped to one repository safely."""
+logger = logging.getLogger(__name__)
 
 
 def _legacy_pr_number(finding: Finding) -> int | None:
-    match = _LEGACY_REVIEW_DEPTH_KEY.fullmatch(finding.dedupe_key)
-    return int(match.group(1)) if match else None
+    identity = parse_review_depth_dedupe_key(
+        finding.rule_id, finding.rule_version, finding.dedupe_key
+    )
+    if identity is None or identity[0] is not None:
+        return None
+    return identity[1]
 
 
 def _explicit_legacy_repo(
@@ -258,20 +262,20 @@ def _reconcile_legacy_review_depth_findings(
     existing_rows: Sequence[Finding],
     by_key: dict[str, Finding],
     repos: Sequence[Repository],
-    triggered_pr_numbers: set[int],
     result: RuleRunResult,
-) -> None:
-    """Re-key provable legacy identities and reject ambiguous active rows."""
+) -> set[uuid.UUID]:
+    """Re-key provable legacy identities and protect ambiguous rows from lifecycle changes."""
     repos_by_id = {repo.id: repo for repo in repos}
     pr_repo_ids_by_number: dict[int, set[uuid.UUID]] = {}
     for pr in prs:
         pr_repo_ids_by_number.setdefault(pr.number, set()).add(pr.repo_id)
 
+    protected_ids: set[uuid.UUID] = set()
+    ambiguous_count = 0
+    destination_conflict_count = 0
     for row in existing_rows:
         number = _legacy_pr_number(row)
         if number is None or row.deleted_at is not None:
-            continue
-        if number not in triggered_pr_numbers:
             continue
         candidate_repo_ids = pr_repo_ids_by_number.get(number, set())
         if not candidate_repo_ids:
@@ -289,19 +293,27 @@ def _reconcile_legacy_review_depth_findings(
         if repo_id is None:
             repo_id = _explicit_legacy_repo(row, candidate_repo_ids, repos_by_id)
         if repo_id is None:
-            raise LegacyReviewDepthIdentityError(
-                "ambiguous legacy review-depth identity; repository provenance is required"
-            )
+            protected_ids.add(row.id)
+            ambiguous_count += 1
+            continue
 
         new_key = f"review_too_fast@v{row.rule_version}:team:repo-{repo_id}:pr-{number}"
         current = by_key.get(new_key)
         if current is not None and current.id != row.id:
             if current.deleted_at is not None:
-                raise LegacyReviewDepthIdentityError(
-                    "legacy review-depth identity collides with a deleted finding"
-                )
+                protected_ids.add(row.id)
+                destination_conflict_count += 1
+                continue
+            row.repo_id = repo_id
+            row.evidence_json = {
+                **row.evidence_json,
+                "pr_number": number,
+                "repo_full_name": repos_by_id[repo_id].full_name,
+            }
+            row.evidence_json.pop("repo_id", None)
             if row.status == "acknowledged" and current.status != "acknowledged":
                 current.status = "acknowledged"
+                current.resolved_at = None
                 session.add(current)
             row.status = "resolved"
             row.resolved_at = as_of
@@ -310,8 +322,23 @@ def _reconcile_legacy_review_depth_findings(
             continue
         by_key.pop(row.dedupe_key, None)
         row.dedupe_key = new_key
+        row.repo_id = repo_id
+        row.evidence_json = {
+            **row.evidence_json,
+            "pr_number": number,
+            "repo_full_name": repos_by_id[repo_id].full_name,
+        }
+        row.evidence_json.pop("repo_id", None)
         session.add(row)
         by_key[new_key] = row
+    if ambiguous_count or destination_conflict_count:
+        logger.warning(
+            "review_depth.legacy_identity_ambiguous tenant_id=%s ambiguous_count=%d destination_conflict_count=%d",
+            tenant_id,
+            ambiguous_count,
+            destination_conflict_count,
+        )
+    return protected_ids
 
 
 def run_rules_for_tenant(
@@ -347,7 +374,7 @@ def run_rules_for_tenant(
     result = RuleRunResult(tenant_id=tenant_id, as_of=effective_as_of)
     result.triggered = len(payloads)
     seen: set[str] = set()
-    _reconcile_legacy_review_depth_findings(
+    protected_legacy_ids = _reconcile_legacy_review_depth_findings(
         session,
         tenant_id,
         effective_as_of,
@@ -355,12 +382,6 @@ def run_rules_for_tenant(
         existing_rows,
         by_key,
         repos,
-        {
-            int(payload["pr_number"])
-            for payload, _repo_id, _repo_name in payloads
-            if payload.get("rule_id") == TEAM_RULES_PER_PR
-            and isinstance(payload.get("pr_number"), int)
-        },
         result,
     )
 
@@ -420,7 +441,7 @@ def run_rules_for_tenant(
         result.updated += 1
 
     for row in existing_rows:
-        if row.dedupe_key in seen or row.deleted_at is not None:
+        if row.dedupe_key in seen or row.deleted_at is not None or row.id in protected_legacy_ids:
             continue
         if row.status in {"open", "acknowledged"} and row.resolved_at is None:
             row.status = "resolved"

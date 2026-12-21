@@ -22,7 +22,7 @@ from app.models import (
     Review,
     Tenant,
 )
-from app.rules.runner import run_rules_for_tenant
+from app.rules.runner import execute_rules, run_rules_for_tenant
 
 AS_OF = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
 
@@ -462,7 +462,7 @@ def test_legacy_acknowledgement_rekeys_with_explicit_repository_evidence(
 
 
 def test_ambiguous_legacy_identity_fails_closed_without_mutating_findings(
-    session: Session,
+    session: Session, caplog: pytest.LogCaptureFixture
 ) -> None:
     tenant, repo_a, _repo_b, _pr_a, _pr_b = _seed_same_number_prs(session)
     legacy = Finding(
@@ -484,12 +484,15 @@ def test_ambiguous_legacy_identity_fails_closed_without_mutating_findings(
     session.add(legacy)
     session.commit()
 
-    with pytest.raises(RuntimeError, match="ambiguous legacy review-depth identity"):
-        run_rules_for_tenant(session, tenant.id, as_of=AS_OF)
+    with caplog.at_level("WARNING", logger="app.rules.runner"):
+        result = run_rules_for_tenant(session, tenant.id, as_of=AS_OF)
+    session.commit()
 
     session.refresh(legacy)
     assert legacy.dedupe_key == "review_too_fast@v1:team:pr-12"
     assert legacy.status == "acknowledged"
+    assert result.created > 0
+    assert "review_depth.legacy_identity_ambiguous" in caplog.text
     assert (
         len(
             session.exec(
@@ -498,10 +501,269 @@ def test_ambiguous_legacy_identity_fails_closed_without_mutating_findings(
                 )
             ).all()
         )
-        == 1
+        == 3
     )
-    assert not session.exec(
+    assert session.exec(
         select(AuditLog).where(
             AuditLog.tenant_id == tenant.id, AuditLog.action == "rules.evaluated"
         )
     ).all()
+
+
+@pytest.mark.parametrize("reverse_input", [False, True])
+def test_legacy_rekey_updates_repository_fk_when_only_other_repo_triggers(
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    reverse_input: bool,
+) -> None:
+    tenant, repo_a, repo_b, _pr_a, _pr_b = _seed_same_number_prs(session, lines_a=500, lines_b=20)
+    build_snapshot = rule_runner.build_tenant_facts
+
+    def ordered_snapshot(db: Session, tenant_id: object, as_of: datetime) -> object:
+        snapshot = build_snapshot(db, tenant_id, as_of)  # type: ignore[arg-type]
+        if reverse_input:
+            snapshot.prs.reverse()  # type: ignore[attr-defined]
+        return snapshot
+
+    monotonic_tick = 0
+
+    def fixed_audit_utcnow() -> datetime:
+        nonlocal monotonic_tick
+        value = AS_OF + timedelta(seconds=monotonic_tick)
+        monotonic_tick += 1
+        return value
+
+    monkeypatch.setattr(rule_runner, "build_tenant_facts", ordered_snapshot)
+    monkeypatch.setattr("app.audit.service.utcnow", fixed_audit_utcnow)
+    legacy = Finding(
+        tenant_id=tenant.id,
+        repo_id=repo_a.id,
+        rule_id="review_too_fast",
+        rule_version=1,
+        severity="warning",
+        confidence="medium",
+        priority_score=65,
+        status="acknowledged",
+        title="Fast approval for a large PR",
+        description="Synthetic legacy finding",
+        evidence_json={"pr_number": 12, "repo_full_name": "org/b"},
+        metrics_json={"n": 1},
+        dedupe_key="review_too_fast@v1:team:pr-12",
+        detected_at=AS_OF,
+    )
+    session.add(legacy)
+    session.commit()
+    legacy_id = legacy.id
+
+    first = run_rules_for_tenant(session, tenant.id, as_of=AS_OF)
+    session.commit()
+    rows = session.exec(
+        select(Finding).where(Finding.tenant_id == tenant.id, Finding.rule_id == "review_too_fast")
+    ).all()
+    migrated = next(row for row in rows if row.id == legacy_id)
+    finding_a = next(row for row in rows if row.repo_id == repo_a.id)
+
+    assert len(rows) == 2
+    assert first.created == 1
+    assert first.resolved == 1
+    assert migrated.repo_id == repo_b.id
+    assert migrated.dedupe_key == f"review_too_fast@v1:team:repo-{repo_b.id}:pr-12"
+    assert migrated.status == "resolved" and migrated.resolved_at == AS_OF.replace(tzinfo=None)
+    assert migrated.evidence_json["repo_full_name"] == "org/b"
+    assert migrated.evidence_json["pr_number"] == 12
+    assert "repo_id" not in migrated.evidence_json
+    assert finding_a.status == "open"
+
+    second = run_rules_for_tenant(session, tenant.id, as_of=AS_OF + timedelta(minutes=1))
+    session.commit()
+    assert second.created == 0
+    assert (
+        len(
+            session.exec(
+                select(Finding).where(
+                    Finding.tenant_id == tenant.id, Finding.rule_id == "review_too_fast"
+                )
+            ).all()
+        )
+        == 2
+    )
+
+
+def test_ambiguous_legacy_finding_isolated_at_execute_rules_boundary(
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    tenant, repo_a, repo_b, _pr_a, _pr_b = _seed_same_number_prs(session)
+    old_pr_time = AS_OF - timedelta(days=40)
+    session.add_all(
+        [
+            PullRequest(
+                tenant_id=tenant.id,
+                repo_id=repo_a.id,
+                github_id=9620,
+                number=13,
+                title="Synthetic stale PR",
+                state="open",
+                created_at=old_pr_time,
+                updated_at=old_pr_time,
+            ),
+            Issue(
+                tenant_id=tenant.id,
+                repo_id=repo_a.id,
+                github_id=9621,
+                number=14,
+                title="Synthetic stale issue",
+                state="open",
+                created_at=old_pr_time,
+                updated_at=old_pr_time,
+            ),
+        ]
+    )
+    other_tenant = Tenant(slug="review-depth-isolation", name="Review depth isolation")
+    session.add(other_tenant)
+    session.commit()
+    other_marker = Finding(
+        tenant_id=other_tenant.id,
+        rule_id="wip_limit",
+        rule_version=1,
+        severity="warning",
+        confidence="medium",
+        priority_score=65,
+        status="acknowledged",
+        title="Other tenant marker",
+        description="Must remain untouched",
+        evidence_json={},
+        metrics_json={"n": 1},
+        dedupe_key="wip_limit@v1:team:other-tenant-marker",
+        detected_at=AS_OF,
+    )
+    legacy = Finding(
+        tenant_id=tenant.id,
+        repo_id=repo_a.id,
+        rule_id="review_too_fast",
+        rule_version=1,
+        severity="warning",
+        confidence="medium",
+        priority_score=65,
+        status="acknowledged",
+        title="Fast approval for a large PR",
+        description="Synthetic ambiguous legacy finding",
+        evidence_json={"pr_number": 12},
+        metrics_json={"n": 1},
+        dedupe_key="review_too_fast@v1:team:pr-12",
+        detected_at=AS_OF,
+    )
+    session.add_all([other_marker, legacy])
+    session.commit()
+    legacy_id = legacy.id
+    other_marker_id = other_marker.id
+
+    monotonic_tick = 0
+
+    def fixed_audit_utcnow() -> datetime:
+        nonlocal monotonic_tick
+        value = AS_OF + timedelta(seconds=monotonic_tick)
+        monotonic_tick += 1
+        return value
+
+    monkeypatch.setattr("app.audit.service.utcnow", fixed_audit_utcnow)
+    with caplog.at_level("WARNING", logger="app.rules.runner"):
+        first, first_error = execute_rules(session, tenant.id, as_of=AS_OF)
+
+    assert first_error is None
+    assert first is not None
+    session.refresh(legacy)
+    assert legacy.id == legacy_id
+    assert legacy.dedupe_key == "review_too_fast@v1:team:pr-12"
+    assert legacy.status == "acknowledged"
+    rows = session.exec(select(Finding).where(Finding.tenant_id == tenant.id)).all()
+    assert {row.rule_id for row in rows} >= {"stale_pr", "stale_issue", "review_too_fast"}
+    review_rows = [row for row in rows if row.rule_id == "review_too_fast"]
+    assert len(review_rows) == 3
+    assert sum(row.id == legacy_id for row in review_rows) == 1
+    assert {row.repo_id for row in review_rows if row.id != legacy_id} == {repo_a.id, repo_b.id}
+
+    repeated, repeated_error = execute_rules(session, tenant.id, as_of=AS_OF + timedelta(minutes=1))
+    assert repeated_error is None
+    assert repeated is not None and repeated.created == 0
+    review_rows = session.exec(
+        select(Finding).where(Finding.tenant_id == tenant.id, Finding.rule_id == "review_too_fast")
+    ).all()
+    assert len(review_rows) == 3
+    session.refresh(other_marker)
+    assert other_marker.id == other_marker_id and other_marker.status == "acknowledged"
+    assert "review_depth.legacy_identity_ambiguous" in caplog.text
+    assert "ambiguous_count=1" in caplog.text
+
+    # Reliable provenance appearing later safely reconciles to repo B's row.
+    legacy.evidence_json = {"pr_number": 12, "repo_full_name": "org/b"}
+    session.add(legacy)
+    session.commit()
+    recovered, recovery_error = execute_rules(
+        session, tenant.id, as_of=AS_OF + timedelta(minutes=2)
+    )
+    assert recovery_error is None
+    assert recovered is not None
+    session.refresh(legacy)
+    assert legacy.repo_id == repo_b.id
+    assert legacy.status == "resolved"
+    rows = session.exec(
+        select(Finding).where(Finding.tenant_id == tenant.id, Finding.rule_id == "review_too_fast")
+    ).all()
+    repo_b_row = next(row for row in rows if row.id != legacy_id and row.repo_id == repo_b.id)
+    assert repo_b_row.status == "acknowledged"
+    repo_a_row = next(row for row in rows if row.repo_id == repo_a.id)
+    assert repo_a_row.status == "open"
+    assert AuditService().verify(session, tenant_id=tenant.id)["valid"] is True
+
+
+def test_legacy_deleted_destination_conflict_does_not_block_other_findings(
+    session: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    tenant, repo_a, repo_b, _pr_a, _pr_b = _seed_same_number_prs(session)
+    deleted_destination = Finding(
+        tenant_id=tenant.id,
+        repo_id=repo_b.id,
+        rule_id="review_too_fast",
+        rule_version=1,
+        severity="warning",
+        confidence="medium",
+        priority_score=65,
+        status="resolved",
+        title="Deleted destination",
+        description="Synthetic destination conflict",
+        evidence_json={"pr_number": 12},
+        metrics_json={"n": 1},
+        dedupe_key=f"review_too_fast@v1:team:repo-{repo_b.id}:pr-12",
+        detected_at=AS_OF,
+        deleted_at=AS_OF,
+    )
+    ambiguous = Finding(
+        tenant_id=tenant.id,
+        repo_id=repo_a.id,
+        rule_id="review_too_fast",
+        rule_version=1,
+        severity="warning",
+        confidence="medium",
+        priority_score=65,
+        status="acknowledged",
+        title="Ambiguous legacy finding",
+        description="Must remain unchanged",
+        evidence_json={"pr_number": 12, "repo_full_name": "org/b"},
+        metrics_json={"n": 1},
+        dedupe_key="review_too_fast@v1:team:pr-12",
+        detected_at=AS_OF,
+    )
+    session.add_all([deleted_destination, ambiguous])
+    session.commit()
+
+    with caplog.at_level("WARNING", logger="app.rules.runner"):
+        result, error = execute_rules(session, tenant.id, as_of=AS_OF)
+
+    assert error is None and result is not None and result.created > 0
+    assert "destination_conflict_count=1" in caplog.text
+    session.refresh(ambiguous)
+    assert ambiguous.dedupe_key == "review_too_fast@v1:team:pr-12"
+    assert ambiguous.repo_id == repo_a.id
+    assert ambiguous.status == "acknowledged"

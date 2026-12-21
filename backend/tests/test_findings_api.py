@@ -304,3 +304,182 @@ def test_legacy_review_depth_finding_without_repository_provenance_has_no_link(
 
     assert response.status_code == 200
     assert response.json()["evidence_links"] == []
+
+
+def test_review_depth_legacy_identity_controls_list_and_detail_evidence_links(
+    client: TestClient, session: Session
+) -> None:
+    tenant, repo = _seed(session, "review-identity-links", 9501)
+    scoped_key = f"review_too_fast@v1:team:repo-{repo.id}:pr-15"
+    rows = [
+        Finding(
+            tenant_id=tenant.id,
+            repo_id=repo.id,
+            rule_id="review_too_fast",
+            rule_version=1,
+            severity="warning",
+            confidence="medium",
+            priority_score=65,
+            status="open",
+            title="Legacy metrics-only PR number",
+            description="No repository provenance is available.",
+            evidence_json={"changed_lines": 500},
+            metrics_json={"pr_number": 11},
+            dedupe_key="review_too_fast@v1:team:pr-11",
+            detected_at=datetime(2026, 12, 10, tzinfo=UTC),
+        ),
+        Finding(
+            tenant_id=tenant.id,
+            repo_id=repo.id,
+            rule_id="review_too_fast",
+            rule_version=1,
+            severity="warning",
+            confidence="medium",
+            priority_score=65,
+            status="open",
+            title="Legacy evidence-only PR number",
+            description="No repository provenance is available.",
+            evidence_json={"pr_number": 13},
+            metrics_json={"n": 1},
+            dedupe_key="review_too_fast@v1:team:pr-13",
+            detected_at=datetime(2026, 12, 10, tzinfo=UTC),
+        ),
+        Finding(
+            tenant_id=tenant.id,
+            repo_id=repo.id,
+            rule_id="review_too_fast",
+            rule_version=1,
+            severity="warning",
+            confidence="medium",
+            priority_score=65,
+            status="open",
+            title="Legacy metrics-only PR number with provenance",
+            description="The key and explicit repository identify the PR.",
+            evidence_json={"repo_full_name": "org/b"},
+            metrics_json={"pr_number": 12},
+            dedupe_key="review_too_fast@v1:team:pr-12",
+            detected_at=datetime(2026, 12, 10, tzinfo=UTC),
+        ),
+        Finding(
+            tenant_id=tenant.id,
+            repo_id=repo.id,
+            rule_id="review_too_fast",
+            rule_version=1,
+            severity="warning",
+            confidence="medium",
+            priority_score=65,
+            status="open",
+            title="Legacy with reliable repository provenance",
+            description="The key supplies the canonical PR number.",
+            evidence_json={"pr_number": 14, "repo_full_name": "org/b"},
+            metrics_json={"pr_number": 99},
+            dedupe_key="review_too_fast@v1:team:pr-14",
+            detected_at=datetime(2026, 12, 10, tzinfo=UTC),
+        ),
+        Finding(
+            tenant_id=tenant.id,
+            repo_id=repo.id,
+            rule_id="review_too_fast",
+            rule_version=1,
+            severity="warning",
+            confidence="medium",
+            priority_score=65,
+            status="open",
+            title="Scoped repository identity",
+            description="The new key supplies repository and PR identity.",
+            evidence_json={"pr_number": 15},
+            metrics_json={"pr_number": 999},
+            dedupe_key=scoped_key,
+            detected_at=datetime(2026, 12, 10, tzinfo=UTC),
+        ),
+        Finding(
+            tenant_id=tenant.id,
+            repo_id=repo.id,
+            rule_id="review_too_fast",
+            rule_version=1,
+            severity="warning",
+            confidence="medium",
+            priority_score=65,
+            status="open",
+            title="Malformed legacy key",
+            description="Malformed keys must not fall back to repository identity.",
+            evidence_json={"pr_number": 16},
+            metrics_json={"n": 1},
+            dedupe_key="review_too_fast@v1:team:pr-x",
+            detected_at=datetime(2026, 12, 10, tzinfo=UTC),
+        ),
+        Finding(
+            tenant_id=tenant.id,
+            repo_id=repo.id,
+            rule_id="review_too_fast",
+            rule_version=1,
+            severity="warning",
+            confidence="medium",
+            priority_score=65,
+            status="open",
+            title="Version-mismatched legacy key",
+            description="Mismatched versions must not emit links.",
+            evidence_json={"pr_number": 17, "repo_full_name": "org/b"},
+            metrics_json={"n": 1},
+            dedupe_key="review_too_fast@v2:team:pr-17",
+            detected_at=datetime(2026, 12, 10, tzinfo=UTC),
+        ),
+        Finding(
+            tenant_id=tenant.id,
+            repo_id=repo.id,
+            rule_id="review_too_fast",
+            rule_version=1,
+            severity="warning",
+            confidence="medium",
+            priority_score=65,
+            status="open",
+            title="Unrelated dedupe key",
+            description="Unrelated keys must not be interpreted as review-depth identities.",
+            evidence_json={"pr_number": 18},
+            metrics_json={"n": 1},
+            dedupe_key="unrelated@v1:team:pr-18",
+            detected_at=datetime(2026, 12, 10, tzinfo=UTC),
+        ),
+        Finding(
+            tenant_id=tenant.id,
+            repo_id=repo.id,
+            rule_id="review_too_fast",
+            rule_version=1,
+            severity="warning",
+            confidence="medium",
+            priority_score=65,
+            status="open",
+            title="Scoped repository mismatch",
+            description="The key and foreign key must agree.",
+            evidence_json={"pr_number": 19},
+            metrics_json={"n": 1},
+            dedupe_key="review_too_fast@v1:team:repo-00000000-0000-0000-0000-000000000001:pr-19",
+            detected_at=datetime(2026, 12, 10, tzinfo=UTC),
+        ),
+    ]
+    session.add_all(rows)
+    session.commit()
+    _login(client, tenant.slug, 9501)
+
+    expected = {
+        "review_too_fast@v1:team:pr-11": [],
+        "review_too_fast@v1:team:pr-13": [],
+        "review_too_fast@v1:team:pr-12": ["https://github.com/org/b/pull/12"],
+        "review_too_fast@v1:team:pr-14": ["https://github.com/org/b/pull/14"],
+        scoped_key: [f"https://github.com/{repo.full_name}/pull/15"],
+        "review_too_fast@v1:team:pr-x": [],
+        "review_too_fast@v2:team:pr-17": [],
+        "unrelated@v1:team:pr-18": [],
+        "review_too_fast@v1:team:repo-00000000-0000-0000-0000-000000000001:pr-19": [],
+    }
+    response = client.get(
+        f"/api/v1/tenants/{tenant.slug}/findings", params={"rule_id": "review_too_fast"}
+    )
+    assert response.status_code == 200
+    listed = {row["dedupe_key"]: row for row in response.json()}
+    assert {key: row["evidence_links"] for key, row in listed.items()} == expected
+
+    for finding in rows:
+        detail = client.get(f"/api/v1/tenants/{tenant.slug}/findings/{finding.id}")
+        assert detail.status_code == 200
+        assert detail.json()["evidence_links"] == expected[finding.dedupe_key]

@@ -7,6 +7,8 @@ metadata facts. The rule is independent of the AI flag (ADR-013 rule
 
 from __future__ import annotations
 
+import re
+import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -16,6 +18,32 @@ from app.rules.engine import evaluate_rule
 from app.rules.models import RuleDefinition
 
 INFERENCE_LIMIT = "self-declared signals only, not fraud detection"
+_REVIEW_DEPTH_DEDUPE_KEY = re.compile(
+    r"review_too_fast@v(?P<version>\d+):team:(?:repo-(?P<repo_id>[0-9a-fA-F-]{36}):)?pr-(?P<pr_number>\d+)"
+)
+
+
+def parse_review_depth_dedupe_key(
+    rule_id: str, rule_version: int, dedupe_key: str
+) -> tuple[uuid.UUID | None, int] | None:
+    """Return canonical repository/PR identity for a valid review-depth key."""
+
+    if rule_id != "review_too_fast":
+        return None
+    match = _REVIEW_DEPTH_DEDUPE_KEY.fullmatch(dedupe_key)
+    if match is None or int(match.group("version")) != rule_version:
+        return None
+    pr_number = int(match.group("pr_number"))
+    if pr_number < 1:
+        return None
+    repo_text = match.group("repo_id")
+    if repo_text is None:
+        return None, pr_number
+    try:
+        repo_id = uuid.UUID(repo_text)
+    except ValueError:
+        return None
+    return repo_id, pr_number
 
 
 @dataclass(frozen=True)
