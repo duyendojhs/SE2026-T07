@@ -3,6 +3,7 @@ export const navigation = [
   { href: "/progress", label: "Progress" },
   { href: "/findings", label: "Findings" },
   { href: "/contribution-map", label: "Contribution map" },
+  { href: "/collaboration-graph", label: "Collaboration graph" },
   { href: "/weekly-summary", label: "Weekly summary" },
   { href: "/pulse", label: "Pulse" },
   { href: "/settings/consents", label: "Consents" },

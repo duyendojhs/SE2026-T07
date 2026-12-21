@@ -1,4 +1,5 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import HomePage from "@/app/(workspace)/page";
 import { ME_READY, stubApi } from "./mockApi";
@@ -80,6 +81,21 @@ function dashboardPayload(
   } as DashboardShape;
 }
 
+const repositories = [
+  {
+    id: "repo-1",
+    full_name: "org/alpha",
+    sync_status: "ready",
+    last_synced_at: "2026-12-11T14:30:00+00:00",
+  },
+  {
+    id: "repo-2",
+    full_name: "org/beta",
+    sync_status: "pending",
+    last_synced_at: null,
+  },
+];
+
 describe("overview dashboard", () => {
   it("shows four KPIs with sample sizes, weak-signal badges, milestone counts and top findings", async () => {
     stubApi({
@@ -87,6 +103,7 @@ describe("overview dashboard", () => {
       "GET /api/v1/tenants/acme/dashboard": () => ({
         body: dashboardPayload(),
       }),
+      "GET /api/v1/tenants/acme/repos": () => ({ body: repositories }),
     });
     render(<HomePage />);
 
@@ -111,10 +128,20 @@ describe("overview dashboard", () => {
       "40.0%",
     );
     expect(screen.getByText("2/5 issues")).toBeVisible();
-    const link = screen.getByRole("link", {
-      name: "Stale open pull requests",
-    });
+    const recommendations = screen
+      .getByRole("heading", { name: "Recommended actions" })
+      .closest("section")!;
+    const row = within(recommendations).getByRole("listitem");
+    const link = within(row).getByRole("link");
     expect(link).toHaveAttribute("href", "/findings/finding-1");
+    expect(within(link).getByText("Review the oldest PR.")).toBeVisible();
+    expect(within(link).getByText("Stale open pull requests")).toBeVisible();
+    expect(await screen.findByText("org/alpha")).toBeVisible();
+    expect(screen.getByText("org/beta")).toBeVisible();
+    expect(screen.getByText("Status: ready")).toBeVisible();
+    expect(screen.getByText("Status: pending")).toBeVisible();
+    expect(screen.getByText(/Dec 11, 2026.*UTC/)).toBeVisible();
+    expect(screen.getByText("Last synced: No recorded sync")).toBeVisible();
   });
 
   it("hides empty milestones and explains the throughput fallback", async () => {
@@ -142,6 +169,7 @@ describe("overview dashboard", () => {
     stubApi({
       "GET /api/v1/me": () => ({ body: ME_READY }),
       "GET /api/v1/tenants/acme/dashboard": () => ({ body: payload }),
+      "GET /api/v1/tenants/acme/repos": () => ({ body: repositories }),
     });
     render(<HomePage />);
 
@@ -159,6 +187,169 @@ describe("overview dashboard", () => {
     ).not.toBeInTheDocument();
     expect(screen.getByText(/Throughput:/)).toBeVisible();
   });
+
+  it("shows an empty repository list without hiding dashboard KPIs", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/dashboard": () => ({
+        body: dashboardPayload(),
+      }),
+      "GET /api/v1/tenants/acme/repos": () => ({ body: [] }),
+    });
+    render(<HomePage />);
+    expect(await screen.findByText("No repositories connected.")).toBeVisible();
+    expect(screen.getByTestId("kpi-prs_awaiting_review")).toHaveTextContent(
+      "3",
+    );
+  });
+
+  it("retries only the failed repository request while keeping KPIs", async () => {
+    let attempts = 0;
+    const fetchMock = stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/dashboard": () => ({
+        body: dashboardPayload(),
+      }),
+      "GET /api/v1/tenants/acme/repos": () =>
+        ++attempts === 1
+          ? { status: 503, body: { detail: "Sync unavailable" } }
+          : { body: repositories },
+    });
+    render(<HomePage />);
+    expect(await screen.findByText("Sync unavailable")).toBeVisible();
+    expect(screen.getByTestId("kpi-prs_awaiting_review")).toHaveTextContent(
+      "3",
+    );
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Retry repository sync" }));
+    expect(await screen.findByText("org/alpha")).toBeVisible();
+    const paths = fetchMock.mock.calls.map(
+      ([input]) => new URL(String(input)).pathname,
+    );
+    expect(paths.filter((path) => path.endsWith("/dashboard"))).toHaveLength(1);
+    expect(paths.filter((path) => path.endsWith("/repos"))).toHaveLength(2);
+  });
+
+  it("shows dashboard loading before its request completes", async () => {
+    let finish: (response: Response) => void = () => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const path = new URL(String(input)).pathname;
+        if (path === "/api/v1/me")
+          return Promise.resolve(Response.json(ME_READY));
+        if (path.endsWith("/dashboard"))
+          return new Promise<Response>((resolve) => {
+            finish = resolve;
+          });
+        if (path.endsWith("/repos")) return Promise.resolve(Response.json([]));
+        throw new Error(`Unexpected request: ${path}`);
+      }),
+    );
+    render(<HomePage />);
+    expect(await screen.findByText("Loading dashboard…")).toBeVisible();
+    await act(async () => finish(Response.json(dashboardPayload())));
+    expect(
+      await screen.findByTestId("kpi-prs_awaiting_review"),
+    ).toHaveTextContent("3");
+  });
+
+  it("retries a failed dashboard request", async () => {
+    let attempts = 0;
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/dashboard": () =>
+        ++attempts === 1
+          ? { status: 503, body: { detail: "Dashboard unavailable" } }
+          : { body: dashboardPayload() },
+      "GET /api/v1/tenants/acme/repos": () => ({ body: [] }),
+    });
+    render(<HomePage />);
+    expect(await screen.findByText("Dashboard unavailable")).toBeVisible();
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Retry" }));
+    expect(
+      await screen.findByTestId("kpi-prs_awaiting_review"),
+    ).toHaveTextContent("3");
+    expect(attempts).toBe(2);
+  });
+
+  it("shows unavailable KPI values, keeps valid zeroes, and limits linked findings to three", async () => {
+    const payload = dashboardPayload();
+    payload.kpis.prs_awaiting_review = kpi(
+      "prs_awaiting_review",
+      null,
+      "prs",
+      0,
+    );
+    payload.kpis.stale_issue_count = kpi("stale_issue_count", 0, "issues", 8);
+    payload.top_findings = [1, 2, 3, 4].map((number) => ({
+      ...payload.top_findings[0],
+      id: `finding-${number}`,
+      title: `Finding ${number}`,
+      action: `Action ${number}`,
+    }));
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/dashboard": () => ({ body: payload }),
+      "GET /api/v1/tenants/acme/repos": () => ({ body: [] }),
+    });
+    render(<HomePage />);
+    expect(
+      await screen.findByTestId("kpi-prs_awaiting_review"),
+    ).toHaveTextContent("Data unavailable");
+    expect(screen.getByTestId("kpi-stale_issue_count")).toHaveTextContent("0");
+    const recommendations = screen
+      .getByRole("heading", { name: "Recommended actions" })
+      .closest("section")!;
+    const rows = within(recommendations).getAllByRole("listitem");
+    expect(rows).toHaveLength(3);
+    for (const [index, row] of rows.entries()) {
+      const number = index + 1;
+      const link = within(row).getByRole("link");
+      expect(link).toHaveAttribute("href", `/findings/finding-${number}`);
+      expect(within(link).getByText(`Action ${number}`)).toBeVisible();
+      expect(within(link).getByText(`Finding ${number}`)).toBeVisible();
+    }
+    expect(
+      within(recommendations).queryByText("Finding 4"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(recommendations).queryByText("Action 4"),
+    ).not.toBeInTheDocument();
+  });
+
+  it.each([null, "", "   ", undefined])(
+    "keeps the finding link when action is %s",
+    async (action) => {
+      const payload = dashboardPayload();
+      payload.top_findings[0].action = action;
+      stubApi({
+        "GET /api/v1/me": () => ({ body: ME_READY }),
+        "GET /api/v1/tenants/acme/dashboard": () => ({ body: payload }),
+        "GET /api/v1/tenants/acme/repos": () => ({ body: [] }),
+      });
+      render(<HomePage />);
+
+      const recommendations = await screen.findByRole("heading", {
+        name: "Recommended actions",
+      });
+      const row = within(recommendations.closest("section")!).getByRole(
+        "listitem",
+      );
+      const link = within(row).getByRole("link", {
+        name: "Stale open pull requests",
+      });
+      expect(link).toHaveAttribute("href", "/findings/finding-1");
+      expect(
+        within(row).getByText("No recommended action available."),
+      ).toBeVisible();
+      expect(link).not.toHaveTextContent("No recommended action available.");
+      expect(row).not.toHaveTextContent("Two PRs are waiting.");
+    },
+  );
 
   it("asks unauthenticated users to sign in instead of calling tenant APIs", async () => {
     const fetchMock = stubApi({
@@ -179,5 +370,88 @@ describe("overview dashboard", () => {
     );
     const calledPaths = fetchMock.mock.calls.map(([input]) => String(input));
     expect(calledPaths.some((path) => path.includes("/tenants/"))).toBe(false);
+  });
+
+  it("announces dashboard error, keeps Retry focus on failure/recovery, and prevents long-token overflow", async () => {
+    let dashAttempts = 0;
+    let repoAttempts = 0;
+    const longReason = "milestone_fallback_" + "unbreakable_".repeat(8);
+    const longRule = "R1_" + "VERY_LONG_RULE_ID_".repeat(6);
+    const longStatus = "syncing_" + "long_status_token_".repeat(5);
+    const payload = dashboardPayload({
+      has_milestones: false,
+      milestone_fallback: {
+        metric: kpi("throughput_per_week", 2, "prs/week", 8),
+        reason: longReason,
+      },
+    });
+    payload.top_findings[0].rule_id = longRule;
+
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/dashboard": () => {
+        dashAttempts += 1;
+        return dashAttempts <= 2
+          ? { status: 500, body: { detail: "Dashboard down" } }
+          : { body: payload };
+      },
+      "GET /api/v1/tenants/acme/repos": () => {
+        repoAttempts += 1;
+        return repoAttempts <= 2
+          ? { status: 500, body: { detail: "Repos down" } }
+          : {
+              body: [
+                {
+                  ...repositories[0],
+                  sync_status: longStatus,
+                },
+              ],
+            };
+      },
+    });
+    const user = userEvent.setup();
+    render(<HomePage />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Dashboard down",
+    );
+    const dashRetry = screen.getByRole("button", { name: "Retry" });
+    expect(dashRetry).toHaveClass("border-[#7c8aa0]");
+    dashRetry.focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("button", { name: "Retry" })).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    const kpiValue = await screen.findByTestId("kpi-prs_awaiting_review");
+    expect(kpiValue.closest("div[tabindex='-1']")).toHaveFocus();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Repos down");
+    const syncRetry = screen.getByRole("button", {
+      name: "Retry repository sync",
+    });
+    expect(syncRetry).toHaveClass("border-[#7c8aa0]");
+    syncRetry.focus();
+    await user.keyboard("{Enter}");
+    expect(
+      await screen.findByRole("button", { name: "Retry repository sync" }),
+    ).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    await screen.findByText("org/alpha");
+    expect(
+      screen.getByRole("heading", { name: "Repository sync status" }),
+    ).toHaveFocus();
+    expect(screen.getByText(longReason)).toHaveClass(
+      "break-words",
+      "[overflow-wrap:anywhere]",
+    );
+    expect(screen.getByText(new RegExp(longRule))).toHaveClass(
+      "break-words",
+      "[overflow-wrap:anywhere]",
+    );
+    expect(screen.getByText(new RegExp(longStatus))).toHaveClass(
+      "break-words",
+      "[overflow-wrap:anywhere]",
+    );
   });
 });

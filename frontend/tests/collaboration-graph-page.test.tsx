@@ -1,0 +1,856 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import CollaborationGraphPage from "@/app/(workspace)/collaboration-graph/page";
+import type { SessionResult } from "@/shared/api/session";
+import type {
+  CollaborationGraphPayload,
+  MePayload,
+  ReadinessMapPayload,
+} from "@/shared/api/types";
+import { ME_READY, stubApi } from "./mockApi";
+
+const mockUseMeOverride = vi.hoisted(() => ({
+  fn: null as (() => SessionResult) | null,
+}));
+
+vi.mock("@/shared/api/session", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/shared/api/session")>();
+  return {
+    ...actual,
+    useMe: () =>
+      mockUseMeOverride.fn ? mockUseMeOverride.fn() : actual.useMe(),
+  };
+});
+
+interface RenderedBadge {
+  text: string;
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+function getRenderedBadges(): RenderedBadge[] {
+  const rects = Array.from(document.querySelectorAll('svg rect[rx="9"]'));
+  return rects.map((rect) => {
+    const x = Number(rect.getAttribute("x") ?? "0");
+    const y = Number(rect.getAttribute("y") ?? "0");
+    const width = Number(rect.getAttribute("width") ?? "0");
+    const height = Number(rect.getAttribute("height") ?? "0");
+    const text = rect.parentElement?.querySelector("text")?.textContent ?? "";
+    return {
+      text,
+      left: x,
+      top: y,
+      right: x + width,
+      bottom: y + height,
+    };
+  });
+}
+
+function countOverlappingBadges(badges: RenderedBadge[], gap = 2): number {
+  let overlaps = 0;
+  for (let i = 0; i < badges.length; i += 1) {
+    for (let j = i + 1; j < badges.length; j += 1) {
+      const a = badges[i];
+      const b = badges[j];
+      if (
+        a.left < b.right + gap &&
+        a.right + gap > b.left &&
+        a.top < b.bottom + gap &&
+        a.bottom + gap > b.top
+      ) {
+        overlaps += 1;
+      }
+    }
+  }
+  return overlaps;
+}
+
+function makeCompleteBipartitePayload(n: number): CollaborationGraphPayload {
+  const members = Array.from({ length: n }, (_, i) => {
+    const label = String.fromCharCode(97 + i);
+    return { id: label, kind: "member" as const, label };
+  });
+  const modules = Array.from({ length: n }, (_, i) => {
+    const label = String.fromCharCode(123 - n + i);
+    return { id: label, kind: "module" as const, label };
+  });
+  const edges = [];
+  let count = 1;
+  for (const member of members) {
+    for (const mod of modules) {
+      edges.push({
+        source: member.id,
+        target: mod.id,
+        kind: "authored_in_module" as const,
+        count,
+      });
+      count += 1;
+    }
+  }
+  return { nodes: [...members, ...modules], edges };
+}
+
+function deferredResponse<T>() {
+  let resolve!: (value: Response) => void;
+  const promise = new Promise<Response>((res) => {
+    resolve = res;
+  });
+  return {
+    promise,
+    resolveJson(body: T, status = 200) {
+      resolve(
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    },
+  };
+}
+
+function membersPayload(count: number): CollaborationGraphPayload["nodes"] {
+  return Array.from({ length: count }, (_, i) => {
+    const login = `student-${String(i + 1).padStart(2, "0")}`;
+    return { id: `member:${login}`, kind: "member" as const, label: login };
+  });
+}
+
+function fullFourMemberGraph(): CollaborationGraphPayload {
+  return {
+    nodes: [
+      { id: "member:alice", kind: "member", label: "alice" },
+      { id: "member:bob", kind: "member", label: "bob" },
+      { id: "member:carol", kind: "member", label: "carol" },
+      { id: "member:dave", kind: "member", label: "dave" },
+      { id: "module:backend", kind: "module", label: "backend" },
+      { id: "module:billing", kind: "module", label: "billing" },
+      { id: "module:frontend", kind: "module", label: "frontend" },
+    ],
+    edges: [
+      {
+        source: "member:alice",
+        target: "module:backend",
+        kind: "authored_in_module",
+        count: 5,
+      },
+      {
+        source: "member:bob",
+        target: "module:backend",
+        kind: "authored_in_module",
+        count: 2,
+      },
+      {
+        source: "member:carol",
+        target: "module:billing",
+        kind: "authored_in_module",
+        count: 3,
+      },
+      {
+        source: "member:dave",
+        target: "module:frontend",
+        kind: "authored_in_module",
+        count: 4,
+      },
+      {
+        source: "module:backend",
+        target: "module:frontend",
+        kind: "co_change",
+        count: 2,
+      },
+      {
+        source: "member:bob",
+        target: "member:alice",
+        kind: "review",
+        count: 3,
+      },
+      {
+        source: "member:alice",
+        target: "member:dave",
+        kind: "review",
+        count: 1,
+      },
+    ],
+  };
+}
+
+function fullReadiness(): ReadinessMapPayload {
+  return {
+    enabled: true,
+    modules: [
+      {
+        module: "backend",
+        author_count: 2,
+        review_count: 3,
+        pr_count: 4,
+        members: {},
+      },
+      {
+        module: "billing",
+        author_count: 1,
+        review_count: 0,
+        pr_count: 2,
+        members: {},
+      },
+      {
+        module: "frontend",
+        author_count: 1,
+        review_count: 1,
+        pr_count: 2,
+        members: {},
+      },
+    ],
+  };
+}
+
+describe("collaboration graph page", () => {
+  afterEach(() => {
+    mockUseMeOverride.fn = null;
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("fetches graph and readiness endpoints, highlights only true single-touch modules, and shows no rankings", async () => {
+    const fetchMock = stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/collaboration-graph": () => ({
+        body: fullFourMemberGraph(),
+      }),
+      "GET /api/v1/tenants/acme/readiness-map": () => ({
+        body: fullReadiness(),
+      }),
+    });
+
+    const user = userEvent.setup();
+    render(<CollaborationGraphPage />);
+
+    expect(await screen.findByText(/Illustrative only/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Total tenant membership is not reported/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("group", { name: /Collaboration graph/i }),
+    ).toBeInTheDocument();
+
+    // Only billing (author=1, review=0) is single-touch; frontend (author=1, review=1) is NOT.
+    const billingNode = document.querySelector(
+      '[data-node-id="module:billing"]',
+    );
+    const frontendNode = document.querySelector(
+      '[data-node-id="module:frontend"]',
+    );
+    const backendNode = document.querySelector(
+      '[data-node-id="module:backend"]',
+    );
+    expect(billingNode).toHaveAttribute("data-single-touch", "true");
+    expect(frontendNode).toHaveAttribute("data-single-touch", "false");
+    expect(backendNode).toHaveAttribute("data-single-touch", "false");
+
+    // Uniform member radii (no size-based performance encoding).
+    const memberCircles = Array.from(
+      document.querySelectorAll(
+        '[data-node-id^="member:"] circle[fill]:not([fill="transparent"])',
+      ),
+    );
+    expect(memberCircles).toHaveLength(4);
+    for (const circle of memberCircles) {
+      expect(circle).toHaveAttribute("r", "14");
+    }
+
+    // Accessible relationships table contains all three edge kinds with honest units.
+    const relTable = screen.getByRole("table", {
+      name: /Accessible list of collaboration graph relationships/i,
+    });
+    expect(within(relTable).getByText("5 file changes")).toBeInTheDocument();
+    expect(within(relTable).getByText("2 shared PRs")).toBeInTheDocument();
+    expect(within(relTable).getByText("3 reviews")).toBeInTheDocument();
+
+    // No personal ranking / leaderboard / score affordances.
+    const mainText = document.body.textContent ?? "";
+    expect(mainText).not.toMatch(
+      /leaderboard|top contributor|performance score/i,
+    );
+    expect(
+      screen.queryByRole("columnheader", {
+        name: /score|rank|total|centrality/i,
+      }),
+    ).toBeNull();
+
+    // Keyboard selection on chip toggles detail live region.
+    const billingButton = screen.getByRole("button", {
+      name: /Module: billing \(single-touch\)/i,
+    });
+    await user.click(billingButton);
+    expect(billingButton).toHaveAttribute("aria-pressed", "true");
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("Module: billing");
+    expect(status).toHaveTextContent("Single-touch risk");
+    expect(status).toHaveTextContent("carol → billing");
+    await user.click(screen.getByRole("button", { name: "Clear selection" }));
+    expect(billingButton).toHaveAttribute("aria-pressed", "false");
+
+    const urls = fetchMock.mock.calls.map((c) => String(c[0]));
+    expect(
+      urls.some((u) => u.endsWith("/api/v1/tenants/acme/collaboration-graph")),
+    ).toBe(true);
+    expect(
+      urls.some((u) => u.endsWith("/api/v1/tenants/acme/readiness-map")),
+    ).toBe(true);
+  });
+
+  it("handles team-size boundaries 2, 3, 5, and 6 accurately", async () => {
+    for (const [count, expectedPattern, shouldBeIllustrative] of [
+      [2, /Limited sample/i, false],
+      [3, /Illustrative only/i, true],
+      [5, /Illustrative only/i, true],
+      [6, /Showing 6 visible consented members/i, false],
+    ] as const) {
+      stubApi({
+        "GET /api/v1/me": () => ({ body: ME_READY }),
+        "GET /api/v1/tenants/acme/collaboration-graph": () => ({
+          body: { nodes: membersPayload(count), edges: [] },
+        }),
+        "GET /api/v1/tenants/acme/readiness-map": () => ({
+          body: { enabled: false, modules: [] },
+        }),
+      });
+      const { unmount } = render(<CollaborationGraphPage />);
+      expect(await screen.findByText(expectedPattern)).toBeInTheDocument();
+      if (shouldBeIllustrative) {
+        expect(screen.getByText(/Illustrative only/i)).toBeInTheDocument();
+      } else {
+        expect(screen.queryByText(/Illustrative only/i)).toBeNull();
+      }
+      expect(screen.queryByText(/centrality:\s*\d/i)).toBeNull();
+      unmount();
+    }
+  });
+
+  it("keeps review-only graph visible without fabricating modules when readiness is disabled", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/collaboration-graph": () => ({
+        body: {
+          nodes: [
+            { id: "member:alice", kind: "member", label: "alice" },
+            { id: "member:bob", kind: "member", label: "bob" },
+            { id: "member:carol", kind: "member", label: "carol" },
+          ],
+          edges: [
+            {
+              source: "member:alice",
+              target: "member:bob",
+              kind: "review",
+              count: 2,
+            },
+          ],
+        },
+      }),
+      "GET /api/v1/tenants/acme/readiness-map": () => ({
+        body: { enabled: false, modules: [] },
+      }),
+    });
+    render(<CollaborationGraphPage />);
+    expect(
+      await screen.findByText(/Module readiness is disabled/i),
+    ).toBeInTheDocument();
+    const relTable = screen.getByRole("table", {
+      name: /Accessible list of collaboration graph relationships/i,
+    });
+    expect(within(relTable).getByText("2 reviews")).toBeInTheDocument();
+    expect(document.querySelectorAll('[data-node-id^="module:"]')).toHaveLength(
+      0,
+    );
+  });
+
+  it("handles empty graph state and partial readiness error without hiding graph data", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/collaboration-graph": () => ({
+        body: { nodes: [], edges: [] },
+      }),
+      "GET /api/v1/tenants/acme/readiness-map": () => ({
+        body: { enabled: false, modules: [] },
+      }),
+    });
+    const { unmount } = render(<CollaborationGraphPage />);
+    expect(
+      await screen.findByText(/No collaboration graph data is available yet/i),
+    ).toBeInTheDocument();
+    unmount();
+
+    // Partial failure: graph loads, readiness fails -> graph remains visible + retry button.
+    let readinessCalls = 0;
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/collaboration-graph": () => ({
+        body: fullFourMemberGraph(),
+      }),
+      "GET /api/v1/tenants/acme/readiness-map": () => {
+        readinessCalls += 1;
+        if (readinessCalls === 1) {
+          return { status: 500, body: { detail: "readiness boom" } };
+        }
+        return { body: fullReadiness() };
+      },
+    });
+    const user = userEvent.setup();
+    render(<CollaborationGraphPage />);
+    expect(
+      await screen.findByText(/Module readiness could not be loaded/i),
+    ).toBeInTheDocument();
+    const relTable = screen.getByRole("table", {
+      name: /Accessible list of collaboration graph relationships/i,
+    });
+    expect(within(relTable).getByText("5 file changes")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry readiness" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/Module readiness could not be loaded/i),
+      ).toBeNull(),
+    );
+    expect(
+      document.querySelector('[data-node-id="module:billing"]'),
+    ).toHaveAttribute("data-single-touch", "true");
+  });
+
+  it("shows loading, handles graph API error with retry, and blocks unauthorized sessions", async () => {
+    let calls = 0;
+    let currentMe: MePayload = ME_READY;
+    stubApi({
+      "GET /api/v1/me": () => ({ body: currentMe }),
+      "GET /api/v1/tenants/acme/collaboration-graph": () => {
+        calls += 1;
+        if (calls === 1) {
+          return { status: 503, body: { detail: "graph unavailable" } };
+        }
+        return {
+          body: {
+            nodes: [{ id: "member:alice-a", kind: "member", label: "alice-a" }],
+            edges: [],
+          },
+        };
+      },
+      "GET /api/v1/tenants/acme/readiness-map": () => ({
+        body: { enabled: false, modules: [] },
+      }),
+    });
+    const user = userEvent.setup();
+    const { unmount } = render(<CollaborationGraphPage />);
+    expect(await screen.findByText(/graph unavailable/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    const aliceBtn = await screen.findByRole("button", { name: "alice-a" });
+    await user.click(aliceBtn);
+    expect(aliceBtn).toHaveAttribute("aria-pressed", "true");
+    unmount();
+
+    // Unauthorized session -> shows GitHub App install CTA.
+    currentMe = { ...ME_READY, authorized: false, tenant_slug: null };
+    render(<CollaborationGraphPage />);
+    expect(
+      await screen.findByRole("link", { name: /Install the GitHub App/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("resets loaded data, clears selection, and ignores delayed responses on in-place tenant switch", async () => {
+    const betaGraph = deferredResponse<CollaborationGraphPayload>();
+    const acmeDelayedReadiness = deferredResponse<ReadinessMapPayload>();
+    let activeSlug = "acme";
+    mockUseMeOverride.fn = () => ({
+      state: {
+        status: "ready",
+        me: { ...ME_READY, tenant_slug: activeSlug },
+      },
+      reload: () => {},
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string | URL | Request) => {
+        const url = new URL(String(input), "http://localhost");
+        if (url.pathname === "/api/v1/tenants/acme/collaboration-graph") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                nodes: [
+                  { id: "member:alice-a", kind: "member", label: "alice-a" },
+                ],
+                edges: [],
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            ),
+          );
+        }
+        if (url.pathname === "/api/v1/tenants/acme/readiness-map") {
+          return acmeDelayedReadiness.promise;
+        }
+        if (url.pathname === "/api/v1/tenants/beta/collaboration-graph") {
+          return betaGraph.promise;
+        }
+        if (url.pathname === "/api/v1/tenants/beta/readiness-map") {
+          return Promise.resolve(
+            new Response(JSON.stringify({ enabled: false, modules: [] }), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }),
+          );
+        }
+        return Promise.resolve(new Response("{}", { status: 404 }));
+      }),
+    );
+
+    const user = userEvent.setup();
+    const { rerender } = render(<CollaborationGraphPage />);
+
+    const aliceBtn = await screen.findByRole("button", { name: "alice-a" });
+    await user.click(aliceBtn);
+    expect(aliceBtn).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("Member: alice-a")).toBeInTheDocument();
+
+    // In-place rerender of the exact same tree to tenant "beta" while beta is pending.
+    activeSlug = "beta";
+    rerender(<CollaborationGraphPage />);
+
+    expect(
+      screen.getByText("Loading collaboration graph…"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "alice-a" })).toBeNull();
+    expect(screen.queryByText("Member: alice-a")).toBeNull();
+
+    // Delayed response from previous tenant resolves while beta is still loading.
+    await act(async () => {
+      acmeDelayedReadiness.resolveJson({
+        enabled: true,
+        modules: [
+          {
+            module: "stale-acme-mod",
+            author_count: 1,
+            review_count: 0,
+            pr_count: 1,
+            members: {},
+          },
+        ],
+      });
+    });
+    expect(screen.queryByText("stale-acme-mod")).toBeNull();
+    expect(screen.queryByRole("button", { name: "alice-a" })).toBeNull();
+
+    // Beta resolves cleanly with no carried-over selection or acme data.
+    await act(async () => {
+      betaGraph.resolveJson({
+        nodes: [{ id: "member:bob-b", kind: "member", label: "bob-b" }],
+        edges: [],
+      });
+    });
+    expect(
+      await screen.findByRole("button", { name: "bob-b" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "alice-a" })).toBeNull();
+    expect(screen.queryByText("stale-acme-mod")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("No node selected.");
+  });
+
+  it("ignores delayed stale graph payload from previous tenant after fast switch", async () => {
+    const acmeDelayedGraph = deferredResponse<CollaborationGraphPayload>();
+    let activeSlug = "acme";
+    mockUseMeOverride.fn = () => ({
+      state: {
+        status: "ready",
+        me: { ...ME_READY, tenant_slug: activeSlug },
+      },
+      reload: () => {},
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string | URL | Request) => {
+        const url = new URL(String(input), "http://localhost");
+        if (url.pathname === "/api/v1/tenants/acme/collaboration-graph") {
+          return acmeDelayedGraph.promise;
+        }
+        if (url.pathname === "/api/v1/tenants/acme/readiness-map") {
+          return Promise.resolve(
+            new Response(JSON.stringify({ enabled: false, modules: [] }), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }),
+          );
+        }
+        if (url.pathname === "/api/v1/tenants/beta/collaboration-graph") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                nodes: [{ id: "member:bob-b", kind: "member", label: "bob-b" }],
+                edges: [],
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            ),
+          );
+        }
+        if (url.pathname === "/api/v1/tenants/beta/readiness-map") {
+          return Promise.resolve(
+            new Response(JSON.stringify({ enabled: false, modules: [] }), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }),
+          );
+        }
+        return Promise.resolve(new Response("{}", { status: 404 }));
+      }),
+    );
+
+    const { rerender } = render(<CollaborationGraphPage />);
+    expect(
+      screen.getByText("Loading collaboration graph…"),
+    ).toBeInTheDocument();
+
+    activeSlug = "beta";
+    rerender(<CollaborationGraphPage />);
+    expect(
+      await screen.findByRole("button", { name: "bob-b" }),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      acmeDelayedGraph.resolveJson({
+        nodes: [{ id: "member:alice-a", kind: "member", label: "alice-a" }],
+        edges: [],
+      });
+    });
+    expect(screen.getByRole("button", { name: "bob-b" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "alice-a" })).toBeNull();
+  });
+
+  it("suppresses overlapping crossing-edge badges in overview and reveals exact badge on node selection", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/collaboration-graph": () => ({
+        body: {
+          nodes: [
+            { id: "a", kind: "member", label: "a" },
+            { id: "b", kind: "member", label: "b" },
+            { id: "x", kind: "module", label: "x" },
+            { id: "y", kind: "module", label: "y" },
+          ],
+          edges: [
+            { source: "a", target: "y", kind: "authored_in_module", count: 2 },
+            { source: "b", target: "x", kind: "authored_in_module", count: 9 },
+          ],
+        },
+      }),
+      "GET /api/v1/tenants/acme/readiness-map": () => ({
+        body: { enabled: false, modules: [] },
+      }),
+    });
+    const user = userEvent.setup();
+    render(<CollaborationGraphPage />);
+    expect(
+      await screen.findByRole("group", { name: /Collaboration graph/i }),
+    ).toBeInTheDocument();
+
+    // Overview: both colliding badges are suppressed; no overlapping pills remain.
+    const overviewBadges = getRenderedBadges();
+    expect(countOverlappingBadges(overviewBadges)).toBe(0);
+    expect(overviewBadges).toHaveLength(0);
+    expect(
+      screen.getByText(/2 overlapping edge count labels are hidden/i),
+    ).toBeInTheDocument();
+
+    // Complete accurate counts remain in the Relationships table.
+    const relTable = screen.getByRole("table", {
+      name: /Accessible list of collaboration graph relationships/i,
+    });
+    expect(within(relTable).getByText("2 file changes")).toBeInTheDocument();
+    expect(within(relTable).getByText("9 file changes")).toBeInTheDocument();
+
+    // Selecting member a leaves only a -> y (no collision), so badge "2" appears.
+    await user.click(screen.getByRole("button", { name: "a" }));
+    const aBadges = getRenderedBadges();
+    expect(countOverlappingBadges(aBadges)).toBe(0);
+    expect(aBadges.map((badge) => badge.text)).toEqual(["2"]);
+    expect(screen.getByRole("status")).toHaveTextContent("2 file changes");
+    expect(
+      screen.queryByText(/overlapping edge count labels are hidden/i),
+    ).toBeNull();
+
+    // Selecting member b reveals only badge "9".
+    await user.click(screen.getByRole("button", { name: "b" }));
+    expect(getRenderedBadges().map((badge) => badge.text)).toEqual(["9"]);
+    expect(screen.getByRole("status")).toHaveTextContent("9 file changes");
+
+    // Clearing selection restores overview suppression.
+    await user.click(screen.getByRole("button", { name: "Clear selection" }));
+    expect(getRenderedBadges()).toHaveLength(0);
+  });
+
+  it("retains non-colliding corner badges in dense 4x4 overview and shows all incident counts on selection", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/collaboration-graph": () => ({
+        body: makeCompleteBipartitePayload(4),
+      }),
+      "GET /api/v1/tenants/acme/readiness-map": () => ({
+        body: { enabled: false, modules: [] },
+      }),
+    });
+    const user = userEvent.setup();
+    render(<CollaborationGraphPage />);
+    expect(
+      await screen.findByRole("group", { name: /Collaboration graph/i }),
+    ).toBeInTheDocument();
+
+    const overviewBadges = getRenderedBadges();
+    expect(countOverlappingBadges(overviewBadges)).toBe(0);
+    // Only extreme corners a->w (1) and d->z (16) do not collide in the 4x4 grid.
+    expect(overviewBadges.map((badge) => badge.text).sort()).toEqual([
+      "1",
+      "16",
+    ]);
+    expect(
+      screen.getByText(/14 overlapping edge count labels are hidden/i),
+    ).toBeInTheDocument();
+
+    const relTable = screen.getByRole("table", {
+      name: /Accessible list of collaboration graph relationships/i,
+    });
+    expect(within(relTable).getAllByRole("row")).toHaveLength(17);
+
+    // Selecting member a leaves 4 vertically separated edges -> all 4 badges visible.
+    await user.click(screen.getByRole("button", { name: "a" }));
+    const aBadges = getRenderedBadges();
+    expect(countOverlappingBadges(aBadges)).toBe(0);
+    expect(aBadges.map((badge) => badge.text)).toEqual(["1", "2", "3", "4"]);
+    expect(
+      screen.queryByText(/overlapping edge count labels are hidden/i),
+    ).toBeNull();
+  });
+
+  it("suppresses colliding multi-digit bidirectional review badges even when incident node is selected", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/collaboration-graph": () => ({
+        body: {
+          nodes: [
+            { id: "a", kind: "member", label: "a" },
+            { id: "b", kind: "member", label: "b" },
+          ],
+          edges: [
+            { source: "a", target: "b", kind: "review", count: 123 },
+            { source: "b", target: "a", kind: "review", count: 456 },
+          ],
+        },
+      }),
+      "GET /api/v1/tenants/acme/readiness-map": () => ({
+        body: { enabled: false, modules: [] },
+      }),
+    });
+    const user = userEvent.setup();
+    render(<CollaborationGraphPage />);
+    expect(
+      await screen.findByRole("group", { name: /Collaboration graph/i }),
+    ).toBeInTheDocument();
+
+    expect(getRenderedBadges()).toHaveLength(0);
+    const relTable = screen.getByRole("table", {
+      name: /Accessible list of collaboration graph relationships/i,
+    });
+    expect(within(relTable).getByText("123 reviews")).toBeInTheDocument();
+    expect(within(relTable).getByText("456 reviews")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "a" }));
+    expect(getRenderedBadges()).toHaveLength(0);
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("123 reviews");
+    expect(status).toHaveTextContent("456 reviews");
+    expect(
+      screen.getByText(/2 overlapping edge count labels are hidden/i),
+    ).toBeInTheDocument();
+  });
+
+  it("handles long member and module labels and keyboard Enter/Space/Escape on SVG nodes", async () => {
+    const longMember = "student-with-an-unusually-long-github-handle-name";
+    const longModule = "very-long-top-level-module-directory-name-segment";
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/collaboration-graph": () => ({
+        body: {
+          nodes: [
+            { id: `member:${longMember}`, kind: "member", label: longMember },
+            { id: `module:${longModule}`, kind: "module", label: longModule },
+          ],
+          edges: [
+            {
+              source: `member:${longMember}`,
+              target: `module:${longModule}`,
+              kind: "authored_in_module",
+              count: 1,
+            },
+          ],
+        },
+      }),
+      "GET /api/v1/tenants/acme/readiness-map": () => ({
+        body: {
+          enabled: true,
+          modules: [
+            {
+              module: longModule,
+              author_count: 1,
+              review_count: 0,
+              pr_count: 1,
+              members: {},
+            },
+          ],
+        },
+      }),
+    });
+    const user = userEvent.setup();
+    render(<CollaborationGraphPage />);
+    const svgNode = await screen.findByRole("button", {
+      name: new RegExp(`Member ${longMember}`),
+    });
+    svgNode.focus();
+    await user.keyboard("{Enter}");
+    expect(svgNode).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("status")).toHaveTextContent(longModule);
+    await user.keyboard("{Escape}");
+    expect(svgNode).toHaveAttribute("aria-pressed", "false");
+    await user.keyboard(" ");
+    expect(svgNode).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("shows explicit zero-consented-members banner and enabled-empty readiness notice for module-only graphs", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/collaboration-graph": () => ({
+        body: {
+          nodes: [
+            { id: "module:api", kind: "module", label: "api" },
+            { id: "module:web", kind: "module", label: "web" },
+          ],
+          edges: [
+            {
+              source: "module:api",
+              target: "module:web",
+              kind: "co_change",
+              count: 2,
+            },
+          ],
+        },
+      }),
+      "GET /api/v1/tenants/acme/readiness-map": () => ({
+        body: { enabled: true, modules: [] },
+      }),
+    });
+    render(<CollaborationGraphPage />);
+    expect(
+      await screen.findByText("No visible consented members"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/No human-authored module metadata is available/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("group", { name: "Graph legend" }),
+    ).toBeInTheDocument();
+  });
+});
