@@ -221,4 +221,150 @@ describe("Findings list filters", () => {
       expect(lists(requests)).toHaveLength(0);
     },
   );
+
+  it("moves focus to severity selector when Clear filters is activated by click or Enter", async () => {
+    mockRequests((url) => Response.json(url.search ? [filtered] : [first]));
+    const user = userEvent.setup();
+    render(<FindingsListView />);
+    const severity = await screen.findByLabelText("Severity");
+    const clearButton = screen.getByRole("button", { name: "Clear filters" });
+
+    await user.selectOptions(severity, "warning");
+    await screen.findByRole("link", { name: filtered.title });
+    await user.click(clearButton);
+    expect(clearButton).toBeDisabled();
+    expect(severity).toHaveFocus();
+    expect(document.activeElement).not.toBe(document.body);
+    await screen.findByRole("link", { name: first.title });
+    expect(severity).toHaveFocus();
+
+    await user.selectOptions(severity, "high");
+    await screen.findByRole("link", { name: filtered.title });
+    clearButton.focus();
+    expect(clearButton).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(clearButton).toBeDisabled();
+    expect(severity).toHaveFocus();
+    expect(document.activeElement).not.toBe(document.body);
+    await screen.findByRole("link", { name: first.title });
+    expect(severity).toHaveFocus();
+  });
+
+  it("maintains a single persistent polite status region across all states", async () => {
+    const deferred: Array<(response: Response) => void> = [];
+    mockRequests(
+      () =>
+        new Promise((resolve) => {
+          deferred.push(resolve);
+        }),
+    );
+    const user = userEvent.setup();
+    render(<FindingsListView />);
+
+    await waitFor(() => expect(deferred).toHaveLength(1));
+    const initialStatuses = screen.getAllByRole("status");
+    expect(initialStatuses).toHaveLength(1);
+    const statusNode = initialStatuses[0];
+    expect(statusNode).toHaveAttribute("aria-live", "polite");
+    expect(statusNode).toHaveTextContent("Loading findings…");
+
+    await act(async () => deferred[0](Response.json([first, second])));
+    await screen.findByRole("link", { name: first.title });
+    expect(screen.getAllByRole("status")).toEqual([statusNode]);
+    expect(statusNode).toHaveTextContent("2 findings.");
+
+    const severity = screen.getByLabelText("Severity");
+    await user.selectOptions(severity, "warning");
+    await waitFor(() => expect(deferred).toHaveLength(2));
+    expect(screen.getAllByRole("status")).toEqual([statusNode]);
+    expect(statusNode).toHaveTextContent("Loading findings…");
+
+    await act(async () => deferred[1](Response.json([filtered])));
+    await screen.findByRole("link", { name: filtered.title });
+    expect(screen.getAllByRole("status")).toEqual([statusNode]);
+    expect(statusNode).toHaveTextContent(
+      "1 finding matching selected filters.",
+    );
+
+    await user.selectOptions(screen.getByLabelText("Status"), "resolved");
+    await waitFor(() => expect(deferred).toHaveLength(3));
+    await act(async () => deferred[2](Response.json([])));
+    expect(
+      await screen.findByText("No findings match the selected filters."),
+    ).toBeVisible();
+    expect(screen.getAllByRole("status")).toEqual([statusNode]);
+    expect(statusNode).toHaveTextContent(
+      "0 findings match the selected filters.",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(deferred).toHaveLength(4));
+    await act(async () => deferred[3](Response.json([])));
+    expect(
+      await screen.findByText("No findings have been detected yet."),
+    ).toBeVisible();
+    expect(screen.getAllByRole("status")).toEqual([statusNode]);
+    expect(statusNode).toHaveTextContent("0 findings detected yet.");
+
+    await user.selectOptions(severity, "high");
+    await waitFor(() => expect(deferred).toHaveLength(5));
+    await act(async () =>
+      deferred[4](
+        Response.json({ detail: "Synthetic failure" }, { status: 503 }),
+      ),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Synthetic failure",
+    );
+    expect(screen.getAllByRole("status")).toEqual([statusNode]);
+    expect(statusNode).toHaveTextContent("");
+  });
+
+  it("restores focus to Retry on repeated failure and to severity selector on recovery", async () => {
+    mockRequests((_url, count) => {
+      if (count === 2)
+        return Response.json({ detail: "First failure" }, { status: 503 });
+      if (count === 3)
+        return Response.json({ detail: "Second failure" }, { status: 503 });
+      return Response.json(count === 1 ? [first] : [filtered]);
+    });
+    const user = userEvent.setup();
+    render(<FindingsListView />);
+    const severity = await screen.findByLabelText("Severity");
+    await user.selectOptions(severity, "warning");
+    expect(await screen.findByRole("alert")).toHaveTextContent("First failure");
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Second failure",
+    );
+    const retryAfterRepeatFail = screen.getByRole("button", { name: "Retry" });
+    expect(retryAfterRepeatFail).toHaveFocus();
+
+    await user.click(retryAfterRepeatFail);
+    await screen.findByRole("link", { name: filtered.title });
+    expect(severity).toHaveFocus();
+  });
+
+  it("does not steal focus on initial load or unrelated filter refresh", async () => {
+    mockRequests((url) => Response.json(url.search ? [filtered] : [first]));
+    const user = userEvent.setup();
+    render(
+      <div>
+        <button type="button">Outside control</button>
+        <FindingsListView />
+      </div>,
+    );
+    const outside = screen.getByRole("button", { name: "Outside control" });
+    outside.focus();
+    expect(outside).toHaveFocus();
+
+    await screen.findByRole("link", { name: first.title });
+    expect(outside).toHaveFocus();
+
+    const status = screen.getByLabelText("Status");
+    await user.selectOptions(status, "open");
+    await screen.findByRole("link", { name: filtered.title });
+    expect(status).toHaveFocus();
+  });
 });

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useApi } from "@/shared/api/useApi";
 import type { Finding } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
@@ -10,6 +10,9 @@ import { Panel } from "@/shared/components/ui/Panel";
 function FindingsListContent({ slug }: { slug: string }): React.JSX.Element {
   const [severity, setSeverity] = useState("");
   const [status, setStatus] = useState("");
+  const severityRef = useRef<HTMLSelectElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const pendingRetryFocusRef = useRef(false);
   const params = new URLSearchParams();
   if (severity) params.set("severity", severity);
   if (status) params.set("status", status);
@@ -17,16 +20,42 @@ function FindingsListContent({ slug }: { slug: string }): React.JSX.Element {
   const path = `/api/v1/tenants/${slug}/findings${query ? `?${query}` : ""}`;
   const { data, error, loading, reload } = useApi<Finding[]>(path);
 
+  useEffect(() => {
+    if (loading || !pendingRetryFocusRef.current) return;
+    pendingRetryFocusRef.current = false;
+    if (error) {
+      retryRef.current?.focus();
+    } else {
+      severityRef.current?.focus();
+    }
+  }, [loading, error]);
+
+  const statusMessage = loading
+    ? "Loading findings…"
+    : error || !data
+      ? ""
+      : data.length === 0
+        ? query
+          ? "0 findings match the selected filters."
+          : "0 findings detected yet."
+        : query
+          ? `${data.length} finding${data.length === 1 ? "" : "s"} matching selected filters.`
+          : `${data.length} finding${data.length === 1 ? "" : "s"}.`;
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-end gap-4">
         <label className="min-w-40 flex-1 text-sm font-semibold">
           Severity
           <select
+            ref={severityRef}
             id="findings-severity"
             className="surface shell-border mt-2 block w-full rounded border p-3"
             value={severity}
-            onChange={(event) => setSeverity(event.target.value)}
+            onChange={(event) => {
+              pendingRetryFocusRef.current = false;
+              setSeverity(event.target.value);
+            }}
           >
             <option value="">All severities</option>
             <option value="critical">Critical</option>
@@ -43,7 +72,10 @@ function FindingsListContent({ slug }: { slug: string }): React.JSX.Element {
             id="findings-status"
             className="surface shell-border mt-2 block w-full rounded border p-3"
             value={status}
-            onChange={(event) => setStatus(event.target.value)}
+            onChange={(event) => {
+              pendingRetryFocusRef.current = false;
+              setStatus(event.target.value);
+            }}
           >
             <option value="">All statuses</option>
             <option value="open">Open</option>
@@ -55,6 +87,8 @@ function FindingsListContent({ slug }: { slug: string }): React.JSX.Element {
           type="button"
           disabled={!severity && !status}
           onClick={() => {
+            pendingRetryFocusRef.current = false;
+            severityRef.current?.focus();
             setSeverity("");
             setStatus("");
           }}
@@ -63,14 +97,21 @@ function FindingsListContent({ slug }: { slug: string }): React.JSX.Element {
           Clear filters
         </button>
       </div>
+      <p role="status" aria-live="polite" className="sr-only">
+        {statusMessage}
+      </p>
       {loading ? (
-        <p role="status">Loading findings…</p>
+        <p>Loading findings…</p>
       ) : error ? (
         <Panel>
           <p role="alert">{error}</p>
           <button
+            ref={retryRef}
             type="button"
-            onClick={reload}
+            onClick={() => {
+              pendingRetryFocusRef.current = true;
+              reload();
+            }}
             className="mt-4 rounded border border-[var(--border)] px-4 py-2"
           >
             Retry
