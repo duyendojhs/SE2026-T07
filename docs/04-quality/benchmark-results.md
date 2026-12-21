@@ -3,10 +3,12 @@
 > Provisional results: ground-truth labels require human approval. Do not use this report to make effectiveness claims or grade students.
 
 - Teams: 60
-- Generator version: `1.1.0-proposed`
+- Observation window: `2025-01-01T00:00:00Z` to `2025-03-26T00:00:00Z`
+- Generator version: `1.2.0-proposed`
 - Master seed: `20261001`
-- Dataset manifest SHA-256: `30372cebfc2eb38dfe5333c18bb383faf059aaf548f9c774ffb0bf6c536bb462`
+- Dataset SHA-256 (from manifest): `a2af6f32c59844fb2a4f6a3eb276f21b2b1fe6a2463bf18094dc62fcddf553a5`
 - Ground-truth status: `proposed_pending_human_review`
+- Evidence decision: [`ADR-010 — Level-5 evidence`](../adr/ADR-010-level5-evidence.md)
 
 ## Per-rule results
 
@@ -14,7 +16,7 @@
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | `module_coverage_risk@v1` | 69 | 9 | 60 | 0 | 0 | 9 | 0 | 0 | 60 | 1.000 | 1.000 | 1.000 | 0.000 |
 | `review_concentration@v2` | 59 | 8 | 51 | 1 | 0 | 8 | 0 | 0 | 51 | 1.000 | 1.000 | 1.000 | 0.000 |
-| `review_latency@v2` | 59 | 8 | 51 | 1 | 0 | 8 | 0 | 0 | 51 | 1.000 | 1.000 | 1.000 | 0.000 |
+| `review_latency@v2` | 59 | 7 | 52 | 1 | 0 | 7 | 1 | 0 | 51 | 0.875 | 1.000 | 0.933 | 0.019 |
 | `review_too_fast@v1` | 570 | 7 | 563 | 0 | 0 | 7 | 0 | 0 | 563 | 1.000 | 1.000 | 1.000 | 0.000 |
 | `stale_issue@v1` | 60 | 8 | 52 | 0 | 0 | 8 | 0 | 0 | 52 | 1.000 | 1.000 | 1.000 | 0.000 |
 | `stale_pr@v1` | 60 | 9 | 51 | 0 | 0 | 9 | 0 | 0 | 51 | 1.000 | 1.000 | 1.000 | 0.000 |
@@ -24,7 +26,7 @@ Precision, recall, F1, and FPR use the scored sample shown as `n`; unobservable 
 
 ## False positives
 
-None.
+- `review_latency@v2` — `edge-057`
 
 ## False negatives
 

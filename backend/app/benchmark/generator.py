@@ -16,10 +16,9 @@ import uuid
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from statistics import median
 from typing import Any
 
-GENERATOR_VERSION = "1.1.0-proposed"
+GENERATOR_VERSION = "1.2.0-proposed"
 SCHEMA_VERSION = "1.0"
 MASTER_SEED = 20261001
 WINDOW_START = datetime(2025, 1, 1, tzinfo=UTC)
@@ -104,9 +103,27 @@ def _scenario(team_id: str, archetype: str, edge: str | None, index: int) -> dic
             "severity_profile": "near_boundary" if index == 7 else "clear" if index < 6 else "mixed",
             "start": _stamp(WINDOW_START + timedelta(days=28)),
             "end": _stamp(AS_OF),
-            "intended_label": "negative" if boundary_negative else "positive",
+            "intended_label": (
+                "unobservable"
+                if edge == "missing_data" and rule == "review_latency"
+                else "negative" if boundary_negative else "positive"
+            ),
             "expected_observability": "limited" if edge == "missing_data" else "sufficient",
+            **({"target_pull_request_number": 1} if rule == "review_too_fast" else {}),
+            **({"target_module": "risk"} if rule == "module_coverage_risk" else {}),
         })
+    observation_overrides = (
+        [
+            {
+                "rule_id": "review_concentration",
+                "evaluation_unit": "team",
+                "intended_label": "unobservable",
+                "reason": "insufficient_human_review_observations",
+            }
+        ]
+        if edge == "missing_data"
+        else []
+    )
     if edge:
         anomaly.append({
             "injection_id": f"{team_id}:{edge}:context",
@@ -118,10 +135,23 @@ def _scenario(team_id: str, archetype: str, edge: str | None, index: int) -> dic
             "intended_label": "contextual_only",
             "expected_observability": "not_a_shipped_rule",
         })
-    return {"team_id": team_id, "archetype": archetype, "edge_type": edge, "anomalies": anomaly}
+    return {
+        "team_id": team_id,
+        "archetype": archetype,
+        "edge_type": edge,
+        "anomalies": anomaly,
+        "observation_overrides": observation_overrides,
+    }
 
 
-def _generate_team(master_seed: int, team_id: str, archetype: str, index: int, edge: str | None) -> tuple[dict[str, Any], dict[str, Any]]:
+def _generate_team(
+    master_seed: int,
+    team_id: str,
+    archetype: str,
+    index: int,
+    edge: str | None,
+    scenario: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
     team_seed = _stable_seed(master_seed, team_id)
     rng = random.Random(team_seed)
     tenant_id = _uid(f"{team_id}:tenant")
@@ -258,136 +288,69 @@ def _generate_team(master_seed: int, team_id: str, archetype: str, index: int, e
             "commits": sorted(commits, key=lambda x: (x["committed_at"], x["id"])),
             "comments": sorted(comments, key=lambda x: x["id"]),
             "pr_files": sorted(pr_files, key=lambda x: (x["pr_id"], x["path"]))}
-    truth = _ground_truth(data)
+    truth = _ground_truth(data, scenario)
     return data, truth
 
 
-def _ground_truth(data: dict[str, Any]) -> dict[str, Any]:
+def _ground_truth(data: dict[str, Any], scenario: dict[str, Any]) -> dict[str, Any]:
     team_id = data["team_id"]
-    as_of = datetime.fromisoformat(data["observation_window"]["end"])
-    stale_before = as_of - timedelta(days=14)
-
-    def timestamp(value: str | None) -> datetime | None:
-        return datetime.fromisoformat(value) if value else None
-
-    def is_stale(row: dict[str, Any]) -> bool:
-        if row["state"] != "open":
-            return False
-        last_activity = timestamp(row.get("last_activity_at")) or timestamp(row["created_at"])
-        return last_activity is not None and last_activity <= stale_before
-
-    prs_by_id = {pr["id"]: pr for pr in data["pull_requests"]}
-    human_reviews = [
-        review for review in data["reviews"]
-        if not review["reviewer_login"].endswith("[bot]")
-        and review.get("submitted_at") is not None
-    ]
-    review_times_by_pr: dict[str, list[datetime]] = {}
-    for review in human_reviews:
-        submitted_at = timestamp(review.get("submitted_at"))
-        if submitted_at is not None:
-            review_times_by_pr.setdefault(review["pr_id"], []).append(submitted_at)
-
-    latency_hours: list[float] = []
-    for pr in data["pull_requests"]:
-        created_at = timestamp(pr["created_at"])
-        review_times = review_times_by_pr.get(pr["id"], [])
-        if created_at is not None and review_times:
-            first_review = min(review_times)
-            if first_review >= created_at:
-                latency_hours.append((first_review - created_at).total_seconds() / 3600)
-
-    reviewer_counts = Counter(review["reviewer_login"] for review in human_reviews)
-    review_count = sum(reviewer_counts.values())
-    concentration = (
-        sum((count / review_count) ** 2 for count in reviewer_counts.values())
-        if review_count
-        else None
-    )
-    open_wip = sum(
-        pr["state"] == "open" and not pr["is_draft"] for pr in data["pull_requests"]
-    )
-    team_labels = {
-        "stale_pr": "positive" if any(is_stale(pr) for pr in data["pull_requests"]) else "negative",
-        "stale_issue": "positive" if any(is_stale(issue) for issue in data["issues"]) else "negative",
-        "wip_limit": "positive" if open_wip > 5 else "negative",
-        "review_concentration": (
-            "unobservable" if review_count < 6
-            else "positive" if concentration is not None and concentration >= 0.5
-            else "negative"
-        ),
-        "review_latency": (
-            "unobservable" if len(latency_hours) < 6
-            else "positive" if median(latency_hours) > 48
-            else "negative"
-        ),
-    }
+    scenario_labels: dict[tuple[str, str, str], str] = {}
+    prs_by_number = {pr["number"]: pr for pr in data["pull_requests"]}
+    modules = {file["path"].split("/")[0] for file in data["pr_files"]}
+    for anomaly in scenario["anomalies"]:
+        rule = anomaly["type"]
+        if rule not in RULE_VERSIONS:
+            continue
+        evaluation_unit = anomaly["unit"]
+        if evaluation_unit == "team":
+            unit_id = team_id
+        elif evaluation_unit == "pull_request":
+            pr_number = anomaly["target_pull_request_number"]
+            unit_id = prs_by_number[pr_number]["id"]
+        elif evaluation_unit == "module":
+            unit_id = f"{team_id}:{anomaly['target_module']}"
+            if anomaly["target_module"] not in modules:
+                raise ValueError(
+                    f"scenario targets an unobserved module: {team_id}:{anomaly['target_module']}"
+                )
+        else:
+            raise ValueError(f"unsupported scenario evaluation unit: {evaluation_unit}")
+        scenario_labels[(rule, evaluation_unit, unit_id)] = anomaly["intended_label"]
+    for override in scenario["observation_overrides"]:
+        if override["evaluation_unit"] != "team":
+            raise ValueError(
+                f"unsupported observation override unit: {override['evaluation_unit']}"
+            )
+        scenario_labels[
+            (override["rule_id"], override["evaluation_unit"], team_id)
+        ] = override["intended_label"]
 
     labels: list[dict[str, Any]] = []
     for rule in TEAM_RULES:
-        label = team_labels[rule]
+        label = scenario_labels.get((rule, "team", team_id), "negative")
         labels.append({"rule_id": rule, "rule_version": RULE_VERSIONS[rule],
                        "evaluation_unit": "team", "unit_id": team_id,
                        "label": label,
                        "observability": "limited" if label == "unobservable" else "sufficient",
                        "scenario_source": "injection_plan_v1"})
 
-    comments_by_pr: Counter[int] = Counter(
-        comment["parent_id"]
-        for comment in data["comments"]
-        if comment["parent_type"] == "pull_request"
-    )
     for pr in data["pull_requests"]:
-        approvals = [
-            approval_at
-            for review in data["reviews"]
-            if review["pr_id"] == pr["id"]
-            and review["state"].upper() == "APPROVED"
-            and not review["reviewer_login"].endswith("[bot]")
-            and review.get("submitted_at") is not None
-            if (approval_at := timestamp(review["submitted_at"])) is not None
-        ]
-        created_at = timestamp(pr["created_at"])
-        first_approval = min(approvals) if approvals else None
-        approval_minutes = (
-            (first_approval - created_at).total_seconds() / 60
-            if first_approval is not None and created_at is not None
-            else None
-        )
-        positive = (
-            pr["additions"] + pr["deletions"] >= 400
-            and approval_minutes is not None
-            and approval_minutes < 5
-            and comments_by_pr[pr["number"]] == 0
+        label = scenario_labels.get(
+            ("review_too_fast", "pull_request", pr["id"]), "negative"
         )
         labels.append({"rule_id": "review_too_fast", "rule_version": 1,
                        "evaluation_unit": "pull_request", "unit_id": pr["id"],
-                       "label": "positive" if positive else "negative", "observability": "sufficient",
+                       "label": label, "observability": "sufficient",
                        "scenario_source": "injection_plan_v1"})
 
-    modules_by_pr: dict[int, set[str]] = {}
-    authors_by_module: dict[str, set[str]] = {}
-    reviews_by_module: Counter[str] = Counter()
-    for file in data["pr_files"]:
-        module = file["path"].split("/")[0]
-        pr = prs_by_id[file["pr_id"]]
-        if pr["author_login"].endswith("[bot]"):
-            continue
-        modules_by_pr.setdefault(pr["number"], set()).add(module)
-        authors_by_module.setdefault(module, set()).add(pr["author_login"])
-    for review in data["reviews"]:
-        if review["reviewer_login"].endswith("[bot]"):
-            continue
-        pr = prs_by_id[review["pr_id"]]
-        for module in modules_by_pr.get(pr["number"], set()):
-            reviews_by_module[module] += 1
-
-    modules = sorted({file["path"].split("/")[0] for file in data["pr_files"]})
-    for module in modules:
-        positive = len(authors_by_module.get(module, set())) == 1 and reviews_by_module[module] == 0
+    for module in sorted(modules):
+        unit_id = f"{team_id}:{module}"
+        label = scenario_labels.get(
+            ("module_coverage_risk", "module", unit_id), "negative"
+        )
         labels.append({"rule_id": "module_coverage_risk", "rule_version": 1,
-                       "evaluation_unit": "module", "unit_id": f"{team_id}:{module}",
-                       "label": "positive" if positive else "negative",
+                       "evaluation_unit": "module", "unit_id": unit_id,
+                       "label": label,
                        "observability": "sufficient", "scenario_source": "injection_plan_v1"})
     return {"team_id": team_id, "labels": sorted(labels, key=lambda item: (item["rule_id"], item["evaluation_unit"], item["unit_id"]))}
 
@@ -409,12 +372,13 @@ def build_artifacts(seed: int = MASTER_SEED) -> dict[str, bytes]:
     truth_rows: list[bytes] = []
     manifest_teams: list[dict[str, Any]] = []
     for team_id, archetype, index, edge in [*team_specs, *edge_specs]:
-        data, truth = _generate_team(seed, team_id, archetype, index, edge)
+        scenario = _scenario(team_id, archetype, edge, index)
+        data, truth = _generate_team(seed, team_id, archetype, index, edge, scenario)
         data_rows.append(_line(data))
         truth_rows.append(_line(truth))
-        scenario = _scenario(team_id, archetype, edge, index)
         manifest_teams.append({"team_id": team_id, "team_seed": data["team_seed"], "archetype": archetype,
                                "edge_type": edge, "injected_anomalies": scenario["anomalies"],
+                               "observation_overrides": scenario["observation_overrides"],
                                "ground_truth_ref": f"ground_truth.jsonl:{team_id}"})
     dataset = b"".join(data_rows)
     ground_truth = b"".join(truth_rows)
@@ -459,14 +423,42 @@ def validate_artifacts(artifacts: dict[str, bytes]) -> None:
     if len(truths) != 60 or {row["team_id"] for row in truths} != {team["team_id"] for team in teams}:
         raise ValueError("ground truth teams do not match dataset")
     truth_by_team = {row["team_id"]: row["labels"] for row in truths}
+    data_by_team = {row["team_id"]: row for row in teams}
     for entry in manifest["team_entries"]:
         for anomaly in entry["injected_anomalies"]:
             rule = anomaly["type"]
-            if anomaly["intended_label"] != "positive" or rule not in RULE_VERSIONS:
+            if rule not in RULE_VERSIONS:
                 continue
-            matching = [label for label in truth_by_team[entry["team_id"]] if label["rule_id"] == rule]
-            if not matching or not any(label["label"] in {"positive", "unobservable"} for label in matching):
-                raise ValueError(f"injected anomaly has no ground-truth label: {entry['team_id']}:{rule}")
+            team_id = entry["team_id"]
+            if anomaly["unit"] == "team":
+                unit_id = team_id
+            elif anomaly["unit"] == "pull_request":
+                pr = next(
+                    pr for pr in data_by_team[team_id]["pull_requests"]
+                    if pr["number"] == anomaly["target_pull_request_number"]
+                )
+                unit_id = pr["id"]
+            elif anomaly["unit"] == "module":
+                unit_id = f"{team_id}:{anomaly['target_module']}"
+            else:
+                raise ValueError(f"unsupported scenario evaluation unit: {anomaly['unit']}")
+            matching = [
+                label for label in truth_by_team[team_id]
+                if label["rule_id"] == rule and label["unit_id"] == unit_id
+            ]
+            if len(matching) != 1 or matching[0]["label"] != anomaly["intended_label"]:
+                raise ValueError(f"scenario label mismatch: {team_id}:{rule}:{unit_id}")
+        for override in entry["observation_overrides"]:
+            matching = [
+                label for label in truth_by_team[entry["team_id"]]
+                if label["rule_id"] == override["rule_id"]
+                and label["evaluation_unit"] == override["evaluation_unit"]
+                and label["unit_id"] == entry["team_id"]
+            ]
+            if len(matching) != 1 or matching[0]["label"] != override["intended_label"]:
+                raise ValueError(
+                    f"scenario observation mismatch: {entry['team_id']}:{override['rule_id']}"
+                )
     allowed_labels = {"positive", "negative", "unobservable"}
     for team, truth in zip(teams, truths, strict=True):
         if team["tenant"]["id"] != team["repository"]["tenant_id"]:

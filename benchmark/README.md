@@ -12,7 +12,7 @@ Each bundle has a synthetic tenant and repository, members and consent metadata,
 
 ## Ground truth and evaluation units
 
-The versioned scenario plan in `backend/app/benchmark/generator.py` creates metadata before evaluation. Ground-truth labels are derived from that metadata using the documented rule thresholds; the generator does not import or invoke production rules, metrics, or the evaluator. Labels are `positive`, `negative`, or `unobservable`; the missing-data team's delayed-review scenario is unobservable because it has fewer than six human review observations. For standard rule evaluation, exclude unobservable labels from confusion-matrix counts and retain them in coverage reporting.
+The versioned scenario plan in `backend/app/benchmark/generator.py` declares the intended label and evaluation unit before evaluation. Ground-truth labels come from those declarations, not from predicates copied from production rules; incidental threshold crossings remain visible as false positives or false negatives. The generator does not import or invoke production rules, metrics, or the evaluator. Labels are `positive`, `negative`, or `unobservable`; the missing-data edge explicitly marks review latency and review concentration unobservable. For standard rule evaluation, exclude unobservable labels from confusion-matrix counts and retain them in coverage reporting.
 
 | Rule | Unit | Label coverage |
 |---|---|---|
@@ -24,7 +24,7 @@ The versioned scenario plan in `backend/app/benchmark/generator.py` creates meta
 | `review_too_fast@v1` | Pull request | One per PR |
 | `module_coverage_risk@v1` | Observed module within team | One per observed module |
 
-There are 60 teams: seven proposed archetypes with eight teams each, and one team in each noisy, missing-data, bot-heavy, and revert-heavy edge category. Labels are computed from generated facts, not copied from predictions. Near-boundary controls include exactly five open PRs, a 48-hour review delay, a 399-line fast-reviewed PR, and a scenario with no sufficient review sample. Edge-only contextual injections are not assigned to a nonexistent production rule.
+There are 60 teams: seven proposed archetypes with eight teams each, and one team in each noisy, missing-data, bot-heavy, and revert-heavy edge category. Near-boundary controls include exactly five open PRs, a 48-hour review delay, a 399-line fast-reviewed PR, and a scenario with no sufficient review sample. The noisy `edge-057` declares only `stale_pr`; noise that incidentally crosses review-latency thresholds stays labeled negative. Edge-only contextual injections are not assigned to a nonexistent production rule.
 
 ## Generate and validate
 
@@ -40,7 +40,7 @@ Generation is offline and uses only the Python standard library. Output paths do
 
 The manifest hashes the exact UTF-8 bytes (including final LF) of each JSONL file. `dataset_sha256` is SHA-256 of the UTF-8 concatenation of sorted entries in the form `relative-name NUL lowercase-file-sha256 LF`. The manifest does not hash itself; downstream reports may compute a separate SHA-256 over its exact bytes.
 
-The Issue #75 runner loads one JSON object per JSONL line, joins by stable IDs, respects `evaluation_unit`, `rule_id`, and `rule_version`, and verifies each file hash plus `dataset_sha256` before evaluation. It reports per-rule precision, recall, F1, false-positive rate, confusion counts, and versioned false-positive/false-negative units in `docs/04-quality/benchmark-results.md`. The confidence field is categorical rather than a calibrated probability, so calibration scores are not reported. Rule-version mismatches stop evaluation.
+The Issue #75 runner loads one JSON object per JSONL line, joins by stable IDs, respects `evaluation_unit`, `rule_id`, and `rule_version`, and verifies each file hash plus `dataset_sha256` before evaluation. Its report includes the manifest observation window and cites [`ADR-010`](../docs/adr/ADR-010-level5-evidence.md), as required by the ADR. The displayed dataset SHA-256 is the inventory hash recorded in the manifest, not a hash of the manifest file itself. Per-rule precision, recall, F1, false-positive rate, confusion counts, and versioned false-positive/false-negative units are recorded in `docs/04-quality/benchmark-results.md`. The confidence field is categorical rather than a calibrated probability, so calibration scores are not reported. Rule-version mismatches stop evaluation.
 
 ## Limits
 

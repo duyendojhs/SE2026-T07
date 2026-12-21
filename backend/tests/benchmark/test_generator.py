@@ -48,18 +48,44 @@ def test_composition_and_scenario_labels() -> None:
         "wip_limit": 1,
     }
 
-    labels_by_team = {
-        team_id: {
-            label["rule_id"]: label["label"]
-            for label in truth["labels"]
-        }
-        for team_id, truth in zip(
-            (team["team_id"] for team in teams), truths, strict=True
+    labels_by_team = {truth["team_id"]: truth["labels"] for truth in truths}
+
+    def team_label(team_id: str, rule_id: str) -> str:
+        return next(
+            label["label"]
+            for label in labels_by_team[team_id]
+            if label["rule_id"] == rule_id and label["evaluation_unit"] == "team"
         )
-    }
-    assert labels_by_team["team-024"]["wip_limit"] == "negative"
-    assert labels_by_team["team-032"]["review_latency"] == "negative"
-    assert labels_by_team["team-048"]["review_too_fast"] == "negative"
+
+    assert team_label("team-024", "wip_limit") == "negative"
+    assert team_label("team-032", "review_latency") == "negative"
+    team_048 = next(team for team in teams if team["team_id"] == "team-048")
+    team_048_pr_labels = [
+        label
+        for label in labels_by_team["team-048"]
+        if label["rule_id"] == "review_too_fast"
+    ]
+    assert len(team_048_pr_labels) == len(team_048["pull_requests"])
+    assert all(label["label"] == "negative" for label in team_048_pr_labels)
+    near_boundary_pr = next(
+        pr
+        for pr in team_048["pull_requests"]
+        if pr["additions"] + pr["deletions"] == 399
+    )
+    assert any(
+        label["unit_id"] == near_boundary_pr["id"] and label["label"] == "negative"
+        for label in team_048_pr_labels
+    )
+
+    manifest_by_team = {entry["team_id"]: entry for entry in manifest["team_entries"]}
+    assert [
+        anomaly["type"]
+        for anomaly in manifest_by_team["edge-057"]["injected_anomalies"]
+        if anomaly["type"] in manifest["rule_compatibility"]
+    ] == ["stale_pr"]
+    assert team_label("edge-057", "review_latency") == "negative"
+    assert team_label("edge-058", "review_latency") == "unobservable"
+    assert team_label("edge-058", "review_concentration") == "unobservable"
 
 
 def test_same_seed_bytes_and_different_seed_variation(tmp_path: Path) -> None:
@@ -119,7 +145,7 @@ def test_ground_truth_independent_of_rule_engine() -> None:
     ("corrupt_file", "file integrity mismatch"),
     ("manifest_hash", "dataset hash mismatch"),
     ("forbidden_key", "forbidden privacy field"),
-    ("missing_label", "injected anomaly has no ground-truth label"),
+    ("missing_label", "scenario label mismatch"),
 ])
 def test_validation_negative_controls(mutation: str, expected: str) -> None:
     artifacts = build_artifacts()

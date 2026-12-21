@@ -331,6 +331,7 @@ def evaluate_benchmark(
     ]
     return {
         "dataset_sha256": manifest["dataset_sha256"],
+        "observation_window": manifest["observation_window"],
         "master_seed": manifest["master_seed"],
         "generator_version": manifest["generator_version"],
         "ground_truth_approval_status": manifest["ground_truth_approval_status"],
@@ -350,10 +351,12 @@ def render_report(result: dict[str, Any]) -> str:
         "> Provisional results: ground-truth labels require human approval. Do not use this report to make effectiveness claims or grade students.",
         "",
         f"- Teams: {result['team_count']}",
+        f"- Observation window: `{result['observation_window']['start']}` to `{result['observation_window']['end']}`",
         f"- Generator version: `{result['generator_version']}`",
         f"- Master seed: `{result['master_seed']}`",
-        f"- Dataset manifest SHA-256: `{result['dataset_sha256']}`",
+        f"- Dataset SHA-256 (from manifest): `{result['dataset_sha256']}`",
         f"- Ground-truth status: `{result['ground_truth_approval_status']}`",
+        "- Evidence decision: [`ADR-010 — Level-5 evidence`](../adr/ADR-010-level5-evidence.md)",
         "",
         "## Per-rule results",
         "",
@@ -438,7 +441,7 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError) as exc:
         print(f"benchmark failed: {exc}", file=sys.stderr)
         return 2
-    print(f"Dataset manifest SHA-256: {result['dataset_sha256']}")
+    print(f"Dataset SHA-256 (from manifest): {result['dataset_sha256']}")
     print(f"Report written to {args.report}")
     return 0
 

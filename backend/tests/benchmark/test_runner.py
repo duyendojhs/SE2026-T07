@@ -22,6 +22,10 @@ def test_runner_scores_all_rules_and_renders_reproducible_report(
     assert len(first["dataset_sha256"]) == 64
     assert first["team_count"] == 60
     assert first["ground_truth_approval_status"] == "proposed_pending_human_review"
+    assert first["observation_window"] == {
+        "start": "2025-01-01T00:00:00Z",
+        "end": "2025-03-26T00:00:00Z",
+    }
     assert {score["rule_id"] for score in first["rules"]} == {
         "module_coverage_risk",
         "review_concentration",
@@ -32,9 +36,16 @@ def test_runner_scores_all_rules_and_renders_reproducible_report(
         "wip_limit",
     }
     assert all(score["n"] > 0 for score in first["rules"])
+    latency = next(
+        score for score in first["rules"] if score["rule_id"] == "review_latency"
+    )
+    assert "edge-057" in latency["false_positives"]
 
     report = render_report(first)
     assert first["dataset_sha256"] in report
+    assert "2025-01-01T00:00:00Z` to `2025-03-26T00:00:00Z" in report
+    assert "Dataset SHA-256 (from manifest)" in report
+    assert "ADR-010 — Level-5 evidence" in report
     assert "False positives" in report
     assert "False negatives" in report
     assert "pending human approval" in report
@@ -75,6 +86,10 @@ def test_report_lists_versioned_false_positive_and_false_negative_units() -> Non
     report = render_report(
         {
             "team_count": 60,
+            "observation_window": {
+                "start": "2025-01-01T00:00:00Z",
+                "end": "2025-03-26T00:00:00Z",
+            },
             "generator_version": "test",
             "master_seed": 1,
             "dataset_sha256": "a" * 64,
