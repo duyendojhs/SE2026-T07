@@ -5,6 +5,7 @@ export const navigation = [
   { href: "/contribution-map", label: "Contribution map" },
   { href: "/collaboration-graph", label: "Collaboration graph" },
   { href: "/weekly-summary", label: "Weekly summary" },
+  { href: "/pulse", label: "Pulse" },
   { href: "/settings/consents", label: "Consents" },
   { href: "/transparency", label: "Transparency" },
   { href: "/privacy", label: "Privacy" },

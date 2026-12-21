@@ -176,3 +176,29 @@ export interface MePayload {
   member_id: string | null;
   authorized: boolean;
 }
+
+export type PulseQuestionKey = "satisfaction" | "learning" | "support";
+
+export interface PulseSubmitPayload {
+  satisfaction: number;
+  learning: number;
+  support: number;
+}
+
+export interface PulseSubmitResponse {
+  id: string;
+  week_start: string;
+  submitted: boolean;
+}
+
+export interface PulseQuestionAggregate {
+  mean: number | null;
+  suppressed: boolean;
+}
+
+export interface PulseAggregatePayload {
+  week_start: string;
+  respondents: number;
+  suppressed: boolean;
+  questions: Record<PulseQuestionKey, PulseQuestionAggregate>;
+}
