@@ -24,11 +24,13 @@ creates a new row and history is kept.
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from collections.abc import Sequence
+from typing import Any, cast
 
+from sqlalchemy import tuple_
 from sqlmodel import Session, select
 
-from app.models import Commit, Consent, Member, PullRequest, utcnow
+from app.models import Commit, Consent, Member, PullRequest, Tenant, utcnow
 
 SCOPE_INGESTION = "ingestion"
 SCOPE_CONTRIBUTION_MAP = "contribution_map"
@@ -72,6 +74,50 @@ def alias_for(scope: str) -> str:
     return _ALIAS_BY_SCOPE[scope]
 
 
+def lock_tenants(session: Session, tenant_ids: Sequence[uuid.UUID]) -> list[uuid.UUID]:
+    """Lock tenant rows in ascending id order using ``FOR NO KEY UPDATE``.
+
+    Serializes cooperating retention, purge, and reconciliation callers per
+    tenant without blocking ``FOR KEY SHARE`` foreign-key checks from consent
+    writes on unrelated members.
+    """
+    ordered = sorted(set(tenant_ids))
+    if not ordered:
+        return []
+    return list(
+        session.exec(
+            select(Tenant.id)
+            .where(cast(Any, Tenant.id).in_(ordered))
+            .order_by(cast(Any, Tenant.id).asc())
+            .with_for_update(key_share=True)
+        ).all()
+    )
+
+
+def lock_members_in_order(
+    session: Session, candidates: Sequence[tuple[uuid.UUID, uuid.UUID]]
+) -> list[Member]:
+    """Lock specific ``(tenant_id, member_id)`` rows in ascending order.
+
+    Refreshes identity-map state via ``populate_existing=True`` and avoids
+    locking unrelated members inside the same tenant.
+    """
+    ordered = sorted(set(candidates))
+    if not ordered:
+        return []
+    return list(
+        session.exec(
+            select(Member)
+            .where(
+                tuple_(cast(Any, Member.tenant_id), cast(Any, Member.id)).in_(ordered)
+            )
+            .order_by(cast(Any, Member.tenant_id).asc(), cast(Any, Member.id).asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).all()
+    )
+
+
 def lock_member(
     session: Session, tenant_id: uuid.UUID, member_id: uuid.UUID
 ) -> Member | None:
@@ -100,7 +146,11 @@ def active_consent(
     ]
     if tenant_id is not None:
         conditions.append(Consent.tenant_id == tenant_id)
-    return session.exec(select(Consent).where(*conditions)).first()
+    return session.exec(
+        select(Consent)
+        .where(*conditions)
+        .execution_options(populate_existing=True)
+    ).first()
 
 
 class InvalidConsentStateError(RuntimeError):

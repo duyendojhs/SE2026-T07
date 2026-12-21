@@ -23,7 +23,7 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Any, cast
 
-from sqlalchemy import column, inspect, or_, table
+from sqlalchemy import column, func, inspect, or_, table
 from sqlalchemy import select as sa_select
 from sqlmodel import Session, select
 
@@ -34,6 +34,8 @@ from app.consents.service import (
     SCOPE_INGESTION,
     ingestion_purge_eligibility,
     lock_member,
+    lock_members_in_order,
+    lock_tenants,
 )
 from app.models import (
     AuditLog,
@@ -42,6 +44,7 @@ from app.models import (
     Consent,
     Finding,
     Issue,
+    Member,
     MetricDaily,
     PullRequest,
     PulseResponse,
@@ -358,24 +361,31 @@ def reconcile_legacy_withdrawal(
     if consent.scope_item != INGESTION_CONSENT_SCOPE:
         raise ValueError("reconciliation applies only to ingestion consents")
 
+    lock_tenants(session, [tenant_id])
     member = lock_member(session, tenant_id, consent.member_id)
     if member is None:
+        session.rollback()
         raise ValueError("member not found in tenant")
 
-    # Reload consent under the member lock so concurrent writers cannot race.
+    # Reload consent under the tenant+member lock so concurrent writers cannot race.
     consent = session.exec(
         select(Consent)
         .where(Consent.id == consent_id, Consent.tenant_id == tenant_id)
         .execution_options(populate_existing=True)
     ).first()
     if consent is None:
+        session.rollback()
         raise ValueError("consent not found in tenant")
     if consent.scope_item != INGESTION_CONSENT_SCOPE:
+        session.rollback()
         raise ValueError("reconciliation applies only to ingestion consents")
     if consent.withdrawn_at is None:
+        session.rollback()
         raise ValueError("cannot reconcile an active ingestion grant")
     if consent.purged_at is not None:
-        return {"status": "skipped_already_purged", "consent_id": str(consent.id)}
+        cid_str = str(consent.id)
+        session.rollback()
+        return {"status": "skipped_already_purged", "consent_id": cid_str}
     if not consent.legacy_unreconciled:
         if disposition == "confirm_superseded":
             # Only confirm_superseded emits consent.purge_reconciled while
@@ -388,10 +398,13 @@ def reconcile_legacy_withdrawal(
                 )
             ).first()
             if prior_confirm is not None:
+                cid_str = str(consent.id)
+                session.rollback()
                 return {
                     "status": "skipped_already_confirmed",
-                    "consent_id": str(consent.id),
+                    "consent_id": cid_str,
                 }
+        session.rollback()
         raise ValueError("cannot reconcile a non-legacy withdrawal")
 
     clean_evidence = evidence_ref.strip()
@@ -411,6 +424,7 @@ def reconcile_legacy_withdrawal(
             .execution_options(populate_existing=True)
         ).first()
         if active_regrant is None:
+            session.rollback()
             raise ValueError(
                 "confirm_superseded requires an active ingestion re-grant"
             )
@@ -449,6 +463,7 @@ def reconcile_legacy_withdrawal(
                 require_withdrawn_ingestion=True,
                 skip_ambiguous_legacy=False,
                 commit=False,
+                _locked=True,
             )
             if status == "purged":
                 AuditService().append(
@@ -464,6 +479,10 @@ def reconcile_legacy_withdrawal(
                     },
                 )
                 session.commit()
+            else:
+                cid_str = str(consent.id)
+                session.rollback()
+                return {"status": status, "consent_id": cid_str, **counts}
         except Exception:
             session.rollback()
             raise
@@ -501,38 +520,150 @@ def reconcile_legacy_withdrawal(
     }
 
 
-def _purge_withdrawn_ingestion_members(session: Session) -> int:
+def _count_unresolved_legacy_withdrawals(session: Session) -> int:
+    """Count unresolved legacy ingestion withdrawals without PII or locks."""
+    return int(
+        session.exec(
+            select(func.count())
+            .select_from(Consent)
+            .where(
+                Consent.scope_item == INGESTION_CONSENT_SCOPE,
+                Consent.withdrawn_at != None,
+                Consent.purged_at == None,
+                Consent.legacy_unreconciled == True,
+            )
+        ).one()
+    )
+
+
+def _log_unresolved_legacy_withdrawals(count: int) -> None:
+    if count > 0:
+        logger.warning(
+            "retention sweep skipped %d ambiguous legacy withdrawal(s)",
+            count,
+        )
+
+
+def _discover_retention_work(
+    session: Session,
+    *,
+    raw_cutoff: datetime,
+    pulse_cutoff: datetime,
+    agg_cutoff: Any,
+    finding_cutoff: datetime,
+    meta_cutoff: datetime,
+) -> tuple[list[uuid.UUID], list[tuple[uuid.UUID, uuid.UUID]]]:
+    """Read-only discovery of due tenants and pending withdrawal candidates."""
+    purge_candidates = sorted(
+        {
+            (tenant_id, member_id)
+            for tenant_id, member_id in session.exec(
+                select(Consent.tenant_id, Consent.member_id)
+                .where(
+                    Consent.scope_item == INGESTION_CONSENT_SCOPE,
+                    Consent.withdrawn_at != None,
+                    Consent.purged_at == None,
+                    Consent.legacy_unreconciled == False,
+                )
+                .distinct()
+            ).all()
+        }
+    )
+    tenant_ids: set[uuid.UUID] = {tenant_id for tenant_id, _ in purge_candidates}
+    queries = (
+        select(RawEvent.tenant_id)
+        .where(cast(Any, RawEvent.received_at) < raw_cutoff)
+        .distinct(),
+        select(PulseResponse.tenant_id)
+        .where(cast(Any, PulseResponse.created_at) < pulse_cutoff)
+        .distinct(),
+        select(MetricDaily.tenant_id)
+        .where(MetricDaily.date < agg_cutoff)
+        .distinct(),
+        select(Summary.tenant_id)
+        .where(Summary.period_end < agg_cutoff)
+        .distinct(),
+        select(Finding.tenant_id)
+        .where(
+            Finding.deleted_at == None,
+            cast(Any, Finding.detected_at) < finding_cutoff,
+        )
+        .distinct(),
+        select(Issue.tenant_id)
+        .where(
+            cast(Any, Issue.author_login).is_not(None),
+            cast(Any, Issue.created_at) < meta_cutoff,
+        )
+        .distinct(),
+        select(PullRequest.tenant_id)
+        .where(
+            cast(Any, PullRequest.author_login).is_not(None),
+            cast(Any, PullRequest.created_at) < meta_cutoff,
+        )
+        .distinct(),
+        select(Review.tenant_id)
+        .where(
+            cast(Any, Review.reviewer_login).is_not(None),
+            cast(Any, Review.submitted_at) < meta_cutoff,
+        )
+        .distinct(),
+        select(Comment.tenant_id)
+        .where(
+            cast(Any, Comment.author_login).is_not(None),
+            cast(Any, Comment.created_at) < meta_cutoff,
+        )
+        .distinct(),
+        select(Commit.tenant_id)
+        .where(
+            cast(Any, Commit.author_login).is_not(None),
+            cast(Any, Commit.committed_at) < meta_cutoff,
+        )
+        .distinct(),
+    )
+    for stmt in queries:
+        tenant_ids.update(session.exec(stmt).all())
+    return sorted(tenant_ids), purge_candidates
+
+
+def _purge_withdrawn_ingestion_members(
+    session: Session,
+    *,
+    locked_member_keys: set[tuple[uuid.UUID, uuid.UUID]] | None = None,
+    deferred_audits: list[tuple[uuid.UUID, str, dict[str, Any]]] | None = None,
+) -> int:
     """24h backstop: purge members with ordinary pending withdrawn ingestion rows.
 
     Uses ``ix_consents_pending_ingestion_purge`` (excluding unresolved
     ``legacy_unreconciled`` rows) rather than ``Member.active`` so cycle-2
     withdrawals by inactive members execute without touching unresolved legacy
     history or re-running already-purged generations.
+
+    When called from ``run_retention``, ``locked_member_keys`` restricts
+    execution to the ``(tenant_id, member_id)`` pairs already locked upfront,
+    and ``deferred_audits`` collects purge audit payloads so tenant advisory
+    locks are acquired only after all row locks and DML finish.
     """
-    unresolved_legacy = session.exec(
-        select(Consent.id).where(
-            Consent.scope_item == INGESTION_CONSENT_SCOPE,
-            Consent.withdrawn_at != None,
-            Consent.purged_at == None,
-            Consent.legacy_unreconciled == True,
+    if locked_member_keys is None:
+        _log_unresolved_legacy_withdrawals(
+            _count_unresolved_legacy_withdrawals(session)
         )
-    ).all()
-    if unresolved_legacy:
-        logger.warning(
-            "retention sweep skipped %d ambiguous legacy withdrawal(s)",
-            len(unresolved_legacy),
+        candidates = sorted(
+            {
+                (tenant_id, member_id)
+                for tenant_id, member_id in session.exec(
+                    select(Consent.tenant_id, Consent.member_id)
+                    .where(
+                        Consent.scope_item == INGESTION_CONSENT_SCOPE,
+                        Consent.withdrawn_at != None,
+                        Consent.purged_at == None,
+                        Consent.legacy_unreconciled == False,
+                    )
+                    .distinct()
+                ).all()
+            }
         )
-    candidates = session.exec(
-        select(Consent.tenant_id, Consent.member_id)
-        .where(
-            Consent.scope_item == INGESTION_CONSENT_SCOPE,
-            Consent.withdrawn_at != None,
-            Consent.purged_at == None,
-            Consent.legacy_unreconciled == False,
-        )
-        .distinct()
-        .order_by(cast(Any, Consent.tenant_id), cast(Any, Consent.member_id))
-    ).all()
+    else:
+        candidates = sorted(locked_member_keys)
     purged = 0
     for tenant_id, member_id in candidates:
         if (
@@ -550,6 +681,8 @@ def _purge_withdrawn_ingestion_members(session: Session) -> int:
             allow_multiple_pending=True,
             skip_ambiguous_legacy=True,
             commit=False,
+            deferred_audits=deferred_audits,
+            _locked=locked_member_keys is not None,
         )
         if status == "purged":
             purged += 1
@@ -557,107 +690,267 @@ def _purge_withdrawn_ingestion_members(session: Session) -> int:
 
 
 def _anonymize_logins(
-    session: Session, model: type[Any], login_attr: str, time_attr: str, cutoff: datetime
+    session: Session,
+    model: type[Any],
+    login_attr: str,
+    time_attr: str,
+    cutoff: datetime,
+    *,
+    tenant_ids: list[uuid.UUID] | None = None,
 ) -> int:
     login_column = getattr(model, login_attr)
     time_column = getattr(model, time_attr)
-    rows = session.exec(
-        select(model).where(login_column.is_not(None), time_column < cutoff)
-    ).all()
+    stmt = (
+        select(model)
+        .where(login_column.is_not(None), time_column < cutoff)
+        .order_by(cast(Any, model.id).asc())
+        .execution_options(populate_existing=True)
+    )
+    if tenant_ids is not None:
+        stmt = stmt.where(cast(Any, model.tenant_id).in_(tenant_ids))
+    rows = session.exec(stmt).all()
     for row in rows:
         setattr(row, login_attr, None)
         session.add(row)
+    if rows:
+        session.flush()
     return len(rows)
 
 
 def run_retention(session: Session, *, now: datetime | None = None) -> dict[str, int]:
-    """Apply all retention rules once. Commits and audits per affected tenant."""
+    """Apply all retention rules atomically in one transaction.
+
+    Global lock order:
+    1. Affected ``Tenant`` rows (``FOR NO KEY UPDATE``, ascending id).
+    2. Candidate ``Member`` rows (``FOR UPDATE``, ascending ``(tenant_id, id)``).
+    3. Retention DML and member purges (deterministic ``id ASC`` per model).
+    4. Tenant audit advisory locks and appends (ascending ``tenant_id``).
+
+    Acquiring all required tenant and member locks before any DML or audit
+    write prevents deadlock inversions against concurrent consent re-grants.
+    """
     current = now or utcnow()
-    affected_tenants: set[uuid.UUID] = set()
-
-    def _track(rows: Any) -> None:
-        for row in rows:
-            affected_tenants.add(row.tenant_id)
-
     raw_cutoff = current - timedelta(days=RAW_RETENTION_DAYS)
-    raw_rows = session.exec(
-        select(RawEvent).where(cast(Any, RawEvent.received_at) < raw_cutoff)
-    ).all()
-    _track(raw_rows)
-    for raw_row in raw_rows:
-        session.delete(raw_row)
-    session.flush()
-
     pulse_cutoff = current - timedelta(days=PULSE_RETENTION_DAYS)
-    pulse_rows = session.exec(
-        select(PulseResponse).where(cast(Any, PulseResponse.created_at) < pulse_cutoff)
-    ).all()
-    _track(pulse_rows)
-    for pulse_row in pulse_rows:
-        session.delete(pulse_row)
-    session.flush()
-
     agg_cutoff = (current - timedelta(days=AGGREGATE_RETENTION_DAYS)).date()
-    metric_rows = session.exec(
-        select(MetricDaily).where(MetricDaily.date < agg_cutoff)
-    ).all()
-    _track(metric_rows)
-    for metric_row in metric_rows:
-        session.delete(metric_row)
-    summary_rows = session.exec(
-        select(Summary).where(Summary.period_end < agg_cutoff)
-    ).all()
-    _track(summary_rows)
-    for summary_row in summary_rows:
-        session.delete(summary_row)
-    session.flush()
-
     finding_cutoff = current - timedelta(days=AGGREGATE_RETENTION_DAYS)
-    findings = session.exec(
-        select(Finding).where(
-            Finding.deleted_at == None,
-            cast(Any, Finding.detected_at) < finding_cutoff,
-        )
-    ).all()
-    _track(findings)
-    for finding in findings:
-        finding.deleted_at = current
-        session.add(finding)
-    session.flush()
-
     meta_cutoff = current - timedelta(days=METADATA_ANONYMIZE_DAYS)
-    anonymized = 0
-    anonymized += _anonymize_logins(session, Issue, "author_login", "created_at", meta_cutoff)
-    anonymized += _anonymize_logins(session, PullRequest, "author_login", "created_at", meta_cutoff)
-    anonymized += _anonymize_logins(session, Review, "reviewer_login", "submitted_at", meta_cutoff)
-    anonymized += _anonymize_logins(session, Comment, "author_login", "created_at", meta_cutoff)
-    anonymized += _anonymize_logins(session, Commit, "author_login", "committed_at", meta_cutoff)
-    session.flush()
 
-    purged_members = _purge_withdrawn_ingestion_members(session)
-
-    counts = {
-        "raw_events_deleted": len(raw_rows),
-        "pulse_deleted": len(pulse_rows),
-        "metrics_daily_deleted": len(metric_rows),
-        "summaries_deleted": len(summary_rows),
-        "findings_soft_deleted": len(findings),
-        "logins_anonymized": anonymized,
-        "members_purged": purged_members,
+    zero_counts = {
+        "raw_events_deleted": 0,
+        "pulse_deleted": 0,
+        "metrics_daily_deleted": 0,
+        "summaries_deleted": 0,
+        "findings_soft_deleted": 0,
+        "logins_anonymized": 0,
+        "members_purged": 0,
     }
-    audit = AuditService()
-    if affected_tenants:
-        for tenant_id in sorted(affected_tenants, key=str):
-            audit.append(
-                session,
-                tenant_id=tenant_id,
-                actor_id="system:retention",
-                action="retention.run",
-                resource="retention",
-                request_payload={"run_at": current.isoformat()},
+
+    try:
+        unresolved_legacy_count = _count_unresolved_legacy_withdrawals(session)
+        sweep_tenant_ids, purge_candidates = _discover_retention_work(
+            session,
+            raw_cutoff=raw_cutoff,
+            pulse_cutoff=pulse_cutoff,
+            agg_cutoff=agg_cutoff,
+            finding_cutoff=finding_cutoff,
+            meta_cutoff=meta_cutoff,
+        )
+        if not sweep_tenant_ids:
+            session.rollback()
+            _log_unresolved_legacy_withdrawals(unresolved_legacy_count)
+            return zero_counts
+
+        locked_tenant_ids = lock_tenants(session, sweep_tenant_ids)
+        if not locked_tenant_ids:
+            session.rollback()
+            _log_unresolved_legacy_withdrawals(unresolved_legacy_count)
+            return zero_counts
+        locked_tenant_set = set(locked_tenant_ids)
+        scoped_candidates = [
+            (tenant_id, member_id)
+            for tenant_id, member_id in purge_candidates
+            if tenant_id in locked_tenant_set
+        ]
+        locked_members = lock_members_in_order(session, scoped_candidates)
+        locked_member_keys = {(member.tenant_id, member.id) for member in locked_members}
+
+        affected_tenants: set[uuid.UUID] = set()
+
+        def _track(rows: Any) -> None:
+            for row in rows:
+                affected_tenants.add(row.tenant_id)
+
+        raw_rows = session.exec(
+            select(RawEvent)
+            .where(
+                cast(Any, RawEvent.tenant_id).in_(locked_tenant_ids),
+                cast(Any, RawEvent.received_at) < raw_cutoff,
             )
-    session.commit()
-    return counts
+            .order_by(cast(Any, RawEvent.id).asc())
+            .execution_options(populate_existing=True)
+        ).all()
+        _track(raw_rows)
+        for raw_row in raw_rows:
+            session.delete(raw_row)
+        if raw_rows:
+            session.flush()
+
+        pulse_rows = session.exec(
+            select(PulseResponse)
+            .where(
+                cast(Any, PulseResponse.tenant_id).in_(locked_tenant_ids),
+                cast(Any, PulseResponse.created_at) < pulse_cutoff,
+            )
+            .order_by(cast(Any, PulseResponse.id).asc())
+            .execution_options(populate_existing=True)
+        ).all()
+        _track(pulse_rows)
+        for pulse_row in pulse_rows:
+            session.delete(pulse_row)
+        if pulse_rows:
+            session.flush()
+
+        metric_rows = session.exec(
+            select(MetricDaily)
+            .where(
+                cast(Any, MetricDaily.tenant_id).in_(locked_tenant_ids),
+                MetricDaily.date < agg_cutoff,
+            )
+            .order_by(cast(Any, MetricDaily.id).asc())
+            .execution_options(populate_existing=True)
+        ).all()
+        _track(metric_rows)
+        for metric_row in metric_rows:
+            session.delete(metric_row)
+        if metric_rows:
+            session.flush()
+
+        summary_rows = session.exec(
+            select(Summary)
+            .where(
+                cast(Any, Summary.tenant_id).in_(locked_tenant_ids),
+                Summary.period_end < agg_cutoff,
+            )
+            .order_by(cast(Any, Summary.id).asc())
+            .execution_options(populate_existing=True)
+        ).all()
+        _track(summary_rows)
+        for summary_row in summary_rows:
+            session.delete(summary_row)
+        if summary_rows:
+            session.flush()
+
+        findings = session.exec(
+            select(Finding)
+            .where(
+                cast(Any, Finding.tenant_id).in_(locked_tenant_ids),
+                Finding.deleted_at == None,
+                cast(Any, Finding.detected_at) < finding_cutoff,
+            )
+            .order_by(cast(Any, Finding.id).asc())
+            .execution_options(populate_existing=True)
+        ).all()
+        _track(findings)
+        for finding in findings:
+            finding.deleted_at = current
+            session.add(finding)
+        if findings:
+            session.flush()
+
+        # Run withdrawal purges before 1-year login anonymization and defer
+        # all audit writes until after every row mutation finishes.
+        pending_purge_audits: list[tuple[uuid.UUID, str, dict[str, Any]]] = []
+        purged_members = _purge_withdrawn_ingestion_members(
+            session,
+            locked_member_keys=locked_member_keys,
+            deferred_audits=pending_purge_audits,
+        )
+
+        anonymized = 0
+        anonymized += _anonymize_logins(
+            session,
+            Issue,
+            "author_login",
+            "created_at",
+            meta_cutoff,
+            tenant_ids=locked_tenant_ids,
+        )
+        anonymized += _anonymize_logins(
+            session,
+            PullRequest,
+            "author_login",
+            "created_at",
+            meta_cutoff,
+            tenant_ids=locked_tenant_ids,
+        )
+        anonymized += _anonymize_logins(
+            session,
+            Review,
+            "reviewer_login",
+            "submitted_at",
+            meta_cutoff,
+            tenant_ids=locked_tenant_ids,
+        )
+        anonymized += _anonymize_logins(
+            session,
+            Comment,
+            "author_login",
+            "created_at",
+            meta_cutoff,
+            tenant_ids=locked_tenant_ids,
+        )
+        anonymized += _anonymize_logins(
+            session,
+            Commit,
+            "author_login",
+            "committed_at",
+            meta_cutoff,
+            tenant_ids=locked_tenant_ids,
+        )
+
+        counts = {
+            "raw_events_deleted": len(raw_rows),
+            "pulse_deleted": len(pulse_rows),
+            "metrics_daily_deleted": len(metric_rows),
+            "summaries_deleted": len(summary_rows),
+            "findings_soft_deleted": len(findings),
+            "logins_anonymized": anonymized,
+            "members_purged": purged_members,
+        }
+
+        audits_by_tenant: dict[uuid.UUID, list[tuple[str, dict[str, Any]]]] = {}
+        for tenant_id, resource, payload in pending_purge_audits:
+            audits_by_tenant.setdefault(tenant_id, []).append((resource, payload))
+        audit_tenant_ids = sorted(affected_tenants | set(audits_by_tenant), key=str)
+        if audit_tenant_ids:
+            audit = AuditService()
+            for tenant_id in audit_tenant_ids:
+                for resource, payload in audits_by_tenant.get(tenant_id, ()):
+                    audit.append(
+                        session,
+                        tenant_id=tenant_id,
+                        actor_id="system:retention",
+                        action="member.personal_data_purged",
+                        resource=resource,
+                        request_payload=payload,
+                    )
+                if tenant_id in affected_tenants:
+                    audit.append(
+                        session,
+                        tenant_id=tenant_id,
+                        actor_id="system:retention",
+                        action="retention.run",
+                        resource="retention",
+                        request_payload={"run_at": current.isoformat()},
+                    )
+
+        session.commit()
+        _log_unresolved_legacy_withdrawals(unresolved_legacy_count)
+        return counts
+    except Exception:
+        session.rollback()
+        raise
 
 
 def purge_member_pulse_responses(
@@ -693,8 +986,10 @@ def execute_member_purge(
     allow_multiple_pending: bool = False,
     skip_ambiguous_legacy: bool = True,
     commit: bool = True,
+    deferred_audits: list[tuple[uuid.UUID, str, dict[str, Any]]] | None = None,
+    _locked: bool = False,
 ) -> tuple[str, dict[str, int]]:
-    """Run an ADR-013 member purge under a per-member row lock.
+    """Run an ADR-013 member purge under deterministic tenant and member locks.
 
     Consent-scoped callers (worker, inline fallback, retention sweep) share
     ``ingestion_purge_eligibility`` and default to
@@ -712,93 +1007,120 @@ def execute_member_purge(
         "logins_anonymized": 0,
         "consents_withdrawn": 0,
     }
-    member = lock_member(session, tenant_id, member_id)
-    if member is None:
-        raise ValueError("member not found in tenant")
-
-    consent_scoped = (
-        require_withdrawn_ingestion or expected_withdrawn_consent_id is not None
-    )
-    if consent_scoped:
-        eligibility = ingestion_purge_eligibility(
-            session,
-            tenant_id,
-            member_id,
-            expected_withdrawn_consent_id=expected_withdrawn_consent_id,
-            allow_multiple_pending=allow_multiple_pending,
-            member_active=member.active,
-            skip_ambiguous_legacy=skip_ambiguous_legacy,
-            version=CONSENT_VERSION,
-        )
-        if eligibility == "regranted":
-            return "skipped_regranted", zero_counts
-        if eligibility == "already_purged":
-            return "skipped_already_purged", zero_counts
-        if eligibility == "ambiguous_legacy":
-            return "skipped_ambiguous_legacy", zero_counts
-        if eligibility == "ambiguous":
-            return "skipped_ambiguous", zero_counts
-        if eligibility != "withdrawn":
-            return "skipped_stale", zero_counts
-
-    pending_conditions: list[Any] = [
-        Consent.tenant_id == tenant_id,
-        Consent.member_id == member_id,
-        Consent.scope_item == INGESTION_CONSENT_SCOPE,
-        Consent.consent_version == CONSENT_VERSION,
-        Consent.withdrawn_at != None,
-        Consent.purged_at == None,
-    ]
-    if not skip_ambiguous_legacy and expected_withdrawn_consent_id is not None:
-        # Explicit operator execute_purge may stamp ONLY the targeted legacy row
-        # alongside ordinary pending rows; untargeted legacy siblings stay untouched.
-        pending_conditions.append(
-            or_(
-                cast(Any, Consent.legacy_unreconciled) == False,
-                cast(Any, Consent.id) == expected_withdrawn_consent_id,
-            )
-        )
-    else:
-        pending_conditions.append(Consent.legacy_unreconciled == False)
-    pending_ingestion = list(
-        session.exec(
-            select(Consent)
-            .where(*pending_conditions)
-            .execution_options(populate_existing=True)
-        ).all()
-    )
-
-    withdrawn_login = _withdrawn_login(member_id)
-    tenant_pulse_rows = session.exec(
-        select(PulseResponse).where(PulseResponse.tenant_id == tenant_id)
-    ).all()
-    keys = {
-        respondent_key_for(member_id, row.week_start) for row in tenant_pulse_rows
-    }
-    doomed = [row for row in tenant_pulse_rows if row.respondent_key in keys]
-    consents = list(
-        session.exec(
-            select(Consent)
-            .where(
-                Consent.tenant_id == tenant_id,
-                Consent.member_id == member_id,
-                Consent.withdrawn_at == None,
-            )
-            .execution_options(populate_existing=True)
-        ).all()
-    )
-    if (
-        not consent_scoped
-        and not member.active
-        and member.login == withdrawn_login
-        and member.display_name is None
-        and not doomed
-        and not consents
-        and not pending_ingestion
-    ):
-        return "skipped_already_purged", zero_counts
-
     try:
+        if _locked:
+            member = session.exec(
+                select(Member)
+                .where(Member.id == member_id, Member.tenant_id == tenant_id)
+                .execution_options(populate_existing=True)
+            ).first()
+        else:
+            lock_tenants(session, [tenant_id])
+            member = lock_member(session, tenant_id, member_id)
+        if member is None:
+            if commit:
+                session.rollback()
+            raise ValueError("member not found in tenant")
+
+        consent_scoped = (
+            require_withdrawn_ingestion or expected_withdrawn_consent_id is not None
+        )
+        if consent_scoped:
+            eligibility = ingestion_purge_eligibility(
+                session,
+                tenant_id,
+                member_id,
+                expected_withdrawn_consent_id=expected_withdrawn_consent_id,
+                allow_multiple_pending=allow_multiple_pending,
+                member_active=member.active,
+                skip_ambiguous_legacy=skip_ambiguous_legacy,
+                version=CONSENT_VERSION,
+            )
+            if eligibility == "regranted":
+                if commit:
+                    session.rollback()
+                return "skipped_regranted", zero_counts
+            if eligibility == "already_purged":
+                if commit:
+                    session.rollback()
+                return "skipped_already_purged", zero_counts
+            if eligibility == "ambiguous_legacy":
+                if commit:
+                    session.rollback()
+                return "skipped_ambiguous_legacy", zero_counts
+            if eligibility == "ambiguous":
+                if commit:
+                    session.rollback()
+                return "skipped_ambiguous", zero_counts
+            if eligibility != "withdrawn":
+                if commit:
+                    session.rollback()
+                return "skipped_stale", zero_counts
+
+        pending_conditions: list[Any] = [
+            Consent.tenant_id == tenant_id,
+            Consent.member_id == member_id,
+            Consent.scope_item == INGESTION_CONSENT_SCOPE,
+            Consent.consent_version == CONSENT_VERSION,
+            Consent.withdrawn_at != None,
+            Consent.purged_at == None,
+        ]
+        if not skip_ambiguous_legacy and expected_withdrawn_consent_id is not None:
+            # Explicit operator execute_purge may stamp ONLY the targeted legacy row
+            # alongside ordinary pending rows; untargeted legacy siblings stay untouched.
+            pending_conditions.append(
+                or_(
+                    cast(Any, Consent.legacy_unreconciled) == False,
+                    cast(Any, Consent.id) == expected_withdrawn_consent_id,
+                )
+            )
+        else:
+            pending_conditions.append(Consent.legacy_unreconciled == False)
+        pending_ingestion = list(
+            session.exec(
+                select(Consent)
+                .where(*pending_conditions)
+                .order_by(cast(Any, Consent.id).asc())
+                .execution_options(populate_existing=True)
+            ).all()
+        )
+
+        withdrawn_login = _withdrawn_login(member_id)
+        tenant_pulse_rows = session.exec(
+            select(PulseResponse)
+            .where(PulseResponse.tenant_id == tenant_id)
+            .order_by(cast(Any, PulseResponse.id).asc())
+            .execution_options(populate_existing=True)
+        ).all()
+        keys = {
+            respondent_key_for(member_id, row.week_start) for row in tenant_pulse_rows
+        }
+        doomed = [row for row in tenant_pulse_rows if row.respondent_key in keys]
+        consents = list(
+            session.exec(
+                select(Consent)
+                .where(
+                    Consent.tenant_id == tenant_id,
+                    Consent.member_id == member_id,
+                    Consent.withdrawn_at == None,
+                )
+                .order_by(cast(Any, Consent.id).asc())
+                .execution_options(populate_existing=True)
+            ).all()
+        )
+        if (
+            not consent_scoped
+            and not member.active
+            and member.login == withdrawn_login
+            and member.display_name is None
+            and not doomed
+            and not consents
+            and not pending_ingestion
+        ):
+            if commit:
+                session.rollback()
+            return "skipped_already_purged", zero_counts
+
         login = member.login
         pulse_deleted = 0
         if doomed:
@@ -818,14 +1140,20 @@ def execute_member_purge(
             column = getattr(model, login_attr)
             tenant_column = cast(Any, model.tenant_id)
             matched = session.exec(
-                select(model).where(tenant_column == tenant_id, column == login)
+                select(model)
+                .where(tenant_column == tenant_id, column == login)
+                .order_by(cast(Any, model.id).asc())
+                .execution_options(populate_existing=True)
             ).all()
             touched: dict[uuid.UUID, Any] = {
                 cast(Any, item).id: item for item in matched
             }
             if clears_assignees:
                 candidates = session.exec(
-                    select(model).where(tenant_column == tenant_id)
+                    select(model)
+                    .where(tenant_column == tenant_id)
+                    .order_by(cast(Any, model.id).asc())
+                    .execution_options(populate_existing=True)
                 ).all()
                 for item in candidates:
                     assignees = list(cast(Any, item).assignee_logins or [])
@@ -834,12 +1162,14 @@ def execute_member_purge(
                             entry for entry in assignees if entry != login
                         ]
                         touched[cast(Any, item).id] = item
-            for item in touched.values():
+            for item_id in sorted(touched):
+                item = touched[item_id]
                 if getattr(item, login_attr) == login:
                     setattr(item, login_attr, None)
                 session.add(item)
+            if touched:
+                session.flush()
             anonymized += len(touched)
-        session.flush()
 
         now = utcnow()
         stamped_ingestion_ids: list[str] = []
@@ -873,20 +1203,24 @@ def execute_member_purge(
             audit_payload["triggered_by_consent_id"] = str(
                 expected_withdrawn_consent_id
             )
-        AuditService().append(
-            session,
-            tenant_id=tenant_id,
-            actor_id="system:retention",
-            action="member.personal_data_purged",
-            resource=f"member:{member_id}",
-            request_payload=audit_payload,
-        )
+        if deferred_audits is not None:
+            deferred_audits.append((tenant_id, f"member:{member_id}", audit_payload))
+        else:
+            AuditService().append(
+                session,
+                tenant_id=tenant_id,
+                actor_id="system:retention",
+                action="member.personal_data_purged",
+                resource=f"member:{member_id}",
+                request_payload=audit_payload,
+            )
         if commit:
             session.commit()
         else:
             session.flush()
     except Exception:
-        session.rollback()
+        if commit:
+            session.rollback()
         raise
     return "purged", {
         "pulse_deleted": pulse_deleted,
