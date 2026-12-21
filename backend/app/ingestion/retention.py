@@ -361,8 +361,12 @@ def reconcile_legacy_withdrawal(
     if consent.scope_item != INGESTION_CONSENT_SCOPE:
         raise ValueError("reconciliation applies only to ingestion consents")
 
-    lock_tenants(session, [tenant_id])
-    member = lock_member(session, tenant_id, consent.member_id)
+    try:
+        lock_tenants(session, [tenant_id])
+        member = lock_member(session, tenant_id, consent.member_id)
+    except Exception:
+        session.rollback()
+        raise
     if member is None:
         session.rollback()
         raise ValueError("member not found in tenant")
