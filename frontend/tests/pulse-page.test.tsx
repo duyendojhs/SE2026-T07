@@ -99,7 +99,8 @@ describe("pulse survey page", () => {
         if (aggregateCalls === 1) {
           return {
             body: makeAggregate({
-              respondents: 2,
+              // ADR-011: the server withholds counts below the floor as null.
+              respondents: null,
               suppressed: true,
               questions: {
                 satisfaction: { mean: null, suppressed: true },

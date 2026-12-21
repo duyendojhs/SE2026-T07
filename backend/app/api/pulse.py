@@ -133,9 +133,13 @@ def pulse_aggregate(
             questions[question] = {"mean": round(mean, 3), "suppressed": False}
         else:
             questions[question] = {"mean": None, "suppressed": True}
+    # ADR-011: below the reporting floor the API never discloses exact
+    # respondent counts of 1 or 2. `None` means "suppressed, count withheld";
+    # 0 is safe to disclose because it only says "nobody answered".
+    respondents: int | None = n if n == 0 or n >= AGGREGATE_MIN_N else None
     return {
         "week_start": week.isoformat(),
-        "respondents": n,
+        "respondents": respondents,
         "suppressed": n < AGGREGATE_MIN_N,
         "questions": questions,
     }
