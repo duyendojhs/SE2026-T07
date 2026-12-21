@@ -1,9 +1,13 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import PulsePage from "@/app/(workspace)/pulse/page";
 import type { SessionResult } from "@/shared/api/session";
-import type { MePayload, PulseSubmitResponse } from "@/shared/api/types";
+import type {
+  MePayload,
+  PulseAggregatePayload,
+  PulseSubmitResponse,
+} from "@/shared/api/types";
 import { jsonBody, ME_READY, stubApi } from "./mockApi";
 
 const mockUseMeOverride = vi.hoisted(() => ({
@@ -37,6 +41,22 @@ function deferredResponse<T>() {
   };
 }
 
+function makeAggregate(
+  overrides: Partial<PulseAggregatePayload> = {},
+): PulseAggregatePayload {
+  return {
+    week_start: "2026-12-21",
+    respondents: 3,
+    suppressed: false,
+    questions: {
+      satisfaction: { mean: 4.0, suppressed: false },
+      learning: { mean: 3.333, suppressed: false },
+      support: { mean: 4.667, suppressed: false },
+    },
+    ...overrides,
+  };
+}
+
 async function selectRating(
   user: ReturnType<typeof userEvent.setup>,
   question: string,
@@ -49,7 +69,7 @@ async function selectRating(
   );
 }
 
-describe("pulse survey submission", () => {
+describe("pulse survey page", () => {
   afterEach(() => {
     mockUseMeOverride.fn = null;
     if (
@@ -68,11 +88,29 @@ describe("pulse survey submission", () => {
     vi.unstubAllGlobals();
   });
 
-  it("validates missing answers, moves focus, submits exact payload, and avoids storage or UUID echo", async () => {
+  it("starts with no preselected answers, validates missing questions, submits exact payload, clears answers, and refreshes aggregates", async () => {
+    let aggregateCalls = 0;
     let capturedBody: unknown = null;
     const receiptId = "99999999-8888-7777-6666-555555555555";
     const fetchMock = stubApi({
       "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/pulse/aggregate": () => {
+        aggregateCalls += 1;
+        if (aggregateCalls === 1) {
+          return {
+            body: makeAggregate({
+              respondents: 2,
+              suppressed: true,
+              questions: {
+                satisfaction: { mean: null, suppressed: true },
+                learning: { mean: null, suppressed: true },
+                support: { mean: null, suppressed: true },
+              },
+            }),
+          };
+        }
+        return { body: makeAggregate({ respondents: 3, suppressed: false }) };
+      },
       "POST /api/v1/tenants/acme/pulse/responses": (init) => {
         capturedBody = jsonBody(init);
         return {
@@ -89,12 +127,21 @@ describe("pulse survey submission", () => {
     const user = userEvent.setup();
     render(<PulsePage />);
 
-    const radios = await screen.findAllByRole("radio");
+    expect(
+      await screen.findByText(/Results hidden for privacy/i),
+    ).toBeInTheDocument();
+    // Exact count of 2 must NOT be displayed.
+    expect(screen.getByText(/Fewer than 3 responses/i)).toBeInTheDocument();
+    expect(screen.queryByText(/\b2 respondents?\b/i)).toBeNull();
+
+    // No preselected radio controls.
+    const radios = screen.getAllByRole("radio");
     expect(radios).toHaveLength(15);
     for (const radio of radios) {
       expect(radio).not.toBeChecked();
     }
 
+    // Submitting incomplete form shows validation error, moves focus, and never calls POST.
     await selectRating(user, "Overall satisfaction", 1);
     await user.click(
       screen.getByRole("button", { name: "Submit weekly pulse" }),
@@ -109,6 +156,7 @@ describe("pulse survey submission", () => {
       fetchMock.mock.calls.some((call) => call[1]?.method === "POST"),
     ).toBe(false);
 
+    // Complete with minimum (1) and maximum (5) values.
     await selectRating(user, "Learning & growth", 5);
     await selectRating(user, "Support & collaboration", 1);
     await user.click(
@@ -121,6 +169,7 @@ describe("pulse survey submission", () => {
       ),
     ).toBeInTheDocument();
     expect(capturedBody).toEqual({ satisfaction: 1, learning: 5, support: 1 });
+    // Raw receipt UUID and submitted answer values are never echoed or stored.
     expect(document.body.textContent).not.toContain(receiptId);
     if (typeof localStorage !== "undefined") {
       expect(localStorage.length).toBe(0);
@@ -129,6 +178,16 @@ describe("pulse survey submission", () => {
       expect(sessionStorage.length).toBe(0);
     }
     expect(window.location.search).toBe("");
+
+    // Aggregate refreshes automatically to n=3.
+    expect(await screen.findByText("3 respondents")).toBeInTheDocument();
+    expect(screen.getByText("4.00 / 5")).toBeInTheDocument();
+    expect(screen.getByText("3.33 / 5")).toBeInTheDocument();
+    expect(screen.getByText("4.67 / 5")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Small sample \(3–5 respondents\)/i),
+    ).toBeInTheDocument();
+    // Form locks after submission.
     expect(
       screen.queryByRole("button", { name: "Submit weekly pulse" }),
     ).toBeNull();
@@ -137,6 +196,7 @@ describe("pulse survey submission", () => {
   it("prevents duplicate clicks while submitting and handles HTTP 409 clearly", async () => {
     const postDeferred = deferredResponse<PulseSubmitResponse>();
     let postCalls = 0;
+
     vi.stubGlobal(
       "fetch",
       vi.fn((input: string | URL | Request, init?: RequestInit) => {
@@ -147,6 +207,16 @@ describe("pulse survey submission", () => {
               status: 200,
               headers: { "Content-Type": "application/json" },
             }),
+          );
+        }
+        if (url.pathname === "/api/v1/tenants/acme/pulse/aggregate") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify(
+                makeAggregate({ respondents: 6, suppressed: false }),
+              ),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            ),
           );
         }
         if (
@@ -162,7 +232,8 @@ describe("pulse survey submission", () => {
 
     const user = userEvent.setup();
     render(<PulsePage />);
-    await screen.findByRole("button", { name: "Submit weekly pulse" });
+    expect(await screen.findByText("6 respondents")).toBeInTheDocument();
+    expect(screen.queryByText(/Small sample/i)).toBeNull();
 
     await selectRating(user, "Overall satisfaction", 5);
     await selectRating(user, "Learning & growth", 5);
@@ -189,12 +260,20 @@ describe("pulse survey submission", () => {
         /You have already submitted a pulse response for this week/i,
       ),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Submit weekly pulse" }),
+    ).toBeNull();
   });
 
-  it("treats viewer and unknown roles as read-only", async () => {
+  it("handles viewer and unknown roles as read-only while still showing eligible aggregates", async () => {
     for (const role of ["viewer", null] as const) {
       const me: MePayload = { ...ME_READY, role };
-      stubApi({ "GET /api/v1/me": () => ({ body: me }) });
+      stubApi({
+        "GET /api/v1/me": () => ({ body: me }),
+        "GET /api/v1/tenants/acme/pulse/aggregate": () => ({
+          body: makeAggregate({ respondents: 4, suppressed: false }),
+        }),
+      });
       const { unmount } = render(<PulsePage />);
       expect(
         await screen.findByText(
@@ -205,12 +284,13 @@ describe("pulse survey submission", () => {
         screen.queryByRole("button", { name: "Submit weekly pulse" }),
       ).toBeNull();
       expect(screen.queryAllByRole("radio")).toHaveLength(0);
+      expect(screen.getByText("4 respondents")).toBeInTheDocument();
       unmount();
     }
   });
 
-  it("handles 401, 403, 422, 500, and network error safely without leaking backend details", async () => {
-    let mode: "network" | "422" | "403" | "401" | "500" | "201" = "network";
+  it("handles 401, 403, 422, and network error retry without losing selections", async () => {
+    let mode: "network" | "422" | "403" | "401" | "201" = "network";
     vi.stubGlobal(
       "fetch",
       vi.fn((input: string | URL | Request, init?: RequestInit) => {
@@ -221,6 +301,24 @@ describe("pulse survey submission", () => {
               status: 200,
               headers: { "Content-Type": "application/json" },
             }),
+          );
+        }
+        if (url.pathname === "/api/v1/tenants/acme/pulse/aggregate") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify(
+                makeAggregate({
+                  respondents: 0,
+                  suppressed: true,
+                  questions: {
+                    satisfaction: { mean: null, suppressed: true },
+                    learning: { mean: null, suppressed: true },
+                    support: { mean: null, suppressed: true },
+                  },
+                }),
+              ),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            ),
           );
         }
         if (
@@ -263,17 +361,6 @@ describe("pulse survey submission", () => {
               ),
             );
           }
-          if (mode === "500") {
-            return Promise.resolve(
-              new Response(
-                JSON.stringify({ detail: "synthetic-submit-internal-detail" }),
-                {
-                  status: 500,
-                  headers: { "Content-Type": "application/json" },
-                },
-              ),
-            );
-          }
           return Promise.resolve(
             new Response(
               JSON.stringify({
@@ -291,11 +378,14 @@ describe("pulse survey submission", () => {
 
     const user = userEvent.setup();
     render(<PulsePage />);
-    await screen.findByRole("button", { name: "Submit weekly pulse" });
+    expect(
+      await screen.findByText(/No responses recorded yet/i),
+    ).toBeInTheDocument();
 
     await selectRating(user, "Overall satisfaction", 4);
     await selectRating(user, "Learning & growth", 3);
     await selectRating(user, "Support & collaboration", 5);
+
     const submitBtn = screen.getByRole("button", {
       name: "Submit weekly pulse",
     });
@@ -304,6 +394,7 @@ describe("pulse survey submission", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       /Network error: the backend could not be reached/i,
     );
+    // Selections retained so the user can retry.
     expect(
       screen.getByRole("radio", { name: /^Overall satisfaction: 4 —/ }),
     ).toBeChecked();
@@ -329,34 +420,292 @@ describe("pulse survey submission", () => {
       screen.getByRole("link", { name: /Sign in with GitHub/i }),
     ).toBeInTheDocument();
 
-    mode = "500";
-    await user.click(submitBtn);
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      /Could not submit your pulse response right now/i,
-    );
-    expect(document.body.textContent).not.toContain(
-      "synthetic-submit-internal-detail",
-    );
-
     mode = "201";
     await user.click(submitBtn);
     expect(await screen.findByText(/has been recorded/i)).toBeInTheDocument();
   });
 
-  it("resets draft and ignores delayed POST when identity or role changes within same tenant", async () => {
-    const firstPost = deferredResponse<PulseSubmitResponse>();
-    let currentMe: MePayload = { ...ME_READY };
+  it("fails closed on contradictory/malformed aggregate payloads, hides per-question null means, and retries cleanly", async () => {
+    let calls = 0;
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/pulse/aggregate": () => {
+        calls += 1;
+        if (calls === 1) {
+          // Contradictory: respondents=2 with suppressed=false
+          return {
+            body: {
+              ...makeAggregate({
+                respondents: 2,
+                suppressed: false,
+                questions: {
+                  satisfaction: { mean: 1.5, suppressed: false },
+                  learning: { mean: 2.0, suppressed: false },
+                  support: { mean: 2.5, suppressed: false },
+                },
+              }),
+              respondent_key: "must-never-render",
+            },
+          };
+        }
+        return {
+          body: makeAggregate({
+            respondents: 4,
+            suppressed: false,
+            questions: {
+              satisfaction: { mean: 4.25, suppressed: false },
+              learning: { mean: null, suppressed: false },
+              support: { mean: 3.0, suppressed: true },
+            },
+          }),
+        };
+      },
+    });
+    const user = userEvent.setup();
+    render(<PulsePage />);
+    expect(
+      await screen.findByText(/failed privacy or format checks/i),
+    ).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("1.50");
+    expect(document.body.textContent).not.toContain("must-never-render");
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("4 respondents")).toBeInTheDocument();
+    expect(screen.getByText("4.25 / 5")).toBeInTheDocument();
+    expect(screen.getAllByText("Hidden for privacy")).toHaveLength(2);
+    expect(screen.queryByText("0.00 / 5")).toBeNull();
+  });
+
+  it("hides team averages without claiming fewer than 3 when server suppresses n>=3", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/pulse/aggregate": () => ({
+        body: makeAggregate({
+          respondents: 4,
+          suppressed: true,
+          questions: {
+            satisfaction: { mean: null, suppressed: true },
+            learning: { mean: null, suppressed: true },
+            support: { mean: null, suppressed: true },
+          },
+        }),
+      }),
+    });
+    render(<PulsePage />);
+    expect(
+      await screen.findByText(
+        "Team averages for this week are hidden for privacy.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Fewer than 3/i)).toBeNull();
+  });
+
+  it("resets transient answers, confirmation state, and ignores delayed stale responses on in-place tenant switch", async () => {
+    const acmePostDeferred = deferredResponse<PulseSubmitResponse>();
+    const acmeAggDeferred = deferredResponse<PulseAggregatePayload>();
+    let activeSlug = "acme";
     mockUseMeOverride.fn = () => ({
-      state: { status: "ready", me: { ...currentMe, tenant_slug: "acme" } },
+      state: {
+        status: "ready",
+        me: { ...ME_READY, tenant_slug: activeSlug },
+      },
       reload: () => {},
     });
+
     vi.stubGlobal(
       "fetch",
-      vi.fn(() => firstPost.promise),
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(String(input), "http://localhost");
+        if (url.pathname === "/api/v1/tenants/acme/pulse/aggregate") {
+          return acmeAggDeferred.promise;
+        }
+        if (
+          url.pathname === "/api/v1/tenants/acme/pulse/responses" &&
+          init?.method === "POST"
+        ) {
+          return acmePostDeferred.promise;
+        }
+        if (url.pathname === "/api/v1/tenants/beta/pulse/aggregate") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify(
+                makeAggregate({
+                  week_start: "2026-12-14",
+                  respondents: 5,
+                  suppressed: false,
+                  questions: {
+                    satisfaction: { mean: 3.0, suppressed: false },
+                    learning: { mean: 3.0, suppressed: false },
+                    support: { mean: 3.0, suppressed: false },
+                  },
+                }),
+              ),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            ),
+          );
+        }
+        return Promise.resolve(new Response("{}", { status: 404 }));
+      }),
     );
 
     const user = userEvent.setup();
     const { rerender } = render(<PulsePage />);
+
+    await selectRating(user, "Overall satisfaction", 2);
+    await selectRating(user, "Learning & growth", 2);
+    await selectRating(user, "Support & collaboration", 2);
+    await user.click(
+      screen.getByRole("button", { name: "Submit weekly pulse" }),
+    );
+    expect(screen.getByRole("button", { name: "Submitting…" })).toBeDisabled();
+
+    // Switch tenant in place before acme POST and GET finish.
+    activeSlug = "beta";
+    rerender(<PulsePage />);
+
+    expect(await screen.findByText("5 respondents")).toBeInTheDocument();
+    expect(screen.getByText(/Week of 2026-12-14/i)).toBeInTheDocument();
+    // Answers cleared and submit button unlocked for beta.
+    for (const radio of screen.getAllByRole("radio")) {
+      expect(radio).not.toBeChecked();
+    }
+    expect(
+      screen.getByRole("button", { name: "Submit weekly pulse" }),
+    ).toBeEnabled();
+
+    // Delayed acme GET and POST resolve after switch -> must NOT leak into beta.
+    await act(async () => {
+      acmeAggDeferred.resolveJson(
+        makeAggregate({
+          week_start: "2026-11-30",
+          respondents: 9,
+          suppressed: false,
+        }),
+      );
+      acmePostDeferred.resolveJson(
+        {
+          id: "22222222-2222-2222-2222-222222222222",
+          week_start: "2026-11-30",
+          submitted: true,
+        },
+        201,
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByText("5 respondents")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("9 respondents")).toBeNull();
+    expect(screen.queryByText(/2026-11-30/i)).toBeNull();
+    expect(screen.queryByText(/has been recorded/i)).toBeNull();
+  });
+
+  it("supports keyboard focus and selection across radio groups", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/pulse/aggregate": () => ({
+        body: makeAggregate({
+          respondents: 1,
+          suppressed: true,
+          questions: {
+            satisfaction: { mean: null, suppressed: true },
+            learning: { mean: null, suppressed: true },
+            support: { mean: null, suppressed: true },
+          },
+        }),
+      }),
+    });
+    const user = userEvent.setup();
+    render(<PulsePage />);
+    await screen.findByText(/Results hidden for privacy/i);
+    // Exact count of 1 must NOT be exposed.
+    expect(screen.queryByText(/\b1 respondent\b/i)).toBeNull();
+
+    const firstGroup = screen.getByRole("group", {
+      name: /1\. Overall satisfaction/i,
+    });
+    const secondGroup = screen.getByRole("group", {
+      name: /2\. Learning & growth/i,
+    });
+    const thirdGroup = screen.getByRole("group", {
+      name: /3\. Support & collaboration/i,
+    });
+    const firstRadio = within(firstGroup).getByRole("radio", {
+      name: /1 — Very low/i,
+    });
+    firstRadio.focus();
+    await user.keyboard(" ");
+    expect(firstRadio).toBeChecked();
+
+    const secondRadio = within(secondGroup).getByRole("radio", {
+      name: /3 — Neutral/i,
+    });
+    secondRadio.focus();
+    await user.keyboard(" ");
+    expect(secondRadio).toBeChecked();
+
+    const thirdRadio = within(thirdGroup).getByRole("radio", {
+      name: /5 — Very high/i,
+    });
+    thirdRadio.focus();
+    await user.keyboard(" ");
+    expect(thirdRadio).toBeChecked();
+
+    const submitBtn = screen.getByRole("button", {
+      name: "Submit weekly pulse",
+    });
+    submitBtn.focus();
+    expect(submitBtn).toHaveFocus();
+  });
+
+  it("resets draft, confirmation, errors, pending state, and ignores delayed responses when identity changes within the same tenant", async () => {
+    const firstUserPost = deferredResponse<PulseSubmitResponse>();
+    const firstUserAgg = deferredResponse<PulseAggregatePayload>();
+    let currentMe: MePayload = { ...ME_READY };
+    mockUseMeOverride.fn = () => ({
+      state: {
+        status: "ready",
+        me: { ...currentMe, tenant_slug: "acme" },
+      },
+      reload: () => {},
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(String(input), "http://localhost");
+        if (url.pathname === "/api/v1/tenants/acme/pulse/aggregate") {
+          return currentMe.member_id === "member-1"
+            ? firstUserAgg.promise
+            : Promise.resolve(
+                new Response(
+                  JSON.stringify(
+                    makeAggregate({
+                      week_start: "2026-12-21",
+                      respondents: 4,
+                      suppressed: false,
+                    }),
+                  ),
+                  {
+                    status: 200,
+                    headers: { "Content-Type": "application/json" },
+                  },
+                ),
+              );
+        }
+        if (
+          url.pathname === "/api/v1/tenants/acme/pulse/responses" &&
+          init?.method === "POST"
+        ) {
+          return firstUserPost.promise;
+        }
+        return Promise.resolve(new Response("{}", { status: 404 }));
+      }),
+    );
+
+    const user = userEvent.setup();
+    const { rerender } = render(<PulsePage />);
+
+    // First user fills answers and starts a pending POST in tenant "acme".
     await selectRating(user, "Overall satisfaction", 1);
     await selectRating(user, "Learning & growth", 2);
     await selectRating(user, "Support & collaboration", 3);
@@ -365,6 +714,7 @@ describe("pulse survey submission", () => {
     );
     expect(screen.getByRole("button", { name: "Submitting…" })).toBeDisabled();
 
+    // Switch authenticated identity inside the SAME tenant "acme".
     currentMe = {
       ...ME_READY,
       github_id: 99,
@@ -373,13 +723,26 @@ describe("pulse survey submission", () => {
       role: "member",
     };
     rerender(<PulsePage />);
+
+    // Previous answers and pending state are gone immediately.
+    expect(await screen.findByText("4 respondents")).toBeInTheDocument();
     expect(screen.queryAllByRole("radio", { checked: true })).toHaveLength(0);
     expect(
       screen.getByRole("button", { name: "Submit weekly pulse" }),
     ).toBeEnabled();
+    expect(document.body.textContent).not.toContain("member-2");
+    expect(document.body.textContent).not.toContain("second-member");
 
+    // Delayed responses from first user must NOT leak into second user's view.
     await act(async () => {
-      firstPost.resolveJson(
+      firstUserAgg.resolveJson(
+        makeAggregate({
+          week_start: "2026-11-16",
+          respondents: 8,
+          suppressed: false,
+        }),
+      );
+      firstUserPost.resolveJson(
         {
           id: "33333333-3333-3333-3333-333333333333",
           week_start: "2026-11-16",
@@ -388,24 +751,43 @@ describe("pulse survey submission", () => {
         201,
       );
     });
+    await waitFor(() => {
+      expect(screen.getByText("4 respondents")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("8 respondents")).toBeNull();
+    expect(screen.queryByText(/2026-11-16/i)).toBeNull();
     expect(screen.queryByText(/has been recorded/i)).toBeNull();
 
+    // Switching to viewer within the same tenant clears draft and enforces read-only.
+    await selectRating(user, "Overall satisfaction", 4);
     currentMe = { ...currentMe, role: "viewer" };
     rerender(<PulsePage />);
+    expect(
+      screen.getByText(
+        /Your role can review team aggregates but cannot submit/i,
+      ),
+    ).toBeInTheDocument();
     expect(screen.queryAllByRole("radio")).toHaveLength(0);
+    expect(
+      screen.queryByRole("button", { name: "Submit weekly pulse" }),
+    ).toBeNull();
   });
 
-  it("rejects negative, malformed, or invalid-week receipts without false confirmation", async () => {
-    for (const receipt of [
+  it("does not confirm submission on negative, malformed, or invalid-week receipts and never auto-resubmits", async () => {
+    const badReceipts: unknown[] = [
       { submitted: false, week_start: "2026-12-21" },
       { submitted: "true", week_start: "2026-12-21" },
       {},
       { submitted: true, week_start: "2026-02-31" },
       null,
-    ]) {
+    ];
+    for (const receipt of badReceipts) {
       let postCalls = 0;
       stubApi({
         "GET /api/v1/me": () => ({ body: ME_READY }),
+        "GET /api/v1/tenants/acme/pulse/aggregate": () => ({
+          body: makeAggregate({ respondents: 4, suppressed: false }),
+        }),
         "POST /api/v1/tenants/acme/pulse/responses": () => {
           postCalls += 1;
           return { status: 201, body: receipt };
@@ -413,7 +795,7 @@ describe("pulse survey submission", () => {
       });
       const user = userEvent.setup();
       const { unmount } = render(<PulsePage />);
-      await screen.findByRole("button", { name: "Submit weekly pulse" });
+      await screen.findByText("4 respondents");
       await selectRating(user, "Overall satisfaction", 3);
       await selectRating(user, "Learning & growth", 4);
       await selectRating(user, "Support & collaboration", 5);
@@ -425,22 +807,51 @@ describe("pulse survey submission", () => {
       );
       expect(screen.queryByText(/has been recorded/i)).toBeNull();
       expect(postCalls).toBe(1);
+      expect(
+        screen.getByRole("button", { name: "Submit weekly pulse" }),
+      ).toBeEnabled();
       unmount();
     }
   });
 
-  it("supports keyboard focus and selection across radio groups", async () => {
-    stubApi({ "GET /api/v1/me": () => ({ body: ME_READY }) });
+  it("shows safe contextual error messages without echoing arbitrary backend error details", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/pulse/aggregate": () => ({
+        status: 500,
+        body: { detail: "synthetic-aggregate-internal-detail" },
+      }),
+      "POST /api/v1/tenants/acme/pulse/responses": () => ({
+        status: 500,
+        body: { detail: "synthetic-submit-internal-detail" },
+      }),
+    });
     const user = userEvent.setup();
     render(<PulsePage />);
-    const firstGroup = await screen.findByRole("group", {
-      name: /1\. Overall satisfaction/i,
-    });
-    const firstRadio = within(firstGroup).getByRole("radio", {
-      name: /1 — Very low/i,
-    });
-    firstRadio.focus();
-    await user.keyboard(" ");
-    expect(firstRadio).toBeChecked();
+    expect(
+      await screen.findByText(/Could not load team pulse results right now/i),
+    ).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain(
+      "synthetic-aggregate-internal-detail",
+    );
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+
+    await selectRating(user, "Overall satisfaction", 3);
+    await selectRating(user, "Learning & growth", 3);
+    await selectRating(user, "Support & collaboration", 3);
+    await user.click(
+      screen.getByRole("button", { name: "Submit weekly pulse" }),
+    );
+    expect(
+      await screen.findByText(
+        /Could not submit your pulse response right now/i,
+      ),
+    ).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain(
+      "synthetic-submit-internal-detail",
+    );
+    expect(
+      screen.getByRole("radio", { name: /^Overall satisfaction: 3 —/ }),
+    ).toBeChecked();
   });
 });

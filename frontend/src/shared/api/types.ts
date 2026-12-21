@@ -147,3 +147,15 @@ export interface PulseSubmitResponse {
   week_start: string;
   submitted: boolean;
 }
+
+export interface PulseQuestionAggregate {
+  mean: number | null;
+  suppressed: boolean;
+}
+
+export interface PulseAggregatePayload {
+  week_start: string;
+  respondents: number;
+  suppressed: boolean;
+  questions: Record<PulseQuestionKey, PulseQuestionAggregate>;
+}
