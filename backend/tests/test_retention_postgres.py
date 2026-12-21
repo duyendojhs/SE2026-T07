@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 import uuid
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -26,7 +26,16 @@ from app.consents.service import (
 from app.core.config import settings
 from app.ingestion import retention as retention_module
 from app.ingestion.retention import execute_member_purge, run_retention
-from app.models import AuditLog, Consent, Installation, Member, RawEvent, Repository, Tenant
+from app.models import (
+    AuditCheckpoint,
+    AuditLog,
+    Consent,
+    Installation,
+    Member,
+    RawEvent,
+    Repository,
+    Tenant,
+)
 
 
 @pytest.fixture
@@ -46,7 +55,7 @@ def pg_engine() -> Generator[Engine, None, None]:
 
 
 def _wait_for_blocker(engine: Engine, blocking_pid: int, future: object) -> bool:
-    """Wait with bounded polling until another backend blocks on blocking_pid."""
+    """Wait with bounded polling until another backend blocks on a lock held by blocking_pid."""
     deadline = time.monotonic() + 4.0
     with engine.connect() as observer:
         while time.monotonic() < deadline:
@@ -54,6 +63,7 @@ def _wait_for_blocker(engine: Engine, blocking_pid: int, future: object) -> bool
                 text(
                     "SELECT pid FROM pg_stat_activity "
                     "WHERE datname = current_database() "
+                    "AND wait_event_type = 'Lock' "
                     "AND :pid = ANY(pg_blocking_pids(pid))"
                 ),
                 {"pid": blocking_pid},
@@ -64,6 +74,26 @@ def _wait_for_blocker(engine: Engine, blocking_pid: int, future: object) -> bool
                 return False
             time.sleep(0.015)
     return False
+
+
+def _unique_installation_id() -> int:
+    return 100_000 + (uuid.uuid4().int % 1_000_000_000)
+
+
+def _settle_prior_pending(
+    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Redirect checkpoint anchors to tmp_path and drain pending rows from prior tests."""
+    monkeypatch.setattr(settings, "audit_checkpoint_path", str(tmp_path))
+    with Session(engine) as prep:
+        run_retention(prep)
+
+
+def _assert_no_login_in_audit(audit_rows: Sequence[AuditLog], *logins: str) -> None:
+    for row in audit_rows:
+        for login in logins:
+            assert login not in row.resource
+            assert login not in row.action
 
 
 def _seed_two_withdrawn_members(
@@ -106,9 +136,10 @@ def _seed_two_withdrawn_members(
 
 
 def test_pg_retention_sweep_and_concurrent_regrant_do_not_deadlock(
-    pg_engine: Engine,
+    pg_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Reproduces the #180 40P01 cycle and verifies deterministic completion."""
+    _settle_prior_pending(pg_engine, tmp_path, monkeypatch)
     tenant_id, first_member_id, second_member_id = _seed_two_withdrawn_members(
         pg_engine, "pg-lock-order", github_base=17701
     )
@@ -191,9 +222,10 @@ def test_pg_retention_sweep_and_concurrent_regrant_do_not_deadlock(
 
 
 def test_pg_retention_sweep_and_regrant_reversed_member_order(
-    pg_engine: Engine,
+    pg_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Re-granting the smaller UUID member while the larger is purged stays deadlock-free."""
+    _settle_prior_pending(pg_engine, tmp_path, monkeypatch)
     tenant_id, first_member_id, second_member_id = _seed_two_withdrawn_members(
         pg_engine, "pg-lock-rev", github_base=17711
     )
@@ -267,16 +299,45 @@ def test_pg_retention_sweep_and_regrant_reversed_member_order(
             )
         ).all()
         assert len(active_ingestion) == 1
+        assert active_ingestion[0].purged_at is None
+        withdrawn_first = check.exec(
+            select(Consent).where(
+                Consent.tenant_id == tenant_id,
+                Consent.member_id == first_member_id,
+                Consent.scope_item == SCOPE_INGESTION,
+                Consent.withdrawn_at != None,
+            )
+        ).one()
+        assert withdrawn_first.purged_at is None
+        second_consent = check.exec(
+            select(Consent).where(
+                Consent.tenant_id == tenant_id,
+                Consent.member_id == second_member_id,
+                Consent.scope_item == SCOPE_INGESTION,
+            )
+        ).one()
+        assert second_consent.purged_at is not None
+
+        audit_rows = check.exec(
+            select(AuditLog)
+            .where(AuditLog.tenant_id == tenant_id)
+            .order_by(cast(Any, AuditLog.seq))
+        ).all()
+        assert [row.action for row in audit_rows] == [
+            "consent.granted",
+            "member.personal_data_purged",
+        ]
+        assert [row.seq for row in audit_rows] == [1, 2]
+        assert audit_rows[1].resource == f"member:{second_member_id}"
+        _assert_no_login_in_audit(audit_rows, "pg-lock-rev-one", "pg-lock-rev-two")
         assert AuditService().verify(check, tenant_id=tenant_id)["valid"] is True
 
 
 def test_pg_retention_sweep_multiple_tenants_concurrent_regrant(
-    pg_engine: Engine,
+    pg_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Multi-tenant sweep locks globally in order and isolates unaffected tenants."""
-    # Settle any pending rows from earlier tests so exact sweep counts stay deterministic.
-    with Session(pg_engine) as prep:
-        run_retention(prep)
+    _settle_prior_pending(pg_engine, tmp_path, monkeypatch)
 
     t1_id, t1_first, t1_second = _seed_two_withdrawn_members(
         pg_engine, "pg-mt-a", github_base=17721
@@ -352,13 +413,74 @@ def test_pg_retention_sweep_multiple_tenants_concurrent_regrant(
         for mid in other_purged:
             row = check.get(Member, mid)
             assert row is not None and row.active is False
+            assert row.login.startswith("withdrawn-")
+            consent = check.exec(
+                select(Consent).where(
+                    Consent.tenant_id == other_tenant,
+                    Consent.member_id == mid,
+                    Consent.scope_item == SCOPE_INGESTION,
+                )
+            ).one()
+            assert consent.purged_at is not None
         purged_target = check.get(Member, target_purged)
         kept_target = check.get(Member, target_regrant)
         kept_untouched = check.get(Member, untouched_member_id)
         assert purged_target is not None and purged_target.active is False
+        assert purged_target.login.startswith("withdrawn-")
         assert kept_target is not None and kept_target.active is True
+        assert not kept_target.login.startswith("withdrawn-")
         assert kept_untouched is not None and kept_untouched.active is True
         assert kept_untouched.login == "pg-mt-keep-user"
+
+        target_purged_consent = check.exec(
+            select(Consent).where(
+                Consent.tenant_id == target_tenant,
+                Consent.member_id == target_purged,
+                Consent.scope_item == SCOPE_INGESTION,
+            )
+        ).one()
+        assert target_purged_consent.purged_at is not None
+        untouched_consent = check.exec(
+            select(Consent).where(
+                Consent.tenant_id == untouched_tenant_id,
+                Consent.member_id == untouched_member_id,
+                Consent.scope_item == SCOPE_INGESTION,
+            )
+        ).one()
+        assert untouched_consent.withdrawn_at is None
+        assert untouched_consent.purged_at is None
+
+        other_audits = check.exec(
+            select(AuditLog)
+            .where(AuditLog.tenant_id == other_tenant)
+            .order_by(cast(Any, AuditLog.seq))
+        ).all()
+        assert [row.action for row in other_audits] == [
+            "member.personal_data_purged",
+            "member.personal_data_purged",
+        ]
+        assert [row.seq for row in other_audits] == [1, 2]
+        assert {row.resource for row in other_audits} == {
+            f"member:{mid}" for mid in other_purged
+        }
+        _assert_no_login_in_audit(
+            other_audits, "pg-mt-a-one", "pg-mt-a-two", "pg-mt-b-one", "pg-mt-b-two"
+        )
+
+        target_audits = check.exec(
+            select(AuditLog)
+            .where(AuditLog.tenant_id == target_tenant)
+            .order_by(cast(Any, AuditLog.seq))
+        ).all()
+        assert [row.action for row in target_audits] == [
+            "consent.granted",
+            "member.personal_data_purged",
+        ]
+        assert [row.seq for row in target_audits] == [1, 2]
+        assert target_audits[1].resource == f"member:{target_purged}"
+        _assert_no_login_in_audit(
+            target_audits, "pg-mt-a-one", "pg-mt-a-two", "pg-mt-b-one", "pg-mt-b-two"
+        )
 
         assert AuditService().verify(check, tenant_id=other_tenant)["valid"] is True
         assert AuditService().verify(check, tenant_id=target_tenant)["valid"] is True
@@ -370,11 +492,37 @@ def test_pg_retention_sweep_multiple_tenants_concurrent_regrant(
         )
 
 
-def test_pg_concurrent_purge_job_preserves_regrant(pg_engine: Engine) -> None:
+def test_pg_concurrent_purge_job_preserves_regrant(
+    pg_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A standalone purge overlapping a re-grant blocks cleanly and skips purge."""
-    tenant_id, first_member_id, _second_member_id = _seed_two_withdrawn_members(
-        pg_engine, "pg-purge-race", github_base=17751
-    )
+    _settle_prior_pending(pg_engine, tmp_path, monkeypatch)
+    withdrawn_at = datetime.now(UTC) - timedelta(hours=1)
+    with Session(pg_engine) as seed:
+        tenant = Tenant(slug=f"pg-purge-race-{uuid.uuid4().hex[:8]}", name="pg-purge-race")
+        seed.add(tenant)
+        seed.flush()
+        member_row = Member(
+            tenant_id=tenant.id,
+            github_id=17751,
+            login="pg-purge-race-one",
+            role="owner",
+        )
+        seed.add(member_row)
+        seed.flush()
+        seed.add(
+            Consent(
+                tenant_id=tenant.id,
+                member_id=member_row.id,
+                scope_item=SCOPE_INGESTION,
+                consent_version=CONSENT_VERSION,
+                granted_at=withdrawn_at - timedelta(days=1),
+                withdrawn_at=withdrawn_at,
+            )
+        )
+        tenant_id = tenant.id
+        first_member_id = member_row.id
+        seed.commit()
 
     with Session(pg_engine) as grant_session, ThreadPoolExecutor(max_workers=1) as pool:
         grant_session.execute(text("SET LOCAL lock_timeout = '6s'"))
@@ -422,35 +570,34 @@ def test_pg_concurrent_purge_job_preserves_regrant(pg_engine: Engine) -> None:
     with Session(pg_engine) as check:
         member = check.get(Member, first_member_id)
         assert member is not None and member.active is True
-        active = check.exec(
+        assert not member.login.startswith("withdrawn-")
+        all_consents = check.exec(
             select(Consent).where(
                 Consent.tenant_id == tenant_id,
                 Consent.member_id == first_member_id,
                 Consent.scope_item == SCOPE_INGESTION,
-                Consent.withdrawn_at == None,
             )
         ).all()
-        assert len(active) == 1
-        assert [
-            row.action
-            for row in check.exec(
-                select(AuditLog)
-                .where(AuditLog.tenant_id == tenant_id)
-                .order_by(cast(Any, AuditLog.seq))
-            ).all()
-        ] == ["consent.granted"]
+        active = [c for c in all_consents if c.withdrawn_at is None]
+        withdrawn = [c for c in all_consents if c.withdrawn_at is not None]
+        assert len(active) == 1 and active[0].purged_at is None
+        assert len(withdrawn) == 1 and withdrawn[0].purged_at is None
+        audit_rows = check.exec(
+            select(AuditLog)
+            .where(AuditLog.tenant_id == tenant_id)
+            .order_by(cast(Any, AuditLog.seq))
+        ).all()
+        assert [row.action for row in audit_rows] == ["consent.granted"]
+        assert [row.seq for row in audit_rows] == [1]
+        _assert_no_login_in_audit(audit_rows, "pg-purge-race-one")
         assert AuditService().verify(check, tenant_id=tenant_id)["valid"] is True
 
 
 def test_pg_retention_sweep_rollback_after_first_purge_and_retry(
     pg_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Failure after the first member purge rolls back the entire sweep cleanly."""
-    # Settle any pending rows from earlier tests so exact sweep counts stay deterministic.
-    with Session(pg_engine) as prep:
-        run_retention(prep)
-
-    monkeypatch.setattr(settings, "audit_checkpoint_path", str(tmp_path))
+    """Failure after the second member purge flush rolls back the entire sweep cleanly."""
+    _settle_prior_pending(pg_engine, tmp_path, monkeypatch)
     tenant_id, first_member_id, second_member_id = _seed_two_withdrawn_members(
         pg_engine, "pg-rollback", github_base=17761
     )
@@ -458,7 +605,7 @@ def test_pg_retention_sweep_rollback_after_first_purge_and_retry(
     with Session(pg_engine) as seed:
         inst = Installation(
             tenant_id=tenant_id,
-            installation_id=17761,
+            installation_id=_unique_installation_id(),
             account_login="sandbox-org",
         )
         seed.add(inst)
@@ -565,6 +712,138 @@ def test_pg_retention_sweep_rollback_after_first_purge_and_retry(
             "retention.run",
         ]
         assert [row.seq for row in audit_rows] == [1, 2, 3]
+        assert {audit_rows[0].resource, audit_rows[1].resource} == {
+            f"member:{first_member_id}",
+            f"member:{second_member_id}",
+        }
+        assert audit_rows[2].resource == "retention"
+        _assert_no_login_in_audit(audit_rows, "pg-rollback-one", "pg-rollback-two")
+        verify_result = AuditService().verify(verify_session, tenant_id=tenant_id)
+        assert verify_result["valid"] is True
+        assert verify_result["anchor"] == "verified"
+
+
+def test_pg_retention_sweep_rollback_after_audit_append_drops_anchor(
+    pg_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Failure during step-4 audit appends rolls back rows, checkpoints, and pending anchors."""
+    _settle_prior_pending(pg_engine, tmp_path, monkeypatch)
+    withdrawn_at = datetime.now(UTC) - timedelta(hours=1)
+    now = datetime.now(UTC)
+    with Session(pg_engine) as seed:
+        tenant = Tenant(slug=f"pg-audit-rb-{uuid.uuid4().hex[:8]}", name="pg-audit-rb")
+        seed.add(tenant)
+        seed.flush()
+        member = Member(
+            tenant_id=tenant.id,
+            github_id=17771,
+            login="pg-audit-rb-one",
+            role="owner",
+        )
+        seed.add(member)
+        seed.flush()
+        seed.add(
+            Consent(
+                tenant_id=tenant.id,
+                member_id=member.id,
+                scope_item=SCOPE_INGESTION,
+                consent_version=CONSENT_VERSION,
+                granted_at=withdrawn_at - timedelta(days=1),
+                withdrawn_at=withdrawn_at,
+            )
+        )
+        inst = Installation(
+            tenant_id=tenant.id,
+            installation_id=_unique_installation_id(),
+            account_login="sandbox-org",
+        )
+        seed.add(inst)
+        seed.flush()
+        repo = Repository(
+            tenant_id=tenant.id,
+            installation_id=inst.id,
+            github_id=17772,
+            full_name="sandbox-org/audit-rb",
+        )
+        seed.add(repo)
+        seed.flush()
+        raw_event = RawEvent(
+            tenant_id=tenant.id,
+            repo_id=repo.id,
+            event_type="issues",
+            payload_json={},
+            payload_hash="a" * 64,
+            received_at=now - timedelta(days=45),
+        )
+        seed.add(raw_event)
+        tenant_id = tenant.id
+        member_id = member.id
+        raw_event_id = raw_event.id
+        seed.commit()
+
+    real_append = AuditService.append
+
+    def fail_on_retention_run(
+        self: AuditService, *args: object, **kwargs: object
+    ) -> object:
+        if kwargs.get("tenant_id") == tenant_id and kwargs.get("action") == "retention.run":
+            raise RuntimeError("injected failure during retention audit")
+        return real_append(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(AuditService, "append", fail_on_retention_run)
+    with (
+        Session(pg_engine) as failing_sweep,
+        pytest.raises(RuntimeError, match="injected failure during retention audit"),
+    ):
+        run_retention(failing_sweep, now=now)
+
+    anchor_file = tmp_path / f"{tenant_id}.json"
+    assert not anchor_file.exists()
+
+    with Session(pg_engine) as check:
+        assert check.get(RawEvent, raw_event_id) is not None
+        still = check.get(Member, member_id)
+        assert still is not None and still.active is True
+        assert still.login == "pg-audit-rb-one"
+        consent = check.exec(
+            select(Consent).where(
+                Consent.tenant_id == tenant_id,
+                Consent.member_id == member_id,
+                Consent.scope_item == SCOPE_INGESTION,
+            )
+        ).one()
+        assert consent.purged_at is None
+        assert (
+            check.exec(select(AuditLog).where(AuditLog.tenant_id == tenant_id)).all()
+            == []
+        )
+        assert (
+            check.exec(
+                select(AuditCheckpoint).where(AuditCheckpoint.tenant_id == tenant_id)
+            ).all()
+            == []
+        )
+
+    monkeypatch.setattr(AuditService, "append", real_append)
+    with Session(pg_engine) as retry_sweep:
+        counts = run_retention(retry_sweep, now=now)
+    assert counts["raw_events_deleted"] == 1
+    assert counts["members_purged"] == 1
+    assert anchor_file.exists()
+
+    with Session(pg_engine) as verify_session:
+        assert verify_session.get(RawEvent, raw_event_id) is None
+        audit_rows = verify_session.exec(
+            select(AuditLog)
+            .where(AuditLog.tenant_id == tenant_id)
+            .order_by(cast(Any, AuditLog.seq))
+        ).all()
+        assert [row.action for row in audit_rows] == [
+            "member.personal_data_purged",
+            "retention.run",
+        ]
+        assert [row.seq for row in audit_rows] == [1, 2]
+        _assert_no_login_in_audit(audit_rows, "pg-audit-rb-one")
         verify_result = AuditService().verify(verify_session, tenant_id=tenant_id)
         assert verify_result["valid"] is True
         assert verify_result["anchor"] == "verified"
