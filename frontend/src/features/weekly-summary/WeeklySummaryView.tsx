@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useApi } from "@/shared/api/useApi";
 import type { Citation, WeeklySummaryPayload } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
@@ -214,23 +214,59 @@ function WeeklySummaryContent({ slug }: { slug: string }): React.JSX.Element {
   const { data, error, loading, reload } = useApi<WeeklySummaryPayload>(
     `/api/v1/tenants/${slug}/weekly-summary`,
   );
+  const retryButtonRef = useRef<HTMLButtonElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const noDataRef = useRef<HTMLParagraphElement>(null);
+  const pendingRetryFocusRef = useRef(false);
+
+  useEffect(() => {
+    pendingRetryFocusRef.current = false;
+  }, [slug]);
+
+  useEffect(() => {
+    if (!pendingRetryFocusRef.current || loading) return;
+    pendingRetryFocusRef.current = false;
+    if (error) {
+      retryButtonRef.current?.focus();
+    } else if (data) {
+      contentRef.current?.focus();
+    } else {
+      noDataRef.current?.focus();
+    }
+  }, [data, error, loading]);
+
+  function handleRetry(): void {
+    pendingRetryFocusRef.current = true;
+    reload();
+  }
 
   if (loading) return <p role="status">Loading weekly summary…</p>;
   if (error) {
     return (
       <Panel>
-        <p>{error}</p>
+        <p role="alert" className="break-words [overflow-wrap:anywhere]">
+          {error}
+        </p>
         <button
+          ref={retryButtonRef}
           type="button"
-          onClick={reload}
-          className="mt-4 rounded border border-[var(--border)] px-4 py-2"
+          onClick={handleRetry}
+          className="mt-4 rounded border border-[#7c8aa0] px-4 py-2"
         >
           Retry
         </button>
       </Panel>
     );
   }
-  if (!data) return <Panel>No summary available.</Panel>;
+  if (!data) {
+    return (
+      <Panel>
+        <p ref={noDataRef} tabIndex={-1}>
+          No summary available.
+        </p>
+      </Panel>
+    );
+  }
 
   const { items: citationItems, targetIdByFactId } = buildCitationIndex(
     data.citations,
@@ -241,19 +277,24 @@ function WeeklySummaryContent({ slug }: { slug: string }): React.JSX.Element {
   );
 
   return (
-    <div className="space-y-6">
+    <div ref={contentRef} tabIndex={-1} className="space-y-6 rounded">
       <Panel>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
           <span
             className={`rounded px-2 py-1 text-xs font-semibold ${STATUS_CLASS[data.status]}`}
             data-testid="summary-status"
           >
             {STATUS_LABEL[data.status]}
           </span>
-          <span className="muted text-sm">Provider: {data.provider}</span>
+          <span className="muted min-w-0 break-words text-sm [overflow-wrap:anywhere]">
+            Provider: {data.provider}
+          </span>
         </div>
         {data.status === "refusal" ? (
-          <p className="mt-4 leading-relaxed" data-testid="summary-text">
+          <p
+            className="mt-4 break-words leading-relaxed [overflow-wrap:anywhere]"
+            data-testid="summary-text"
+          >
             {data.text}
           </p>
         ) : supportedClaims.length === 0 ? (
@@ -265,7 +306,10 @@ function WeeklySummaryContent({ slug }: { slug: string }): React.JSX.Element {
             {prefix ? <p className="text-sm font-medium">{prefix}</p> : null}
             <ul className="list-disc space-y-2 pl-5 leading-relaxed">
               {supportedClaims.map((claim, index) => (
-                <li key={`${index}-${claim}`}>
+                <li
+                  key={`${index}-${claim}`}
+                  className="break-words [overflow-wrap:anywhere]"
+                >
                   {renderClaimWithCitations(claim, targetIdByFactId, index)}
                 </li>
               ))}
@@ -284,7 +328,7 @@ function WeeklySummaryContent({ slug }: { slug: string }): React.JSX.Element {
                 key={citation.fact_id}
                 id={targetId}
                 tabIndex={-1}
-                className="scroll-mt-6 rounded px-2 py-1 text-sm focus:bg-[var(--primary-soft)] focus:outline focus:outline-2 focus:outline-[var(--primary)] target:bg-[var(--primary-soft)] target:ring-2 target:ring-[var(--primary)]"
+                className="scroll-mt-6 break-words rounded px-2 py-1 text-sm [overflow-wrap:anywhere] focus:bg-[var(--primary-soft)] focus:outline focus:outline-2 focus:outline-[var(--primary)] target:bg-[var(--primary-soft)] target:ring-2 target:ring-[var(--primary)]"
               >
                 <span className="font-semibold">[{citation.fact_id}]</span>{" "}
                 {citation.text}

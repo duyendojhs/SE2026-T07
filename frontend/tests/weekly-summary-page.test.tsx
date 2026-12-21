@@ -493,4 +493,53 @@ describe("weekly summary page", () => {
     );
     expect(attempts).toBe(2);
   });
+
+  it("announces summary error, restores Retry focus across failure/recovery, and wraps long tokens", async () => {
+    let attempts = 0;
+    const longProvider = "provider-" + "P".repeat(64);
+    const longClaim = "A".repeat(64);
+    const longFact = "https://github.com/org/repo/pull/123 " + "Z".repeat(64);
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/weekly-summary": () => {
+        attempts += 1;
+        if (attempts <= 2) {
+          return { status: 500, body: { detail: "Summary outage" } };
+        }
+        return {
+          body: {
+            status: "llm",
+            text: `Weekly summary (llm): ${longClaim} [F1]`,
+            provider: longProvider,
+            citations: [{ fact_id: "F1", text: longFact }],
+          },
+        };
+      },
+    });
+    const user = userEvent.setup();
+    render(<WeeklySummaryPage />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Summary outage",
+    );
+    const retry = screen.getByRole("button", { name: "Retry" });
+    expect(retry).toHaveClass("border-[#7c8aa0]");
+    retry.focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("button", { name: "Retry" })).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    const statusBadge = await screen.findByTestId("summary-status");
+    expect(statusBadge.closest("div[tabindex='-1']")).toHaveFocus();
+    expect(screen.getByText(`Provider: ${longProvider}`)).toHaveClass(
+      "break-words",
+      "[overflow-wrap:anywhere]",
+    );
+    expect(
+      within(screen.getByTestId("summary-text")).getByRole("listitem"),
+    ).toHaveClass("break-words", "[overflow-wrap:anywhere]");
+    expect(
+      within(screen.getByTestId("citations-list")).getByRole("listitem"),
+    ).toHaveClass("break-words", "[overflow-wrap:anywhere]");
+  });
 });
