@@ -10,7 +10,7 @@ export function Sidebar({
 }): React.JSX.Element {
   const pathname = usePathname();
   return (
-    <div className="flex h-full flex-col gap-8 p-6">
+    <div className="flex min-h-full flex-col gap-8 p-6">
       <div className="flex items-center gap-3 pr-8">
         <GitFork aria-hidden="true" />
         <span className="font-bold">
