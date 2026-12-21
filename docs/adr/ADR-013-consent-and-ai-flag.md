@@ -11,18 +11,19 @@ Three features touch personal activity data: metadata ingestion, the symmetric c
 
 ## Decision
 
-Consent is recorded per member, per scope, with three independent items:
+Consent is recorded per member, per scope, with four independent items:
 
 - **(a) Ingestion** — storing the member's GitHub activity metadata (issues, PRs, reviews, commits).
 - **(b) Map display** — showing the member's counts in the symmetric contribution map.
 - **(c) AI signal** — deriving `commit.ai_coauthored` / `pr.ai_signal` for the member's work and showing the annotation on team-level findings.
+- **(d) Pulse survey** — submitting the optional weekly pseudonymous pulse survey (amended 2026-12-21, issue #188; separate consent required by the product brief).
 
 Rules:
 
 1. **No default opt-in.** No item is granted implicitly. Each record stores member, scope item, consent version, granted timestamp, and withdrawal timestamp. No free-text consent payloads.
 2. **The AI flag requires unanimous consent (c).** If any current workspace member has not granted (c) — or has withdrawn it — the workspace flag is off: `pr.ai_signal` stays unset/false for every PR, and findings carry no AI annotation.
 3. **The fast-review rule is independent of the flag.** Rule `review_too_fast` runs with or without AI signals. The flag only adds annotation; disabling the finding itself is a separate rule toggle.
-4. **Withdrawal is immediate and total for its scope.** Withdrawing (b) hides the member's map row. Withdrawing any item triggers deletion/anonymization of that member's personal data within 24h, recorded in audit. Withdrawing (c) disables the workspace AI flag until full consent (c) exists again.
+4. **Withdrawal is immediate and total for its scope.** Withdrawing (b) hides the member's map row. Withdrawing (d) deletes that member's pulse rows inline immediately by recomputing respondent keys; aggregates recompute and may drop below the reporting floor (then suppressed), and re-granting does not backfill answers. Withdrawing (a) triggers deletion/anonymization of that member's personal data within 24h (including pulse rows), recorded in audit. Withdrawing (c) disables the workspace AI flag until full consent (c) exists again. Every grant and withdrawal is recorded in audit.
 5. **Team function never blocks on consent.** Dashboard team metrics and findings keep working when one member withdraws; only that member's personal data and the AI flag are affected.
 6. **Bots are out of scope.** Bot accounts hold no consent and never appear in person metrics; bot-opened PRs may still receive the annotation when the workspace flag is on.
 

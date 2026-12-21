@@ -10,7 +10,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
-from sqlalchemy import event
+from sqlalchemy import event, text
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from app.core.config import settings
@@ -18,6 +19,8 @@ from app.models import AuditCheckpoint, AuditLog, utcnow
 
 GENESIS = "0" * 64
 CHECKPOINT_EVERY = 1_000
+PENDING_ANCHORS_KEY = "audit_pending_anchors"
+APPEND_ATTEMPTS = 5
 
 
 class AuditIntegrityError(RuntimeError):
@@ -87,26 +90,93 @@ class AuditService:
         return Path(raw) / f"{tenant_id}.json"
 
     def _write_anchor(self, checkpoint: AuditCheckpoint) -> None:
-        """Write the external anchor for a new checkpoint (atomic replace).
+        """Write the external anchor immediately for this checkpoint."""
+        self._write_anchor_payload(
+            checkpoint.tenant_id,
+            {
+                "tenant_id": str(checkpoint.tenant_id),
+                "checkpoint_id": str(checkpoint.id),
+                "upto_entry_id": str(checkpoint.upto_entry_id),
+                "hash": checkpoint.hash,
+            },
+        )
 
-        Note: written at flush time inside the caller's transaction. If that
-        transaction later rolls back, the anchor can lead the DB by one
-        checkpoint; verification then reports an anchor mismatch instead of
-        silently trusting the DB — the safe direction for tamper evidence.
-        """
-        path = self._anchor_file(checkpoint.tenant_id)
+    def _write_anchor_payload(
+        self, tenant_id: uuid.UUID, payload: dict[str, str]
+    ) -> None:
+        """Atomically write one anchor payload with a unique temp file."""
+        path = self._anchor_file(tenant_id)
         if path is None:
             return
-        payload = {
-            "tenant_id": str(checkpoint.tenant_id),
-            "checkpoint_id": str(checkpoint.id),
-            "upto_entry_id": str(checkpoint.upto_entry_id),
-            "hash": checkpoint.hash,
-        }
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(_canonical_json(payload), encoding="utf-8")
-        tmp.replace(path)
+        tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            tmp.write_text(_canonical_json(payload), encoding="utf-8")
+            tmp.replace(path)
+        finally:
+            if tmp.exists():
+                tmp.unlink(missing_ok=True)
+
+    def _schedule_anchor(self, session: Session, checkpoint: AuditCheckpoint) -> None:
+        """Defer the external anchor write until the caller commits.
+
+        Writing at flush time left an orphan anchor when the caller later
+        rolled back. Pending payloads are flushed on ``after_commit`` and
+        dropped on rollback.
+        """
+        pending = session.info.setdefault(PENDING_ANCHORS_KEY, [])
+        pending.append(
+            (
+                checkpoint.tenant_id,
+                {
+                    "tenant_id": str(checkpoint.tenant_id),
+                    "checkpoint_id": str(checkpoint.id),
+                    "upto_entry_id": str(checkpoint.upto_entry_id),
+                    "hash": checkpoint.hash,
+                },
+            )
+        )
+
+    def _acquire_tenant_write_lock(
+        self, session: Session, tenant_id: uuid.UUID
+    ) -> None:
+        """Serialize same-tenant appends on PostgreSQL.
+
+        A transaction-scoped advisory lock is released automatically on
+        commit/rollback, so different tenants still write in parallel.
+        SQLite is single-writer at the database level; no extra lock is
+        needed there.
+        """
+        bind = session.get_bind()
+        if bind.dialect.name != "postgresql":
+            return
+        key = int.from_bytes(tenant_id.bytes[:8], "big", signed=True)
+        session.execute(
+            text("SELECT pg_advisory_xact_lock(:key)"), {"key": key}
+        )
+
+    def _ensure_outer_transaction(self, session: Session) -> None:
+        """Make sure a SAVEPOINT is nested inside a real transaction.
+
+        Python's sqlite3 driver in legacy transaction mode does not emit
+        ``BEGIN`` for SELECT statements, so a SAVEPOINT issued before the
+        first DML would sit at the top level and its RELEASE would commit.
+        PostgreSQL already has a transaction here.
+        """
+        bind = session.get_bind()
+        if bind.dialect.name != "sqlite":
+            return
+        connection = session.connection()
+        raw = connection.connection.dbapi_connection
+        if raw is not None and not getattr(raw, "in_transaction", True):
+            connection.exec_driver_sql("BEGIN")
+
+    def _tip(self, session: Session, tenant_id: uuid.UUID) -> AuditLog | None:
+        return session.exec(
+            select(AuditLog)
+            .where(AuditLog.tenant_id == tenant_id)
+            .order_by(cast(Any, AuditLog.seq).desc())
+        ).first()
 
     def append(
         self,
@@ -118,56 +188,62 @@ class AuditService:
         resource: str,
         request_payload: Any | None = None,
     ) -> AuditLog:
-        last = session.exec(
-            select(AuditLog)
-            .where(AuditLog.tenant_id == tenant_id)
-            .order_by(cast(Any, AuditLog.created_at).desc(), cast(Any, AuditLog.id).desc())
-        ).first()
-        prev_hash = last.entry_hash if last else GENESIS
-        timestamp = utcnow()
         actor_hash = self.actor_hash(actor_id)
         request_hash = self.request_hash(request_payload)
-        digest = entry_digest(
-            prev_hash=prev_hash,
-            timestamp=timestamp,
-            tenant_id=tenant_id,
-            actor_hash=actor_hash,
-            action=action,
-            resource=resource,
-            request_hash=request_hash,
-        )
-        entry = AuditLog(
-            tenant_id=tenant_id,
-            actor_hash=actor_hash,
-            action=action,
-            resource=resource,
-            request_hash=request_hash,
-            prev_hash=prev_hash,
-            entry_hash=digest,
-            created_at=timestamp,
-        )
-        session.add(entry)
-        try:
-            session.flush()
-        except Exception as exc:  # pragma: no cover - defensive for concurrent writers
-            session.rollback()
-            raise AuditIntegrityError("audit chain append conflicted") from exc
+        last_error: IntegrityError | None = None
+        for _attempt in range(APPEND_ATTEMPTS):
+            # Serialize same-tenant writers before reading the tip; on
+            # PostgreSQL this advisory lock is held until commit/rollback.
+            self._acquire_tenant_write_lock(session, tenant_id)
+            last = self._tip(session, tenant_id)
+            seq = last.seq + 1 if last is not None else 1
+            prev_hash = last.entry_hash if last is not None else GENESIS
+            timestamp = utcnow()
+            digest = entry_digest(
+                prev_hash=prev_hash,
+                timestamp=timestamp,
+                tenant_id=tenant_id,
+                actor_hash=actor_hash,
+                action=action,
+                resource=resource,
+                request_hash=request_hash,
+            )
+            entry = AuditLog(
+                tenant_id=tenant_id,
+                seq=seq,
+                actor_hash=actor_hash,
+                action=action,
+                resource=resource,
+                request_hash=request_hash,
+                prev_hash=prev_hash,
+                entry_hash=digest,
+                created_at=timestamp,
+            )
+            try:
+                # Savepoint scope: a collision rolls back only the new row,
+                # never unrelated work already flushed in the caller's txn.
+                self._ensure_outer_transaction(session)
+                with session.begin_nested():
+                    session.add(entry)
+                    session.flush()
+            except IntegrityError as exc:
+                last_error = exc
+                if entry in session:
+                    session.expunge(entry)
+                continue
 
-        count = len(
-            session.exec(select(AuditLog.id).where(AuditLog.tenant_id == tenant_id)).all()
-        )
-        if count == 1 or count % CHECKPOINT_EVERY == 0:
-            self.create_checkpoint(session, tenant_id=tenant_id)
-        return entry
+            if seq == 1 or seq % CHECKPOINT_EVERY == 0:
+                self.create_checkpoint(session, tenant_id=tenant_id)
+            return entry
+
+        raise AuditIntegrityError(
+            "audit chain append conflicted"
+        ) from last_error
 
     def create_checkpoint(
         self, session: Session, *, tenant_id: uuid.UUID
     ) -> AuditCheckpoint:
-        latest = session.exec(
-            select(AuditLog)
-            .where(AuditLog.tenant_id == tenant_id)
-            .order_by(cast(Any, AuditLog.created_at).desc(), cast(Any, AuditLog.id).desc())
-        ).first()
+        latest = self._tip(session, tenant_id)
         if latest is None:
             raise AuditIntegrityError("cannot checkpoint an empty audit chain")
         existing = session.exec(
@@ -185,7 +261,7 @@ class AuditService:
         )
         session.add(checkpoint)
         session.flush()
-        self._write_anchor(checkpoint)
+        self._schedule_anchor(session, checkpoint)
         return checkpoint
 
     def _verify_anchor(
@@ -220,12 +296,15 @@ class AuditService:
         entries = session.exec(
             select(AuditLog)
             .where(AuditLog.tenant_id == tenant_id)
-            .order_by(cast(Any, AuditLog.created_at), cast(Any, AuditLog.id))
+            .order_by(cast(Any, AuditLog.seq))
         ).all()
         checkpoints = session.exec(
             select(AuditCheckpoint)
             .where(AuditCheckpoint.tenant_id == tenant_id)
-            .order_by(cast(Any, AuditCheckpoint.created_at).desc())
+            .order_by(
+                cast(Any, AuditCheckpoint.created_at).desc(),
+                cast(Any, AuditCheckpoint.id).desc(),
+            )
         ).all()
 
         if not entries:
@@ -244,7 +323,20 @@ class AuditService:
                 "reason": "no checkpoint available",
             }
 
-        latest_checkpoint = checkpoints[0]
+        entries_by_id = {entry.id: entry for entry in entries}
+
+        def _checkpoint_rank(checkpoint: AuditCheckpoint) -> tuple[int, str, str]:
+            pointed = entries_by_id.get(checkpoint.upto_entry_id)
+            # A checkpoint pointing at a missing entry must be checked
+            # (and reported), so rank it above any existing entry.
+            seq_rank = (2**63 - 1) if pointed is None else pointed.seq
+            return (
+                seq_rank,
+                _utc_iso(checkpoint.created_at),
+                str(checkpoint.id),
+            )
+
+        latest_checkpoint = max(checkpoints, key=_checkpoint_rank)
         checkpoint_entry = session.get(AuditLog, latest_checkpoint.upto_entry_id)
         if checkpoint_entry is None:
             return {
@@ -252,6 +344,13 @@ class AuditService:
                 "checked_entries": 0,
                 "checkpoint_id": str(latest_checkpoint.id),
                 "reason": "checkpoint entry is missing",
+            }
+        if checkpoint_entry.tenant_id != tenant_id:
+            return {
+                "valid": False,
+                "checked_entries": 0,
+                "checkpoint_id": str(latest_checkpoint.id),
+                "reason": "checkpoint entry tenant mismatch",
             }
         if checkpoint_entry.entry_hash != latest_checkpoint.hash:
             return {
@@ -262,13 +361,20 @@ class AuditService:
             }
 
         prev_hash = GENESIS
-        for entry in entries:
+        for expected_seq, entry in enumerate(entries, start=1):
             if entry.prev_hash != prev_hash:
                 return {
                     "valid": False,
                     "checked_entries": 0,
                     "checkpoint_id": str(latest_checkpoint.id),
                     "reason": "prev_hash mismatch",
+                }
+            if entry.seq != expected_seq:
+                return {
+                    "valid": False,
+                    "checked_entries": 0,
+                    "checkpoint_id": str(latest_checkpoint.id),
+                    "reason": "seq mismatch",
                 }
             expected = entry_digest(
                 prev_hash=entry.prev_hash,
@@ -314,6 +420,29 @@ def _block_audit_update(*_: Any) -> None:
 @event.listens_for(AuditLog, "before_delete")
 def _block_audit_delete(*_: Any) -> None:
     raise AuditIntegrityError("audit entries are append-only")
+
+
+@event.listens_for(Session, "after_commit")
+def _flush_pending_audit_anchors(session: Session) -> None:
+    # SAVEPOINT release also fires after_commit; only the outer transaction
+    # commit should publish anchors.
+    if session.get_nested_transaction() is not None:
+        return
+    pending = session.info.pop(PENDING_ANCHORS_KEY, None)
+    if not pending:
+        return
+    service = AuditService()
+    for tenant_id, payload in pending:
+        service._write_anchor_payload(tenant_id, payload)
+
+
+@event.listens_for(Session, "after_rollback")
+def _drop_pending_audit_anchors(session: Session) -> None:
+    # A rolled-back savepoint must not discard anchors scheduled by earlier
+    # work in the still-open outer transaction.
+    if session.get_nested_transaction() is not None:
+        return
+    session.info.pop(PENDING_ANCHORS_KEY, None)
 
 
 

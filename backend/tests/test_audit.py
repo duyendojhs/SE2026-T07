@@ -1,13 +1,35 @@
 import json
+import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlmodel import Session, select
 
-from app.audit.service import AuditService
+from app.audit.service import (
+    CHECKPOINT_EVERY,
+    GENESIS,
+    AuditIntegrityError,
+    AuditService,
+    entry_digest,
+)
+from app.auth.session import SessionData, create_session_token
+from app.consents.service import (
+    CONSENT_VERSION,
+    SCOPE_INGESTION,
+    SCOPE_PULSE,
+)
 from app.core.config import settings
-from app.models import AuditCheckpoint, Tenant
+from app.ingestion.retention import purge_member_personal_data
+from app.models import (
+    AuditCheckpoint,
+    AuditLog,
+    Consent,
+    Member,
+    Tenant,
+)
 
 
 def test_audit_chain_verifies_and_stores_only_actor_hash(session: Session) -> None:
@@ -151,4 +173,387 @@ def test_anchor_tamper_and_loss_are_detected(
     missing = service.verify(session, tenant_id=tenant.id)
     assert missing["valid"] is False
     assert missing["reason"] == "checkpoint anchor missing"
+
+
+def test_sequential_same_timestamp_appends_stay_ordered_by_seq(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant = Tenant(slug="audit-ties", name="Audit Ties")
+    session.add(tenant)
+    session.commit()
+    fixed = datetime(2026, 12, 20, 4, 58, 27, 958775, tzinfo=UTC)
+    times = iter([fixed, fixed, fixed, fixed + timedelta(seconds=10)])
+    monkeypatch.setattr("app.audit.service.utcnow", lambda: next(times))
+    service = AuditService(secret="test-secret")
+
+    for action in ("member.personal_data_purged", "consent.granted", "pulse.submitted"):
+        entry = service.append(
+            session,
+            tenant_id=tenant.id,
+            actor_id="system:test",
+            action=action,
+            resource="audit-tie",
+        )
+        session.commit()
+        assert service.verify(session, tenant_id=tenant.id)["valid"] is True
+        assert entry.seq in {1, 2, 3}
+
+    # A strictly later append must never wedge even after timestamp ties.
+    late = service.append(
+        session,
+        tenant_id=tenant.id,
+        actor_id="system:test",
+        action="late",
+        resource="audit-tie",
+    )
+    session.commit()
+    assert late.seq == 4
+    rows = session.exec(
+        select(AuditLog)
+        .where(AuditLog.tenant_id == tenant.id)
+        .order_by(AuditLog.seq)
+    ).all()
+    assert [row.seq for row in rows] == [1, 2, 3, 4]
+    assert service.verify(session, tenant_id=tenant.id)["valid"] is True
+
+
+def test_verify_orders_forced_descending_uuids_and_checkpoint_ties_by_seq(
+    session: Session,
+) -> None:
+    tenant = Tenant(slug="audit-forced", name="Audit Forced")
+    session.add(tenant)
+    session.commit()
+    service = AuditService(secret="test-secret")
+    fixed = datetime(2026, 12, 20, 4, 58, 27, 958775, tzinfo=UTC)
+    # Forced IDs descend as the chain advances: the old (created_at, id)
+    # ordering inverted this chain and wedged all later appends.
+    ids = [uuid.UUID(int=3003), uuid.UUID(int=3002), uuid.UUID(int=3001)]
+    prev_hash = GENESIS
+    rows: list[dict[str, object]] = []
+    for index, (entry_id, action) in enumerate(
+        zip(ids, ("member.personal_data_purged", "consent.granted", "pulse.submitted"), strict=True),
+        start=1,
+    ):
+        digest = entry_digest(
+            prev_hash=prev_hash,
+            timestamp=fixed,
+            tenant_id=tenant.id,
+            actor_hash=service.actor_hash("system:test"),
+            action=action,
+            resource="forced",
+            request_hash=service.request_hash({}),
+        )
+        rows.append(
+            {
+                "id": entry_id,
+                "tenant_id": tenant.id,
+                "seq": index,
+                "actor_hash": service.actor_hash("system:test"),
+                "action": action,
+                "resource": "forced",
+                "request_hash": service.request_hash({}),
+                "prev_hash": prev_hash,
+                "entry_hash": digest,
+                "created_at": fixed,
+            }
+        )
+        prev_hash = digest
+    session.execute(AuditLog.__table__.insert(), rows)
+    # Two checkpoints share a timestamp; the higher seq must be selected.
+    session.execute(
+        AuditCheckpoint.__table__.insert(),
+        [
+            {
+                "id": uuid.UUID(int=4002),
+                "tenant_id": tenant.id,
+                "upto_entry_id": ids[0],
+                "hash": str(rows[0]["entry_hash"]),
+                "created_at": fixed,
+            },
+            {
+                "id": uuid.UUID(int=4001),
+                "tenant_id": tenant.id,
+                "upto_entry_id": ids[2],
+                "hash": str(rows[2]["entry_hash"]),
+                "created_at": fixed,
+            },
+        ],
+    )
+    session.commit()
+
+    result = service.verify(session, tenant_id=tenant.id)
+    assert result["valid"] is True
+    assert result["checked_entries"] == 3
+    assert result["checkpoint_id"] == str(uuid.UUID(int=4001))
+
+
+def test_anchor_is_written_only_after_commit_not_on_rollback(
+    session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "audit_checkpoint_path", str(tmp_path))
+    tenant = Tenant(slug="anchor-rollback", name="Anchor Rollback")
+    session.add(tenant)
+    session.commit()
+    service = AuditService(secret="test-secret")
+    service.append(
+        session,
+        tenant_id=tenant.id,
+        actor_id="system:test",
+        action="first",
+        resource="repo",
+    )
+    anchor_file = tmp_path / f"{tenant.id}.json"
+    assert not anchor_file.exists()
+    session.rollback()
+    assert not anchor_file.exists()
+    assert session.exec(select(AuditLog)).all() == []
+
+    # The same session can append and commit cleanly afterwards.
+    service.append(
+        session,
+        tenant_id=tenant.id,
+        actor_id="system:test",
+        action="first",
+        resource="repo",
+    )
+    session.commit()
+    assert anchor_file.exists()
+    assert service.verify(session, tenant_id=tenant.id)["valid"] is True
+
+
+def test_append_conflict_uses_savepoint_and_preserves_caller_work(
+    session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "audit_checkpoint_path", str(tmp_path))
+    tenant = Tenant(slug="audit-savepoint", name="Audit Savepoint")
+    session.add(tenant)
+    session.commit()
+    service = AuditService(secret="test-secret")
+    service.append(
+        session,
+        tenant_id=tenant.id,
+        actor_id="system:test",
+        action="first",
+        resource="repo",
+    )
+    session.commit()
+
+    # Unrelated caller work already flushed in the same transaction.
+    pending = Tenant(slug="caller-work", name="Caller Work")
+    session.add(pending)
+    session.flush()
+
+    # Force the next append to collide with the existing first entry
+    # (prev_hash GENESIS) on every attempt.
+    monkeypatch.setattr(service, "_tip", lambda _session, _tenant_id: None)
+    with pytest.raises(AuditIntegrityError):
+        service.append(
+            session,
+            tenant_id=tenant.id,
+            actor_id="system:test",
+            action="conflict",
+            resource="repo",
+        )
+
+    # The failed append did not roll back the caller's transaction.
+    still_there = session.exec(
+        select(Tenant).where(Tenant.slug == "caller-work")
+    ).first()
+    assert still_there is not None
+    session.commit()
+    assert service.verify(session, tenant_id=tenant.id)["valid"] is True
+
+
+def _forced_chain_rows(
+    service: AuditService,
+    tenant_id: uuid.UUID,
+    fixed: datetime,
+    ids: list[uuid.UUID],
+    actions: tuple[str, ...],
+) -> list[dict[str, object]]:
+    """Build chained rows in logical order with caller-chosen UUIDs."""
+    prev_hash = GENESIS
+    rows: list[dict[str, object]] = []
+    for seq, (entry_id, action) in enumerate(zip(ids, actions, strict=True), start=1):
+        digest = entry_digest(
+            prev_hash=prev_hash,
+            timestamp=fixed,
+            tenant_id=tenant_id,
+            actor_hash=service.actor_hash("system:test"),
+            action=action,
+            resource="forced",
+            request_hash=service.request_hash({}),
+        )
+        rows.append(
+            {
+                "id": entry_id,
+                "tenant_id": tenant_id,
+                "seq": seq,
+                "actor_hash": service.actor_hash("system:test"),
+                "action": action,
+                "resource": "forced",
+                "request_hash": service.request_hash({}),
+                "prev_hash": prev_hash,
+                "entry_hash": digest,
+                "created_at": fixed,
+            }
+        )
+        prev_hash = digest
+    return rows
+
+
+def test_verify_and_append_recover_forced_2_1_3_order(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant = Tenant(slug="audit-213", name="Audit 213")
+    session.add(tenant)
+    session.commit()
+    service = AuditService(secret="test-secret")
+    fixed = datetime(2026, 12, 20, 4, 58, 27, 958775, tzinfo=UTC)
+    actions = ("member.personal_data_purged", "consent.granted", "pulse.submitted")
+    rows = _forced_chain_rows(
+        service,
+        tenant.id,
+        fixed,
+        [uuid.UUID(int=5002), uuid.UUID(int=5001), uuid.UUID(int=5003)],
+        actions,
+    )
+    session.execute(AuditLog.__table__.insert(), rows)
+    session.execute(
+        AuditCheckpoint.__table__.insert(),
+        [
+            {
+                "id": uuid.UUID(int=6001),
+                "tenant_id": tenant.id,
+                "upto_entry_id": rows[2]["id"],
+                "hash": rows[2]["entry_hash"],
+                "created_at": fixed,
+            }
+        ],
+    )
+    session.commit()
+
+    result = service.verify(session, tenant_id=tenant.id)
+    assert result["valid"] is True
+    assert result["checked_entries"] == 3
+
+    # A strictly later append (T + 10s) must not wedge on the forced tie.
+    late = fixed + timedelta(seconds=10)
+    monkeypatch.setattr("app.audit.service.utcnow", lambda: late)
+    entry = service.append(
+        session,
+        tenant_id=tenant.id,
+        actor_id="system:test",
+        action="late",
+        resource="forced",
+    )
+    session.commit()
+    assert entry.seq == 4
+    assert entry.prev_hash == rows[2]["entry_hash"]
+    assert service.verify(session, tenant_id=tenant.id)["checked_entries"] == 4
+
+
+def test_checkpoint_at_row_1000_anchors_true_tip_with_tied_timestamps(
+    session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "audit_checkpoint_path", str(tmp_path))
+    fixed = datetime(2026, 12, 20, 4, 58, 27, 958775, tzinfo=UTC)
+    monkeypatch.setattr("app.audit.service.utcnow", lambda: fixed)
+    tenant = Tenant(slug="audit-1000", name="Audit 1000")
+    session.add(tenant)
+    session.commit()
+    service = AuditService(secret="test-secret")
+    anchor_file = tmp_path / f"{tenant.id}.json"
+
+    last: AuditLog | None = None
+    for index in range(1, CHECKPOINT_EVERY + 1):
+        last = service.append(
+            session,
+            tenant_id=tenant.id,
+            actor_id="system:test",
+            action=f"tick-{index}",
+            resource="row",
+        )
+    assert last is not None and last.seq == CHECKPOINT_EVERY
+    # Anchors are deferred until the caller commits.
+    assert not anchor_file.exists()
+    session.commit()
+    assert anchor_file.exists()
+
+    checkpoints = session.exec(
+        select(AuditCheckpoint).where(AuditCheckpoint.tenant_id == tenant.id)
+    ).all()
+    by_seq = {entry.id: entry.seq for entry in session.exec(select(AuditLog)).all()}
+    assert sorted(by_seq[cp.upto_entry_id] for cp in checkpoints) == [1, CHECKPOINT_EVERY]
+    anchor = json.loads(anchor_file.read_text(encoding="utf-8"))
+    tip_checkpoint = next(
+        cp for cp in checkpoints if cp.upto_entry_id == last.id
+    )
+    assert anchor["checkpoint_id"] == str(tip_checkpoint.id)
+    result = service.verify(session, tenant_id=tenant.id)
+    assert result["valid"] is True
+    assert result["checked_entries"] == CHECKPOINT_EVERY
+    assert result["anchor"] == "verified"
+
+
+def test_purge_regrant_and_pulse_flow_keeps_chain_valid(
+    client: TestClient, session: Session
+) -> None:
+    slug = "audit-flow"
+    tenant = Tenant(slug=slug, name="Audit Flow")
+    session.add(tenant)
+    session.commit()
+    member = Member(tenant_id=tenant.id, github_id=7771, login="alice", role="member")
+    session.add(member)
+    session.flush()
+    for scope in (SCOPE_INGESTION, SCOPE_PULSE):
+        session.add(
+            Consent(
+                tenant_id=tenant.id,
+                member_id=member.id,
+                scope_item=scope,
+                consent_version=CONSENT_VERSION,
+            )
+        )
+    session.commit()
+    tenant_id, member_id = tenant.id, member.id
+    service = AuditService()
+
+    counts = purge_member_personal_data(session, tenant_id=tenant_id, member_id=member_id)
+    assert counts["consents_withdrawn"] == 2
+    assert service.verify(session, tenant_id=tenant_id)["valid"] is True
+
+    token = create_session_token(
+        SessionData(github_id=7771, login="alice", tenant_slug=slug, role="member")
+    )
+    client.cookies.set("gpc_session", token)
+    for scope in (SCOPE_INGESTION, SCOPE_PULSE):
+        response = client.post(
+            f"/api/v1/tenants/{slug}/me/consents", json={"scope": scope}
+        )
+        assert response.status_code == 200
+        assert response.json()["granted"] is True
+        session.rollback()
+        assert service.verify(session, tenant_id=tenant_id)["valid"] is True
+
+    response = client.post(
+        f"/api/v1/tenants/{slug}/pulse/responses",
+        json={"satisfaction": 4, "learning": 4, "support": 4},
+    )
+    assert response.status_code == 201
+    session.rollback()
+    result = service.verify(session, tenant_id=tenant_id)
+    assert result["valid"] is True
+    rows = session.exec(
+        select(AuditLog)
+        .where(AuditLog.tenant_id == tenant_id)
+        .order_by(AuditLog.seq)
+    ).all()
+    assert [row.action for row in rows] == [
+        "member.personal_data_purged",
+        "consent.granted",
+        "consent.granted",
+        "pulse.submitted",
+    ]
+    assert [row.seq for row in rows] == [1, 2, 3, 4]
 

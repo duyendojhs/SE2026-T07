@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import app.rules as rules_package
-from app.rules import RuleRegistry, evaluate_review_depth
+from app.rules import RuleRegistry, evaluate_review_depth, evaluate_review_depths
 from app.rules.review_depth import PrReviewDepthFact
 
 CREATED = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
@@ -17,6 +17,7 @@ def rule():
 
 def fact(
     *,
+    repo_id: str | None = None,
     additions: int = 300,
     deletions: int = 200,
     approval_minutes: float | None = 3,
@@ -30,13 +31,12 @@ def fact(
         deletions=deletions,
         created_at=CREATED,
         first_approval_at=(
-            CREATED + timedelta(minutes=approval_minutes)
-            if approval_minutes is not None
-            else None
+            CREATED + timedelta(minutes=approval_minutes) if approval_minutes is not None else None
         ),
         review_comment_count=comments,
         ai_signal=ai_signal,
         ai_signal_reason=ai_signal_reason,
+        repo_id=repo_id,
     )
 
 
@@ -88,9 +88,7 @@ def test_edge_399_lines_fast_approval_does_not_fire() -> None:
 
 
 def test_no_approval_does_not_fire() -> None:
-    payload = evaluate_review_depth(
-        rule(), fact(approval_minutes=None), ai_flag_enabled=False
-    )
+    payload = evaluate_review_depth(rule(), fact(approval_minutes=None), ai_flag_enabled=False)
     assert payload is None
 
 
@@ -102,3 +100,28 @@ def test_payload_names_no_person() -> None:
     text = repr(payload).lower()
     for forbidden in ("author_login", "reviewer", "assignee", "email"):
         assert forbidden not in text
+
+
+def test_repository_identity_is_part_of_review_depth_dedupe_key() -> None:
+    repo_a = fact(repo_id="repo-a")
+    repo_b = fact(repo_id="repo-b")
+
+    first = evaluate_review_depth(rule(), repo_a, ai_flag_enabled=False)
+    second = evaluate_review_depth(rule(), repo_b, ai_flag_enabled=False)
+
+    assert first is not None and second is not None
+    assert first["dedupe_key"] == "review_too_fast@v1:team:repo-repo-a:pr-42"
+    assert second["dedupe_key"] == "review_too_fast@v1:team:repo-repo-b:pr-42"
+    assert first["dedupe_key"] != second["dedupe_key"]
+    assert first["repo_id"] == "repo-a"
+    assert second["repo_id"] == "repo-b"
+
+
+def test_repository_identity_is_stable_when_input_order_is_reversed() -> None:
+    repo_a = fact(repo_id="repo-a")
+    repo_b = fact(repo_id="repo-b")
+
+    forward = evaluate_review_depths(rule(), [repo_a, repo_b], ai_flag_enabled=False)
+    reverse = evaluate_review_depths(rule(), [repo_b, repo_a], ai_flag_enabled=False)
+
+    assert [row["dedupe_key"] for row in forward] == [row["dedupe_key"] for row in reverse]

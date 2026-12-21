@@ -2,18 +2,20 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
+from app.api.pulse import respondent_key_for
 from app.auth.session import SessionData, create_session_token
 from app.consents.service import (
     CONSENT_VERSION,
     SCOPE_AI_SIGNAL,
     SCOPE_CONTRIBUTION_MAP,
     SCOPE_INGESTION,
+    SCOPE_PULSE,
     has_active_consent,
 )
 from app.ingestion.ai_signal import ai_flag_enabled
@@ -27,6 +29,7 @@ from app.models import (
     Issue,
     Member,
     PullRequest,
+    PulseResponse,
     Repository,
     Review,
     Tenant,
@@ -143,6 +146,7 @@ def test_new_member_has_no_opt_in_and_withdrawing_b_hides_map_row(
         SCOPE_INGESTION,
         SCOPE_CONTRIBUTION_MAP,
         SCOPE_AI_SIGNAL,
+        SCOPE_PULSE,
     ]
     assert all(scope["granted"] is False for scope in state["scopes"])
     assert all(
@@ -445,3 +449,42 @@ def test_withdrawing_a_purges_inline_when_worker_unavailable(
     assert issue.author_login is None
     # The sweep no longer sees the already-anonymized member.
     assert run_retention(session, now=now)["members_purged"] == 0
+
+
+def test_withdrawing_ingestion_still_deletes_pulse_rows_inline(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant, _repo = _seed_tenant(session, slug="consent-ingest-pulse")
+    alice = _seed_member(session, tenant, 9001, "alice")
+    week = date(2026, 12, 7)
+    session.add(
+        Consent(
+            tenant_id=tenant.id,
+            member_id=alice.id,
+            scope_item=SCOPE_INGESTION,
+            consent_version=CONSENT_VERSION,
+        )
+    )
+    session.add(
+        PulseResponse(
+            tenant_id=tenant.id,
+            week_start=week,
+            respondent_key=respondent_key_for(alice.id, week),
+            satisfaction=4,
+            learning=4,
+            support=4,
+        )
+    )
+    session.commit()
+
+    async def failing_enqueue(tenant_id: str, member_id: str) -> bool:
+        return False
+
+    monkeypatch.setattr("app.api.consents.enqueue_member_purge", failing_enqueue)
+    _login(client, 9001, "owner", slug="consent-ingest-pulse")
+    body = client.post(
+        "/api/v1/tenants/consent-ingest-pulse/me/consents/ingestion/withdraw"
+    ).json()
+    assert body["scope"] == SCOPE_INGESTION
+    assert body["purge"] == "completed"
+    assert session.exec(select(PulseResponse)).all() == []
