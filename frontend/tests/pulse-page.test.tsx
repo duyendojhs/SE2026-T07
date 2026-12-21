@@ -41,6 +41,22 @@ function deferredResponse<T>() {
   };
 }
 
+function consentsBody(pulseGranted = true) {
+  return {
+    version: 1,
+    scopes: [
+      {
+        scope: "pulse",
+        alias: "d",
+        version: 1,
+        granted: pulseGranted,
+        granted_at: pulseGranted ? "2026-12-21T10:00:00+00:00" : null,
+        withdrawn_at: null,
+      },
+    ],
+  };
+}
+
 function makeAggregate(
   overrides: Partial<PulseAggregatePayload> = {},
 ): PulseAggregatePayload {
@@ -94,6 +110,9 @@ describe("pulse survey page", () => {
     const receiptId = "99999999-8888-7777-6666-555555555555";
     const fetchMock = stubApi({
       "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/me/consents": () => ({
+        body: consentsBody(),
+      }),
       "GET /api/v1/tenants/acme/pulse/aggregate": () => {
         aggregateCalls += 1;
         if (aggregateCalls === 1) {
@@ -210,6 +229,17 @@ describe("pulse survey page", () => {
             }),
           );
         }
+        if (
+          url.pathname === "/api/v1/tenants/acme/me/consents" ||
+          url.pathname === "/api/v1/tenants/beta/me/consents"
+        ) {
+          return Promise.resolve(
+            new Response(JSON.stringify(consentsBody()), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }),
+          );
+        }
         if (url.pathname === "/api/v1/tenants/acme/pulse/aggregate") {
           return Promise.resolve(
             new Response(
@@ -271,6 +301,9 @@ describe("pulse survey page", () => {
       const me: MePayload = { ...ME_READY, role };
       stubApi({
         "GET /api/v1/me": () => ({ body: me }),
+        "GET /api/v1/tenants/acme/me/consents": () => ({
+          body: consentsBody(),
+        }),
         "GET /api/v1/tenants/acme/pulse/aggregate": () => ({
           body: makeAggregate({ respondents: 4, suppressed: false }),
         }),
@@ -299,6 +332,17 @@ describe("pulse survey page", () => {
         if (url.pathname === "/api/v1/me") {
           return Promise.resolve(
             new Response(JSON.stringify(ME_READY), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }),
+          );
+        }
+        if (
+          url.pathname === "/api/v1/tenants/acme/me/consents" ||
+          url.pathname === "/api/v1/tenants/beta/me/consents"
+        ) {
+          return Promise.resolve(
+            new Response(JSON.stringify(consentsBody()), {
               status: 200,
               headers: { "Content-Type": "application/json" },
             }),
@@ -430,6 +474,9 @@ describe("pulse survey page", () => {
     let calls = 0;
     stubApi({
       "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/me/consents": () => ({
+        body: consentsBody(),
+      }),
       "GET /api/v1/tenants/acme/pulse/aggregate": () => {
         calls += 1;
         if (calls === 1) {
@@ -480,6 +527,9 @@ describe("pulse survey page", () => {
   it("hides team averages without claiming fewer than 3 when server suppresses n>=3", async () => {
     stubApi({
       "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/me/consents": () => ({
+        body: consentsBody(),
+      }),
       "GET /api/v1/tenants/acme/pulse/aggregate": () => ({
         body: makeAggregate({
           respondents: 4,
@@ -517,6 +567,17 @@ describe("pulse survey page", () => {
       "fetch",
       vi.fn((input: string | URL | Request, init?: RequestInit) => {
         const url = new URL(String(input), "http://localhost");
+        if (
+          url.pathname === "/api/v1/tenants/acme/me/consents" ||
+          url.pathname === "/api/v1/tenants/beta/me/consents"
+        ) {
+          return Promise.resolve(
+            new Response(JSON.stringify(consentsBody()), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }),
+          );
+        }
         if (url.pathname === "/api/v1/tenants/acme/pulse/aggregate") {
           return acmeAggDeferred.promise;
         }
@@ -551,6 +612,7 @@ describe("pulse survey page", () => {
 
     const user = userEvent.setup();
     const { rerender } = render(<PulsePage />);
+    await screen.findAllByRole("radio");
 
     await selectRating(user, "Overall satisfaction", 2);
     await selectRating(user, "Learning & growth", 2);
@@ -603,6 +665,9 @@ describe("pulse survey page", () => {
   it("supports keyboard focus and selection across radio groups", async () => {
     stubApi({
       "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/me/consents": () => ({
+        body: consentsBody(),
+      }),
       "GET /api/v1/tenants/acme/pulse/aggregate": () => ({
         body: makeAggregate({
           respondents: 1,
@@ -674,6 +739,17 @@ describe("pulse survey page", () => {
       "fetch",
       vi.fn((input: string | URL | Request, init?: RequestInit) => {
         const url = new URL(String(input), "http://localhost");
+        if (
+          url.pathname === "/api/v1/tenants/acme/me/consents" ||
+          url.pathname === "/api/v1/tenants/beta/me/consents"
+        ) {
+          return Promise.resolve(
+            new Response(JSON.stringify(consentsBody()), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }),
+          );
+        }
         if (url.pathname === "/api/v1/tenants/acme/pulse/aggregate") {
           return currentMe.member_id === "member-1"
             ? firstUserAgg.promise
@@ -705,6 +781,7 @@ describe("pulse survey page", () => {
 
     const user = userEvent.setup();
     const { rerender } = render(<PulsePage />);
+    await screen.findAllByRole("radio");
 
     // First user fills answers and starts a pending POST in tenant "acme".
     await selectRating(user, "Overall satisfaction", 1);
@@ -786,6 +863,9 @@ describe("pulse survey page", () => {
       let postCalls = 0;
       stubApi({
         "GET /api/v1/me": () => ({ body: ME_READY }),
+        "GET /api/v1/tenants/acme/me/consents": () => ({
+          body: consentsBody(),
+        }),
         "GET /api/v1/tenants/acme/pulse/aggregate": () => ({
           body: makeAggregate({ respondents: 4, suppressed: false }),
         }),
@@ -818,6 +898,9 @@ describe("pulse survey page", () => {
   it("shows safe contextual error messages without echoing arbitrary backend error details", async () => {
     stubApi({
       "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/me/consents": () => ({
+        body: consentsBody(),
+      }),
       "GET /api/v1/tenants/acme/pulse/aggregate": () => ({
         status: 500,
         body: { detail: "synthetic-aggregate-internal-detail" },
@@ -854,5 +937,71 @@ describe("pulse survey page", () => {
     expect(
       screen.getByRole("radio", { name: /^Overall satisfaction: 3 —/ }),
     ).toBeChecked();
+  });
+
+  it("gates the survey on separate pulse consent while keeping aggregates visible", async () => {
+    let postCalls = 0;
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/me/consents": () => ({
+        body: consentsBody(false),
+      }),
+      "GET /api/v1/tenants/acme/pulse/aggregate": () => ({
+        body: makeAggregate({ respondents: 4, suppressed: false }),
+      }),
+      "POST /api/v1/tenants/acme/pulse/responses": () => {
+        postCalls += 1;
+        return { status: 403, body: { detail: "pulse consent required" } };
+      },
+    });
+    const user = userEvent.setup();
+    render(<PulsePage />);
+
+    expect(
+      await screen.findByText(/Pulse consent required/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: /Open consent settings/i }),
+    ).toHaveAttribute("href", "/settings/consents");
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+    expect(
+      screen.queryByRole("button", { name: "Submit weekly pulse" }),
+    ).toBeNull();
+    expect(screen.getByText("4 respondents")).toBeInTheDocument();
+    expect(postCalls).toBe(0);
+    void user;
+  });
+
+  it("fails closed when pulse consent cannot be verified and retries", async () => {
+    let calls = 0;
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/me/consents": () => {
+        calls += 1;
+        if (calls === 1) {
+          return { status: 500, body: { detail: "consent backend down" } };
+        }
+        return { body: consentsBody(true) };
+      },
+      "GET /api/v1/tenants/acme/pulse/aggregate": () => ({
+        body: makeAggregate({ respondents: 4, suppressed: false }),
+      }),
+    });
+    const user = userEvent.setup();
+    render(<PulsePage />);
+
+    expect(
+      await screen.findByText(/Could not check your pulse consent right now/i),
+    ).toBeInTheDocument();
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+    expect(document.body.textContent).not.toContain("consent backend down");
+
+    await user.click(
+      screen.getByRole("button", { name: "Retry consent check" }),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Submit weekly pulse" }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("radio")).toHaveLength(15);
   });
 });

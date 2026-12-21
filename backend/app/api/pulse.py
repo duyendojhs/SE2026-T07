@@ -23,6 +23,7 @@ from sqlmodel import select
 from app.api.deps import DbSession
 from app.audit.service import AuditService
 from app.auth.dependencies import require_role, require_session, require_tenant
+from app.consents.service import SCOPE_PULSE, has_active_consent
 from app.core.config import settings
 from app.models import Agreement, Member, PullRequest, PulseResponse, Review, Tenant
 
@@ -77,6 +78,11 @@ def submit_pulse(
     require_role(current, "owner", "member")
     tenant = _tenant(session, slug)
     member = _member(session, tenant.id, current.github_id)
+    if not has_active_consent(session, member.id, SCOPE_PULSE):
+        raise HTTPException(
+            status_code=403,
+            detail="active pulse consent is required to submit a pulse response",
+        )
     week_start = _current_week_start(tenant)
     response = PulseResponse(
         tenant_id=tenant.id,

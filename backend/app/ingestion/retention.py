@@ -181,6 +181,29 @@ def run_retention(session: Session, *, now: datetime | None = None) -> dict[str,
     return counts
 
 
+def purge_member_pulse_responses(
+    session: Session, *, tenant_id: uuid.UUID, member_id: uuid.UUID
+) -> int:
+    """Delete one member's pulse rows by recomputing respondent keys.
+
+    Used by both pulse-consent withdrawal (inline) and ingestion withdrawal.
+    Does not commit; caller commits.
+    """
+    tenant_pulse_rows = session.exec(
+        select(PulseResponse).where(PulseResponse.tenant_id == tenant_id)
+    ).all()
+    keys = {
+        respondent_key_for(member_id, row.week_start) for row in tenant_pulse_rows
+    }
+    if not keys:
+        return 0
+    doomed = [row for row in tenant_pulse_rows if row.respondent_key in keys]
+    for row in doomed:
+        session.delete(row)
+    session.flush()
+    return len(doomed)
+
+
 def purge_member_personal_data(
     session: Session, *, tenant_id: uuid.UUID, member_id: uuid.UUID
 ) -> dict[str, int]:
@@ -195,19 +218,9 @@ def purge_member_personal_data(
         raise ValueError("member not found in tenant")
     login = member.login
 
-    tenant_pulse_rows = session.exec(
-        select(PulseResponse).where(PulseResponse.tenant_id == tenant_id)
-    ).all()
-    keys = {
-        respondent_key_for(member_id, row.week_start) for row in tenant_pulse_rows
-    }
-    pulse_deleted = 0
-    if keys:
-        doomed = [row for row in tenant_pulse_rows if row.respondent_key in keys]
-        for row in doomed:
-            session.delete(row)
-        pulse_deleted = len(doomed)
-        session.flush()
+    pulse_deleted = purge_member_pulse_responses(
+        session, tenant_id=tenant_id, member_id=member_id
+    )
 
     anonymized = 0
     for model, login_attr, clears_assignees in (

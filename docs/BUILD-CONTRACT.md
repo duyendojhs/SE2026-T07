@@ -47,8 +47,8 @@ Rules:
 | **I-03** | Never store commit body/footer. `commit.message` is transient only; store the first line as `message_subject` (max 200 chars). |
 | **I-04** | No person-level finding/score/ranking. Findings are team- or module-level. No `silent_member`. |
 | **I-05** | Multi-tenant: every business table has `tenant_id`; every query filters by tenant. |
-| **I-06** | Pulse: pseudonymous to the server, anonymous to the team; store only `respondent_key = HMAC(member_id + week_start + salt)`; the API never returns `respondent_key`. |
-| **I-07** | Pulse aggregates only at `n ≥ 3`; never join pulse data to individual records. |
+| **I-06** | Pulse: pseudonymous to the server, anonymous to the team; store only `respondent_key = HMAC(member_id + week_start + salt)`; the API never returns `respondent_key`; submission requires active separate `pulse` consent (scope d). |
+| **I-07** | Pulse aggregates only at `n ≥ 3`; never join pulse data to individual records; below the floor respondent counts 1–2 are withheld (`null`). |
 | **I-08** | AI narrates from facts only; never computes numbers; citations, validator, refusal on missing data. |
 | **I-09** | No PAT fallback. GitHub App only, minimum permissions. |
 | **I-10** | Audit is an append-only hash chain; never delete mid-chain entries; retention uses checkpoint + archive. |
@@ -73,7 +73,7 @@ Rules:
 | **D-08** | AI narrates only; allowlisted facts in prompts; citations in output; validator rejects unsourced numbers. | 20-case LLM eval; refusal case passes. |
 | **D-09** | Q&A on facts is Stretch S5, not MVP; separate endpoint/tool allowlist. | If built: prompt-injection tests + separate eval. |
 | **D-10** | Repo Replay is Could S5; metadata timeline; never reads code. | If built: no diff/patch. |
-| **D-11** | Weekly 3-question pulse; pseudonymous to server, anonymous to team; `n ≥ 3`. | API never returns `respondent_key`; UI never shows identity. |
+| **D-11** | Weekly 3-question pulse; pseudonymous to server, anonymous to team; `n ≥ 3`; separate pulse consent (d) required to submit; withdrawal deletes the member's rows immediately. | API never returns `respondent_key`; UI never shows identity; UI gates the survey on active pulse consent. |
 | **D-12** | Perception Gap: `flow_score = 1 - min(cycle_time_p50 / target_cycle, 1)`; `collab_score = 1 - review_load_hhi`; `composite = 0.5*flow + 0.5*collab`. | `target_cycle` from the agreement; otherwise 6-week median baseline, stated explicitly. |
 | **D-13** | Closed loop: 6-week baseline + 3-week pre-intervention; interventions start S3. Pre/post 3 weeks when data suffices. | Median + bootstrap CI report; no % below n=5. |
 | **D-14** | Field-study fallback: T07 with < 4 weeks of data or < 3 merged PRs → no quantitative pre/post; interviews + pulse + benchmark only. | Report states "insufficient data to judge effectiveness". |
