@@ -87,7 +87,9 @@ export function isValidIsoDate(value: unknown): value is string {
 /**
  * Validates and normalizes `GET /api/v1/tenants/{slug}/pulse/aggregate` with
  * fail-closed privacy rules:
- * - Never exposes exact counts of 1 or 2 (per ADR-011 conservative display).
+ * - Never exposes exact counts of 1 or 2: ADR-011 has the server send
+ *   `respondents: null` below the floor, and legacy numeric payloads of 1-2
+ *   are still rendered as suppressed without showing the count.
  * - Never exposes any average when `suppressed === true` or `respondents < 3`.
  * - Rejects malformed, non-finite, out-of-range, or contradictory payloads.
  * - Drops unknown extra properties so forbidden fields can never render.
@@ -108,18 +110,6 @@ export function evaluatePulseAggregate(raw: unknown): EvaluatedPulseAggregate {
     };
   }
 
-  const respondents = raw.respondents;
-  if (
-    typeof respondents !== "number" ||
-    !Number.isSafeInteger(respondents) ||
-    respondents < 0
-  ) {
-    return {
-      status: "invalid",
-      reason: "Respondent count was missing or invalid.",
-    };
-  }
-
   const aggregateSuppressed = raw.suppressed;
   if (typeof aggregateSuppressed !== "boolean") {
     return {
@@ -128,8 +118,26 @@ export function evaluatePulseAggregate(raw: unknown): EvaluatedPulseAggregate {
     };
   }
 
+  const respondents = raw.respondents;
+  // ADR-011: below the floor the server withholds the count as `null`.
+  const countIsValid =
+    respondents === null ||
+    (typeof respondents === "number" &&
+      Number.isSafeInteger(respondents) &&
+      respondents >= 0);
+  if (!countIsValid) {
+    return {
+      status: "invalid",
+      reason: "Respondent count was missing or invalid.",
+    };
+  }
+
   // Contradiction: backend claims unsuppressed while below the floor of 3.
-  if (respondents < PULSE_AGGREGATE_MIN_N && !aggregateSuppressed) {
+  if (
+    respondents !== null &&
+    respondents < PULSE_AGGREGATE_MIN_N &&
+    !aggregateSuppressed
+  ) {
     return {
       status: "invalid",
       reason: "Aggregate payload contradicted the minimum reporting threshold.",
@@ -195,7 +203,16 @@ export function evaluatePulseAggregate(raw: unknown): EvaluatedPulseAggregate {
     return {
       status: "suppressed",
       weekStart,
-      belowFloor: respondents < PULSE_AGGREGATE_MIN_N,
+      // `null` means 1-2 respondents: below the floor, count withheld.
+      belowFloor: respondents === null || respondents < PULSE_AGGREGATE_MIN_N,
+    };
+  }
+
+  // An unsuppressed payload must carry a concrete count at or above the floor.
+  if (respondents === null) {
+    return {
+      status: "invalid",
+      reason: "Aggregate payload contradicted the minimum reporting threshold.",
     };
   }
 

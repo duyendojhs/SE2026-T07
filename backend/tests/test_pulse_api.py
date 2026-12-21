@@ -1,6 +1,7 @@
 """Pulse API: pseudonymous submission, suppression, Perception Gap (#67, ADR-011)."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
 
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
@@ -108,52 +109,91 @@ def test_viewer_cannot_submit(client: TestClient, session: Session) -> None:
     assert response.status_code == 403
 
 
-def test_aggregate_suppresses_below_three(client: TestClient, session: Session) -> None:
-    tenant, _repo, _members = _seed(session, slug="pulse-agg")
-    week = datetime(2026, 10, 5, tzinfo=UTC).date()
-    week = week - timedelta(days=week.weekday())
-    for i, answers in enumerate([(5, 4, 3), (4, 4, 4)]):
-        session.add(
-            PulseResponse(
-                tenant_id=tenant.id,
-                week_start=week,
-                respondent_key=f"key-{i}",
-                satisfaction=answers[0],
-                learning=answers[1],
-                support=answers[2],
-            )
-        )
-    session.commit()
-
-    _login(client, "pulse-agg", 9101, "owner1", "owner")
-    suppressed = client.get(
-        "/api/v1/tenants/pulse-agg/pulse/aggregate", params={"week_start": week.isoformat()}
-    )
-    assert suppressed.status_code == 200
-    payload = suppressed.json()
-    assert payload["respondents"] == 2
-    assert payload["suppressed"] is True
-    assert payload["questions"]["satisfaction"]["mean"] is None
-    assert "key-0" not in suppressed.text
-
+def _add_pulse(
+    session: Session, tenant: Tenant, week: date, key: str, answers: tuple[int, int, int]
+) -> None:
     session.add(
         PulseResponse(
             tenant_id=tenant.id,
             week_start=week,
-            respondent_key="key-2",
-            satisfaction=3,
-            learning=2,
-            support=5,
+            respondent_key=key,
+            satisfaction=answers[0],
+            learning=answers[1],
+            support=answers[2],
         )
     )
     session.commit()
-    measured = client.get(
-        "/api/v1/tenants/pulse-agg/pulse/aggregate", params={"week_start": week.isoformat()}
+
+
+def _aggregate(client: TestClient, slug: str, week: date) -> dict[str, Any]:
+    response = client.get(
+        f"/api/v1/tenants/{slug}/pulse/aggregate",
+        params={"week_start": week.isoformat()},
     )
-    payload = measured.json()
-    assert payload["suppressed"] is False
-    assert payload["questions"]["satisfaction"]["mean"] == 4.0
-    assert payload["questions"]["support"]["mean"] == 4.0
+    assert response.status_code == 200
+    return response.json()
+
+
+def test_aggregate_withholds_counts_below_three(
+    client: TestClient, session: Session
+) -> None:
+    """ADR-011: n = 1 and n = 2 must never be disclosed as exact counts."""
+    tenant, _repo, _members = _seed(session, slug="pulse-agg")
+    week = datetime(2026, 10, 5, tzinfo=UTC).date()
+    week = week - timedelta(days=week.weekday())
+    _login(client, "pulse-agg", 9101, "owner1", "owner")
+
+    empty = _aggregate(client, "pulse-agg", week)
+    assert empty["respondents"] == 0
+    assert empty["suppressed"] is True
+    assert empty["questions"]["satisfaction"]["mean"] is None
+
+    _add_pulse(session, tenant, week, "key-0", (5, 4, 3))
+    one = _aggregate(client, "pulse-agg", week)
+    assert one["respondents"] is None
+    assert one["suppressed"] is True
+    assert one["questions"]["learning"]["mean"] is None
+
+    _add_pulse(session, tenant, week, "key-1", (4, 4, 4))
+    two = _aggregate(client, "pulse-agg", week)
+    assert two["respondents"] is None
+    assert two["suppressed"] is True
+    assert two["questions"]["satisfaction"]["mean"] is None
+    assert "key-0" not in str(two)
+
+    _add_pulse(session, tenant, week, "key-2", (3, 2, 5))
+    measured = _aggregate(client, "pulse-agg", week)
+    assert measured["respondents"] == 3
+    assert measured["suppressed"] is False
+    assert measured["questions"]["satisfaction"]["mean"] == 4.0
+    assert measured["questions"]["support"]["mean"] == 4.0
+
+
+def test_aggregate_drops_below_floor_after_withdrawal(
+    client: TestClient, session: Session
+) -> None:
+    tenant, _repo, _members = _seed(session, slug="pulse-withdraw")
+    week = datetime(2026, 10, 12, tzinfo=UTC).date()
+    week = week - timedelta(days=week.weekday())
+    for index, answers in enumerate([(5, 5, 5), (4, 4, 4), (3, 3, 3)]):
+        _add_pulse(session, tenant, week, f"withdraw-key-{index}", answers)
+
+    _login(client, "pulse-withdraw", 9101, "owner1", "owner")
+    before = _aggregate(client, "pulse-withdraw", week)
+    assert before["respondents"] == 3
+    assert before["suppressed"] is False
+
+    # Withdrawal purges the member's pulse rows by recomputed respondent key.
+    removed = session.exec(
+        select(PulseResponse).where(PulseResponse.respondent_key == "withdraw-key-1")
+    ).one()
+    session.delete(removed)
+    session.commit()
+
+    after = _aggregate(client, "pulse-withdraw", week)
+    assert after["respondents"] is None
+    assert after["suppressed"] is True
+    assert after["questions"]["satisfaction"]["mean"] is None
 
 
 def test_perception_gap_insufficient_then_measured(
