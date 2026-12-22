@@ -102,6 +102,28 @@ ordering, or missing data, and no destructive cleanup runs inside DDL.
   purge cannot execute due to marker key unavailability; the response reports
   `purge: "pending_unavailable"` instead of falsely claiming `"completed"`.
 
+### Automatic Pending Purge Recovery & Deadline Monitoring
+
+- `WorkerSettings` registers `run_pending_purge_recovery_sweep` as a unique
+  periodic ARQ cron job (`minute={0, 15, 30, 45}`, `unique=True`) in addition
+  to the daily `run_retention_job` backstop (`03:17` UTC).
+- Each sweep scans up to `PURGE_RECOVERY_BATCH_SIZE` (`50`) oldest ordinary
+  pending ingestion withdrawal obligations (`legacy_unreconciled = FALSE`,
+  via `ix_consents_pending_ingestion_purge`) and delegates each exact
+  `(tenant_id, member_id, consent_id)` tuple to `recover_pending_member_purge`
+  without ever replaying `withdraw_consent`.
+- Terminal failed Redis jobs are replaced atomically via Lua CAS only when the
+  exact failed bytes and `(tenant_id, member_id, consent_id)` target match,
+  the marker key ring is valid, and the failure age exceeds
+  `PURGE_RECOVERY_RETRY_COOLDOWN_SECONDS` (`300` seconds) to prevent retry
+  storms. Active re-grants always skip recovery (`skipped_regranted`).
+- When Redis is unavailable, recovery falls back to bounded inline
+  `execute_member_purge`. When the marker key ring is unavailable, the sweep
+  pauses enqueues and inline execution while leaving withdrawals committed.
+- Aggregate zero-PII deadline counts cover all ordinary pending obligations
+  even beyond `batch_size`, emitting `WARNING` at 18 hours
+  (`approaching_deadline`) and `ERROR` at 24 hours (`overdue`).
+
 ## 4. Operator Reconciliation Dispositions
 
 Unresolved historical rows are reconciled explicitly per `consent_id` by a
@@ -135,13 +157,24 @@ Retry behavior:
   with `populate_existing=True` on `members`, serializing `grant_consent`,
   `withdraw_consent`, `ensure_member`, `reconcile_legacy_withdrawal`, and
   `execute_member_purge` per member under PostgreSQL `READ COMMITTED`.
+- Global lock order across cooperating purge, retention, and consent paths:
+  1. `Tenant` rows (`FOR NO KEY UPDATE`, ascending `tenant_id`).
+  2. `Member` rows (`FOR UPDATE`, ascending `(tenant_id, member_id)`).
+  3. Withdrawal marker key registry advisory lock (2-argument
+     `pg_advisory_xact_lock`, disjoint from `AuditService`'s 1-argument
+     per-tenant advisory lock) before verifying `key_fingerprint` compatibility
+     and writing `withdrawal_login_markers`, preventing cross-tenant
+     first-write races that could split a single `key_id` across incompatible
+     secrets.
+  4. Retention/purge DML (deterministic `id ASC` per table).
+  5. Per-tenant audit advisory locks (ascending `tenant_id`).
 - All post-lock consent reads use `populate_existing=True` to avoid stale
   identity-map state.
-- `execute_member_purge` wraps cleanup, completion stamping, and audit append in
-  a single transaction with explicit rollback on failure. The daily retention
-  sweep orders candidates deterministically by `(tenant_id, member_id)` and
-  passes `commit=False` per member so the sweep commits atomically with its
-  `retention.run` audit entries.
+- `execute_member_purge` wraps cleanup, marker persistence, completion stamping,
+  and audit append in a single transaction with explicit rollback on failure.
+  The daily retention sweep orders candidates deterministically by
+  `(tenant_id, member_id)` and passes `commit=False` per member so the sweep
+  commits atomically with its `retention.run` audit entries.
 
 ## 6. Deployment, Backup, Recovery & Rollback
 
