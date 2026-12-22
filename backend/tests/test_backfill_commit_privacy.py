@@ -1081,3 +1081,74 @@ def test_pg_reconciliation_loads_zero_unrelated_raw_events(
                 )
                 conn.execute(text(f'DROP DATABASE IF EXISTS "{db_name}"'))
         admin.dispose()
+
+
+@pytest.mark.parametrize("mode", ["conflicting", "control", "same_run", "repeat", "reverse_order"])
+def test_trusted_commit_author_preserved_across_partial_syncs(
+    session: Session, mode: str
+) -> None:
+    id_offset = {"conflicting": 1, "control": 2, "same_run": 3, "repeat": 4, "reverse_order": 5}[mode]
+    tenant, repo, alice, _bob = _seed(
+        session,
+        slug=f"cf3-partial-{mode}",
+        install_id=8800 + id_offset,
+        repo_gh_id=9800 + id_offset,
+    )
+    withdraw_consent(session, tenant.id, alice.id, "ingestion")
+    session.commit()
+    assert execute_member_purge(
+        session,
+        tenant_id=tenant.id,
+        member_id=alice.id,
+        require_withdrawn_ingestion=True,
+    )[0] == "purged"
+
+    sha = "a" * 40
+    alice_item = _commit_payload(sha, {"id": 9001, "login": "alice"})
+    other_item = _commit_payload(sha, {"id": 9100, "login": "other"}, name="Other")
+    partial_item = _commit_payload(sha, None)
+
+    def _run_step(repo_item: dict[str, Any], pr_item: dict[str, Any]) -> None:
+        client = _CommitFakeClient([repo_item], [pr_item])
+        res = BackfillService(session, client, tenant_id=tenant.id, repo=repo).run()
+        session.expire_all()
+        assert res.status == "ready"
+
+    if mode == "same_run":
+        _run_step(other_item, partial_item)
+    elif mode == "reverse_order":
+        _run_step(partial_item, other_item)
+    elif mode == "repeat":
+        _run_step(other_item, alice_item)
+        _run_step(partial_item, alice_item)
+        _run_step(partial_item, alice_item)
+    elif mode == "conflicting":
+        _run_step(other_item, alice_item)
+        _run_step(partial_item, alice_item)
+    else:
+        _run_step(other_item, other_item)
+        _run_step(partial_item, partial_item)
+
+    row = session.exec(select(Commit).where(Commit.repo_id == repo.id, Commit.sha == sha)).one()
+    raw_rows = session.exec(
+        select(RawEvent).where(RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit")
+    ).all()
+    assert row.author_login == "other"
+    if mode in ("control", "conflicting"):
+        assert any(ev.payload_json.get("author") == {"id": 9100, "login": "other"} for ev in raw_rows)
+    else:
+        assert all("Alice Example" not in str(ev.payload_json) for ev in raw_rows)
+    for ev in raw_rows:
+        _assert_payload_hash_matches(ev)
+
+
+def test_first_time_unlinked_commit_keeps_git_author_name(session: Session) -> None:
+    tenant, repo, _alice, _bob = _seed(
+        session, slug="cf3-first-unlinked", install_id=8810, repo_gh_id=9810
+    )
+    sha = "b" * 40
+    partial = _commit_payload(sha, None, name="Unlinked Author")
+    assert BackfillService(session, _CommitFakeClient([partial], [partial]), tenant_id=tenant.id, repo=repo).run().status == "ready"
+    session.expire_all()
+    row = session.exec(select(Commit).where(Commit.repo_id == repo.id, Commit.sha == sha)).one()
+    assert row.author_login == "Unlinked Author"

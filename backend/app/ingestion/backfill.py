@@ -601,6 +601,31 @@ class BackfillService:
             data=data,
         )
 
+    def _commit_has_trusted_author(self, sha: str) -> bool:
+        """Return True if a trusted GitHub author ID is already recorded for ``sha``.
+
+        Checks the per-run cache first, then runs a bounded column-only SQL
+        lookup scoped to ``(tenant_id, repo_id, 'backfill.commit', sha)`` so
+        partial payloads across fresh services cannot replace an established
+        trusted author with a nested Git ``commit.author.name`` fallback.
+        """
+        if "author" in self._allowed_commit_roles.get(sha, set()):
+            return True
+        sha_json_expr = cast(Any, RawEvent.payload_json)["sha"].as_string()
+        payloads = self.session.exec(
+            select(RawEvent.payload_json).where(
+                RawEvent.tenant_id == self.tenant_id,
+                RawEvent.repo_id == self.repo.id,
+                RawEvent.event_type == "backfill.commit",
+                sha_json_expr == sha,
+            )
+        ).all()
+        for payload in payloads:
+            if extract_github_user_id((payload or {}).get("author")) is not None:
+                self._allowed_commit_roles.setdefault(sha, set()).add("author")
+                return True
+        return False
+
     def _upsert_commit(
         self,
         data: dict[str, Any],
@@ -609,8 +634,9 @@ class BackfillService:
         author_redacted: bool = False,
         sha: str = "",
     ) -> Commit:
+        target_sha = sha or data["sha"]
         if author_redacted and "author" in self._allowed_commit_roles.get(
-            sha or data["sha"], set()
+            target_sha, set()
         ):
             # Contradictory trusted IDs for the same commit/role: preserve the
             # proven non-withdrawn author attribution instead of overwriting it.
@@ -622,9 +648,12 @@ class BackfillService:
                     Commit.sha == data["sha"],
                 )
             ).first()
-            if existing is not None and existing.author_login is None:
-                # Never overwrite a previously cleared/redacted author with an
-                # unlinked nested commit.author.name fallback on a partial sync.
+            if existing is not None and (
+                existing.author_login is None
+                or self._commit_has_trusted_author(target_sha)
+            ):
+                # Never overwrite a previously redacted author or an established
+                # trusted author with an unlinked commit.author.name fallback.
                 data = {k: v for k, v in data.items() if k != "author_login"}
         return _upsert(
             self.session,
