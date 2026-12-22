@@ -364,10 +364,8 @@ class BackfillService:
                     proven_withdrawn.add(role)
                 else:
                     proven_allowed.add(role)
-            elif _is_missing_github_id(actor) and actor_filter.is_actor_withdrawn(
-                actor
-            ):
-                # Prospective redaction only: never feed missing-ID login
+            elif actor_filter.is_actor_withdrawn(actor):
+                # Prospective redaction only: never feed untrusted-ID login
                 # matches into historical reconciliation or commit clearing.
                 login_withdrawn.add(role)
         if sha and proven_allowed:
@@ -517,7 +515,7 @@ class BackfillService:
                 has_trusted_author = (
                     extract_github_user_id(item.get("author")) is not None
                 )
-                safe_item, sha, proven = self._apply_commit_redaction(
+                safe_item, sha, proven_roles = self._apply_commit_redaction(
                     item, actor_filter
                 )
                 data = normalize_commit(
@@ -528,7 +526,7 @@ class BackfillService:
                 self._upsert_commit(
                     data,
                     has_trusted_author_id=has_trusted_author,
-                    author_redacted="author" in proven,
+                    author_redacted="author" in proven_roles,
                     sha=sha,
                 )
                 if data["ai_coauthored"]:
@@ -584,7 +582,7 @@ class BackfillService:
                 has_trusted_author = (
                     extract_github_user_id(item.get("author")) is not None
                 )
-                safe_item, sha, proven = self._apply_commit_redaction(
+                safe_item, sha, proven_roles = self._apply_commit_redaction(
                     item, actor_filter
                 )
                 data = normalize_commit(
@@ -598,7 +596,7 @@ class BackfillService:
                 self._upsert_commit(
                     data,
                     has_trusted_author_id=has_trusted_author,
-                    author_redacted="author" in proven,
+                    author_redacted="author" in proven_roles,
                     sha=sha,
                 )
                 linked_shas.append(data["sha"])
@@ -854,10 +852,6 @@ def _collect_user_actors(
     return github_ids, has_missing_id
 
 
-def _is_missing_github_id(actor: Any) -> bool:
-    return isinstance(actor, dict) and actor.get("id") is None
-
-
 def _collect_commit_actors(
     pages: list[list[dict[str, Any]]],
 ) -> tuple[set[int], bool]:
@@ -872,7 +866,7 @@ def _collect_commit_actors(
                 gh_id = extract_github_user_id(actor)
                 if gh_id is not None:
                     ids.add(gh_id)
-                elif actor.get("id") is None and actor.get("login"):
+                elif actor.get("login"):
                     has_missing_id = True
     return ids, has_missing_id
 

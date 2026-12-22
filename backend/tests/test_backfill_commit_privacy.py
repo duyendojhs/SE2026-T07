@@ -147,8 +147,22 @@ def _commit_payload(
 
 
 @pytest.mark.parametrize("stage", ["pending", "purged"])
+@pytest.mark.parametrize("role", ["author", "committer"])
+@pytest.mark.parametrize(
+    "withdrawn_actor",
+    [
+        pytest.param({"login": "alice"}, id="missing-id"),
+        pytest.param({"id": None, "login": "alice"}, id="null-id"),
+        pytest.param({"id": True, "login": "alice"}, id="boolean-true-id"),
+        pytest.param({"id": False, "login": "alice"}, id="boolean-false-id"),
+        pytest.param({"id": "9001", "login": "alice"}, id="string-id"),
+        pytest.param({"id": 0, "login": "alice"}, id="zero-id"),
+        pytest.param({"id": -1, "login": "alice"}, id="negative-id"),
+        pytest.param({"id": 9001.5, "login": "alice"}, id="non-integer-id"),
+    ],
+)
 def test_backfill_redacts_withdrawn_commit_author_on_repo_and_pr_paths(
-    session: Session, stage: str
+    session: Session, stage: str, role: str, withdrawn_actor: dict[str, Any]
 ) -> None:
     tenant, repo, alice, bob = _seed(
         session, slug=f"bf-{stage}", install_id=7100 if stage == "pending" else 7101,
@@ -159,13 +173,27 @@ def test_backfill_redacts_withdrawn_commit_author_on_repo_and_pr_paths(
     grant_consent(session, tenant.id, bob.id, "ai_signal")
     session.commit()
 
+    unrelated_actor = {"id": 9002, "login": "bob"}
+    bad_commit = _commit_payload(
+        "f" * 40,
+        unrelated_actor if role == "committer" else withdrawn_actor,
+        name="Bob Real" if role == "committer" else "Bad Identity",
+        email="bob@example.invalid" if role == "committer" else "bad@example.invalid",
+        message="fix: invalid actor id",
+    )
+    bad_commit["committer"] = withdrawn_actor if role == "committer" else unrelated_actor
+    bad_commit["commit"]["committer"] = {
+        "name": "Bad Identity" if role == "committer" else "Bob Real",
+        "email": "bad@example.invalid" if role == "committer" else "bob@example.invalid",
+        "date": "2026-10-02T00:00:00Z",
+    }
     commits = [
         _commit_payload("a" * 40, {"id": 9001, "login": "alice"}),
         _commit_payload("b" * 40, {"id": 9002, "login": "bob"}, name="Bob Real", email="bob@example.invalid", message="fix: bob"),
         _commit_payload("c" * 40, {"id": 9100, "login": "alice"}, name="External Alice", email="ext@example.invalid", message="fix: ext"),
         _commit_payload("d" * 40, None, name="Alice Example", email="unlinked@example.invalid", message="fix: unlinked"),
         _commit_payload("e" * 40, {}, name="Bob", email="unlinked-bob@example.invalid", message="fix: unlinked-bob"),
-        _commit_payload("f" * 40, {"id": True, "login": "alice"}, name="Bad Bool", email="bad@example.invalid", message="fix: bad"),
+        bad_commit,
     ]
     withdraw_consent(session, tenant.id, alice.id, "ingestion")
     session.commit()
@@ -201,12 +229,13 @@ def test_backfill_redacts_withdrawn_commit_author_on_repo_and_pr_paths(
     assert pr.ai_signal is True
     assert pr.ai_signal_reason == "trailer"
 
-    # Unrelated committer, external ID sharing login, unlinked names, and bad ID preserved.
+    # Unrelated actors, external IDs sharing a login, and unlinked names remain intact.
     assert by_sha["b" * 40].author_login == "bob"
     assert by_sha["c" * 40].author_login == "alice"
     assert by_sha["d" * 40].author_login == "Alice Example"
     assert by_sha["e" * 40].author_login == "Bob"
-    assert by_sha["f" * 40].author_login == "alice"
+    expected_bad_author = None if role == "author" else "bob"
+    assert by_sha["f" * 40].author_login == expected_bad_author
 
     raw_commits = session.exec(
         select(RawEvent).where(
@@ -221,6 +250,20 @@ def test_backfill_redacts_withdrawn_commit_author_on_repo_and_pr_paths(
             assert "alice" not in json.dumps(ev.payload_json).lower()
             expected_hash = hashlib.sha256(
                 json.dumps(ev.payload_json, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+            ).hexdigest()
+            assert ev.payload_hash == expected_hash
+        elif ev.payload_json["sha"] == "f" * 40:
+            assert ev.payload_json[role] is None
+            assert "name" not in ev.payload_json["commit"][role]
+            assert "email" not in ev.payload_json["commit"][role]
+            assert "alice" not in json.dumps(ev.payload_json).lower()
+            expected_hash = hashlib.sha256(
+                json.dumps(
+                    ev.payload_json,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    default=str,
+                ).encode("utf-8")
             ).hexdigest()
             assert ev.payload_hash == expected_hash
 
