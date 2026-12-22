@@ -25,13 +25,13 @@ from app.ingestion.normalizer import (
     normalize_review,
 )
 from app.ingestion.privacy import (
+    WithdrawalActorFilter,
     extract_github_user_id,
     load_withdrawal_actor_filter,
     redact_commit_roles,
     redact_issue_actors,
     redact_pull_request_actors,
     redact_user_actor,
-    withdrawn_github_ids,
 )
 from app.models import (
     Comment,
@@ -349,24 +349,32 @@ class BackfillService:
             self.session.commit()
 
     def _apply_commit_redaction(
-        self, item: dict[str, Any], blocked_ids: set[int]
+        self, item: dict[str, Any], actor_filter: WithdrawalActorFilter
     ) -> tuple[dict[str, Any], str, set[str]]:
         sha = str(item.get("sha") or "")[:64]
+        blocked_ids = actor_filter.blocked_github_ids
         proven_withdrawn: set[str] = set()
         proven_allowed: set[str] = set()
+        login_withdrawn: set[str] = set()
         for role in ("author", "committer"):
-            gh_id = extract_github_user_id(item.get(role))
-            if gh_id is None:
-                continue
-            if gh_id in blocked_ids:
-                proven_withdrawn.add(role)
-            else:
-                proven_allowed.add(role)
+            actor = item.get(role)
+            gh_id = extract_github_user_id(actor)
+            if gh_id is not None:
+                if gh_id in blocked_ids:
+                    proven_withdrawn.add(role)
+                else:
+                    proven_allowed.add(role)
+            elif _is_missing_github_id(actor) and actor_filter.is_actor_withdrawn(
+                actor
+            ):
+                # Prospective redaction only: never feed missing-ID login
+                # matches into historical reconciliation or commit clearing.
+                login_withdrawn.add(role)
         if sha and proven_allowed:
             self._allowed_commit_roles.setdefault(sha, set()).update(proven_allowed)
         if sha and proven_withdrawn:
             self._withdrawn_commit_roles.setdefault(sha, set()).update(proven_withdrawn)
-        effective: set[str] = set(proven_withdrawn)
+        effective: set[str] = set(proven_withdrawn) | login_withdrawn
         if sha:
             prior_withdrawn = self._withdrawn_commit_roles.get(sha, set())
             prior_allowed = self._allowed_commit_roles.get(sha, set())
@@ -492,8 +500,14 @@ class BackfillService:
                 params={"since": since.isoformat(), "per_page": 100},
             )
         ]
-        actor_ids = _collect_commit_actor_ids(pages)
-        blocked_ids = withdrawn_github_ids(self.session, self.tenant_id, actor_ids)
+        actor_ids, has_missing_id = _collect_commit_actors(pages)
+        actor_filter = load_withdrawal_actor_filter(
+            self.session,
+            self.tenant_id,
+            actor_ids,
+            include_login_fallback=has_missing_id,
+        )
+        blocked_ids = set(actor_filter.blocked_github_ids)
         newly_proven = self._collect_proven_withdrawn(pages, blocked_ids)
         # Reconcile persisted history first so conflicting trusted IDs from
         # prior runs are recorded before _upsert_commit writes this batch.
@@ -504,7 +518,7 @@ class BackfillService:
                     extract_github_user_id(item.get("author")) is not None
                 )
                 safe_item, sha, proven = self._apply_commit_redaction(
-                    item, blocked_ids
+                    item, actor_filter
                 )
                 data = normalize_commit(
                     safe_item, tenant_id=self.tenant_id, repo_id=self.repo.id
@@ -543,8 +557,14 @@ class BackfillService:
                 params={"per_page": 100},
             )
         ]
-        actor_ids = _collect_commit_actor_ids(pages)
-        blocked_ids = withdrawn_github_ids(self.session, self.tenant_id, actor_ids)
+        actor_ids, has_missing_id = _collect_commit_actors(pages)
+        actor_filter = load_withdrawal_actor_filter(
+            self.session,
+            self.tenant_id,
+            actor_ids,
+            include_login_fallback=has_missing_id,
+        )
+        blocked_ids = set(actor_filter.blocked_github_ids)
         newly_proven = self._collect_proven_withdrawn(pages, blocked_ids)
         self._reconcile_withdrawn_commit_records(newly_proven, blocked_ids)
         if size:
@@ -565,7 +585,7 @@ class BackfillService:
                     extract_github_user_id(item.get("author")) is not None
                 )
                 safe_item, sha, proven = self._apply_commit_redaction(
-                    item, blocked_ids
+                    item, actor_filter
                 )
                 data = normalize_commit(
                     safe_item, tenant_id=self.tenant_id, repo_id=self.repo.id
@@ -834,15 +854,27 @@ def _collect_user_actors(
     return github_ids, has_missing_id
 
 
-def _collect_commit_actor_ids(pages: list[list[dict[str, Any]]]) -> set[int]:
+def _is_missing_github_id(actor: Any) -> bool:
+    return isinstance(actor, dict) and actor.get("id") is None
+
+
+def _collect_commit_actors(
+    pages: list[list[dict[str, Any]]],
+) -> tuple[set[int], bool]:
     ids: set[int] = set()
+    has_missing_id = False
     for page in pages:
         for item in page:
             for role in ("author", "committer"):
-                gh_id = extract_github_user_id(item.get(role))
+                actor = item.get(role)
+                if not isinstance(actor, dict):
+                    continue
+                gh_id = extract_github_user_id(actor)
                 if gh_id is not None:
                     ids.add(gh_id)
-    return ids
+                elif actor.get("id") is None and actor.get("login"):
+                    has_missing_id = True
+    return ids, has_missing_id
 
 
 def _parse(value: str) -> datetime:
