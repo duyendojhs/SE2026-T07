@@ -818,7 +818,7 @@ def collect_webhook_actors(payload: dict[str, Any]) -> tuple[set[int], bool]:
         elif actor.get("login"):
             has_missing_id = True
 
-    for field_name in ("sender", "requested_reviewer", "assignee"):
+    for field_name in ("sender", "requested_reviewer", "assignee", "member"):
         _visit(payload.get(field_name))
     for list_field in ("requested_reviewers", "assignees"):
         entries = payload.get(list_field)
@@ -864,9 +864,20 @@ def collect_webhook_actors(payload: dict[str, Any]) -> tuple[set[int], bool]:
         nested = payload.get(nested_key)
         if isinstance(nested, dict):
             _visit(nested.get("user"))
+            if nested_key == "review":
+                _visit(nested.get("dismissed_by"))
     repository = payload.get("repository")
     if isinstance(repository, dict):
         _visit(repository.get("owner"))
+    installation = payload.get("installation")
+    if isinstance(installation, dict):
+        _visit(installation.get("suspended_by"))
+        account = installation.get("account")
+        if (
+            isinstance(account, dict)
+            and str(account.get("type") or "").casefold() != "organization"
+        ):
+            _visit(account)
     return github_ids, has_missing_id
 
 
@@ -875,14 +886,16 @@ def redact_webhook_actors(
 ) -> dict[str, Any]:
     """Return a copy of a webhook payload with withdrawn actors redacted.
 
-    Covers ``sender``, ``requested_reviewer``, ``assignee``, top-level
+    Covers ``sender``, ``requested_reviewer``, ``assignee``, ``member``, top-level
     ``requested_reviewers``/``assignees``, nested ``issue``, ``pull_request``,
-    ``review``, ``comment``, and ``repository.owner``. Redacted
-    ``issue.closed_by`` uses ``{}`` so partial-update handling clears existing
-    closer attribution instead of treating it as omitted or JSON null.
+    ``review``, ``comment``, ``repository.owner``, and installation
+    ``suspended_by``/non-Organization ``account`` actors. Organization accounts
+    and installation routing fields are preserved. Redacted ``issue.closed_by``
+    uses ``{}`` so partial-update handling clears existing closer attribution
+    instead of treating it as omitted or JSON null.
     """
     out = payload
-    for field_name in ("sender", "requested_reviewer", "assignee"):
+    for field_name in ("sender", "requested_reviewer", "assignee", "member"):
         actor = payload.get(field_name)
         if actor is not None and actor_filter.is_actor_withdrawn(actor):
             if out is payload:
@@ -915,6 +928,12 @@ def redact_webhook_actors(
         nested = payload.get(nested_key)
         if isinstance(nested, dict):
             safe_nested = redact_user_actor(nested, actor_filter)
+            if nested_key == "review":
+                updated_review = _redact_nested_actor(
+                    safe_nested, "dismissed_by", actor_filter
+                )
+                if updated_review is not None:
+                    safe_nested = updated_review
             if safe_nested is not nested:
                 if out is payload:
                     out = dict(payload)
@@ -926,4 +945,24 @@ def redact_webhook_actors(
         if out is payload:
             out = dict(payload)
         out["repository"] = updated_repo
+    installation = payload.get("installation")
+    if isinstance(installation, dict):
+        safe_installation: dict[str, Any] | None = None
+        suspended_by = installation.get("suspended_by")
+        if suspended_by is not None and actor_filter.is_actor_withdrawn(suspended_by):
+            safe_installation = dict(installation)
+            safe_installation["suspended_by"] = None
+        account = installation.get("account")
+        if (
+            isinstance(account, dict)
+            and str(account.get("type") or "").casefold() != "organization"
+            and actor_filter.is_actor_withdrawn(account)
+        ):
+            if safe_installation is None:
+                safe_installation = dict(installation)
+            safe_installation["account"] = None
+        if safe_installation is not None:
+            if out is payload:
+                out = dict(payload)
+            out["installation"] = safe_installation
     return out

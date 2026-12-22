@@ -54,6 +54,37 @@ def _payload_hash(payload: dict[str, Any]) -> str:
     ).hexdigest()
 
 
+_REMAINING_ACTOR_LOCATIONS = (
+    "member",
+    "review.dismissed_by",
+    "installation.suspended_by",
+    "installation.account",
+)
+
+
+def _set_actor_location(
+    payload: dict[str, Any], location: str, actor: dict[str, Any]
+) -> None:
+    if location == "member":
+        payload["member"] = actor
+    elif location == "review.dismissed_by":
+        payload["review"] = {"dismissed_by": actor}
+    elif location == "installation.suspended_by":
+        payload["installation"]["suspended_by"] = actor
+    else:
+        payload["installation"]["account"] = actor
+
+
+def _actor_at_location(payload: dict[str, Any], location: str) -> Any:
+    if location == "member":
+        return payload["member"]
+    if location == "review.dismissed_by":
+        return payload["review"]["dismissed_by"]
+    if location == "installation.suspended_by":
+        return payload["installation"]["suspended_by"]
+    return payload["installation"]["account"]
+
+
 def _seed(
     session: Session,
     *,
@@ -201,6 +232,127 @@ def test_queued_webhook_received_before_withdrawal_is_redacted_by_worker(
     assert ev.processed_at is not None
     assert "alice" not in json.dumps(ev.payload_json).lower()
     assert ev.payload_json["issue"]["closed_by"] == {}
+    assert ev.payload_hash == _payload_hash(ev.payload_json)
+    assert session.get(ProcessedDelivery, delivery_id) is not None
+
+
+@pytest.mark.parametrize("stage", ["pending", "purged"])
+@pytest.mark.parametrize("identity", ["github-id", "login-fallback"])
+@pytest.mark.parametrize("location", _REMAINING_ACTOR_LOCATIONS)
+def test_worker_replay_redacts_each_remaining_actor_location(
+    client: TestClient,
+    session: Session,
+    engine: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    stage: str,
+    identity: str,
+    location: str,
+) -> None:
+    tenant, _repo, alice, _bob = _seed(
+        session,
+        slug=f"wh-replay-single-{location.replace('.', '-')}-{stage}-{identity}",
+        install_id=8700,
+        repo_gh_id=8800,
+    )
+    monkeypatch.setattr(settings, "github_webhook_secret", _SECRET)
+    monkeypatch.setattr("app.api.webhooks.enqueue_webhook_event", _queued)
+    monkeypatch.setattr(worker, "engine", engine)
+    monkeypatch.setattr(worker, "enqueue_tenant_rules", _noop_rules)
+
+    actor: dict[str, Any] = (
+        {"id": 9001, "login": "alice"}
+        if identity == "github-id"
+        else {"login": "alice"}
+    )
+    if location == "installation.account":
+        actor["type"] = "User"
+    organization = {"id": 9001, "login": "alice", "type": "Organization"}
+    payload: dict[str, Any] = {
+        "action": "opened",
+        "installation": {"id": 8700, "account": organization},
+        "repository": {"id": 8800},
+        "sender": {"id": 9002, "login": "bob"},
+        "issue": {
+            "id": 1001,
+            "number": 7,
+            "title": "Replay keeps title",
+            "state": "open",
+            "created_at": "2026-10-01T00:00:00Z",
+            "updated_at": "2026-10-02T00:00:00Z",
+        },
+    }
+    _set_actor_location(payload, location, actor)
+    raw = json.dumps(payload).encode("utf-8")
+    delivery_id = f"wh-replay-single-{location.replace('.', '-')}-{stage}-{identity}"
+
+    invalid_signature = client.post(
+        "/api/v1/webhooks/github",
+        content=raw,
+        headers={
+            "X-GitHub-Event": "issues",
+            "X-GitHub-Delivery": delivery_id,
+            "X-Hub-Signature-256": _sign(b"{}"),
+        },
+    )
+    assert invalid_signature.status_code == 401
+    accepted = client.post(
+        "/api/v1/webhooks/github",
+        content=raw,
+        headers={
+            "X-GitHub-Event": "issues",
+            "X-GitHub-Delivery": delivery_id,
+            "X-Hub-Signature-256": _sign(raw),
+        },
+    )
+    assert accepted.status_code == 202
+
+    ev = session.exec(
+        select(RawEvent).where(RawEvent.delivery_id == delivery_id)
+    ).one()
+    assert _actor_at_location(ev.payload_json, location) == actor
+    assert ev.payload_json["sender"] == {"id": 9002, "login": "bob"}
+    assert ev.payload_json["installation"]["id"] == 8700
+    if location != "member":
+        assert "member" not in ev.payload_json
+    if location != "review.dismissed_by":
+        assert "review" not in ev.payload_json
+    if location != "installation.suspended_by":
+        assert "suspended_by" not in ev.payload_json["installation"]
+    if location != "installation.account":
+        assert ev.payload_json["installation"]["account"] == organization
+    assert ev.processed_at is None
+    assert ev.payload_hash == _payload_hash(ev.payload_json)
+
+    withdraw_consent(session, tenant.id, alice.id, "ingestion")
+    session.commit()
+    if stage == "purged":
+        assert (
+            execute_member_purge(
+                session,
+                tenant_id=tenant.id,
+                member_id=alice.id,
+                require_withdrawn_ingestion=True,
+            )[0]
+            == "purged"
+        )
+
+    assert asyncio.run(worker.process_webhook_event({}, delivery_id)) == "issue_upserted"
+    session.expire_all()
+    ev = session.exec(
+        select(RawEvent).where(RawEvent.delivery_id == delivery_id)
+    ).one()
+    assert _actor_at_location(ev.payload_json, location) is None
+    assert ev.payload_json["sender"] == {"id": 9002, "login": "bob"}
+    assert ev.payload_json["installation"]["id"] == 8700
+    if location != "member":
+        assert "member" not in ev.payload_json
+    if location != "review.dismissed_by":
+        assert "review" not in ev.payload_json
+    if location != "installation.suspended_by":
+        assert "suspended_by" not in ev.payload_json["installation"]
+    if location != "installation.account":
+        assert ev.payload_json["installation"]["account"] == organization
+    assert ev.processed_at is not None
     assert ev.payload_hash == _payload_hash(ev.payload_json)
     assert session.get(ProcessedDelivery, delivery_id) is not None
 
