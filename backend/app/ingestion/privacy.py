@@ -801,3 +801,129 @@ def redact_user_actor(
         out["user"] = None
         return out
     return payload
+
+
+def collect_webhook_actors(payload: dict[str, Any]) -> tuple[set[int], bool]:
+    """Collect positive GitHub user IDs and detect missing-ID logins in a webhook."""
+    github_ids: set[int] = set()
+    has_missing_id = False
+
+    def _visit(actor: Any) -> None:
+        nonlocal has_missing_id
+        if not isinstance(actor, dict):
+            return
+        gh_id = extract_github_user_id(actor)
+        if gh_id is not None:
+            github_ids.add(gh_id)
+        elif actor.get("login"):
+            has_missing_id = True
+
+    for field_name in ("sender", "requested_reviewer", "assignee"):
+        _visit(payload.get(field_name))
+    for list_field in ("requested_reviewers", "assignees"):
+        entries = payload.get(list_field)
+        if isinstance(entries, list):
+            for entry in entries:
+                _visit(entry)
+    issue = payload.get("issue")
+    if isinstance(issue, dict):
+        for field_name in ("user", "closed_by", "assignee"):
+            _visit(issue.get(field_name))
+        assignees = issue.get("assignees")
+        if isinstance(assignees, list):
+            for entry in assignees:
+                _visit(entry)
+        milestone = issue.get("milestone")
+        if isinstance(milestone, dict):
+            _visit(milestone.get("creator"))
+    pr = payload.get("pull_request")
+    if isinstance(pr, dict):
+        for field_name in ("user", "merged_by", "closed_by", "assignee"):
+            _visit(pr.get(field_name))
+        for list_field in ("assignees", "requested_reviewers"):
+            entries = pr.get(list_field)
+            if isinstance(entries, list):
+                for entry in entries:
+                    _visit(entry)
+        for parent_key, actor_key in (
+            ("milestone", "creator"),
+            ("auto_merge", "enabled_by"),
+            ("head", "user"),
+            ("base", "user"),
+        ):
+            parent = pr.get(parent_key)
+            if isinstance(parent, dict):
+                _visit(parent.get(actor_key))
+        for branch_key in ("head", "base"):
+            branch = pr.get(branch_key)
+            if isinstance(branch, dict):
+                repo = branch.get("repo")
+                if isinstance(repo, dict):
+                    _visit(repo.get("owner"))
+    for nested_key in ("review", "comment"):
+        nested = payload.get(nested_key)
+        if isinstance(nested, dict):
+            _visit(nested.get("user"))
+    repository = payload.get("repository")
+    if isinstance(repository, dict):
+        _visit(repository.get("owner"))
+    return github_ids, has_missing_id
+
+
+def redact_webhook_actors(
+    payload: dict[str, Any], actor_filter: WithdrawalActorFilter
+) -> dict[str, Any]:
+    """Return a copy of a webhook payload with withdrawn actors redacted.
+
+    Covers ``sender``, ``requested_reviewer``, ``assignee``, top-level
+    ``requested_reviewers``/``assignees``, nested ``issue``, ``pull_request``,
+    ``review``, ``comment``, and ``repository.owner``. Redacted
+    ``issue.closed_by`` uses ``{}`` so partial-update handling clears existing
+    closer attribution instead of treating it as omitted or JSON null.
+    """
+    out = payload
+    for field_name in ("sender", "requested_reviewer", "assignee"):
+        actor = payload.get(field_name)
+        if actor is not None and actor_filter.is_actor_withdrawn(actor):
+            if out is payload:
+                out = dict(payload)
+            out[field_name] = None
+    for list_field in ("requested_reviewers", "assignees"):
+        kept, changed = _redact_actor_list(payload.get(list_field), actor_filter)
+        if changed:
+            if out is payload:
+                out = dict(payload)
+            out[list_field] = kept
+    issue = payload.get("issue")
+    if isinstance(issue, dict):
+        safe_issue, redacted_fields = redact_issue_actors(issue, actor_filter)
+        if safe_issue is not issue:
+            if "closed_by" in redacted_fields:
+                safe_issue = dict(safe_issue)
+                safe_issue["closed_by"] = {}
+            if out is payload:
+                out = dict(payload)
+            out["issue"] = safe_issue
+    pr = payload.get("pull_request")
+    if isinstance(pr, dict):
+        safe_pr = redact_pull_request_actors(pr, actor_filter)
+        if safe_pr is not pr:
+            if out is payload:
+                out = dict(payload)
+            out["pull_request"] = safe_pr
+    for nested_key in ("review", "comment"):
+        nested = payload.get(nested_key)
+        if isinstance(nested, dict):
+            safe_nested = redact_user_actor(nested, actor_filter)
+            if safe_nested is not nested:
+                if out is payload:
+                    out = dict(payload)
+                out[nested_key] = safe_nested
+    updated_repo = _redact_nested_actor(
+        payload.get("repository"), "owner", actor_filter
+    )
+    if updated_repo is not None:
+        if out is payload:
+            out = dict(payload)
+        out["repository"] = updated_repo
+    return out
