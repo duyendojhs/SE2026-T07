@@ -35,7 +35,7 @@ from app.consents.service import (
     withdraw_consent,
 )
 from app.ingestion.privacy import WithdrawalMarkerKeyError
-from app.ingestion.queue import enqueue_member_purge
+from app.ingestion.queue import PurgeJobTerminalError, enqueue_member_purge
 from app.ingestion.retention import (
     execute_member_purge,
     purge_member_pulse_responses,
@@ -43,6 +43,7 @@ from app.ingestion.retention import (
 from app.metrics.cache import invalidate_dashboard_cache
 from app.models import Member, Tenant
 from app.rules.runner import execute_rules
+from app.worker import resolve_terminal_purge_status
 
 router = APIRouter(prefix="/api/v1/tenants/{slug}", tags=["consents"])
 logger = logging.getLogger(__name__)
@@ -165,33 +166,46 @@ async def withdraw_my_consent(
     elif changed and consent is not None and canonical == SCOPE_INGESTION:
         # Scope (a): purge now via the worker, with the retention sweep as
         # the 24h backstop. Without Redis, purge inline so nothing waits.
-        scheduled = await enqueue_member_purge(
-            str(tenant_id), str(member_id), str(consent.id)
-        )
-        if scheduled:
-            response["purge"] = "scheduled"
-        else:
-            try:
-                purge_status, _counts = execute_member_purge(
+        # Preserves HTTP 200 contract and never uses repeated POST withdraw as retry.
+        try:
+            scheduled = await enqueue_member_purge(
+                str(tenant_id), str(member_id), str(consent.id)
+            )
+        except PurgeJobTerminalError as exc:
+            if exc.status == "terminal_failed":
+                response["purge"] = "pending_unavailable"
+            else:
+                response["purge"] = resolve_terminal_purge_status(
                     session,
                     tenant_id=tenant_id,
                     member_id=member_id,
-                    expected_withdrawn_consent_id=consent.id,
-                    require_withdrawn_ingestion=True,
-                    allow_multiple_pending=True,
+                    consent_id=consent.id,
                 )
-            except WithdrawalMarkerKeyError:
-                logger.error(
-                    "inline member purge pending due to unavailable withdrawal marker key configuration"
-                )
-                response["purge"] = "pending_unavailable"
+        else:
+            if scheduled:
+                response["purge"] = "scheduled"
             else:
-                response["purge"] = (
-                    "completed"
-                    if purge_status == "purged"
-                    else "already_purged"
-                    if purge_status == "skipped_already_purged"
-                    else purge_status
-                )
+                try:
+                    purge_status, _counts = execute_member_purge(
+                        session,
+                        tenant_id=tenant_id,
+                        member_id=member_id,
+                        expected_withdrawn_consent_id=consent.id,
+                        require_withdrawn_ingestion=True,
+                        allow_multiple_pending=True,
+                    )
+                except WithdrawalMarkerKeyError:
+                    logger.error(
+                        "inline member purge pending due to unavailable withdrawal marker key configuration"
+                    )
+                    response["purge"] = "pending_unavailable"
+                else:
+                    response["purge"] = (
+                        "completed"
+                        if purge_status == "purged"
+                        else "already_purged"
+                        if purge_status == "skipped_already_purged"
+                        else purge_status
+                    )
     invalidate_dashboard_cache(tenant_id)
     return response

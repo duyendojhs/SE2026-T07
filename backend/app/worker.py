@@ -14,13 +14,26 @@ from arq.connections import RedisSettings
 from arq.cron import cron
 from sqlmodel import Session, select
 
+from app.consents.service import (
+    CONSENT_VERSION,
+    ingestion_purge_eligibility,
+    lock_member,
+    lock_tenants,
+)
 from app.core.config import settings
 from app.db import engine
-from app.ingestion.privacy import verify_runtime_marker_key_readiness
+from app.ingestion.privacy import (
+    WithdrawalMarkerKeyError,
+    verify_runtime_marker_key_readiness,
+)
 from app.ingestion.processor import process_raw_event
-from app.ingestion.queue import enqueue_tenant_rules
+from app.ingestion.queue import (
+    enqueue_member_purge_status,
+    enqueue_tenant_rules,
+    is_marker_key_configured,
+)
 from app.ingestion.retention import execute_member_purge, run_retention
-from app.models import RawEvent, Tenant
+from app.models import Consent, RawEvent, Tenant
 from app.rules.runner import execute_rules
 
 RULES_DEBOUNCE_SECONDS = 30
@@ -107,6 +120,126 @@ async def purge_member_job(
         except ValueError:
             return {"status": "not_found"}
     return {"status": status, **counts}
+
+
+def resolve_terminal_purge_status(
+    session: Session,
+    *,
+    tenant_id: uuid.UUID,
+    member_id: uuid.UUID,
+    consent_id: uuid.UUID,
+) -> str:
+    """Re-read DB state when ARQ reports a completed terminal result.
+
+    Never claims ``scheduled`` or ``completed`` without durable DB confirmation.
+    """
+    row = session.exec(
+        select(Consent)
+        .where(
+            Consent.id == consent_id,
+            Consent.tenant_id == tenant_id,
+            Consent.member_id == member_id,
+        )
+        .execution_options(populate_existing=True)
+    ).first()
+    if row is not None and row.purged_at is not None:
+        return "already_purged"
+    active_grant = session.exec(
+        select(Consent.id)
+        .where(
+            Consent.tenant_id == tenant_id,
+            Consent.member_id == member_id,
+            Consent.scope_item == "ingestion",
+            Consent.consent_version == CONSENT_VERSION,
+            Consent.withdrawn_at == None,
+        )
+        .execution_options(populate_existing=True)
+    ).first()
+    if active_grant is not None:
+        return "skipped_regranted"
+    if row is not None and row.legacy_unreconciled:
+        return "skipped_ambiguous_legacy"
+    return "pending_unavailable"
+
+
+async def recover_pending_member_purge(
+    session: Session,
+    *,
+    tenant_id: uuid.UUID,
+    member_id: uuid.UUID,
+    withdrawn_consent_id: uuid.UUID,
+) -> str:
+    """Internal recovery for one exact pending ingestion withdrawal obligation.
+
+    Re-checks eligibility under tenant+member locks without ever calling
+    ``withdraw_consent`` or touching active re-grants. Binds queue inspection
+    and atomic failed-job recovery to ``(tenant_id, member_id, consent_id)``.
+    """
+    try:
+        lock_tenants(session, [tenant_id])
+        member = lock_member(session, tenant_id, member_id)
+        if member is None:
+            session.rollback()
+            return "not_found"
+        eligibility = ingestion_purge_eligibility(
+            session,
+            tenant_id,
+            member_id,
+            expected_withdrawn_consent_id=withdrawn_consent_id,
+            allow_multiple_pending=False,
+            skip_ambiguous_legacy=True,
+            version=CONSENT_VERSION,
+        )
+    finally:
+        session.rollback()
+
+    if eligibility == "regranted":
+        return "skipped_regranted"
+    if eligibility == "already_purged":
+        return "already_purged"
+    if eligibility == "ambiguous_legacy":
+        return "skipped_ambiguous_legacy"
+    if eligibility == "ambiguous":
+        return "skipped_ambiguous"
+    if eligibility != "withdrawn":
+        return "skipped_stale"
+
+    q_status = await enqueue_member_purge_status(
+        str(tenant_id),
+        str(member_id),
+        str(withdrawn_consent_id),
+        allow_failed_recovery=is_marker_key_configured(),
+    )
+    if q_status in ("enqueued", "already_queued", "already_in_progress"):
+        return q_status
+    if q_status == "terminal_complete":
+        return resolve_terminal_purge_status(
+            session,
+            tenant_id=tenant_id,
+            member_id=member_id,
+            consent_id=withdrawn_consent_id,
+        )
+    if q_status == "terminal_failed":
+        return "pending_unavailable"
+
+    try:
+        purge_status, _counts = execute_member_purge(
+            session,
+            tenant_id=tenant_id,
+            member_id=member_id,
+            expected_withdrawn_consent_id=withdrawn_consent_id,
+            require_withdrawn_ingestion=True,
+            allow_multiple_pending=True,
+        )
+    except WithdrawalMarkerKeyError:
+        return "pending_unavailable"
+    return (
+        "completed"
+        if purge_status == "purged"
+        else "already_purged"
+        if purge_status == "skipped_already_purged"
+        else purge_status
+    )
 
 
 async def run_retention_job(ctx: dict[str, Any]) -> dict[str, int]:
