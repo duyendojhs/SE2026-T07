@@ -107,11 +107,17 @@ ordering, or missing data, and no destructive cleanup runs inside DDL.
 - `WorkerSettings` registers `run_pending_purge_recovery_sweep` as a unique
   periodic ARQ cron job (`minute={0, 15, 30, 45}`, `unique=True`) in addition
   to the daily `run_retention_job` backstop (`03:17` UTC).
-- Each sweep scans up to `PURGE_RECOVERY_BATCH_SIZE` (`50`) oldest ordinary
-  pending ingestion withdrawal obligations (`legacy_unreconciled = FALSE`,
-  via `ix_consents_pending_ingestion_purge`) and delegates each exact
-  `(tenant_id, member_id, consent_id)` tuple to `recover_pending_member_purge`
-  without ever replaying `withdraw_consent`.
+- Each sweep excludes superseded obligations (rows sharing the same
+  `(tenant_id, member_id, scope_item, consent_version)` with an active
+  `withdrawn_at IS NULL` grant) in SQL via `NOT EXISTS` **before** applying
+  `COUNT(*)` and `LIMIT PURGE_RECOVERY_BATCH_SIZE` (`50`), while keeping the
+  transactional lock-level re-check inside `recover_pending_member_purge`.
+- Each sweep advances a per-engine keyset cursor `(withdrawn_at, id)` (with
+  wrap-around at the tail) so cooldown-bound, already-queued, in-progress, or
+  repeatedly failing actionable rows cannot starve newer eligible obligations
+  across consecutive sweeps. (Cross-replica durable scheduling under large
+  numbers of permanently blocked actionable rows would require a separate
+  schema change.)
 - Terminal failed Redis jobs are replaced atomically via Lua CAS only when the
   exact failed bytes and `(tenant_id, member_id, consent_id)` target match,
   the marker key ring is valid, and the failure age exceeds
@@ -120,9 +126,9 @@ ordering, or missing data, and no destructive cleanup runs inside DDL.
 - When Redis is unavailable, recovery falls back to bounded inline
   `execute_member_purge`. When the marker key ring is unavailable, the sweep
   pauses enqueues and inline execution while leaving withdrawals committed.
-- Aggregate zero-PII deadline counts cover all ordinary pending obligations
-  even beyond `batch_size`, emitting `WARNING` at 18 hours
-  (`approaching_deadline`) and `ERROR` at 24 hours (`overdue`).
+- Aggregate zero-PII deadline counts cover all actionable (non-superseded)
+  ordinary pending obligations even beyond `batch_size`, emitting `WARNING` at
+  18 hours (`approaching_deadline`) and `ERROR` at 24 hours (`overdue`).
 
 ## 4. Operator Reconciliation Dispositions
 
