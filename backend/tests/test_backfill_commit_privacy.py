@@ -435,13 +435,15 @@ def test_backfill_redacts_withdrawn_committers_independently(
         assert row.author_login is None
         assert raw["author"] is None
         assert raw["committer"]["login"] == "bob"
-        assert raw["commit"]["committer"]["name"] == "Bob"
+        assert "name" not in raw["commit"]["committer"]
+        assert "email" not in raw["commit"]["committer"]
         assert "Alice Example" not in str(raw)
         assert "9001" not in str(raw)
     else:
         assert row.author_login == "bob"
         assert raw["author"]["login"] == "bob"
-        assert raw["commit"]["author"]["name"] == "Bob"
+        assert "name" not in raw["commit"]["author"]
+        assert "email" not in raw["commit"]["author"]
         assert raw["committer"] is None
         assert "name" not in raw["commit"]["committer"]
         assert "email" not in raw["commit"]["committer"]
@@ -537,7 +539,8 @@ def test_backfill_reconciles_partial_commit_payloads_across_repo_and_pr(
     assert "9001" not in str(raw_by_sha["a" * 40].payload_json)
     assert "email" not in raw_by_sha["a" * 40].payload_json["commit"]["author"]
     _assert_payload_hash_matches(raw_by_sha["a" * 40])
-    assert raw_by_sha["e" * 40].payload_json["commit"]["author"]["name"] == "Alice Example"
+    assert "name" not in raw_by_sha["e" * 40].payload_json["commit"]["author"]
+    assert "email" not in raw_by_sha["e" * 40].payload_json["commit"]["author"]
 
 
 @pytest.mark.parametrize("first_has_id", [True, False])
@@ -738,3 +741,127 @@ def test_backfill_strips_signed_commit_verification_payload_and_signature(
         assert "payload" not in verification
         assert "signature" not in verification
         _assert_payload_hash_matches(ev)
+
+
+@pytest.mark.parametrize("mode", ["missing", "interrupted"])
+def test_partial_sync_never_restores_raw_nested_identities_across_runs(
+    session: Session, mode: str
+) -> None:
+    tenant, repo, alice, _bob = _seed(
+        session,
+        slug=f"cf2-{mode}",
+        install_id=8501 if mode == "missing" else 8502,
+        repo_gh_id=9501 if mode == "missing" else 9502,
+    )
+    withdraw_consent(session, tenant.id, alice.id, "ingestion")
+    session.commit()
+    assert execute_member_purge(
+        session,
+        tenant_id=tenant.id,
+        member_id=alice.id,
+        require_withdrawn_ingestion=True,
+    )[0] == "purged"
+
+    sha = "a" * 40
+    alice_item = _commit_payload(sha, {"id": 9001, "login": "alice"})
+    alice_item["committer"] = {"id": 9001, "login": "alice"}
+    alice_item["commit"]["committer"] = {
+        "name": "Alice Example",
+        "email": "alice-c@example.invalid",
+        "date": "2026-10-02T01:00:00Z",
+    }
+    partial_item = _commit_payload(sha, None)
+    partial_item["committer"] = None
+    partial_item["commit"]["committer"] = {
+        "name": "Alice Example",
+        "email": "alice-c@example.invalid",
+        "date": "2026-10-02T01:00:00Z",
+    }
+
+    first_client = _CommitFakeClient([alice_item], [alice_item])
+    assert BackfillService(session, first_client, tenant_id=tenant.id, repo=repo).run().status == "ready"
+    session.expire_all()
+
+    seen_before_pr_fetch: list[dict[str, Any]] = []
+    engine = session.get_bind()
+
+    def _inspect_or_fail(path: str) -> None:
+        if "pulls/12/commits" in path:
+            # Verify persisted raw data from a separate session BEFORE PR fetch completes.
+            with Session(engine) as observer:
+                rows = observer.exec(
+                    select(RawEvent).where(
+                        RawEvent.repo_id == repo.id,
+                        RawEvent.event_type == "backfill.commit",
+                    )
+                ).all()
+                seen_before_pr_fetch.extend(ev.payload_json for ev in rows)
+            if mode == "interrupted":
+                raise TimeoutError("simulated PR fetch interruption")
+
+    second_client = _CommitFakeClient(
+        [partial_item],
+        [alice_item if mode == "interrupted" else partial_item],
+        on_paginate=_inspect_or_fail,
+    )
+    res = BackfillService(session, second_client, tenant_id=tenant.id, repo=repo).run()
+    session.expire_all()
+    if mode != "interrupted":
+        assert res.status == "ready"
+    else:
+        assert res.status == "partial"
+
+    assert len(seen_before_pr_fetch) >= 2
+    for payload in seen_before_pr_fetch:
+        assert "Alice Example" not in str(payload)
+        assert "alice@example.invalid" not in str(payload)
+        assert "alice-c@example.invalid" not in str(payload)
+
+    row = session.exec(select(Commit).where(Commit.repo_id == repo.id, Commit.sha == sha)).one()
+    assert row.author_login is None
+    raw_rows = session.exec(
+        select(RawEvent).where(RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit")
+    ).all()
+    for ev in raw_rows:
+        assert "Alice Example" not in str(ev.payload_json)
+        assert "alice@example.invalid" not in str(ev.payload_json)
+        assert "alice-c@example.invalid" not in str(ev.payload_json)
+        assert "name" not in ev.payload_json["commit"]["author"]
+        assert "email" not in ev.payload_json["commit"]["author"]
+        assert "name" not in ev.payload_json["commit"]["committer"]
+        assert "email" not in ev.payload_json["commit"]["committer"]
+        assert ev.payload_json["commit"]["author"]["date"] == "2026-10-02T00:00:00Z"
+        assert ev.payload_json["commit"]["committer"]["date"] == "2026-10-02T01:00:00Z"
+        _assert_payload_hash_matches(ev)
+
+
+def test_raw_commit_omits_nested_git_identity_while_keeping_unlinked_normalized_login(
+    session: Session,
+) -> None:
+    tenant, repo, _alice, _bob = _seed(
+        session, slug="cf2-unlinked-min", install_id=8503, repo_gh_id=9503
+    )
+    item = _commit_payload("f" * 40, None, name="Free Text", email="free@example.invalid")
+    item["committer"] = {"id": 9002, "login": "bob"}
+    item["commit"]["committer"] = {
+        "name": "Bob Nested",
+        "email": "bob@example.invalid",
+        "date": "2026-10-02T01:00:00Z",
+    }
+    assert BackfillService(session, _CommitFakeClient([item]), tenant_id=tenant.id, repo=repo).run().status == "ready"
+    session.expire_all()
+    commit = session.exec(select(Commit).where(Commit.repo_id == repo.id)).one()
+    ev = session.exec(
+        select(RawEvent).where(RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit")
+    ).one()
+    # Normalized attribution for genuine unlinked author preserved.
+    assert commit.author_login == "Free Text"
+    # Unnecessary nested Git name/email omitted from raw storage; top-level committer kept.
+    assert "name" not in ev.payload_json["commit"]["author"]
+    assert "email" not in ev.payload_json["commit"]["author"]
+    assert "name" not in ev.payload_json["commit"]["committer"]
+    assert "email" not in ev.payload_json["commit"]["committer"]
+    assert ev.payload_json["committer"]["login"] == "bob"
+    assert ev.payload_json["commit"]["author"]["date"] == "2026-10-02T00:00:00Z"
+    assert ev.payload_json["commit"]["committer"]["date"] == "2026-10-02T01:00:00Z"
+    _assert_payload_hash_matches(ev)

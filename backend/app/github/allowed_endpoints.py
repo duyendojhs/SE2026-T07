@@ -147,6 +147,40 @@ def strip_commit_verification(payload: dict[str, Any]) -> dict[str, Any]:
     return cleaned
 
 
+def strip_raw_commit_metadata(payload: dict[str, Any]) -> dict[str, Any]:
+    """Minimize raw commit metadata before persistence and hashing.
+
+    Drops ``commit.verification.payload`` / ``signature`` and unnecessary nested
+    Git ``commit.author.{name,email}`` / ``commit.committer.{name,email}`` copies
+    while preserving timestamps (``date``), top-level GitHub actor objects for
+    unrelated/non-withdrawn accounts, and verification flags. Normalized rows
+    derive unlinked author attribution before this helper runs.
+    """
+    cleaned = strip_commit_verification(payload)
+    commit = cleaned.get("commit")
+    if not isinstance(commit, dict):
+        return cleaned
+    commit_copy: dict[str, Any] | None = None
+    for role in ("author", "committer"):
+        nested = commit.get(role)
+        if not isinstance(nested, dict):
+            continue
+        minimized = {
+            key: child
+            for key, child in nested.items()
+            if str(key).lower() not in ("name", "email")
+        }
+        if len(minimized) != len(nested):
+            if commit_copy is None:
+                commit_copy = dict(commit)
+            commit_copy[role] = minimized
+    if commit_copy is None:
+        return cleaned
+    out = dict(cleaned)
+    out["commit"] = commit_copy
+    return out
+
+
 def commit_subject(payload: dict[str, Any]) -> str:
     """Read commit.message transiently and keep only its first line."""
 
