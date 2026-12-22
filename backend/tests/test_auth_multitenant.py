@@ -23,7 +23,7 @@ from app.consents.service import (
 )
 from app.core.config import settings
 from app.ingestion.retention import purge_member_personal_data
-from app.models import AuditLog, Installation, Member, Repository, Tenant
+from app.models import AuditLog, Consent, Installation, Member, Repository, Tenant
 
 SESSION_COOKIE = "gpc_session"
 
@@ -572,3 +572,119 @@ def test_oauth_callback_rejects_unauthorized_installation_id(
     assert session_data.tenant_slug is None
     assert session_data.role == "none"
     assert harness.client.cookies.get(settings.oauth_state_cookie_name) in {None, ""}
+
+
+def test_oauth_callback_with_installation_id_respects_withdrawal_and_regrant(
+    harness: Harness,
+) -> None:
+    for installation_id, slug in ((7101, "alpha"), (7102, "beta")):
+        harness.add_installation(installation_id, slug)
+        harness.add_code(
+            f"install-{slug}",
+            user_id=31,
+            login="alice",
+            listed_installation_ids=[installation_id],
+        )
+        assert harness.install(f"install-{slug}", installation_id).status_code in {
+            302,
+            307,
+        }
+
+    session = harness.session
+    alpha = _tenant(session, "alpha-7101")
+    beta = _tenant(session, "beta-7102")
+    alpha_member = _member(session, alpha, "alice")
+    beta_member = _member(session, beta, "alice")
+    assert alpha_member is not None and beta_member is not None
+
+    alpha_member_id = alpha_member.id
+    beta_member_id = beta_member.id
+    grant_consent(session, alpha.id, alpha_member_id, SCOPE_INGESTION)
+    withdraw_consent(session, alpha.id, alpha_member_id, SCOPE_INGESTION)
+    session.commit()
+
+    for phase in ("pending", "purged", "granted"):
+        if phase == "purged":
+            purge_member_personal_data(
+                session, tenant_id=alpha.id, member_id=alpha_member_id
+            )
+            session.commit()
+        elif phase == "granted":
+            grant_consent(session, alpha.id, alpha_member_id, SCOPE_INGESTION)
+            session.commit()
+
+        session.expire_all()
+        before_member = session.get(Member, alpha_member_id)
+        assert before_member is not None
+        before = (
+            before_member.login,
+            before_member.display_name,
+            before_member.active,
+            before_member.role,
+        )
+        if phase == "purged":
+            assert before[0].startswith("withdrawn-")
+
+        harness.add_code(
+            f"cb-{phase}",
+            user_id=31,
+            login="alice-new",
+            listed_installation_ids=[7101],
+        )
+        harness.client.cookies.clear()
+        start = harness.client.get("/api/v1/auth/github/login", follow_redirects=False)
+        assert start.status_code in {302, 307}
+        state_value = harness.client.cookies.get(settings.oauth_state_cookie_name)
+        assert state_value
+
+        response = harness.client.get(
+            "/api/v1/auth/github/callback",
+            params={
+                "state": state_value,
+                "code": f"cb-{phase}",
+                "installation_id": 7101,
+                "setup_action": "install",
+            },
+            follow_redirects=False,
+        )
+        assert response.status_code in {302, 307}
+
+        session.expire_all()
+        after_member = session.get(Member, alpha_member_id)
+        other_member = session.get(Member, beta_member_id)
+        assert after_member is not None and other_member is not None
+        assert other_member.login == "alice"
+
+        token = harness.session_token()
+        assert token is not None
+        session_data = decode_session_token(token)
+        assert session_data.tenant_slug == "alpha-7101"
+        assert session_data.role == after_member.role
+        assert session_data.login == after_member.login
+
+        if phase != "granted":
+            assert (
+                after_member.login,
+                after_member.display_name,
+                after_member.active,
+                after_member.role,
+            ) == before
+            consents = session.exec(
+                select(Consent).where(
+                    Consent.tenant_id == alpha.id,
+                    Consent.member_id == alpha_member_id,
+                )
+            ).all()
+            assert consents and all(c.withdrawn_at is not None for c in consents)
+        else:
+            assert after_member.login == "alice-new"
+            assert after_member.active is False
+            active_consents = session.exec(
+                select(Consent).where(
+                    Consent.tenant_id == alpha.id,
+                    Consent.member_id == alpha_member_id,
+                    Consent.scope_item == SCOPE_INGESTION,
+                    Consent.withdrawn_at == None,
+                )
+            ).all()
+            assert len(active_consents) == 1
