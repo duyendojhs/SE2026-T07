@@ -13,13 +13,18 @@ import json
 import logging
 import re
 import uuid
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import text
 from sqlmodel import Session, select
 
+from app.consents.service import (
+    ingestion_authorization_state,
+    lock_members_in_order,
+    lock_tenants,
+)
 from app.core.config import settings
-from app.models import WithdrawalLoginMarker
+from app.models import Member, WithdrawalLoginMarker
 
 _WITHDRAWN_LOGIN_PREFIX = "withdrawn-"
 _KEY_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
@@ -371,3 +376,73 @@ def verify_runtime_marker_key_readiness(session: Session) -> dict[str, Any]:
         report["retired_distinct_keys"],
     )
     return report
+
+
+def extract_github_user_id(user: Any) -> int | None:
+    """Return a trustworthy positive integer GitHub user ID, or None."""
+    if not isinstance(user, dict):
+        return None
+    raw_id = user.get("id")
+    if isinstance(raw_id, bool) or not isinstance(raw_id, int) or raw_id <= 0:
+        return None
+    return raw_id
+
+
+def withdrawn_github_ids(
+    session: Session,
+    tenant_id: uuid.UUID,
+    github_ids: set[int],
+) -> set[int]:
+    """Lock tenant and matching members in order and return withdrawn IDs.
+
+    Must only be called outside network I/O. Preserves the global lock order:
+    ``Tenant (FOR NO KEY UPDATE) -> Member (FOR UPDATE, ascending id)``.
+    """
+    if not github_ids:
+        return set()
+    lock_tenants(session, [tenant_id])
+    matched = list(
+        session.exec(
+            select(Member.id, Member.github_id).where(
+                Member.tenant_id == tenant_id,
+                cast(Any, Member.github_id).in_(sorted(github_ids)),
+            )
+        ).all()
+    )
+    if not matched:
+        return set()
+    locked_members = lock_members_in_order(
+        session, [(tenant_id, member_id) for member_id, _gh_id in matched]
+    )
+    withdrawn: set[int] = set()
+    for member in locked_members:
+        if (
+            ingestion_authorization_state(session, tenant_id, member.id)
+            == "withdrawn"
+        ):
+            withdrawn.add(member.github_id)
+    return withdrawn
+
+
+def redact_commit_author(payload: dict[str, Any]) -> dict[str, Any]:
+    """Return a copy of a commit payload with author identity fields removed.
+
+    Preserves ``commit.author.date`` (for timestamps), ``commit.message``
+    (for transient AI-trailer/subject derivation), and unrelated committer
+    fields while clearing login, ID, name, and email so neither normalized
+    rows nor raw events retain or fall back to the withdrawn author.
+    """
+    redacted = dict(payload)
+    redacted["author"] = None
+    commit = payload.get("commit")
+    if isinstance(commit, dict):
+        commit_copy = dict(commit)
+        commit_author = commit.get("author")
+        if isinstance(commit_author, dict):
+            commit_copy["author"] = {
+                key: value
+                for key, value in commit_author.items()
+                if key not in ("name", "email")
+            }
+        redacted["commit"] = commit_copy
+    return redacted

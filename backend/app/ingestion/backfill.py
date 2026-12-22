@@ -23,6 +23,11 @@ from app.ingestion.normalizer import (
     normalize_pull_request,
     normalize_review,
 )
+from app.ingestion.privacy import (
+    extract_github_user_id,
+    redact_commit_author,
+    withdrawn_github_ids,
+)
 from app.models import (
     Comment,
     Commit,
@@ -279,19 +284,40 @@ class BackfillService:
                 self._store_raw_event("backfill.comment", item)
 
     def _ingest_commits(self, since: datetime) -> None:
-        for page in self.client.paginate(
-            f"/repos/{self.repo.full_name}/commits",
-            params={"since": since.isoformat(), "per_page": 100},
-        ):
+        # Materialize all pages before acquiring tenant/member locks so no
+        # database locks are held across network pagination calls.
+        pages = [
+            list(page)
+            for page in self.client.paginate(
+                f"/repos/{self.repo.full_name}/commits",
+                params={"since": since.isoformat(), "per_page": 100},
+            )
+        ]
+        author_ids = {
+            gh_id
+            for page in pages
+            for item in page
+            if (gh_id := extract_github_user_id(item.get("author"))) is not None
+        }
+        blocked_ids = withdrawn_github_ids(self.session, self.tenant_id, author_ids)
+        for page in pages:
             for item in page:
-                data = normalize_commit(item, tenant_id=self.tenant_id, repo_id=self.repo.id)
+                gh_id = extract_github_user_id(item.get("author"))
+                safe_item = (
+                    redact_commit_author(item)
+                    if gh_id is not None and gh_id in blocked_ids
+                    else item
+                )
+                data = normalize_commit(
+                    safe_item, tenant_id=self.tenant_id, repo_id=self.repo.id
+                )
                 if not self._ai_enabled():
                     data["ai_coauthored"] = False
                 self._upsert_commit(data)
                 if data["ai_coauthored"]:
                     self._apply_trailer_signal(data["sha"])
                 self.counts["commits"] += 1
-                self._store_raw_event("backfill.commit", item)
+                self._store_raw_event("backfill.commit", safe_item)
             self._audit("commits", len(page))
         self._touch_cursor("commits")
 
@@ -306,26 +332,44 @@ class BackfillService:
         if pr is None:
             return
         size_fetch = getattr(self.client, "pull_request_size", None)
-        if size_fetch is not None:
-            size = size_fetch(self.repo.full_name, number)
-            if size:
-                for size_field in ("additions", "deletions"):
-                    value = size.get(size_field)
-                    if isinstance(value, int):
-                        setattr(pr, size_field, value)
-                changed = size.get("changedFiles")
-                if isinstance(changed, int):
-                    pr.changed_files = changed
-                self.session.add(pr)
-                self.session.flush()
+        size = size_fetch(self.repo.full_name, number) if size_fetch is not None else None
+        pages = [
+            list(page)
+            for page in self.client.paginate(
+                f"/repos/{self.repo.full_name}/pulls/{number}/commits",
+                params={"per_page": 100},
+            )
+        ]
+        author_ids = {
+            gh_id
+            for page in pages
+            for item in page
+            if (gh_id := extract_github_user_id(item.get("author"))) is not None
+        }
+        blocked_ids = withdrawn_github_ids(self.session, self.tenant_id, author_ids)
+        if size:
+            for size_field in ("additions", "deletions"):
+                value = size.get(size_field)
+                if isinstance(value, int):
+                    setattr(pr, size_field, value)
+            changed = size.get("changedFiles")
+            if isinstance(changed, int):
+                pr.changed_files = changed
+            self.session.add(pr)
+            self.session.flush()
         linked_shas: list[str] = []
         any_trailer = False
-        for page in self.client.paginate(
-            f"/repos/{self.repo.full_name}/pulls/{number}/commits",
-            params={"per_page": 100},
-        ):
+        for page in pages:
             for item in page:
-                data = normalize_commit(item, tenant_id=self.tenant_id, repo_id=self.repo.id)
+                gh_id = extract_github_user_id(item.get("author"))
+                safe_item = (
+                    redact_commit_author(item)
+                    if gh_id is not None and gh_id in blocked_ids
+                    else item
+                )
+                data = normalize_commit(
+                    safe_item, tenant_id=self.tenant_id, repo_id=self.repo.id
+                )
                 data["pr_id"] = pr.id
                 if data.get("ai_coauthored"):
                     any_trailer = True
