@@ -7,12 +7,21 @@ so both paths behave identically.
 
 from __future__ import annotations
 
+import hashlib
+import json
+
 from sqlmodel import Session, select
 
 from app.ingestion.normalizer import (
     is_pull_request_payload,
     normalize_issue,
     normalize_pull_request,
+)
+from app.ingestion.privacy import (
+    WithdrawalMarkerKeyError,
+    collect_webhook_actors,
+    load_withdrawal_actor_filter,
+    redact_webhook_actors,
 )
 from app.models import Issue, PullRequest, RawEvent, Repository, utcnow
 
@@ -53,6 +62,27 @@ def process_raw_event(session: Session, event: RawEvent) -> str:
         return "skipped_no_repo"
 
     payload = event.payload_json or {}
+    # Recheck fresh ingestion consent under Tenant -> Member locks so queued
+    # events received before withdrawal and replays cannot restore actors.
+    github_ids, has_missing_id = collect_webhook_actors(payload)
+    try:
+        actor_filter = load_withdrawal_actor_filter(
+            session,
+            event.tenant_id,
+            github_ids,
+            include_login_fallback=has_missing_id,
+        )
+    except WithdrawalMarkerKeyError:
+        session.rollback()
+        raise
+    safe_payload = redact_webhook_actors(payload, actor_filter)
+    if safe_payload is not payload:
+        encoded = json.dumps(
+            safe_payload, sort_keys=True, separators=(",", ":"), default=str
+        )
+        event.payload_json = safe_payload
+        event.payload_hash = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        payload = safe_payload
     try:
         if event.event_type == "issues":
             issue_payload = payload.get("issue") or {}
