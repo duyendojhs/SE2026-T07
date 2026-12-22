@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import logging
 import uuid
+import weakref
 from datetime import UTC, datetime, timedelta
 from typing import Any, ClassVar, cast
 
 from arq.connections import RedisSettings
 from arq.cron import cron
-from sqlalchemy import func
+from sqlalchemy import and_, exists, func, or_
+from sqlalchemy.orm import aliased
 from sqlmodel import Session, select
 
 from app.consents.service import (
@@ -46,6 +48,12 @@ PURGE_RECOVERY_RETRY_COOLDOWN_SECONDS = 300.0
 PURGE_SLA_WARNING_HOURS = 18
 PURGE_SLA_BREACH_HOURS = 24
 logger = logging.getLogger(__name__)
+# Per-engine keyset cursor so blocked actionable rows (cooldown, queued,
+# in-progress, or repeating errors) cannot starve newer eligible obligations
+# across consecutive sweeps while keeping each sweep strictly bounded.
+_purge_recovery_cursors: weakref.WeakKeyDictionary[
+    Any, tuple[datetime, uuid.UUID]
+] = weakref.WeakKeyDictionary()
 
 
 async def process_webhook_event(ctx: dict[str, Any], delivery_id: str) -> str:
@@ -253,17 +261,38 @@ async def recover_pending_member_purge(
     )
 
 
-def _count_pending_purge_deadlines(
-    session: Session, *, current: datetime
-) -> tuple[int, int, int]:
-    """Return zero-PII ``(total_pending, approaching_deadline, overdue)`` counts."""
-    base_filters = (
+def _actionable_pending_purge_filters() -> tuple[Any, ...]:
+    """Predicates for ordinary pending ingestion withdrawals not superseded by a re-grant.
+
+    Evaluated in SQL before ``COUNT(*)`` and ``LIMIT`` so superseded rows
+    neither starve newer pending obligations nor inflate 18h/24h SLA alerts.
+    Transactional eligibility is still re-checked under tenant+member locks.
+    """
+    active_grant = aliased(Consent)
+    superseded_by_regrant = exists(
+        select(1).where(
+            active_grant.tenant_id == Consent.tenant_id,
+            active_grant.member_id == Consent.member_id,
+            active_grant.scope_item == SCOPE_INGESTION,
+            active_grant.consent_version == CONSENT_VERSION,
+            active_grant.withdrawn_at == None,
+        )
+    )
+    return (
         Consent.scope_item == SCOPE_INGESTION,
         Consent.consent_version == CONSENT_VERSION,
         Consent.withdrawn_at != None,
         Consent.purged_at == None,
         Consent.legacy_unreconciled == False,
+        ~superseded_by_regrant,
     )
+
+
+def _count_pending_purge_deadlines(
+    session: Session, *, current: datetime
+) -> tuple[int, int, int]:
+    """Return zero-PII ``(total_pending, approaching_deadline, overdue)`` counts."""
+    base_filters = _actionable_pending_purge_filters()
     warn_cutoff = current - timedelta(hours=PURGE_SLA_WARNING_HOURS)
     breach_cutoff = current - timedelta(hours=PURGE_SLA_BREACH_HOURS)
     total_pending = int(
@@ -290,6 +319,52 @@ def _count_pending_purge_deadlines(
     return total_pending, approaching, overdue
 
 
+def _fetch_actionable_purge_batch(
+    session: Session,
+    *,
+    batch_size: int,
+    cursor: tuple[datetime, uuid.UUID] | None,
+) -> tuple[list[tuple[uuid.UUID, uuid.UUID, uuid.UUID, datetime]], bool]:
+    """Fetch one bounded page of actionable pending obligations after ``cursor``.
+
+    Returns ``(rows, wrapped)`` where ``wrapped`` is True when the query
+    restarted from the beginning because no rows remained after ``cursor``.
+    """
+    base_filters = _actionable_pending_purge_filters()
+    stmt = (
+        select(
+            Consent.id,
+            Consent.tenant_id,
+            Consent.member_id,
+            cast(Any, Consent.withdrawn_at),
+        )
+        .where(*base_filters)
+        .order_by(
+            cast(Any, Consent.withdrawn_at).asc(),
+            cast(Any, Consent.id).asc(),
+        )
+        .limit(batch_size)
+    )
+    wrapped = False
+    if cursor is not None:
+        last_withdrawn_at, last_id = cursor
+        after_cursor = or_(
+            cast(Any, Consent.withdrawn_at) > last_withdrawn_at,
+            and_(
+                cast(Any, Consent.withdrawn_at) == last_withdrawn_at,
+                cast(Any, Consent.id) > last_id,
+            ),
+        )
+        rows = list(session.exec(stmt.where(after_cursor)).all())
+        if not rows:
+            # Cursor reached or passed the tail; wrap once to the oldest rows.
+            rows = list(session.exec(stmt).all())
+            wrapped = True
+    else:
+        rows = list(session.exec(stmt).all())
+    return rows, wrapped
+
+
 async def run_pending_purge_recovery_sweep(
     ctx: dict[str, Any],
     *,
@@ -299,12 +374,13 @@ async def run_pending_purge_recovery_sweep(
 ) -> dict[str, Any]:
     """Bounded periodic recovery for pending ingestion purge obligations (#177).
 
-    Scans oldest ordinary pending rows first (using
-    ``ix_consents_pending_ingestion_purge``), delegates each exact
-    ``(tenant_id, member_id, consent_id)`` obligation to
-    ``recover_pending_member_purge``, enforces retry cooldowns, and logs
-    zero-PII counts for obligations approaching (18h) or breaching (24h) the
-    deletion deadline.
+    Filters out superseded (re-granted) rows in SQL before ``COUNT(*)`` and
+    ``LIMIT`` so only actionable obligations count toward SLA alerts or consume
+    batch slots. Advances a per-engine keyset cursor across consecutive sweeps
+    so blocked actionable rows (cooldown, queued, in-progress, or errors) cannot
+    indefinitely starve newer eligible obligations. Each selected
+    ``(tenant_id, member_id, consent_id)`` tuple is still re-checked under
+    tenant+member locks by ``recover_pending_member_purge``.
     """
     del ctx
     current = now or datetime.now(UTC)
@@ -313,29 +389,29 @@ async def run_pending_purge_recovery_sweep(
     if batch_size <= 0:
         raise ValueError("batch_size must be positive")
 
-    with Session(engine) as scan_session:
+    active_engine = engine
+    prev_cursor = _purge_recovery_cursors.get(active_engine)
+
+    with Session(active_engine) as scan_session:
         total_pending, approaching, overdue = _count_pending_purge_deadlines(
             scan_session, current=current
         )
-        obligations = list(
-            scan_session.exec(
-                select(Consent.id, Consent.tenant_id, Consent.member_id)
-                .where(
-                    Consent.scope_item == SCOPE_INGESTION,
-                    Consent.consent_version == CONSENT_VERSION,
-                    Consent.withdrawn_at != None,
-                    Consent.purged_at == None,
-                    Consent.legacy_unreconciled == False,
-                )
-                .order_by(
-                    cast(Any, Consent.withdrawn_at).asc(),
-                    cast(Any, Consent.id).asc(),
-                )
-                .limit(batch_size)
-            ).all()
+        obligations, wrapped = (
+            _fetch_actionable_purge_batch(
+                scan_session,
+                batch_size=batch_size,
+                cursor=prev_cursor,
+            )
+            if total_pending > 0
+            else ([], False)
         )
 
     marker_key_ready = is_marker_key_configured()
+    cursor_wrapped = False
+    if total_pending == 0:
+        _purge_recovery_cursors.pop(active_engine, None)
+        cursor_wrapped = prev_cursor is not None
+
     summary: dict[str, Any] = {
         "total_pending": total_pending,
         "scanned": len(obligations),
@@ -351,6 +427,7 @@ async def run_pending_purge_recovery_sweep(
         "approaching_deadline": approaching,
         "overdue": overdue,
         "marker_key_ready": marker_key_ready,
+        "cursor_wrapped": cursor_wrapped,
     }
 
     if not marker_key_ready:
@@ -365,9 +442,18 @@ async def run_pending_purge_recovery_sweep(
             )
         return summary
 
-    for consent_id, tenant_id, member_id in obligations:
+    if obligations:
+        if len(obligations) < batch_size:
+            _purge_recovery_cursors.pop(active_engine, None)
+            summary["cursor_wrapped"] = True
+        else:
+            last_id, _last_tid, _last_mid, last_withdrawn_at = obligations[-1]
+            _purge_recovery_cursors[active_engine] = (last_withdrawn_at, last_id)
+            summary["cursor_wrapped"] = wrapped
+
+    for consent_id, tenant_id, member_id, _withdrawn_at in obligations:
         try:
-            with Session(engine) as obligation_session:
+            with Session(active_engine) as obligation_session:
                 status = await recover_pending_member_purge(
                     obligation_session,
                     tenant_id=tenant_id,

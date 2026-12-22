@@ -775,7 +775,9 @@ def test_recovery_sweep_preserves_regrant_and_handles_multiple_generations(
 
     monkeypatch.setattr(queue_module, "create_pool", boom_pool)
     skipped = asyncio.run(worker_module.run_pending_purge_recovery_sweep({}))
-    assert skipped["skipped_regranted"] == 1
+    assert skipped["total_pending"] == 0
+    assert skipped["scanned"] == 0
+    assert skipped["skipped_regranted"] == 0
     assert skipped["completed_inline"] == 0
     session.expire_all()
     m_regrant = session.get(Member, member.id)
@@ -862,3 +864,278 @@ def test_recovery_sweep_ignores_legacy_and_isolates_per_obligation_errors(
     assert session.get(Member, m_err.id).login == "erruser"  # type: ignore[union-attr]
     assert session.get(Member, m_ok.id).login.startswith("withdrawn-")  # type: ignore[union-attr]
     assert t_leg.id is not None
+
+
+def test_recovery_sweep_excludes_superseded_batch_and_avoids_false_overdue_alerts(
+    session: Session,
+    engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Over one full batch of superseded >24h rows cannot starve a newer pending row."""
+    now = datetime.now(UTC)
+    for i in range(60):
+        t = Tenant(slug=f"sup-{i}", name=f"SUP {i}")
+        session.add(t)
+        session.flush()
+        m = Member(tenant_id=t.id, github_id=10_000 + i, login=f"supuser{i}", role="owner")
+        session.add(m)
+        session.flush()
+        session.add(
+            Consent(
+                tenant_id=t.id,
+                member_id=m.id,
+                scope_item=SCOPE_INGESTION,
+                consent_version=1,
+                granted_at=now - timedelta(days=3),
+                withdrawn_at=now - timedelta(hours=30),
+            )
+        )
+        grant_consent(session, t.id, m.id, SCOPE_INGESTION)
+
+    target_t, target_m, target_c = _seed_withdrawn_member(
+        session, slug="sup-target", github_id=11_000, login="targetuser"
+    )
+    c_row = session.get(Consent, target_c.id)
+    assert c_row is not None
+    c_row.withdrawn_at = now - timedelta(hours=1)
+    session.add(c_row)
+    session.commit()
+
+    monkeypatch.setattr(worker_module, "engine", engine)
+    fake = _FakeArqRedis()
+
+    async def fake_pool(_settings: Any) -> _FakeArqRedis:
+        return fake
+
+    monkeypatch.setattr(queue_module, "create_pool", fake_pool)
+    with caplog.at_level("WARNING", logger="app.worker"):
+        res = asyncio.run(
+            worker_module.run_pending_purge_recovery_sweep({}, batch_size=50, now=now)
+        )
+    assert res["total_pending"] == 1
+    assert res["overdue"] == 0
+    assert res["approaching_deadline"] == 0
+    assert res["scanned"] == 1
+    assert res["skipped_regranted"] == 0
+    assert res["enqueued"] == 1
+    assert "exceeded 24h deadline" not in caplog.text
+    assert list(fake.queues["arq:queue"]) == [
+        f"purge:{target_t.id}:{target_m.id}:{target_c.id}"
+    ]
+
+    # Second sweep sees the already-queued target without duplicating queue entries.
+    res2 = asyncio.run(
+        worker_module.run_pending_purge_recovery_sweep({}, batch_size=50, now=now)
+    )
+    assert res2["total_pending"] == 1
+    assert res2["already_queued"] == 1
+    assert res2["enqueued"] == 0
+    assert len(fake.queues["arq:queue"]) == 1
+
+
+def test_recovery_sweep_advances_cursor_past_blocked_actionable_rows(
+    session: Session, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """50 cooldown-blocked actionable rows cannot starve row 51 across sweeps."""
+    now = datetime.now(UTC)
+    fake = _FakeArqRedis()
+    blocked_ids: list[str] = []
+    for i in range(50):
+        t, m, c = _seed_withdrawn_member(
+            session, slug=f"blk-{i}", github_id=12_000 + i, login=f"blkuser{i}"
+        )
+        c_row = session.get(Consent, c.id)
+        assert c_row is not None
+        c_row.withdrawn_at = now - timedelta(hours=10) + timedelta(seconds=i)
+        session.add(c_row)
+        job_id = f"purge:{t.id}:{m.id}:{c.id}"
+        blocked_ids.append(job_id)
+        fake.kv[result_key_prefix + job_id] = _make_result(
+            args=(str(t.id), str(m.id), str(c.id)),
+            success=False,
+            result=RuntimeError("persistent failure"),
+            finished_ms=int((now - timedelta(seconds=10)).timestamp() * 1000),
+        )
+
+    t_last, m_last, c_last = _seed_withdrawn_member(
+        session, slug="blk-target", github_id=12_999, login="eligibleuser"
+    )
+    c_last_row = session.get(Consent, c_last.id)
+    assert c_last_row is not None
+    c_last_row.withdrawn_at = now - timedelta(minutes=30)
+    session.add(c_last_row)
+    session.commit()
+
+    monkeypatch.setattr(worker_module, "engine", engine)
+
+    async def fake_pool(_settings: Any) -> _FakeArqRedis:
+        return fake
+
+    monkeypatch.setattr(queue_module, "create_pool", fake_pool)
+
+    # Tick 1 scans strictly bounded batch of 50 cooldown-bound rows.
+    tick1 = asyncio.run(
+        worker_module.run_pending_purge_recovery_sweep(
+            {}, batch_size=50, min_failed_age_seconds=300, now=now
+        )
+    )
+    assert tick1["total_pending"] == 51
+    assert tick1["scanned"] == 50
+    assert tick1["pending_unavailable"] == 50
+    assert tick1["enqueued"] == 0
+    assert tick1["cursor_wrapped"] is False
+
+    # Tick 2 advances past the 50 blocked rows, enqueues row 51, and wraps cursor.
+    tick2 = asyncio.run(
+        worker_module.run_pending_purge_recovery_sweep(
+            {}, batch_size=50, min_failed_age_seconds=300, now=now
+        )
+    )
+    assert tick2["scanned"] == 1
+    assert tick2["enqueued"] == 1
+    assert tick2["cursor_wrapped"] is True
+    assert list(fake.queues["arq:queue"]) == [
+        f"purge:{t_last.id}:{m_last.id}:{c_last.id}"
+    ]
+
+    # Tick 3 wraps back to the beginning and stays bounded.
+    tick3 = asyncio.run(
+        worker_module.run_pending_purge_recovery_sweep(
+            {}, batch_size=50, min_failed_age_seconds=300, now=now
+        )
+    )
+    assert tick3["scanned"] == 50
+    assert tick3["pending_unavailable"] == 50
+    assert tick3["cursor_wrapped"] is False
+
+
+def test_recovery_sweep_advances_past_already_queued_and_in_progress_rows(
+    session: Session, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Already-queued and in-progress head rows cannot starve newer obligations."""
+    now = datetime.now(UTC)
+    fake = _FakeArqRedis()
+
+    t1, m1, c1 = _seed_withdrawn_member(
+        session, slug="q-head-1", github_id=13_001, login="qhead1"
+    )
+    t2, m2, c2 = _seed_withdrawn_member(
+        session, slug="q-head-2", github_id=13_002, login="qhead2"
+    )
+    t3, m3, c3 = _seed_withdrawn_member(
+        session, slug="q-tail-3", github_id=13_003, login="qtail3"
+    )
+    for idx, cid in enumerate((c1.id, c2.id, c3.id)):
+        row = session.get(Consent, cid)
+        assert row is not None
+        row.withdrawn_at = now - timedelta(hours=3 - idx)
+        session.add(row)
+    session.commit()
+
+    fake.queues["arq:queue"][f"purge:{t1.id}:{m1.id}:{c1.id}"] = 1.0
+    fake.kv[in_progress_key_prefix + f"purge:{t2.id}:{m2.id}:{c2.id}"] = b"1"
+
+    monkeypatch.setattr(worker_module, "engine", engine)
+
+    async def fake_pool(_settings: Any) -> _FakeArqRedis:
+        return fake
+
+    monkeypatch.setattr(queue_module, "create_pool", fake_pool)
+
+    tick1 = asyncio.run(
+        worker_module.run_pending_purge_recovery_sweep({}, batch_size=2, now=now)
+    )
+    assert tick1["scanned"] == 2
+    assert tick1["already_queued"] == 1
+    assert tick1["already_in_progress"] == 1
+    assert tick1["enqueued"] == 0
+
+    tick2 = asyncio.run(
+        worker_module.run_pending_purge_recovery_sweep({}, batch_size=2, now=now)
+    )
+    assert tick2["scanned"] == 1
+    assert tick2["enqueued"] == 1
+    assert f"purge:{t3.id}:{m3.id}:{c3.id}" in fake.queues["arq:queue"]
+
+
+def test_recovery_sweep_lock_recheck_handles_concurrent_regrant_after_scan(
+    session: Session, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If a member re-grants AFTER the SQL scan, lock-level eligibility still skips purge."""
+    tenant, member, withdrawn = _seed_withdrawn_member(
+        session, slug="race-regrant", github_id=14_001, login="alice"
+    )
+    monkeypatch.setattr(worker_module, "engine", engine)
+    orig_recover = worker_module.recover_pending_member_purge
+
+    async def regrant_then_recover(s: Session, **kwargs: Any) -> str:
+        with Session(engine) as concurrent:
+            grant_consent(concurrent, tenant.id, member.id, SCOPE_INGESTION)
+            concurrent.commit()
+        return await orig_recover(s, **kwargs)
+
+    async def boom_pool(_settings: Any) -> Any:
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr(
+        worker_module, "recover_pending_member_purge", regrant_then_recover
+    )
+    monkeypatch.setattr(queue_module, "create_pool", boom_pool)
+
+    summary = asyncio.run(worker_module.run_pending_purge_recovery_sweep({}))
+    assert summary["total_pending"] == 1
+    assert summary["scanned"] == 1
+    assert summary["skipped_regranted"] == 1
+    assert summary["completed_inline"] == 0
+    session.expire_all()
+    m_after = session.get(Member, member.id)
+    assert m_after is not None and m_after.login == "alice" and m_after.active is True
+    assert session.get(Consent, withdrawn.id).purged_at is None  # type: ignore[union-attr]
+
+
+def test_recovery_sweep_wraps_immediately_when_tail_disappears(
+    session: Session, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If obligations after cursor disappear before next sweep, wraps cleanly to head."""
+    now = datetime.now(UTC)
+    t1, m1, c1 = _seed_withdrawn_member(
+        session, slug="wrap-1", github_id=15_001, login="wrap1"
+    )
+    t2, m2, c2 = _seed_withdrawn_member(
+        session, slug="wrap-2", github_id=15_002, login="wrap2"
+    )
+    c1_row = session.get(Consent, c1.id)
+    c2_row = session.get(Consent, c2.id)
+    assert c1_row is not None and c2_row is not None
+    c1_row.withdrawn_at = now - timedelta(hours=5)
+    c2_row.withdrawn_at = now - timedelta(hours=1)
+    session.add_all([c1_row, c2_row])
+    session.commit()
+
+    monkeypatch.setattr(worker_module, "engine", engine)
+    fake = _FakeArqRedis()
+
+    async def fake_pool(_settings: Any) -> _FakeArqRedis:
+        return fake
+
+    monkeypatch.setattr(queue_module, "create_pool", fake_pool)
+
+    # Tick 1 scans c1 (sets cursor to c1).
+    tick1 = asyncio.run(
+        worker_module.run_pending_purge_recovery_sweep({}, batch_size=1, now=now)
+    )
+    assert tick1["enqueued"] == 1
+    assert f"purge:{t1.id}:{m1.id}:{c1.id}" in fake.queues["arq:queue"]
+
+    # c2 is superseded before tick 2 runs; tick 2 sees no rows after cursor and wraps to c1.
+    grant_consent(session, t2.id, m2.id, SCOPE_INGESTION)
+    session.commit()
+    tick2 = asyncio.run(
+        worker_module.run_pending_purge_recovery_sweep({}, batch_size=1, now=now)
+    )
+    assert tick2["total_pending"] == 1
+    assert tick2["scanned"] == 1
+    assert tick2["already_queued"] == 1
+    assert tick2["cursor_wrapped"] is True
+    assert c2.id is not None

@@ -609,7 +609,9 @@ def test_redis_pg_concurrent_regrant_prevents_recovery_purge(
         res = await worker_module.run_pending_purge_recovery_sweep(
             {}, min_failed_age_seconds=0
         )
-        assert res["skipped_regranted"] == 1
+        assert res["total_pending"] == 0
+        assert res["scanned"] == 0
+        assert res["skipped_regranted"] == 0
         assert res["enqueued"] == 0
         assert await enqueue_member_purge_status(*args) == "terminal_failed"
 
@@ -655,3 +657,74 @@ def test_redis_pg_worker_startup_validates_marker_key_readiness(
         )
 
     asyncio.run(scenario())
+
+
+def test_redis_pg_50_superseded_rows_do_not_starve_newer_pending_obligation(
+    redis_pg_env: IsolatedRedisPgEnv,
+) -> None:
+    """Real PG16 + Redis regression for the v102 50-superseded-plus-1 probe."""
+    from datetime import UTC, datetime, timedelta
+
+    eng = redis_pg_env.engine
+    now = datetime.now(UTC)
+    target_job_id = ""
+    with Session(eng) as s:
+        for i in range(51):
+            t = Tenant(slug=f"v102-sup-{i}-{uuid.uuid4().hex[:6]}", name="demo")
+            s.add(t)
+            s.flush()
+            m = Member(
+                tenant_id=t.id,
+                github_id=20_000 + i,
+                login=f"user{i}",
+                role="owner",
+            )
+            s.add(m)
+            s.flush()
+            c = Consent(
+                tenant_id=t.id,
+                member_id=m.id,
+                scope_item=SCOPE_INGESTION,
+                consent_version=1,
+                granted_at=now - timedelta(days=3),
+                withdrawn_at=now - timedelta(hours=26 if i < 50 else 1),
+            )
+            s.add(c)
+            s.flush()
+            if i < 50:
+                grant_consent(s, t.id, m.id, SCOPE_INGESTION)
+            else:
+                target_job_id = f"purge:{t.id}:{m.id}:{c.id}"
+                target_m_id = m.id
+        s.commit()
+
+    assert target_job_id
+    redis_pg_env.tracked_job_ids.append(target_job_id)
+
+    async def scenario() -> None:
+        r0 = await worker_module.run_pending_purge_recovery_sweep(
+            {}, batch_size=50, now=now
+        )
+        assert r0["total_pending"] == 1
+        assert r0["overdue"] == 0
+        assert r0["approaching_deadline"] == 0
+        assert r0["scanned"] == 1
+        assert r0["skipped_regranted"] == 0
+        assert r0["enqueued"] == 1
+
+        r1 = await worker_module.run_pending_purge_recovery_sweep(
+            {}, batch_size=50, now=now
+        )
+        assert r1["total_pending"] == 1
+        assert r1["already_queued"] == 1
+        assert r1["enqueued"] == 0
+
+        await _run_arq_worker_burst(
+            redis_pg_env.redis_url, queue_name=redis_pg_env.queue_name
+        )
+
+    asyncio.run(scenario())
+
+    with Session(eng) as chk:
+        target = chk.get(Member, target_m_id)
+        assert target is not None and target.login.startswith("withdrawn-")
