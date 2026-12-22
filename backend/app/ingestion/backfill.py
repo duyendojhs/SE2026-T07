@@ -26,7 +26,9 @@ from app.ingestion.normalizer import (
 )
 from app.ingestion.privacy import (
     extract_github_user_id,
+    load_withdrawal_actor_filter,
     redact_commit_roles,
+    redact_issue_actors,
     withdrawn_github_ids,
 )
 from app.models import (
@@ -183,15 +185,29 @@ class BackfillService:
                 "direction": "desc",
             },
         ):
-            for item in page:
-                if is_pull_request_payload(item):
-                    continue
-                data = normalize_issue(item, tenant_id=self.tenant_id, repo_id=self.repo.id)
-                self._upsert_issue(data)
+            issue_items = [item for item in page if not is_pull_request_payload(item)]
+            github_ids, has_missing_id = _collect_issue_actors(issue_items)
+            actor_filter = load_withdrawal_actor_filter(
+                self.session,
+                self.tenant_id,
+                github_ids,
+                include_login_fallback=has_missing_id,
+            )
+            for item in issue_items:
+                safe_item, redacted_fields = redact_issue_actors(item, actor_filter)
+                data = normalize_issue(
+                    safe_item, tenant_id=self.tenant_id, repo_id=self.repo.id
+                )
+                self._upsert_issue(
+                    data, closed_by_redacted="closed_by" in redacted_fields
+                )
                 numbers.add(data["number"])
                 self.counts["issues"] += 1
-                self._store_raw_event("backfill.issue", item)
+                self._store_raw_event("backfill.issue", safe_item)
             self._audit("issues", len(page))
+            # Commit per page to bound memory and release privacy locks before
+            # the next network pagination fetch.
+            self.session.commit()
         self._touch_cursor("issues")
         return numbers
 
@@ -554,8 +570,10 @@ class BackfillService:
             self.session.add(pr)
             self.session.flush()
 
-    def _upsert_issue(self, data: dict[str, Any]) -> Issue:
-        if data.get("closed_by_login") is None:
+    def _upsert_issue(
+        self, data: dict[str, Any], *, closed_by_redacted: bool = False
+    ) -> Issue:
+        if not closed_by_redacted and data.get("closed_by_login") is None:
             # Keep closer attribution already recorded from a webhook; the
             # backfill issue list may omit `closed_by`.
             existing = self.session.exec(
@@ -686,6 +704,35 @@ class BackfillService:
 def _payload_hash(clean: Any) -> str:
     encoded = json.dumps(clean, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _collect_issue_actors(
+    items: list[dict[str, Any]],
+) -> tuple[set[int], bool]:
+    github_ids: set[int] = set()
+    has_missing_id = False
+
+    def _visit(actor: Any) -> None:
+        nonlocal has_missing_id
+        if not isinstance(actor, dict):
+            return
+        gh_id = extract_github_user_id(actor)
+        if gh_id is not None:
+            github_ids.add(gh_id)
+        elif actor.get("login"):
+            has_missing_id = True
+
+    for item in items:
+        for field_name in ("user", "closed_by", "assignee"):
+            _visit(item.get(field_name))
+        assignees = item.get("assignees")
+        if isinstance(assignees, list):
+            for entry in assignees:
+                _visit(entry)
+        milestone = item.get("milestone")
+        if isinstance(milestone, dict):
+            _visit(milestone.get("creator"))
+    return github_ids, has_missing_id
 
 
 def _collect_commit_actor_ids(pages: list[list[dict[str, Any]]]) -> set[int]:

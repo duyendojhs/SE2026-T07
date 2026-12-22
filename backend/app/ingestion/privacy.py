@@ -13,18 +13,20 @@ import json
 import logging
 import re
 import uuid
+from dataclasses import dataclass
 from typing import Any, cast
 
 from sqlalchemy import text
 from sqlmodel import Session, select
 
 from app.consents.service import (
+    SCOPE_INGESTION,
     ingestion_authorization_state,
     lock_members_in_order,
     lock_tenants,
 )
 from app.core.config import settings
-from app.models import Member, WithdrawalLoginMarker
+from app.models import Consent, Member, WithdrawalLoginMarker
 
 _WITHDRAWN_LOGIN_PREFIX = "withdrawn-"
 _KEY_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
@@ -499,3 +501,212 @@ def redact_commit_author(payload: dict[str, Any]) -> dict[str, Any]:
     if isinstance(commit, dict):
         redacted["commit"] = _strip_nested_git_identity(commit, "author")
     return redacted
+
+
+@dataclass(frozen=True)
+class WithdrawalActorFilter:
+    """Tenant-scoped snapshot of withdrawn identities for prospective filtering.
+
+    Valid positive integer GitHub IDs always take precedence over login strings
+    so external nonmembers or legitimately re-granted members reusing a login
+    are never redacted. Missing-ID login fallback uses only active tenant-scoped
+    HMAC markers and unpurged pending-withdrawal logins, never ``display_name``.
+    """
+
+    tenant_id: uuid.UUID
+    blocked_github_ids: frozenset[int]
+    blocked_login_hmacs: frozenset[tuple[str, str]]
+    key_ring: dict[str, bytes]
+    pending_normalized_logins: frozenset[str]
+
+    def is_actor_withdrawn(self, actor: Any) -> bool:
+        """Return True if ``actor`` matches a withdrawn member prospectively."""
+        if not isinstance(actor, dict):
+            return False
+        gh_id = extract_github_user_id(actor)
+        if gh_id is not None:
+            return gh_id in self.blocked_github_ids
+        norm_login = normalize_login_for_marker(actor.get("login"))
+        if norm_login is None:
+            return False
+        if norm_login in self.pending_normalized_logins:
+            return True
+        if not self.blocked_login_hmacs:
+            return False
+        active_key_ids = {key_id for key_id, _digest in self.blocked_login_hmacs}
+        computed_by_key: dict[str, str] = {}
+        for key_id in active_key_ids:
+            key_bytes = self.key_ring.get(key_id)
+            if key_bytes is not None:
+                computed_by_key[key_id] = compute_login_marker_hmac(
+                    key_bytes, self.tenant_id, norm_login
+                )
+        for key_id, stored_digest in self.blocked_login_hmacs:
+            candidate = computed_by_key.get(key_id)
+            if candidate is not None and hmac.compare_digest(candidate, stored_digest):
+                return True
+        return False
+
+
+def load_withdrawal_actor_filter(
+    session: Session,
+    tenant_id: uuid.UUID,
+    github_ids: set[int],
+    *,
+    include_login_fallback: bool = False,
+) -> WithdrawalActorFilter:
+    """Lock tenant and relevant members in order and return a fresh actor filter.
+
+    Must only be called outside network I/O. Preserves global lock order:
+    ``Tenant (FOR NO KEY UPDATE) -> Member (FOR UPDATE, ascending id)``.
+    Fails closed with ``WithdrawalMarkerKeyError`` when active markers belonging
+    to a currently withdrawn member exist and the required HMAC key is missing,
+    invalid, or mismatched.
+    """
+    empty = WithdrawalActorFilter(
+        tenant_id=tenant_id,
+        blocked_github_ids=frozenset(),
+        blocked_login_hmacs=frozenset(),
+        key_ring={},
+        pending_normalized_logins=frozenset(),
+    )
+    if not github_ids and not include_login_fallback:
+        return empty
+
+    lock_tenants(session, [tenant_id])
+    member_ids: set[uuid.UUID] = set()
+    if github_ids:
+        member_ids.update(
+            session.exec(
+                select(Member.id).where(
+                    Member.tenant_id == tenant_id,
+                    cast(Any, Member.github_id).in_(sorted(github_ids)),
+                )
+            ).all()
+        )
+    active_markers: list[WithdrawalLoginMarker] = []
+    if include_login_fallback:
+        active_markers = list(
+            session.exec(
+                select(WithdrawalLoginMarker)
+                .where(
+                    WithdrawalLoginMarker.tenant_id == tenant_id,
+                    WithdrawalLoginMarker.retired_at == None,
+                )
+                .execution_options(populate_existing=True)
+            ).all()
+        )
+        member_ids.update(row.member_id for row in active_markers)
+        pending_ids = session.exec(
+            select(Consent.member_id)
+            .where(
+                Consent.tenant_id == tenant_id,
+                Consent.scope_item == SCOPE_INGESTION,
+                Consent.withdrawn_at != None,
+                Consent.purged_at == None,
+            )
+            .distinct()
+        ).all()
+        member_ids.update(pending_ids)
+
+    if not member_ids:
+        return empty
+
+    locked_members = lock_members_in_order(
+        session, [(tenant_id, member_id) for member_id in member_ids]
+    )
+    states = {
+        member.id: ingestion_authorization_state(session, tenant_id, member.id)
+        for member in locked_members
+    }
+    blocked_gh_ids = frozenset(
+        member.github_id
+        for member in locked_members
+        if member.github_id in github_ids and states[member.id] == "withdrawn"
+    )
+    pending_logins: set[str] = set()
+    blocked_hmacs: set[tuple[str, str]] = set()
+    ring: dict[str, bytes] = {}
+    if include_login_fallback:
+        for member in locked_members:
+            if states[member.id] == "withdrawn":
+                norm = normalize_login_for_marker(member.login)
+                if norm is not None:
+                    pending_logins.add(norm)
+        withdrawn_markers = [
+            row
+            for row in active_markers
+            if states.get(row.member_id) == "withdrawn"
+        ]
+        if withdrawn_markers:
+            parsed_ring, fps, errors = _parse_marker_key_ring()
+            if errors:
+                raise WithdrawalMarkerKeyError(
+                    "withdrawal marker key ring configuration is invalid"
+                )
+            for row in withdrawn_markers:
+                if (
+                    row.key_id not in parsed_ring
+                    or row.key_id not in fps
+                    or row.key_fingerprint is None
+                    or not hmac.compare_digest(fps[row.key_id], row.key_fingerprint)
+                ):
+                    raise WithdrawalMarkerKeyError(
+                        "withdrawal marker key unavailable or mismatched for active marker"
+                    )
+                blocked_hmacs.add((row.key_id, row.login_hmac))
+            ring = parsed_ring
+
+    return WithdrawalActorFilter(
+        tenant_id=tenant_id,
+        blocked_github_ids=blocked_gh_ids,
+        blocked_login_hmacs=frozenset(blocked_hmacs),
+        key_ring=ring,
+        pending_normalized_logins=frozenset(pending_logins),
+    )
+
+
+def redact_issue_actors(
+    payload: dict[str, Any], actor_filter: WithdrawalActorFilter
+) -> tuple[dict[str, Any], set[str]]:
+    """Return a copy of an issue payload with withdrawn actors redacted.
+
+    Covers ``user`` (author), ``closed_by`` (closer), legacy singular
+    ``assignee``, individual entries in ``assignees``, and nested
+    ``milestone.creator``. Returns ``(safe_payload, redacted_fields)`` so
+    callers can distinguish intentional redaction from omitted fields.
+    """
+    redacted_fields: set[str] = set()
+    out = payload
+    for field_name in ("user", "closed_by", "assignee"):
+        actor = payload.get(field_name)
+        if actor is not None and actor_filter.is_actor_withdrawn(actor):
+            if out is payload:
+                out = dict(payload)
+            out[field_name] = None
+            redacted_fields.add(field_name)
+    assignees = payload.get("assignees")
+    if isinstance(assignees, list):
+        kept: list[Any] = []
+        changed = False
+        for entry in assignees:
+            if actor_filter.is_actor_withdrawn(entry):
+                changed = True
+                continue
+            kept.append(entry)
+        if changed:
+            if out is payload:
+                out = dict(payload)
+            out["assignees"] = kept
+            redacted_fields.add("assignees")
+    milestone = payload.get("milestone")
+    if isinstance(milestone, dict):
+        creator = milestone.get("creator")
+        if creator is not None and actor_filter.is_actor_withdrawn(creator):
+            if out is payload:
+                out = dict(payload)
+            milestone_copy = dict(milestone)
+            milestone_copy["creator"] = None
+            out["milestone"] = milestone_copy
+            redacted_fields.add("milestone.creator")
+    return out, redacted_fields
