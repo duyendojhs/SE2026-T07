@@ -1644,5 +1644,181 @@ def test_pg_repeat_withdrawal_regrant_race_and_subsequent_purge(
         assert len(purge_audits) == 2
 
 
+@pytest.mark.parametrize("repeat", [True, False])
+def test_incomplete_backfill_issue_closer_preserves_prior_owner(
+    client: TestClient,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    repeat: bool,
+) -> None:
+    """D-F3: backfill.issue closer evidence matches what _upsert_issue actually wrote."""
+    if repeat:
+        tenant, repo, _ = _seed_cycle2_member(client, session, monkeypatch)
+    else:
+        tenant, repo = _seed_tenant(session)
+        _seed_member(session, tenant, 9001, "alice")
+        _login(client, 9001, "owner")
+
+        async def inline(*_args: object) -> bool:
+            return False
+
+        monkeypatch.setattr("app.api.consents.enqueue_member_purge", inline)
+        monkeypatch.setattr("app.api.webhooks.enqueue_webhook_event", inline)
+        monkeypatch.setattr(settings, "github_webhook_secret", _WEBHOOK_SECRET)
+        assert client.post(_CONSENTS_URL, json={"scope": "a"}).json()["changed"] is True
+
+    bob = {"id": 9002, "login": "bob"}
+    closer = {"id": 9001 if repeat else 9100, "login": "alice"}
+    # 1801: closed_by=None (preserve prior closer)
+    # 1802: closed_by={} (preserve prior closer on backfill.issue)
+    # 1803: closed_by={"id": closer_id} (ID-only, no login -> preserve prior closer)
+    # 1804: closed_by={"login": ""} (empty login -> preserve prior closer)
+    # 1805: closed_by={"login": "bob", "id": 9002} (trusted replacement -> Bob)
+    # 1806: closed_by={"login": "alice"} (login-only, no ID -> invalidates prior owner)
+    variants: list[dict[str, object] | None] = [
+        None,
+        {},
+        {"id": closer["id"]},
+        {"login": ""},
+        {"login": "bob", "id": 9002},
+        {"login": "alice"},
+    ]
+    page: list[dict[str, object]] = []
+    for gh_id, info in enumerate(variants, 1801):
+        issue: dict[str, object] = {
+            "id": gh_id,
+            "number": gh_id,
+            "title": "test",
+            "state": "closed",
+            "user": bob,
+            "assignees": [bob],
+        }
+        _post_webhook(
+            client,
+            event="issues",
+            delivery_id=f"d-f3-close-{gh_id}",
+            payload={
+                "action": "closed",
+                "installation": {"id": 9501},
+                "repository": {"id": 9502},
+                "sender": closer,
+                "issue": dict(issue, closed_by=closer),
+            },
+        )
+        page.append(dict(issue, closed_by=info))
+
+    class _FakeClient:
+        def paginate(self, *_args: object, **_kwargs: object):  # type: ignore[no-untyped-def]
+            yield page
+
+    BackfillService(
+        session, _FakeClient(), tenant_id=tenant.id, repo=repo
+    )._ingest_issues(datetime.now(UTC))
+
+    # 1807: webhook explicit redaction (closed_by={}) still invalidates prior owner.
+    _post_webhook(
+        client,
+        event="issues",
+        delivery_id="d-f3-close-1807",
+        payload={
+            "action": "closed",
+            "installation": {"id": 9501},
+            "repository": {"id": 9502},
+            "sender": closer,
+            "issue": {
+                "id": 1807,
+                "number": 1807,
+                "title": "test",
+                "state": "closed",
+                "user": bob,
+                "assignees": [bob],
+                "closed_by": closer,
+            },
+        },
+    )
+    _post_webhook(
+        client,
+        event="issues",
+        delivery_id="d-f3-redact-1807",
+        payload={
+            "action": "labeled",
+            "installation": {"id": 9501},
+            "repository": {"id": 9502},
+            "sender": bob,
+            "issue": {
+                "id": 1807,
+                "number": 1807,
+                "title": "test",
+                "state": "closed",
+                "user": bob,
+                "assignees": [bob],
+                "closed_by": {},
+            },
+        },
+    )
+
+    def closers() -> list[str | None]:
+        session.expire_all()
+        return [
+            row.closed_by_login
+            for row in session.exec(
+                select(Issue)
+                .where(Issue.repo_id == repo.id)
+                .order_by(Issue.github_id)  # type: ignore[arg-type]
+            ).all()
+        ]
+
+    assert closers() == ["alice", "alice", "alice", "alice", "bob", "alice", None]
+    assert client.post(f"{_CONSENTS_URL}/a/withdraw").json()["purge"] == "completed"
+    if repeat:
+        assert closers() == [None, None, None, None, "bob", "alice", None]
+    else:
+        assert closers() == ["alice", "alice", "alice", "alice", "bob", None, None]
+
+
+def test_backfill_issue_explicit_redaction_clears_closer(
+    client: TestClient,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Explicit redaction of a withdrawn closer during backfill clears closed_by_login."""
+    tenant, repo, _ = _seed_cycle2_member(client, session, monkeypatch)
+    alice = {"id": 9001, "login": "alice"}
+    bob = {"id": 9002, "login": "bob"}
+    issue = {
+        "id": 1810,
+        "number": 1810,
+        "title": "redacted closer",
+        "state": "closed",
+        "user": bob,
+        "assignees": [bob],
+    }
+    _post_webhook(
+        client,
+        event="issues",
+        delivery_id="d-f3-redact-bf-close",
+        payload={
+            "action": "closed",
+            "installation": {"id": 9501},
+            "repository": {"id": 9502},
+            "sender": alice,
+            "issue": dict(issue, closed_by=alice),
+        },
+    )
+    assert client.post(f"{_CONSENTS_URL}/a/withdraw").json()["purge"] == "completed"
+
+    class _FakeClient:
+        def paginate(self, *_args: object, **_kwargs: object):  # type: ignore[no-untyped-def]
+            yield [dict(issue, closed_by=alice)]
+
+    # Re-ingesting after withdrawal must redact Alice's closer and clear closed_by_login.
+    BackfillService(
+        session, _FakeClient(), tenant_id=tenant.id, repo=repo
+    )._ingest_issues(datetime.now(UTC))
+    session.expire_all()
+    row = session.exec(select(Issue).where(Issue.github_id == 1810)).one()
+    assert row.closed_by_login is None
+
+
 def uuid_suffix() -> str:
     return hashlib.sha256(str(time.time_ns()).encode()).hexdigest()[:8]

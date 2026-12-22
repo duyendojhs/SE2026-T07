@@ -300,11 +300,15 @@ def _collect_member_raw_evidence(
                     payload_json.get("user"),
                     pop_if_missing=True,
                 )
-            if isinstance(payload_json.get("closed_by"), dict):
+            closed_by = payload_json.get("closed_by")
+            # `_upsert_issue` only writes `closed_by_login` from non-redacted
+            # backfill items when `normalizer._login(closed_by)` is truthy;
+            # null, empty, and ID-only objects leave the prior closer intact.
+            if isinstance(closed_by, dict) and closed_by.get("login"):
                 _record_single_role(
                     evidence.issue_closers,
                     issue_key,
-                    payload_json["closed_by"],
+                    closed_by,
                     pop_if_missing=True,
                 )
             if "assignees" in payload_json:
