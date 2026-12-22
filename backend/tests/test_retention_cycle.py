@@ -1135,7 +1135,7 @@ def test_repeat_withdrawal_without_trusted_raw_evidence_never_guesses(
         ["alice", "bob"],
     )
     assert len(recorded_payloads) == 1
-    if mode in ("expired_31d", "missing_raw"):
+    if mode in ("expired_31d", "missing_raw", "missing_id_only"):
         assert recorded_payloads[0].get("attribution_evidence") == "unavailable"
         assert "no trusted raw evidence" in caplog.text
     consents = session.exec(
@@ -1144,6 +1144,95 @@ def test_repeat_withdrawal_without_trusted_raw_evidence_never_guesses(
         )
     ).all()
     assert all(c.purged_at is not None for c in consents)
+
+
+@pytest.mark.parametrize("case", ["unrelated_actors_only", "positive_trusted_owner"])
+def test_repeat_withdrawal_attribution_evidence_flag(
+    client: TestClient,
+    session: Session,
+    monkeypatch,  # type: ignore[no-untyped-def]
+    caplog: pytest.LogCaptureFixture,
+    case: str,
+) -> None:
+    """Unrelated actors still flag unavailable attribution; trusted member rows do not."""
+    tenant, repo, _member = _seed_cycle2_member(client, session, monkeypatch)
+    alice = {"id": 9001, "login": "alice"}
+    external_alice = {"id": 9100, "login": "alice"}
+    bob = {"id": 9002, "login": "bob"}
+    session.add(
+        _make_issue_row(
+            tenant,
+            repo,
+            github_id=1151,
+            number=1151,
+            author_login="alice",
+            closed_by_login="alice",
+            assignee_logins=["alice", "bob"],
+        )
+    )
+    if case == "unrelated_actors_only":
+        session.add(
+            _make_raw_issue_event(
+                tenant,
+                repo,
+                issue_id=1151,
+                number=1151,
+                sender=external_alice,
+                user=external_alice,
+                closed_by=external_alice,
+                assignees=[external_alice, bob],
+                delivery_id="unrelated-only-1151",
+            )
+        )
+    else:
+        session.add(
+            _make_raw_issue_event(
+                tenant,
+                repo,
+                issue_id=1151,
+                number=1151,
+                sender=alice,
+                user=alice,
+                closed_by=alice,
+                assignees=[alice, bob],
+                delivery_id="trusted-owner-1151",
+            )
+        )
+    session.commit()
+
+    recorded_payloads: list[dict[str, object]] = []
+    orig_append = AuditService.append
+
+    def spy_append(self: AuditService, sess: Session, **kwargs: object):  # type: ignore[no-untyped-def]
+        if kwargs.get("action") == "member.personal_data_purged":
+            payload = kwargs.get("request_payload")
+            if isinstance(payload, dict):
+                recorded_payloads.append(dict(payload))
+        return orig_append(self, sess, **kwargs)
+
+    monkeypatch.setattr(AuditService, "append", spy_append)
+    with caplog.at_level(logging.WARNING, logger="app.ingestion.retention"):
+        assert client.post(f"{_CONSENTS_URL}/a/withdraw").json()["purge"] == "completed"
+
+    session.expire_all()
+    issue = session.exec(select(Issue).where(Issue.github_id == 1151)).one()
+    assert len(recorded_payloads) == 1
+    if case == "unrelated_actors_only":
+        assert (issue.author_login, issue.closed_by_login, issue.assignee_logins) == (
+            "alice",
+            "alice",
+            ["alice", "bob"],
+        )
+        assert recorded_payloads[0].get("attribution_evidence") == "unavailable"
+        assert "no trusted raw evidence" in caplog.text
+    else:
+        assert (issue.author_login, issue.closed_by_login, issue.assignee_logins) == (
+            None,
+            None,
+            ["bob"],
+        )
+        assert "attribution_evidence" not in recorded_payloads[0]
+        assert "no trusted raw evidence" not in caplog.text
 
 
 def test_repeat_withdrawal_unlinked_commit_not_cleared(

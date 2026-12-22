@@ -115,7 +115,15 @@ class _MemberRawEvidence:
     commit_authors: dict[tuple[uuid.UUID, str], _RoleOwner] = field(
         default_factory=dict
     )
-    has_raw_events: bool = False
+
+    def has_trusted_member_evidence(self) -> bool:
+        return bool(
+            self.issue_keys_for_member()
+            or self.keys_for_role(self.pr_authors)
+            or self.keys_for_role(self.review_reviewers)
+            or self.keys_for_role(self.comment_authors)
+            or self.keys_for_role(self.commit_authors)
+        )
 
     def issue_keys_for_member(self) -> set[tuple[uuid.UUID, int]]:
         keys: set[tuple[uuid.UUID, int]] = set()
@@ -229,7 +237,6 @@ def _collect_member_raw_evidence(
     ).all()
     if not rows:
         return evidence
-    evidence.has_raw_events = True
 
     for repo_id, event_type, payload_json in rows:
         if repo_id is None or not isinstance(payload_json, dict):
@@ -1699,7 +1706,10 @@ def execute_member_purge(
             session, tenant_id=tenant_id, member_github_id=member.github_id
         )
         legacy_login = login if norm_marker_login is not None else None
-        if legacy_login is None and not evidence.has_raw_events:
+        attribution_unavailable = (
+            legacy_login is None and not evidence.has_trusted_member_evidence()
+        )
+        if attribution_unavailable:
             logger.warning(
                 "member purge executed with placeholder login and no trusted raw evidence"
             )
@@ -1784,7 +1794,7 @@ def execute_member_purge(
             audit_payload["triggered_by_consent_id"] = str(
                 expected_withdrawn_consent_id
             )
-        if legacy_login is None and not evidence.has_raw_events:
+        if attribution_unavailable:
             audit_payload["attribution_evidence"] = "unavailable"
         if deferred_audits is not None:
             deferred_audits.append((tenant_id, f"member:{member_id}", audit_payload))
