@@ -15,6 +15,7 @@ import re
 import uuid
 from typing import Any
 
+from sqlalchemy import text
 from sqlmodel import Session, select
 
 from app.core.config import settings
@@ -23,6 +24,14 @@ from app.models import WithdrawalLoginMarker
 _WITHDRAWN_LOGIN_PREFIX = "withdrawn-"
 _KEY_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
 _MIN_MARKER_SECRET_LEN = 16
+# Two-argument PostgreSQL advisory lock namespace (objsubid=2) stays completely
+# disjoint from AuditService's one-argument per-tenant locks (objsubid=1).
+_MARKER_KEY_LOCK_CLASSID = int.from_bytes(
+    hashlib.sha256(b"withdrawal-marker-key-registry:v1").digest()[:4],
+    "big",
+    signed=True,
+)
+_MARKER_KEY_LOCK_OBJID = 0
 logger = logging.getLogger(__name__)
 
 
@@ -118,6 +127,11 @@ def _parse_marker_key_ring() -> tuple[dict[str, bytes], dict[str, str], list[str
             else:
                 if len(secret_bytes) < _MIN_MARKER_SECRET_LEN:
                     errors.append("current_secret_too_short")
+                elif current_secret in {
+                    settings.audit_hmac_secret,
+                    settings.session_secret,
+                }:
+                    errors.append("current_secret_reuses_shared_secret")
                 else:
                     ring[current_key_id] = secret_bytes
                     fingerprints[current_key_id] = compute_marker_key_fingerprint(
@@ -159,6 +173,12 @@ def _parse_marker_key_ring() -> tuple[dict[str, bytes], dict[str, str], list[str
                 if len(secret_bytes) < _MIN_MARKER_SECRET_LEN:
                     errors.append("previous_secret_too_short")
                     continue
+                if secret_val in {
+                    settings.audit_hmac_secret,
+                    settings.session_secret,
+                }:
+                    errors.append("previous_secret_reuses_shared_secret")
+                    continue
                 ring[key_id] = secret_bytes
                 fingerprints[key_id] = compute_marker_key_fingerprint(secret_bytes)
     return ring, fingerprints, errors
@@ -190,10 +210,10 @@ def active_withdrawal_marker_key() -> tuple[str, bytes]:
         )
     try:
         secret_bytes = secret.encode("utf-8")
-    except UnicodeEncodeError as exc:
+    except UnicodeEncodeError:
         raise WithdrawalMarkerKeyError(
             "withdrawal_marker_hmac_secret contains invalid encoding"
-        ) from exc
+        ) from None
     if len(secret_bytes) < _MIN_MARKER_SECRET_LEN:
         raise WithdrawalMarkerKeyError(
             "withdrawal_marker_hmac_secret is shorter than minimum length"
@@ -208,10 +228,41 @@ def active_withdrawal_marker_key() -> tuple[str, bytes]:
     return key_id, secret_bytes
 
 
+def acquire_marker_key_write_lock(session: Session) -> None:
+    """Serialize withdrawal marker key registration across tenants on PostgreSQL.
+
+    Must be acquired strictly AFTER tenant and member row locks and strictly
+    BEFORE reading/writing ``withdrawal_login_markers`` or acquiring per-tenant
+    audit advisory locks. Released automatically on commit or rollback.
+    """
+    bind = session.get_bind()
+    if bind.dialect.name != "postgresql":
+        return
+    session.execute(
+        text("SELECT pg_advisory_xact_lock(:classid, :objid)"),
+        {
+            "classid": _MARKER_KEY_LOCK_CLASSID,
+            "objid": _MARKER_KEY_LOCK_OBJID,
+        },
+    )
+
+
 def verify_marker_key_fingerprint_compatibility(
-    session: Session, *, key_id: str, key_fingerprint: str
+    session: Session,
+    *,
+    key_id: str,
+    key_fingerprint: str,
+    acquire_lock: bool = False,
 ) -> None:
-    """Reject reusing ``key_id`` if any stored row (active or retired) differs."""
+    """Reject reusing ``key_id`` if any stored row (active or retired) differs.
+
+    When ``acquire_lock=True``, takes the transaction-scoped marker registry
+    advisory lock first so concurrent first-writes across tenants serialize
+    under PostgreSQL ``READ COMMITTED`` and cannot split a single ``key_id``
+    across incompatible fingerprints.
+    """
+    if acquire_lock:
+        acquire_marker_key_write_lock(session)
     rows = session.exec(
         select(WithdrawalLoginMarker.key_fingerprint)
         .where(WithdrawalLoginMarker.key_id == key_id)
@@ -240,6 +291,8 @@ def check_withdrawal_marker_key_integrity(
         and active_key_id in fps
         and not errors
     )
+    active_key_fp = fps[active_key_id] if active_key_configured else None
+    safe_active_key_id = active_key_id if active_key_configured else None
 
     missing_key_ids: set[str] = set()
     mismatched_key_ids: set[str] = set()
@@ -275,6 +328,8 @@ def check_withdrawal_marker_key_integrity(
     return {
         "status": "blocked" if blocking else "pass",
         "active_key_configured": active_key_configured,
+        "active_key_id": safe_active_key_id,
+        "active_key_fingerprint": active_key_fp,
         "key_ring_error_count": len(errors),
         "key_ring_errors": sorted(set(errors)),
         "missing_key_ids": sorted(missing_key_ids),
@@ -282,3 +337,37 @@ def check_withdrawal_marker_key_integrity(
         "active_distinct_keys": len(active_rows),
         "retired_distinct_keys": len(retired_rows),
     }
+
+
+def verify_runtime_marker_key_readiness(session: Session) -> dict[str, Any]:
+    """Fail-closed startup check shared by backend preflight and ARQ worker.
+
+    Requires a valid dedicated active key (even when the table is empty) and
+    validates every active/retired marker row against the loaded key ring.
+    Raises ``WithdrawalMarkerKeyError`` with static diagnostic codes only.
+    """
+    report = check_withdrawal_marker_key_integrity(session, require_active_key=True)
+    if report["status"] != "pass":
+        reasons: list[str] = list(report["key_ring_errors"])
+        if not report["active_key_configured"] and not reasons:
+            reasons.append("active_key_missing")
+        if report["missing_key_ids"]:
+            reasons.append("missing_active_marker_keys")
+        if report["mismatched_key_ids"]:
+            reasons.append("mismatched_marker_key_fingerprints")
+        logger.error(
+            "withdrawal marker key readiness failed (codes=%s)",
+            ",".join(sorted(set(reasons))),
+        )
+        raise WithdrawalMarkerKeyError(
+            "withdrawal marker key readiness failed: "
+            + ",".join(sorted(set(reasons)))
+        )
+    logger.info(
+        "withdrawal marker key readiness passed (key_id=%s, fingerprint=%s, active_keys=%d, retired_keys=%d)",
+        report["active_key_id"],
+        report["active_key_fingerprint"],
+        report["active_distinct_keys"],
+        report["retired_distinct_keys"],
+    )
+    return report
