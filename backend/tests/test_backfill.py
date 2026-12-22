@@ -362,3 +362,78 @@ def test_backfill_rule_failure_is_isolated_from_synced_data(
     assert session.exec(select(Finding)).all() == []
     session.refresh(repo)
     assert repo.sync_error is not None and "rules: RuntimeError" in repo.sync_error
+
+
+class IssuePages(FakeGitHubClient):
+    def __init__(self, *pages: list[dict[str, Any]]) -> None:
+        super().__init__()
+        self.pages = pages
+
+    def paginate(
+        self, path: str, *, params: dict[str, Any] | None = None
+    ) -> Iterator[list[dict[str, Any]]]:
+        if path.endswith("/issues"):
+            yield from self.pages
+
+
+def test_title_handles_survive_only_committed_pages(session: Session) -> None:
+    tenant, repo = _seed(session)
+    a = {"id": 1, "number": 1, "title": "First"}
+    b = {"id": 2, "number": 2, "title": "Second"}
+
+    def sync(*pages: list[dict[str, Any]]) -> backfill_module.BackfillResult:
+        return BackfillService(session, IssuePages(*pages), tenant_id=tenant.id, repo=repo).run()
+
+    assert sync([a, b]).issue_title_undo_handles == []
+    changed = dict(a, title="Changed")
+    second = dict(b, title="Changed too")
+    partial = sync([changed], [second, {"number": 3}])
+    assert partial.status == "partial"
+    first, other = session.exec(select(Issue).order_by(Issue.number)).all()
+    assert partial.issue_title_undo_handles == [
+        {"issue_id": str(first.id), "issue_number": 1, "sync_id": str(first.title_change_sync_id)}
+    ]
+    assert (first.title, first.previous_title) == ("Changed", "First")
+    assert (other.title, other.previous_title, other.title_change_sync_id) == ("Second", None, None)
+    token = first.title_change_sync_id
+    retry = sync([changed, second])
+    assert retry.status == "ready"
+    assert [h["issue_number"] for h in retry.issue_title_undo_handles] == [2]
+    invalid = sync([{"id": 1, "number": 1, "state": "closed"}, {"id": 3, "number": 3}])
+    assert invalid.issue_title_undo_handles == []
+    assert invalid.status == "partial"
+    assert len(session.exec(select(Issue)).all()) == 2
+    assert (first.title, first.state, first.title_change_sync_id) == ("Changed", "closed", token)
+    for event in session.exec(select(RawEvent)):
+        assert "title" not in event.payload_json
+        assert event.payload_hash == backfill_module._payload_hash(event.payload_json)
+
+
+def test_webhook_invalidates_undo_only_on_real_title_change(session: Session) -> None:
+    from app.ingestion.processor import process_raw_event
+
+    tenant, repo = _seed(session)
+    item = {"id": 1, "number": 1, "title": "Old"}
+    for title in ("Old", "New"):
+        BackfillService(
+            session, IssuePages([dict(item, title=title)]), tenant_id=tenant.id, repo=repo
+        ).run()
+    issue = session.exec(select(Issue)).one()
+    token = issue.title_change_sync_id
+    assert token is not None
+    for value in ("New", None, " ", "Latest"):
+        payload = {"action": "edited", "issue": dict(item, title=value)}
+        event = RawEvent(
+            tenant_id=tenant.id,
+            repo_id=repo.id,
+            event_type="issues",
+            payload_json=payload,
+            payload_hash=backfill_module._payload_hash(payload),
+        )
+        assert process_raw_event(session, event) == "issue_upserted"
+        session.commit()
+        if value != "Latest":
+            assert (issue.title, issue.previous_title, issue.title_change_sync_id) == (
+                "New", "Old", token
+            )
+    assert (issue.title, issue.previous_title, issue.title_change_sync_id) == ("Latest", None, None)
