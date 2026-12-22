@@ -481,3 +481,94 @@ def test_inactive_member_without_withdrawal_still_refreshes_profile(
     assert carol.login == "carol-new"
     assert carol.display_name == "Carol Updated"
     assert carol.active is False
+
+
+def test_oauth_callback_with_installation_id_provisions_empty_db(
+    harness: Harness,
+) -> None:
+    harness.add_installation(8101, "newteam")
+    harness.add_code(
+        "first-install",
+        user_id=21,
+        login="alice",
+        listed_installation_ids=[8101],
+    )
+    harness.client.cookies.clear()
+    start = harness.client.get("/api/v1/auth/github/login", follow_redirects=False)
+    assert start.status_code in {302, 307}
+    state_value = harness.client.cookies.get(settings.oauth_state_cookie_name)
+    assert state_value
+
+    response = harness.client.get(
+        "/api/v1/auth/github/callback",
+        params={
+            "code": "first-install",
+            "state": state_value,
+            "installation_id": 8101,
+            "setup_action": "install",
+        },
+        follow_redirects=False,
+    )
+    harness.session.expire_all()
+    assert response.status_code in {302, 307}
+    assert response.headers["location"].endswith("/?installed=1")
+
+    token = harness.session_token()
+    assert token is not None
+    session_data = decode_session_token(token)
+    assert session_data.tenant_slug == "newteam-8101"
+    assert session_data.role == "owner"
+
+    tenant = _tenant(harness.session, "newteam-8101")
+    owner = _member(harness.session, tenant, "alice")
+    assert owner is not None and owner.role == "owner"
+    repos = harness.session.exec(
+        select(Repository).where(Repository.tenant_id == tenant.id)
+    ).all()
+    assert [repo.full_name for repo in repos] == ["newteam/repo-8101"]
+    audit = harness.session.exec(
+        select(AuditLog).where(
+            AuditLog.tenant_id == tenant.id,
+            AuditLog.action == "installation.connected",
+        )
+    ).first()
+    assert audit is not None
+    assert harness.client.cookies.get(settings.oauth_state_cookie_name) in {None, ""}
+
+
+def test_oauth_callback_rejects_unauthorized_installation_id(
+    harness: Harness,
+) -> None:
+    harness.add_installation(8102, "victim")
+    harness.add_code(
+        "attacker-install",
+        user_id=22,
+        login="mallory",
+        listed_installation_ids=[],
+    )
+    harness.client.cookies.clear()
+    start = harness.client.get("/api/v1/auth/github/login", follow_redirects=False)
+    assert start.status_code in {302, 307}
+    state_value = harness.client.cookies.get(settings.oauth_state_cookie_name)
+    assert state_value
+
+    response = harness.client.get(
+        "/api/v1/auth/github/callback",
+        params={
+            "code": "attacker-install",
+            "state": state_value,
+            "installation_id": 8102,
+            "setup_action": "install",
+        },
+        follow_redirects=False,
+    )
+    harness.session.expire_all()
+    assert response.status_code == 403
+    assert harness.session.exec(select(func.count()).select_from(Tenant)).one() == 0
+    assert harness.session.exec(select(func.count()).select_from(Member)).one() == 0
+    token = harness.session_token()
+    assert token is not None
+    session_data = decode_session_token(token)
+    assert session_data.tenant_slug is None
+    assert session_data.role == "none"
+    assert harness.client.cookies.get(settings.oauth_state_cookie_name) in {None, ""}
