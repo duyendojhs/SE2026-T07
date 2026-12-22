@@ -20,10 +20,12 @@ from __future__ import annotations
 import hashlib
 import logging
 import uuid
+from collections import Counter
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, cast
 
-from sqlalchemy import column, func, inspect, or_, table
+from sqlalchemy import and_, column, func, inspect, or_, table
 from sqlalchemy import select as sa_select
 from sqlmodel import Session, select
 
@@ -41,6 +43,7 @@ from app.ingestion.privacy import (
     active_withdrawal_marker_key,
     compute_login_marker_hmac,
     compute_marker_key_fingerprint,
+    extract_github_user_id,
     normalize_login_for_marker,
     verify_marker_key_fingerprint_compatibility,
 )
@@ -67,7 +70,489 @@ PULSE_RETENTION_DAYS = 90
 AGGREGATE_RETENTION_DAYS = 365
 METADATA_ANONYMIZE_DAYS = 365
 INGESTION_CONSENT_SCOPE = SCOPE_INGESTION
+_PURGE_EVIDENCE_EVENT_TYPES = (
+    "issues",
+    "backfill.issue",
+    "pull_request",
+    "backfill.pull_request",
+    "backfill.review",
+    "backfill.comment",
+    "backfill.commit",
+)
+_PURGE_EVIDENCE_KEY_CHUNK_SIZE = 500
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class _RoleOwner:
+    github_id: int
+    login: str
+
+
+@dataclass(frozen=True)
+class _AssigneeEvidence:
+    member_counts: Counter[str]
+    other_counts: Counter[str]
+
+
+@dataclass
+class _MemberRawEvidence:
+    member_github_id: int
+    issue_authors: dict[tuple[uuid.UUID, int], _RoleOwner] = field(default_factory=dict)
+    issue_closers: dict[tuple[uuid.UUID, int], _RoleOwner] = field(default_factory=dict)
+    issue_assignees: dict[tuple[uuid.UUID, int], _AssigneeEvidence] = field(
+        default_factory=dict
+    )
+    pr_authors: dict[tuple[uuid.UUID, int], _RoleOwner] = field(default_factory=dict)
+    review_reviewers: dict[tuple[uuid.UUID, int], _RoleOwner] = field(
+        default_factory=dict
+    )
+    comment_authors: dict[tuple[uuid.UUID, int], _RoleOwner] = field(
+        default_factory=dict
+    )
+    commit_authors: dict[tuple[uuid.UUID, str], _RoleOwner] = field(
+        default_factory=dict
+    )
+    has_raw_events: bool = False
+
+    def issue_keys_for_member(self) -> set[tuple[uuid.UUID, int]]:
+        keys: set[tuple[uuid.UUID, int]] = set()
+        for key, owner in self.issue_authors.items():
+            if owner.github_id == self.member_github_id:
+                keys.add(key)
+        for key, owner in self.issue_closers.items():
+            if owner.github_id == self.member_github_id:
+                keys.add(key)
+        for key, assignee_ev in self.issue_assignees.items():
+            if assignee_ev.member_counts:
+                keys.add(key)
+        return keys
+
+    def keys_for_role(
+        self, mapping: dict[tuple[uuid.UUID, Any], _RoleOwner]
+    ) -> set[tuple[uuid.UUID, Any]]:
+        return {
+            key
+            for key, owner in mapping.items()
+            if owner.github_id == self.member_github_id
+        }
+
+
+def _norm_evidence_login(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip().lower()
+    return cleaned or None
+
+
+def _is_valid_entity_int_id(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _record_single_role(
+    mapping: dict[tuple[uuid.UUID, Any], _RoleOwner],
+    key: tuple[uuid.UUID, Any],
+    actor: Any,
+) -> None:
+    gh_id = extract_github_user_id(actor)
+    if gh_id is None:
+        return
+    norm_login = _norm_evidence_login(actor.get("login")) or ""
+    mapping[key] = _RoleOwner(github_id=gh_id, login=norm_login)
+
+
+def _record_assignees(
+    mapping: dict[tuple[uuid.UUID, int], _AssigneeEvidence],
+    key: tuple[uuid.UUID, int],
+    raw_assignees: Any,
+    member_github_id: int,
+) -> None:
+    if not isinstance(raw_assignees, list):
+        return
+    member_counts: Counter[str] = Counter()
+    other_counts: Counter[str] = Counter()
+    for entry in raw_assignees:
+        if not isinstance(entry, dict):
+            continue
+        norm_login = _norm_evidence_login(entry.get("login"))
+        if norm_login is None:
+            continue
+        gh_id = extract_github_user_id(entry)
+        if gh_id == member_github_id:
+            member_counts[norm_login] += 1
+        else:
+            other_counts[norm_login] += 1
+    mapping[key] = _AssigneeEvidence(
+        member_counts=member_counts, other_counts=other_counts
+    )
+
+
+def _collect_member_raw_evidence(
+    session: Session, *, tenant_id: uuid.UUID, member_github_id: int
+) -> _MemberRawEvidence:
+    """Collect tenant-scoped trusted per-role GitHub IDs from surviving RawEvents.
+
+    Called strictly under the existing Tenant -> Member lock scope. Never
+    infers ownership from logins, display names, or HMAC markers.
+    """
+    evidence = _MemberRawEvidence(member_github_id=member_github_id)
+    if not _is_valid_entity_int_id(member_github_id) or member_github_id <= 0:
+        return evidence
+
+    rows = session.exec(
+        select(RawEvent.repo_id, RawEvent.event_type, RawEvent.payload_json)
+        .where(
+            RawEvent.tenant_id == tenant_id,
+            cast(Any, RawEvent.repo_id).is_not(None),
+            cast(Any, RawEvent.event_type).in_(_PURGE_EVIDENCE_EVENT_TYPES),
+        )
+        .order_by(
+            cast(Any, RawEvent.received_at).asc(),
+            cast(Any, RawEvent.id).asc(),
+        )
+        .execution_options(populate_existing=True)
+    ).all()
+    if not rows:
+        return evidence
+    evidence.has_raw_events = True
+
+    for repo_id, event_type, payload_json in rows:
+        if repo_id is None or not isinstance(payload_json, dict):
+            continue
+        if event_type == "issues":
+            issue = payload_json.get("issue")
+            if (
+                not isinstance(issue, dict)
+                or "pull_request" in issue
+                or not _is_valid_entity_int_id(issue.get("id"))
+            ):
+                continue
+            issue_key = (repo_id, int(issue["id"]))
+            if "user" in issue:
+                _record_single_role(evidence.issue_authors, issue_key, issue.get("user"))
+            action = str(payload_json.get("action") or "")
+            if action == "closed" and "sender" in payload_json:
+                sender = payload_json.get("sender")
+                if sender is None or sender == {}:
+                    evidence.issue_closers.pop(issue_key, None)
+                else:
+                    _record_single_role(evidence.issue_closers, issue_key, sender)
+            elif action == "reopened":
+                evidence.issue_closers.pop(issue_key, None)
+            elif isinstance(issue.get("closed_by"), dict) and issue["closed_by"]:
+                _record_single_role(
+                    evidence.issue_closers, issue_key, issue["closed_by"]
+                )
+            if "assignees" in issue:
+                _record_assignees(
+                    evidence.issue_assignees,
+                    issue_key,
+                    issue.get("assignees"),
+                    member_github_id,
+                )
+        elif event_type == "backfill.issue":
+            if not _is_valid_entity_int_id(payload_json.get("id")):
+                continue
+            issue_key = (repo_id, int(payload_json["id"]))
+            if "user" in payload_json:
+                _record_single_role(
+                    evidence.issue_authors, issue_key, payload_json.get("user")
+                )
+            if (
+                isinstance(payload_json.get("closed_by"), dict)
+                and payload_json["closed_by"]
+            ):
+                _record_single_role(
+                    evidence.issue_closers, issue_key, payload_json["closed_by"]
+                )
+            if "assignees" in payload_json:
+                _record_assignees(
+                    evidence.issue_assignees,
+                    issue_key,
+                    payload_json.get("assignees"),
+                    member_github_id,
+                )
+        elif event_type == "pull_request":
+            pr = payload_json.get("pull_request")
+            if (
+                isinstance(pr, dict)
+                and _is_valid_entity_int_id(pr.get("id"))
+                and "user" in pr
+            ):
+                _record_single_role(
+                    evidence.pr_authors, (repo_id, int(pr["id"])), pr.get("user")
+                )
+        elif event_type == "backfill.pull_request":
+            if _is_valid_entity_int_id(payload_json.get("id")) and "user" in payload_json:
+                _record_single_role(
+                    evidence.pr_authors,
+                    (repo_id, int(payload_json["id"])),
+                    payload_json.get("user"),
+                )
+        elif event_type == "backfill.review":
+            if _is_valid_entity_int_id(payload_json.get("id")) and "user" in payload_json:
+                _record_single_role(
+                    evidence.review_reviewers,
+                    (repo_id, int(payload_json["id"])),
+                    payload_json.get("user"),
+                )
+        elif event_type == "backfill.comment":
+            if _is_valid_entity_int_id(payload_json.get("id")) and "user" in payload_json:
+                _record_single_role(
+                    evidence.comment_authors,
+                    (repo_id, int(payload_json["id"])),
+                    payload_json.get("user"),
+                )
+        elif event_type == "backfill.commit":
+            sha = payload_json.get("sha")
+            if isinstance(sha, str) and sha and "author" in payload_json:
+                _record_single_role(
+                    evidence.commit_authors,
+                    (repo_id, sha[:64]),
+                    payload_json.get("author"),
+                )
+    return evidence
+
+
+def _should_clear_single_role(
+    owner: _RoleOwner | None,
+    current_login: str | None,
+    *,
+    member_github_id: int,
+    legacy_login: str | None,
+) -> bool:
+    if not current_login:
+        return False
+    if owner is not None:
+        return (
+            owner.github_id == member_github_id
+            and _norm_evidence_login(current_login) == owner.login
+        )
+    return legacy_login is not None and current_login == legacy_login
+
+
+def _filter_assignee_logins(
+    current_assignees: list[str],
+    assignee_ev: _AssigneeEvidence | None,
+    *,
+    legacy_login: str | None,
+) -> list[str]:
+    if not current_assignees:
+        return current_assignees
+    if assignee_ev is not None:
+        if not assignee_ev.member_counts:
+            return current_assignees
+        current_counts = Counter(
+            norm for entry in current_assignees if (norm := _norm_evidence_login(entry))
+        )
+        removable: dict[str, int] = {}
+        for norm_login, member_count in assignee_ev.member_counts.items():
+            other_count = assignee_ev.other_counts.get(norm_login, 0)
+            allowed_remove = min(
+                member_count,
+                max(0, current_counts.get(norm_login, 0) - other_count),
+            )
+            if allowed_remove > 0:
+                removable[norm_login] = allowed_remove
+        if not removable:
+            return current_assignees
+        kept: list[str] = []
+        for entry in current_assignees:
+            norm = _norm_evidence_login(entry)
+            if norm is not None and removable.get(norm, 0) > 0:
+                removable[norm] -= 1
+                continue
+            kept.append(entry)
+        return kept
+    if legacy_login is not None and legacy_login in current_assignees:
+        return [entry for entry in current_assignees if entry != legacy_login]
+    return current_assignees
+
+
+def _anonymize_member_activity(
+    session: Session,
+    *,
+    tenant_id: uuid.UUID,
+    member_github_id: int,
+    legacy_login: str | None,
+    evidence: _MemberRawEvidence,
+) -> int:
+    """Clear withdrawn member logins using trusted per-role RawEvent evidence.
+
+    When ``legacy_login`` is ``None`` (repeat withdrawal on an already
+    anonymized placeholder member), only rows proven to belong to
+    ``member_github_id`` via surviving tenant-scoped ``RawEvent`` payloads are
+    cleared. When ``legacy_login`` is present (first withdrawal), trusted
+    ``RawEvent`` owners still take precedence so external accounts sharing the
+    same login are preserved.
+    """
+    anonymized = 0
+
+    issue_keys = sorted(evidence.issue_keys_for_member())
+    issue_rows: dict[uuid.UUID, Issue] = {}
+    if legacy_login is not None:
+        for row in session.exec(
+            select(Issue)
+            .where(Issue.tenant_id == tenant_id)
+            .order_by(cast(Any, Issue.id).asc())
+            .execution_options(populate_existing=True)
+        ).all():
+            issue_rows[row.id] = row
+    elif issue_keys:
+        for offset in range(0, len(issue_keys), _PURGE_EVIDENCE_KEY_CHUNK_SIZE):
+            chunk = issue_keys[offset : offset + _PURGE_EVIDENCE_KEY_CHUNK_SIZE]
+            for row in session.exec(
+                select(Issue)
+                .where(
+                    Issue.tenant_id == tenant_id,
+                    or_(
+                        *(
+                            and_(
+                                cast(Any, Issue.repo_id) == repo_id,
+                                cast(Any, Issue.github_id) == gh_id,
+                            )
+                            for repo_id, gh_id in chunk
+                        )
+                    ),
+                )
+                .order_by(cast(Any, Issue.id).asc())
+                .execution_options(populate_existing=True)
+            ).all():
+                issue_rows[row.id] = row
+
+    touched_issues = 0
+    for issue_id in sorted(issue_rows):
+        issue = issue_rows[issue_id]
+        key = (issue.repo_id, issue.github_id)
+        changed = False
+        if _should_clear_single_role(
+            evidence.issue_authors.get(key),
+            issue.author_login,
+            member_github_id=member_github_id,
+            legacy_login=legacy_login,
+        ):
+            issue.author_login = None
+            changed = True
+        if _should_clear_single_role(
+            evidence.issue_closers.get(key),
+            issue.closed_by_login,
+            member_github_id=member_github_id,
+            legacy_login=legacy_login,
+        ):
+            issue.closed_by_login = None
+            changed = True
+        current_assignees = list(issue.assignee_logins or [])
+        filtered_assignees = _filter_assignee_logins(
+            current_assignees,
+            evidence.issue_assignees.get(key),
+            legacy_login=legacy_login,
+        )
+        if filtered_assignees != current_assignees:
+            issue.assignee_logins = filtered_assignees
+            changed = True
+        if changed:
+            session.add(issue)
+            touched_issues += 1
+    if touched_issues:
+        session.flush()
+    anonymized += touched_issues
+
+    for model, login_attr, key_attr, role_map in (
+        (PullRequest, "author_login", "github_id", evidence.pr_authors),
+        (Review, "reviewer_login", "github_id", evidence.review_reviewers),
+        (Comment, "author_login", "github_id", evidence.comment_authors),
+        (Commit, "author_login", "sha", evidence.commit_authors),
+    ):
+        member_keys = sorted(evidence.keys_for_role(role_map))
+        rows_by_id: dict[uuid.UUID, Any] = {}
+        pr_repo_by_id: dict[uuid.UUID, uuid.UUID] = {}
+        if model is Review and role_map:
+            pr_repo_by_id = dict(
+                session.exec(
+                    select(PullRequest.id, PullRequest.repo_id).where(
+                        PullRequest.tenant_id == tenant_id
+                    )
+                ).all()
+            )
+        if legacy_login is not None:
+            for item in session.exec(
+                select(model)
+                .where(
+                    cast(Any, model.tenant_id) == tenant_id,
+                    getattr(model, login_attr) == legacy_login,
+                )
+                .order_by(cast(Any, model.id).asc())
+                .execution_options(populate_existing=True)
+            ).all():
+                rows_by_id[cast(Any, item).id] = item
+        elif member_keys:
+            if model is Review:
+                target_prs = [
+                    pr_id
+                    for pr_id, repo_id in pr_repo_by_id.items()
+                    if any(rk == repo_id for rk, _ in member_keys)
+                ]
+                gh_ids = sorted({gh_id for _, gh_id in member_keys})
+                if target_prs and gh_ids:
+                    for item in session.exec(
+                        select(Review)
+                        .where(
+                            Review.tenant_id == tenant_id,
+                            cast(Any, Review.pr_id).in_(target_prs),
+                            cast(Any, Review.github_id).in_(gh_ids),
+                        )
+                        .order_by(cast(Any, Review.id).asc())
+                        .execution_options(populate_existing=True)
+                    ).all():
+                        rows_by_id[item.id] = item
+            else:
+                for offset in range(0, len(member_keys), _PURGE_EVIDENCE_KEY_CHUNK_SIZE):
+                    chunk = member_keys[offset : offset + _PURGE_EVIDENCE_KEY_CHUNK_SIZE]
+                    for item in session.exec(
+                        select(model)
+                        .where(
+                            cast(Any, model.tenant_id) == tenant_id,
+                            or_(
+                                *(
+                                    and_(
+                                        cast(Any, model).repo_id == repo_id,
+                                        cast(Any, getattr(model, key_attr)) == entity_key,
+                                    )
+                                    for repo_id, entity_key in chunk
+                                )
+                            ),
+                        )
+                        .order_by(cast(Any, model.id).asc())
+                        .execution_options(populate_existing=True)
+                    ).all():
+                        rows_by_id[cast(Any, item).id] = item
+
+        touched = 0
+        for item_id in sorted(rows_by_id):
+            item = rows_by_id[item_id]
+            repo_id = (
+                pr_repo_by_id.get(item.pr_id)
+                if model is Review
+                else getattr(item, "repo_id", None)
+            )
+            owner = (
+                role_map.get((repo_id, getattr(item, key_attr)))
+                if repo_id is not None
+                else None
+            )
+            if _should_clear_single_role(
+                owner,
+                getattr(item, login_attr),
+                member_github_id=member_github_id,
+                legacy_login=legacy_login,
+            ):
+                setattr(item, login_attr, None)
+                session.add(item)
+                touched += 1
+        if touched:
+            session.flush()
+        anonymized += touched
+    return anonymized
 
 
 def _withdrawn_login(member_id: uuid.UUID) -> str:
@@ -1169,47 +1654,21 @@ def execute_member_purge(
             pulse_deleted = len(doomed)
             session.flush()
 
-        anonymized = 0
-        for model, login_attr, clears_assignees in (
-            (Issue, "author_login", True),
-            (PullRequest, "author_login", False),
-            (Review, "reviewer_login", False),
-            (Comment, "author_login", False),
-            (Commit, "author_login", False),
-        ):
-            column = getattr(model, login_attr)
-            tenant_column = cast(Any, model.tenant_id)
-            matched = session.exec(
-                select(model)
-                .where(tenant_column == tenant_id, column == login)
-                .order_by(cast(Any, model.id).asc())
-                .execution_options(populate_existing=True)
-            ).all()
-            touched: dict[uuid.UUID, Any] = {
-                cast(Any, item).id: item for item in matched
-            }
-            if clears_assignees:
-                candidates = session.exec(
-                    select(model)
-                    .where(tenant_column == tenant_id)
-                    .order_by(cast(Any, model.id).asc())
-                    .execution_options(populate_existing=True)
-                ).all()
-                for item in candidates:
-                    assignees = list(cast(Any, item).assignee_logins or [])
-                    if login in assignees:
-                        cast(Any, item).assignee_logins = [
-                            entry for entry in assignees if entry != login
-                        ]
-                        touched[cast(Any, item).id] = item
-            for item_id in sorted(touched):
-                item = touched[item_id]
-                if getattr(item, login_attr) == login:
-                    setattr(item, login_attr, None)
-                session.add(item)
-            if touched:
-                session.flush()
-            anonymized += len(touched)
+        evidence = _collect_member_raw_evidence(
+            session, tenant_id=tenant_id, member_github_id=member.github_id
+        )
+        legacy_login = login if norm_marker_login is not None else None
+        if legacy_login is None and not evidence.has_raw_events:
+            logger.warning(
+                "member purge executed with placeholder login and no trusted raw evidence"
+            )
+        anonymized = _anonymize_member_activity(
+            session,
+            tenant_id=tenant_id,
+            member_github_id=member.github_id,
+            legacy_login=legacy_login,
+            evidence=evidence,
+        )
 
         now = utcnow()
         stamped_ingestion_ids: list[str] = []
@@ -1284,6 +1743,8 @@ def execute_member_purge(
             audit_payload["triggered_by_consent_id"] = str(
                 expected_withdrawn_consent_id
             )
+        if legacy_login is None and not evidence.has_raw_events:
+            audit_payload["attribution_evidence"] = "unavailable"
         if deferred_audits is not None:
             deferred_audits.append((tenant_id, f"member:{member_id}", audit_payload))
         else:
