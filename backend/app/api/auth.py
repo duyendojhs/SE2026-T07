@@ -64,13 +64,107 @@ def github_login() -> RedirectResponse:
     return response
 
 
+def _complete_installation_callback(
+    session: DbSession,
+    *,
+    user: dict[str, Any],
+    installations: list[dict[str, Any]],
+    installation_id: int,
+    clear_state: bool,
+) -> Response:
+    owned_ids = {int(item["id"]) for item in installations if item.get("id") is not None}
+    if installation_id not in owned_ids:
+        existing = session.exec(
+            select(Installation).where(Installation.installation_id == installation_id)
+        ).first()
+        if existing is not None:
+            AuditService().append(
+                session,
+                tenant_id=existing.tenant_id,
+                actor_id=_redacted_actor(user),
+                action="installation.denied",
+                resource=f"installation:{installation_id}",
+                request_payload={"installation_id": installation_id},
+            )
+            session.commit()
+        else:
+            logger.warning(
+                "installation callback denied for unlisted installation_id=%s actor_hash=%s",
+                installation_id,
+                AuditService().actor_hash(_redacted_actor(user)),
+            )
+        denied = JSONResponse(
+            status_code=status.HTTP_403_FORBIDDEN,
+            content={"detail": "installation is not authorized for this user"},
+        )
+        if clear_state:
+            clear_oauth_state_cookie(denied)
+        set_session_cookie(denied, create_session_token(_tenantless_session(user)))
+        return denied
+
+    app_auth = GitHubAppAuth()
+    try:
+        if not app_auth.configured:
+            raise GitHubAppNotConfigured
+        installation_payload = app_auth.installation(installation_id)
+        repositories = app_auth.installation_repositories(installation_id)
+    except GitHubAppNotConfigured as exc:
+        raise HTTPException(status_code=503, detail="GitHub App is not configured") from exc
+    except GitHubAPIError as exc:
+        raise HTTPException(status_code=502, detail="GitHub App installation failed") from exc
+    finally:
+        app_auth.close()
+
+    account = installation_payload.get("account") or {}
+    account_login = str(account.get("login") or user["login"])
+    try:
+        tenant, _installation, member = provision_installation_tenant(
+            session,
+            installation_id=installation_id,
+            account_login=account_login,
+            suspended=bool(installation_payload.get("suspended_at")),
+            installer_user=user,
+            repositories=repositories,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    AuditService().append(
+        session,
+        tenant_id=tenant.id,
+        actor_id=_redacted_actor(user),
+        action="installation.connected",
+        resource=f"installation:{installation_id}",
+        request_payload={
+            "installation_id": installation_id,
+            "repositories": len(repositories),
+        },
+    )
+    session.commit()
+    response = RedirectResponse(f"{settings.frontend_url}/?installed=1")
+    if clear_state:
+        clear_oauth_state_cookie(response)
+    set_session_cookie(
+        response,
+        create_session_token(
+            SessionData(
+                github_id=member.github_id,
+                login=member.login,
+                tenant_slug=tenant.slug,
+                role=member.role,
+            )
+        ),
+    )
+    return response
+
+
 @router.get("/auth/github/callback")
 def github_callback(
     session: DbSession,
     request: Request,
     code: str = Query(...),
     state: str = Query(...),
-) -> RedirectResponse:
+    installation_id: int | None = Query(default=None),
+) -> Response:
     try:
         validate_oauth_state(state)
     except SessionError as exc:
@@ -87,6 +181,15 @@ def github_callback(
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except GitHubOAuthError as exc:
         raise HTTPException(status_code=502, detail="GitHub OAuth failed") from exc
+
+    if installation_id is not None:
+        return _complete_installation_callback(
+            session,
+            user=user,
+            installations=installations,
+            installation_id=installation_id,
+            clear_state=True,
+        )
 
     installation_ids = [
         int(item["id"]) for item in installations if item.get("id") is not None
@@ -155,87 +258,13 @@ def github_install_callback(
     except GitHubOAuthError as exc:
         raise HTTPException(status_code=502, detail="GitHub OAuth failed") from exc
 
-    owned_ids = {int(item["id"]) for item in installations if item.get("id") is not None}
-    if installation_id not in owned_ids:
-        existing = session.exec(
-            select(Installation).where(Installation.installation_id == installation_id)
-        ).first()
-        if existing is not None:
-            AuditService().append(
-                session,
-                tenant_id=existing.tenant_id,
-                actor_id=_redacted_actor(user),
-                action="installation.denied",
-                resource=f"installation:{installation_id}",
-                request_payload={"installation_id": installation_id},
-            )
-            session.commit()
-        else:
-            logger.warning(
-                "installation callback denied for unlisted installation_id=%s actor_hash=%s",
-                installation_id,
-                AuditService().actor_hash(_redacted_actor(user)),
-            )
-        denied = JSONResponse(
-            status_code=status.HTTP_403_FORBIDDEN,
-            content={"detail": "installation is not authorized for this user"},
-        )
-        set_session_cookie(denied, create_session_token(_tenantless_session(user)))
-        return denied
-
-    app_auth = GitHubAppAuth()
-    try:
-        if not app_auth.configured:
-            raise GitHubAppNotConfigured
-        installation_payload = app_auth.installation(installation_id)
-        repositories = app_auth.installation_repositories(installation_id)
-    except GitHubAppNotConfigured as exc:
-        raise HTTPException(status_code=503, detail="GitHub App is not configured") from exc
-    except GitHubAPIError as exc:
-        raise HTTPException(status_code=502, detail="GitHub App installation failed") from exc
-    finally:
-        app_auth.close()
-
-    account = installation_payload.get("account") or {}
-    account_login = str(account.get("login") or user["login"])
-    try:
-        tenant, _installation, member = provision_installation_tenant(
-            session,
-            installation_id=installation_id,
-            account_login=account_login,
-            suspended=bool(installation_payload.get("suspended_at")),
-            installer_user=user,
-            repositories=repositories,
-        )
-    except LookupError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    AuditService().append(
+    return _complete_installation_callback(
         session,
-        tenant_id=tenant.id,
-        actor_id=_redacted_actor(user),
-        action="installation.connected",
-        resource=f"installation:{installation_id}",
-        request_payload={
-            "installation_id": installation_id,
-            "repositories": len(repositories),
-        },
+        user=user,
+        installations=installations,
+        installation_id=installation_id,
+        clear_state=state is not None,
     )
-    session.commit()
-    response = RedirectResponse(f"{settings.frontend_url}/?installed=1")
-    if state is not None:
-        clear_oauth_state_cookie(response)
-    set_session_cookie(
-        response,
-        create_session_token(
-            SessionData(
-                github_id=member.github_id,
-                login=member.login,
-                tenant_slug=tenant.slug,
-                role=member.role,
-            )
-        ),
-    )
-    return response
 
 
 @router.post("/auth/logout")
