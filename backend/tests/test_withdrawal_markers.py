@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import os
+import re
+import subprocess
+import sys
 import uuid
 from collections.abc import Generator
 from pathlib import Path
@@ -603,3 +607,97 @@ def test_sqlite_migration_rejects_missing_prerequisite_tables() -> None:
             assert "withdrawal_login_markers" not in set(inspect(conn).get_table_names())
     finally:
         eng.dispose()
+
+
+@pytest.mark.parametrize(
+    "database_url",
+    [
+        "postgresql+psycopg://localhost:1/unused",
+        "sqlite://",
+    ],
+    ids=["postgresql", "sqlite"],
+)
+@pytest.mark.parametrize(
+    "opt_in",
+    [None, "1"],
+    ids=["flag_unset", "flag_set"],
+)
+def test_offline_downgrade_refused_without_destructive_sql(
+    database_url: str,
+    opt_in: str | None,
+) -> None:
+    """Offline downgrade (--sql) must fail closed regardless of the env opt-in."""
+    backend_dir = Path(__file__).resolve().parents[1]
+    env = dict(os.environ, DATABASE_URL=database_url)
+    env.pop("ALLOW_LOSSY_MARKER_DOWNGRADE", None)
+    if opt_in is not None:
+        env["ALLOW_LOSSY_MARKER_DOWNGRADE"] = opt_in
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-m",
+            "alembic",
+            "downgrade",
+            f"{EXPECTED_HEAD}:{PARENT_REVISION}",
+            "--sql",
+        ],
+        cwd=backend_dir,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+
+    assert result.returncode != 0, (
+        f"expected offline downgrade to fail, got rc=0; stdout:\n{result.stdout}"
+    )
+    combined = f"{result.stderr}\n{result.stdout}"
+    assert "Offline downgrade (--sql)" in combined
+    assert "withdrawal_login_markers" in combined
+    assert not re.search(
+        r"(?im)^\s*(?:DROP|ALTER|DELETE|UPDATE|TRUNCATE)\s+",
+        result.stdout,
+    )
+    assert "DROP TABLE" not in result.stdout.upper()
+    assert "DROP INDEX" not in result.stdout.upper()
+    assert "DROP CONSTRAINT" not in result.stdout.upper()
+    assert "alembic_version" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    "database_url",
+    [
+        "postgresql+psycopg://localhost:1/unused",
+        "sqlite://",
+    ],
+    ids=["postgresql", "sqlite"],
+)
+def test_offline_upgrade_still_generates_sql(database_url: str) -> None:
+    """Offline upgrade (--sql) remains supported for review and SQL generation."""
+    backend_dir = Path(__file__).resolve().parents[1]
+    env = dict(os.environ, DATABASE_URL=database_url)
+    env.pop("ALLOW_LOSSY_MARKER_DOWNGRADE", None)
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-m",
+            "alembic",
+            "upgrade",
+            f"{PARENT_REVISION}:{EXPECTED_HEAD}",
+            "--sql",
+        ],
+        cwd=backend_dir,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "CREATE TABLE withdrawal_login_markers" in result.stdout

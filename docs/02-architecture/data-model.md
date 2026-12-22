@@ -240,7 +240,9 @@ Constraints and indexes:
   `members`, `consents`) exist and that no incompatible draft schema is
   present (existing `withdrawal_login_markers`, missing `audit_logs.seq`,
   missing `consents.purged_at` / `legacy_unreconciled`, or pre-existing parent
-  unique keys). Downgrading a non-empty table requires
-  `ALLOW_LOSSY_MARKER_DOWNGRADE=1`.
+  unique keys). Offline downgrade (`--sql`) is refused regardless of
+  `ALLOW_LOSSY_MARKER_DOWNGRADE` because row counts cannot be checked before
+  emitting destructive DDL; run downgrade online, and downgrading a non-empty
+  table requires `ALLOW_LOSSY_MARKER_DOWNGRADE=1` after backup.
 
 Full state transitions, reconciliation dispositions, and rollout procedures live in [`consent-withdrawal-lifecycle.md`](consent-withdrawal-lifecycle.md).

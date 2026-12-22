@@ -233,15 +233,21 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    if not op.get_context().as_sql:
-        count = op.get_bind().execute(
-            sa.text("SELECT count(*) FROM withdrawal_login_markers")
-        ).scalar()
-        if count and os.getenv("ALLOW_LOSSY_MARKER_DOWNGRADE") != "1":
-            raise RuntimeError(
-                "Refusing lossy downgrade of withdrawal_login_markers with "
-                f"{count} row(s); set ALLOW_LOSSY_MARKER_DOWNGRADE=1 after backup."
-            )
+    if op.get_context().as_sql:
+        raise RuntimeError(
+            "Offline downgrade (--sql) of withdrawal_login_markers is unsupported "
+            "because row counts cannot be checked before emitting destructive DDL. "
+            "Run downgrade online against the target database; if the table is "
+            "non-empty, back up its rows and set ALLOW_LOSSY_MARKER_DOWNGRADE=1."
+        )
+    count = op.get_bind().execute(
+        sa.text("SELECT count(*) FROM withdrawal_login_markers")
+    ).scalar()
+    if count and os.getenv("ALLOW_LOSSY_MARKER_DOWNGRADE") != "1":
+        raise RuntimeError(
+            "Refusing lossy downgrade of withdrawal_login_markers with "
+            f"{count} row(s); set ALLOW_LOSSY_MARKER_DOWNGRADE=1 after backup."
+        )
     op.drop_index("ix_wlm_tenant_member_active", table_name="withdrawal_login_markers")
     op.drop_index("ix_wlm_tenant_active_lookup", table_name="withdrawal_login_markers")
     op.drop_index("uq_wlm_no_consent", table_name="withdrawal_login_markers")
