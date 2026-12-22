@@ -324,17 +324,29 @@ class BackfillService:
             f"/repos/{self.repo.full_name}/issues/{number}/comments",
             params={"per_page": 100},
         ):
+            parent_type = "pr" if self._get_pr(number) else "issue"
+            github_ids, has_missing_id = _collect_user_actors(page)
+            actor_filter = load_withdrawal_actor_filter(
+                self.session,
+                self.tenant_id,
+                github_ids,
+                include_login_fallback=has_missing_id,
+            )
             for item in page:
+                safe_item = redact_user_actor(item, actor_filter)
                 data = normalize_comment(
-                    item,
+                    safe_item,
                     tenant_id=self.tenant_id,
                     repo_id=self.repo.id,
-                    parent_type="pr" if self._get_pr(number) else "issue",
+                    parent_type=parent_type,
                     parent_id=number,
                 )
                 self._upsert_comment(data)
                 self.counts["comments"] += 1
-                self._store_raw_event("backfill.comment", item)
+                self._store_raw_event("backfill.comment", safe_item)
+            # Commit per page to release privacy locks before the next
+            # pagination fetch and before syncing the next issue/PR number.
+            self.session.commit()
 
     def _apply_commit_redaction(
         self, item: dict[str, Any], blocked_ids: set[int]
