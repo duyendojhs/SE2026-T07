@@ -29,6 +29,7 @@ from app.ingestion.privacy import (
     load_withdrawal_actor_filter,
     redact_commit_roles,
     redact_issue_actors,
+    redact_pull_request_actors,
     withdrawn_github_ids,
 )
 from app.models import (
@@ -222,12 +223,22 @@ class BackfillService:
                 "per_page": 100,
             },
         ):
-            for item in page:
-                updated = item.get("updated_at")
-                if updated and _parse(updated) < since:
-                    continue
+            page_items = [
+                item
+                for item in page
+                if not ((updated := item.get("updated_at")) and _parse(updated) < since)
+            ]
+            github_ids, has_missing_id = _collect_pull_request_actors(page_items)
+            actor_filter = load_withdrawal_actor_filter(
+                self.session,
+                self.tenant_id,
+                github_ids,
+                include_login_fallback=has_missing_id,
+            )
+            for item in page_items:
+                safe_item = redact_pull_request_actors(item, actor_filter)
                 data = normalize_pull_request(
-                    item, tenant_id=self.tenant_id, repo_id=self.repo.id
+                    safe_item, tenant_id=self.tenant_id, repo_id=self.repo.id
                 )
                 if not self._ai_enabled():
                     data["ai_signal"] = False
@@ -235,8 +246,11 @@ class BackfillService:
                 self._upsert_pull_request(data)
                 numbers.add(data["number"])
                 self.counts["pull_requests"] += 1
-                self._store_raw_event("backfill.pull_request", item)
+                self._store_raw_event("backfill.pull_request", safe_item)
             self._audit("pull_requests", len(page))
+            # Commit per page to bound memory and release privacy locks before
+            # the next network pagination fetch.
+            self.session.commit()
         self._touch_cursor("pull_requests")
         return numbers
 
@@ -732,6 +746,48 @@ def _collect_issue_actors(
         milestone = item.get("milestone")
         if isinstance(milestone, dict):
             _visit(milestone.get("creator"))
+    return github_ids, has_missing_id
+
+
+def _collect_pull_request_actors(
+    items: list[dict[str, Any]],
+) -> tuple[set[int], bool]:
+    github_ids: set[int] = set()
+    has_missing_id = False
+
+    def _visit(actor: Any) -> None:
+        nonlocal has_missing_id
+        if not isinstance(actor, dict):
+            return
+        gh_id = extract_github_user_id(actor)
+        if gh_id is not None:
+            github_ids.add(gh_id)
+        elif actor.get("login"):
+            has_missing_id = True
+
+    for item in items:
+        for field_name in ("user", "merged_by", "closed_by", "assignee"):
+            _visit(item.get(field_name))
+        for list_field in ("assignees", "requested_reviewers"):
+            entries = item.get(list_field)
+            if isinstance(entries, list):
+                for entry in entries:
+                    _visit(entry)
+        for parent_key, actor_key in (
+            ("milestone", "creator"),
+            ("auto_merge", "enabled_by"),
+            ("head", "user"),
+            ("base", "user"),
+        ):
+            parent = item.get(parent_key)
+            if isinstance(parent, dict):
+                _visit(parent.get(actor_key))
+        for branch_key in ("head", "base"):
+            branch = item.get(branch_key)
+            if isinstance(branch, dict):
+                repo = branch.get("repo")
+                if isinstance(repo, dict):
+                    _visit(repo.get("owner"))
     return github_ids, has_missing_id
 
 

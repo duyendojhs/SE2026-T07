@@ -710,3 +710,82 @@ def redact_issue_actors(
             out["milestone"] = milestone_copy
             redacted_fields.add("milestone.creator")
     return out, redacted_fields
+
+
+def _redact_actor_list(
+    items: Any, actor_filter: WithdrawalActorFilter
+) -> tuple[list[Any] | None, bool]:
+    if not isinstance(items, list):
+        return None, False
+    kept: list[Any] = []
+    changed = False
+    for entry in items:
+        if actor_filter.is_actor_withdrawn(entry):
+            changed = True
+            continue
+        kept.append(entry)
+    return (kept, True) if changed else (None, False)
+
+
+def _redact_nested_actor(
+    container: Any, key: str, actor_filter: WithdrawalActorFilter
+) -> dict[str, Any] | None:
+    if not isinstance(container, dict):
+        return None
+    actor = container.get(key)
+    if actor is not None and actor_filter.is_actor_withdrawn(actor):
+        copied = dict(container)
+        copied[key] = None
+        return copied
+    return None
+
+
+def redact_pull_request_actors(
+    payload: dict[str, Any], actor_filter: WithdrawalActorFilter
+) -> dict[str, Any]:
+    """Return a copy of a pull request payload with withdrawn actors redacted.
+
+    Covers ``user``, ``merged_by``, ``closed_by``, ``assignee``, entries in
+    ``assignees`` and ``requested_reviewers``, and nested actor copies
+    (``milestone.creator``, ``auto_merge.enabled_by``, ``head.user``,
+    ``base.user``, ``head.repo.owner``, ``base.repo.owner``).
+    """
+    out = payload
+    for field_name in ("user", "merged_by", "closed_by", "assignee"):
+        actor = payload.get(field_name)
+        if actor is not None and actor_filter.is_actor_withdrawn(actor):
+            if out is payload:
+                out = dict(payload)
+            out[field_name] = None
+    for list_field in ("assignees", "requested_reviewers"):
+        kept, changed = _redact_actor_list(payload.get(list_field), actor_filter)
+        if changed:
+            if out is payload:
+                out = dict(payload)
+            out[list_field] = kept
+    for parent_key, actor_key in (
+        ("milestone", "creator"),
+        ("auto_merge", "enabled_by"),
+        ("head", "user"),
+        ("base", "user"),
+    ):
+        updated_parent = _redact_nested_actor(
+            payload.get(parent_key), actor_key, actor_filter
+        )
+        if updated_parent is not None:
+            if out is payload:
+                out = dict(payload)
+            out[parent_key] = updated_parent
+    for branch_key in ("head", "base"):
+        branch = out.get(branch_key)
+        if isinstance(branch, dict):
+            updated_repo = _redact_nested_actor(
+                branch.get("repo"), "owner", actor_filter
+            )
+            if updated_repo is not None:
+                if out is payload:
+                    out = dict(payload)
+                branch_copy = dict(branch)
+                branch_copy["repo"] = updated_repo
+                out[branch_key] = branch_copy
+    return out
