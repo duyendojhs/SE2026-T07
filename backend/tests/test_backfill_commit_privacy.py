@@ -865,3 +865,97 @@ def test_raw_commit_omits_nested_git_identity_while_keeping_unlinked_normalized_
     assert ev.payload_json["commit"]["author"]["date"] == "2026-10-02T00:00:00Z"
     assert ev.payload_json["commit"]["committer"]["date"] == "2026-10-02T01:00:00Z"
     _assert_payload_hash_matches(ev)
+
+
+@pytest.mark.parametrize("repo_is_other", [True, False])
+def test_reconciliation_preserves_distinct_trusted_actor_id_in_both_orders(
+    session: Session, repo_is_other: bool
+) -> None:
+    tenant, repo, alice, _bob = _seed(
+        session,
+        slug=f"cf3-order-{repo_is_other}",
+        install_id=8601 if repo_is_other else 8602,
+        repo_gh_id=9601 if repo_is_other else 9602,
+    )
+    withdraw_consent(session, tenant.id, alice.id, "ingestion")
+    session.commit()
+    assert execute_member_purge(
+        session,
+        tenant_id=tenant.id,
+        member_id=alice.id,
+        require_withdrawn_ingestion=True,
+    )[0] == "purged"
+
+    sha = "a" * 40
+    alice_item = _commit_payload(sha, {"id": 9001, "login": "alice"})
+    other_item = _commit_payload(sha, {"id": 9100, "login": "other"}, name="Other", email="other@example.invalid")
+    first = other_item if repo_is_other else alice_item
+    second = alice_item if repo_is_other else other_item
+
+    client = _CommitFakeClient([first], [second])
+    assert BackfillService(session, client, tenant_id=tenant.id, repo=repo).run().status == "ready"
+    session.expire_all()
+
+    row = session.exec(select(Commit).where(Commit.repo_id == repo.id, Commit.sha == sha)).one()
+    raw_rows = session.exec(
+        select(RawEvent).where(RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit")
+    ).all()
+    assert row.author_login == "other"
+    assert len(raw_rows) == 1
+    if repo_is_other:
+        assert raw_rows[0].payload_json["author"] == {"id": 9100, "login": "other"}
+    else:
+        assert raw_rows[0].payload_json["author"] is None
+        assert "9001" not in str(raw_rows[0].payload_json)
+    _assert_payload_hash_matches(raw_rows[0])
+
+    # Repeated run with fresh BackfillService seeing only alice(9001) must not
+    # erase the previously proven distinct trusted account other(9100).
+    if repo_is_other:
+        assert BackfillService(
+            session, _CommitFakeClient([alice_item], [alice_item]), tenant_id=tenant.id, repo=repo
+        ).run().status == "ready"
+        session.expire_all()
+        row2 = session.exec(select(Commit).where(Commit.repo_id == repo.id, Commit.sha == sha)).one()
+        raw2 = [
+            ev.payload_json
+            for ev in session.exec(
+                select(RawEvent).where(RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit")
+            ).all()
+        ]
+        assert row2.author_login == "other"
+        assert any(p.get("author") == {"id": 9100, "login": "other"} for p in raw2)
+        assert not any(p.get("author") == {"id": 9001, "login": "alice"} for p in raw2)
+
+
+def test_reconciliation_handles_author_and_committer_roles_separately(
+    session: Session,
+) -> None:
+    tenant, repo, alice, _bob = _seed(
+        session, slug="cf3-roles", install_id=8603, repo_gh_id=9603
+    )
+    withdraw_consent(session, tenant.id, alice.id, "ingestion")
+    session.commit()
+
+    sha = "d" * 40
+    repo_item = _commit_payload(sha, {"id": 9100, "login": "other"}, name="Other")
+    repo_item["committer"] = None
+    repo_item["commit"]["committer"] = {"name": "Alice Example", "date": "2026-10-02T01:00:00Z"}
+    pr_item = _commit_payload(sha, {"id": 9001, "login": "alice"})
+    pr_item["committer"] = {"id": 9001, "login": "alice"}
+    pr_item["commit"]["committer"] = {"name": "Alice Example", "date": "2026-10-02T01:00:00Z"}
+
+    client = _CommitFakeClient([repo_item], [pr_item])
+    assert BackfillService(session, client, tenant_id=tenant.id, repo=repo).run().status == "ready"
+    session.expire_all()
+
+    row = session.exec(select(Commit).where(Commit.repo_id == repo.id, Commit.sha == sha)).one()
+    ev = session.exec(
+        select(RawEvent).where(RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit")
+    ).one()
+    assert row.author_login == "other"
+    assert ev.payload_json["author"] == {"id": 9100, "login": "other"}
+    assert ev.payload_json["committer"] is None
+    assert "9001" not in str(ev.payload_json)
+    assert "Alice Example" not in str(ev.payload_json)
+    _assert_payload_hash_matches(ev)

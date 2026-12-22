@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -24,11 +25,12 @@ from app.ingestion.normalizer import (
     normalize_review,
 )
 from app.ingestion.privacy import (
-    commit_blocked_roles,
     extract_github_user_id,
     redact_commit_roles,
     withdrawn_github_ids,
 )
+
+logger = logging.getLogger(__name__)
 from app.models import (
     Comment,
     Commit,
@@ -79,10 +81,11 @@ class BackfillService:
         }
         self.errors: list[str] = []
         self._ai_flag: bool | None = None
-        # Lightweight per-run SHA -> redacted roles map so partial payloads
-        # across repo and PR commit endpoints cannot restore withdrawn actors
+        # Lightweight per-run SHA -> role maps so partial payloads cannot
+        # restore withdrawn actors and conflicting trusted IDs are preserved
         # without buffering extra full payloads in memory.
         self._withdrawn_commit_roles: dict[str, set[str]] = {}
+        self._allowed_commit_roles: dict[str, set[str]] = {}
 
     def _ai_enabled(self) -> bool:
         """ADR-013 gate, evaluated once per run (unanimous consent (c))."""
@@ -292,32 +295,44 @@ class BackfillService:
         self, item: dict[str, Any], blocked_ids: set[int]
     ) -> tuple[dict[str, Any], str, set[str]]:
         sha = str(item.get("sha") or "")[:64]
-        proven = commit_blocked_roles(item, blocked_ids)
-        if sha and proven:
-            self._withdrawn_commit_roles.setdefault(sha, set()).update(proven)
-        effective = self._withdrawn_commit_roles.get(sha, set()) if sha else proven
-        return redact_commit_roles(item, effective), sha, proven
+        proven_withdrawn: set[str] = set()
+        proven_allowed: set[str] = set()
+        for role in ("author", "committer"):
+            gh_id = extract_github_user_id(item.get(role))
+            if gh_id is None:
+                continue
+            if gh_id in blocked_ids:
+                proven_withdrawn.add(role)
+            else:
+                proven_allowed.add(role)
+        if sha and proven_allowed:
+            self._allowed_commit_roles.setdefault(sha, set()).update(proven_allowed)
+        if sha and proven_withdrawn:
+            self._withdrawn_commit_roles.setdefault(sha, set()).update(proven_withdrawn)
+        effective: set[str] = set(proven_withdrawn)
+        if sha:
+            prior_withdrawn = self._withdrawn_commit_roles.get(sha, set())
+            prior_allowed = self._allowed_commit_roles.get(sha, set())
+            for role in prior_withdrawn:
+                if (
+                    extract_github_user_id(item.get(role)) is None
+                    and role not in prior_allowed
+                ):
+                    effective.add(role)
+            contradictions = proven_withdrawn & prior_allowed
+            if contradictions:
+                logger.warning(
+                    "contradictory commit actor IDs detected (sha_prefix=%s, roles=%s)",
+                    sha[:12],
+                    ",".join(sorted(contradictions)),
+                )
+        return redact_commit_roles(item, effective), sha, proven_withdrawn
 
     def _reconcile_withdrawn_commit_records(
-        self, sha_roles: dict[str, set[str]]
+        self, sha_roles: dict[str, set[str]], blocked_ids: set[int]
     ) -> None:
         if not sha_roles:
             return
-        author_shas = sorted(sha for sha, roles in sha_roles.items() if "author" in roles)
-        if author_shas:
-            commits = self.session.exec(
-                select(Commit).where(
-                    Commit.tenant_id == self.tenant_id,
-                    Commit.repo_id == self.repo.id,
-                    Commit.sha.in_(author_shas),  # type: ignore[attr-defined]
-                )
-            ).all()
-            for commit_row in commits:
-                if commit_row.author_login is not None:
-                    commit_row.author_login = None
-                    self.session.add(commit_row)
-            self.session.flush()
-
         raw_events = self.session.exec(
             select(RawEvent)
             .where(
@@ -334,8 +349,25 @@ class BackfillService:
             roles = sha_roles.get(ev_sha)
             if not roles:
                 continue
+            redact_for_row: set[str] = set()
+            allowed_for_sha = self._allowed_commit_roles.get(ev_sha, set())
+            for role in roles:
+                ev_id = extract_github_user_id(payload.get(role))
+                if ev_id is None:
+                    if role not in allowed_for_sha:
+                        redact_for_row.add(role)
+                elif ev_id in blocked_ids:
+                    redact_for_row.add(role)
+                else:
+                    self._allowed_commit_roles.setdefault(ev_sha, set()).add(role)
+                    logger.warning(
+                        "preserving distinct commit actor ID during reconciliation "
+                        "(sha_prefix=%s, role=%s)",
+                        ev_sha[:12],
+                        role,
+                    )
             redacted = strip_raw_commit_metadata(
-                redact_commit_roles(payload, roles)
+                redact_commit_roles(payload, redact_for_row)
             )
             if redacted != payload:
                 raw_ev.payload_json = redacted
@@ -344,6 +376,45 @@ class BackfillService:
                 changed = True
         if changed:
             self.session.flush()
+
+        author_shas = sorted(
+            sha
+            for sha, roles in sha_roles.items()
+            if "author" in roles
+            and "author" not in self._allowed_commit_roles.get(sha, set())
+        )
+        if author_shas:
+            commits = self.session.exec(
+                select(Commit).where(
+                    Commit.tenant_id == self.tenant_id,
+                    Commit.repo_id == self.repo.id,
+                    Commit.sha.in_(author_shas),  # type: ignore[attr-defined]
+                )
+            ).all()
+            for commit_row in commits:
+                if commit_row.author_login is not None:
+                    commit_row.author_login = None
+                    self.session.add(commit_row)
+            self.session.flush()
+
+    def _collect_proven_withdrawn(
+        self, pages: list[list[dict[str, Any]]], blocked_ids: set[int]
+    ) -> dict[str, set[str]]:
+        proven_map: dict[str, set[str]] = {}
+        for page in pages:
+            for item in page:
+                sha = str(item.get("sha") or "")[:64]
+                if not sha:
+                    continue
+                for role in ("author", "committer"):
+                    gh_id = extract_github_user_id(item.get(role))
+                    if gh_id is None:
+                        continue
+                    if gh_id in blocked_ids:
+                        proven_map.setdefault(sha, set()).add(role)
+                    else:
+                        self._allowed_commit_roles.setdefault(sha, set()).add(role)
+        return proven_map
 
     def _ingest_commits(self, since: datetime) -> None:
         # Materialize all pages before acquiring tenant/member locks so no
@@ -357,7 +428,10 @@ class BackfillService:
         ]
         actor_ids = _collect_commit_actor_ids(pages)
         blocked_ids = withdrawn_github_ids(self.session, self.tenant_id, actor_ids)
-        newly_proven: dict[str, set[str]] = {}
+        newly_proven = self._collect_proven_withdrawn(pages, blocked_ids)
+        # Reconcile persisted history first so conflicting trusted IDs from
+        # prior runs are recorded before _upsert_commit writes this batch.
+        self._reconcile_withdrawn_commit_records(newly_proven, blocked_ids)
         for page in pages:
             for item in page:
                 has_trusted_author = (
@@ -366,22 +440,22 @@ class BackfillService:
                 safe_item, sha, proven = self._apply_commit_redaction(
                     item, blocked_ids
                 )
-                if sha and proven:
-                    newly_proven.setdefault(sha, set()).update(proven)
                 data = normalize_commit(
                     safe_item, tenant_id=self.tenant_id, repo_id=self.repo.id
                 )
                 if not self._ai_enabled():
                     data["ai_coauthored"] = False
                 self._upsert_commit(
-                    data, has_trusted_author_id=has_trusted_author
+                    data,
+                    has_trusted_author_id=has_trusted_author,
+                    author_redacted="author" in proven,
+                    sha=sha,
                 )
                 if data["ai_coauthored"]:
                     self._apply_trailer_signal(data["sha"])
                 self.counts["commits"] += 1
                 self._store_raw_event("backfill.commit", safe_item)
             self._audit("commits", len(page))
-        self._reconcile_withdrawn_commit_records(newly_proven)
         self._touch_cursor("commits")
 
     def _ingest_pr_commits(self, number: int) -> None:
@@ -405,6 +479,8 @@ class BackfillService:
         ]
         actor_ids = _collect_commit_actor_ids(pages)
         blocked_ids = withdrawn_github_ids(self.session, self.tenant_id, actor_ids)
+        newly_proven = self._collect_proven_withdrawn(pages, blocked_ids)
+        self._reconcile_withdrawn_commit_records(newly_proven, blocked_ids)
         if size:
             for size_field in ("additions", "deletions"):
                 value = size.get(size_field)
@@ -417,7 +493,6 @@ class BackfillService:
             self.session.flush()
         linked_shas: list[str] = []
         any_trailer = False
-        newly_proven: dict[str, set[str]] = {}
         for page in pages:
             for item in page:
                 has_trusted_author = (
@@ -426,8 +501,6 @@ class BackfillService:
                 safe_item, sha, proven = self._apply_commit_redaction(
                     item, blocked_ids
                 )
-                if sha and proven:
-                    newly_proven.setdefault(sha, set()).update(proven)
                 data = normalize_commit(
                     safe_item, tenant_id=self.tenant_id, repo_id=self.repo.id
                 )
@@ -437,11 +510,13 @@ class BackfillService:
                 if not self._ai_enabled():
                     data["ai_coauthored"] = False
                 self._upsert_commit(
-                    data, has_trusted_author_id=has_trusted_author
+                    data,
+                    has_trusted_author_id=has_trusted_author,
+                    author_redacted="author" in proven,
+                    sha=sha,
                 )
                 linked_shas.append(data["sha"])
                 self.counts["pr_commits_linked"] += 1
-        self._reconcile_withdrawn_commit_records(newly_proven)
         if any_trailer and self._ai_enabled() and not pr.ai_signal:
             pr.ai_signal = True
             pr.ai_signal_reason = "trailer"
@@ -517,9 +592,20 @@ class BackfillService:
         )
 
     def _upsert_commit(
-        self, data: dict[str, Any], *, has_trusted_author_id: bool = True
+        self,
+        data: dict[str, Any],
+        *,
+        has_trusted_author_id: bool = True,
+        author_redacted: bool = False,
+        sha: str = "",
     ) -> Commit:
-        if not has_trusted_author_id and data.get("author_login") is not None:
+        if author_redacted and "author" in self._allowed_commit_roles.get(
+            sha or data["sha"], set()
+        ):
+            # Contradictory trusted IDs for the same commit/role: preserve the
+            # proven non-withdrawn author attribution instead of overwriting it.
+            data = {k: v for k, v in data.items() if k != "author_login"}
+        elif not has_trusted_author_id and data.get("author_login") is not None:
             existing = self.session.exec(
                 select(Commit).where(
                     Commit.repo_id == self.repo.id,
