@@ -656,3 +656,85 @@ def test_pg_withdrawal_racing_between_repo_and_pr_commits_reconciles_raw(
                 )
                 conn.execute(text(f'DROP DATABASE IF EXISTS "{db_name}"'))
         admin.dispose()
+
+
+def test_backfill_strips_signed_commit_verification_payload_and_signature(
+    session: Session,
+) -> None:
+    tenant, repo, alice, bob = _seed(
+        session, slug="signed-verification", install_id=8401, repo_gh_id=9401
+    )
+    grant_consent(session, tenant.id, alice.id, "ai_signal")
+    grant_consent(session, tenant.id, bob.id, "ai_signal")
+    session.commit()
+    withdraw_consent(session, tenant.id, alice.id, "ingestion")
+    session.commit()
+
+    # Pre-seed an older raw backfill.commit event containing verification payload
+    # to confirm reconciliation strips it too and refreshes payload_hash.
+    stale_payload = {
+        "sha": "a" * 40,
+        "author": {"id": 9001, "login": "alice"},
+        "commit": {
+            "author": {"name": "Alice Example", "email": "alice@example.invalid", "date": "2026-10-02T00:00:00Z"},
+            "verification": {
+                "verified": True,
+                "reason": "valid",
+                "signature": "-----BEGIN PGP SIGNATURE-----\nSTALE_SIG",
+                "payload": "author Alice Example <alice@example.invalid>\n\nsubject\n\nSTALE_FOOTER",
+            },
+        },
+    }
+    session.add(
+        RawEvent(
+            tenant_id=tenant.id,
+            repo_id=repo.id,
+            event_type="backfill.commit",
+            payload_json=stale_payload,
+            payload_hash="0" * 64,
+        )
+    )
+    session.commit()
+
+    item = _commit_payload(
+        "a" * 40,
+        {"id": 9001, "login": "alice"},
+        message="feat: signed\n\nBody text\n\nCo-authored-by: Tool <tool@example.invalid>",
+    )
+    item["commit"]["verification"] = {
+        "verified": True,
+        "reason": "valid",
+        "signature": "-----BEGIN PGP SIGNATURE-----\nFRESH_SIG",
+        "payload": "author Alice Example <alice@example.invalid> 1720000000 +0000\n\nsubject\n\nPRIVATE_FOOTER",
+    }
+    client = _CommitFakeClient([item])
+    assert BackfillService(session, client, tenant_id=tenant.id, repo=repo).run().status == "ready"
+    session.expire_all()
+
+    commit = session.exec(select(Commit).where(Commit.repo_id == repo.id)).one()
+    assert commit.message_subject == "feat: signed"
+    assert commit.ai_coauthored is True
+    assert commit.committed_at is not None
+
+    raw_rows = session.exec(
+        select(RawEvent).where(RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit")
+    ).all()
+    assert len(raw_rows) == 2
+    for ev in raw_rows:
+        encoded = str(ev.payload_json)
+        for forbidden in (
+            "PRIVATE_FOOTER",
+            "STALE_FOOTER",
+            "FRESH_SIG",
+            "STALE_SIG",
+            "Alice Example",
+            "alice@example.invalid",
+            "Body text",
+        ):
+            assert forbidden not in encoded
+        verification = ev.payload_json["commit"]["verification"]
+        assert verification["verified"] is True
+        assert verification["reason"] == "valid"
+        assert "payload" not in verification
+        assert "signature" not in verification
+        _assert_payload_hash_matches(ev)

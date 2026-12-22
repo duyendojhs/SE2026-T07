@@ -120,6 +120,33 @@ def strip_payload(value: Any) -> tuple[Any, int]:
     return value, 0
 
 
+def strip_commit_verification(payload: dict[str, Any]) -> dict[str, Any]:
+    """Remove signed-commit ``verification.payload`` and ``signature`` fields.
+
+    Prevents PGP/SSH verification blobs (which embed author/committer names,
+    emails, commit bodies, and footers) from entering raw storage while
+    preserving non-sensitive flags such as ``verified`` and ``reason``.
+    """
+    commit = payload.get("commit")
+    if not isinstance(commit, dict):
+        return payload
+    verification = commit.get("verification")
+    if not isinstance(verification, dict):
+        return payload
+    cleaned_verification = {
+        key: child
+        for key, child in verification.items()
+        if str(key).lower() not in ("payload", "signature")
+    }
+    if len(cleaned_verification) == len(verification):
+        return payload
+    cleaned = dict(payload)
+    commit_copy = dict(commit)
+    commit_copy["verification"] = cleaned_verification
+    cleaned["commit"] = commit_copy
+    return cleaned
+
+
 def commit_subject(payload: dict[str, Any]) -> str:
     """Read commit.message transiently and keep only its first line."""
 

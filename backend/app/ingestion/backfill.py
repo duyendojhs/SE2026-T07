@@ -13,7 +13,7 @@ from sqlmodel import Session, select
 
 from app.audit.service import AuditService
 from app.core.config import settings
-from app.github.allowed_endpoints import strip_payload
+from app.github.allowed_endpoints import strip_commit_verification, strip_payload
 from app.ingestion.ai_signal import ai_flag_enabled
 from app.ingestion.normalizer import (
     is_pull_request_payload,
@@ -334,7 +334,9 @@ class BackfillService:
             roles = sha_roles.get(ev_sha)
             if not roles:
                 continue
-            redacted = redact_commit_roles(payload, roles)
+            redacted = strip_commit_verification(
+                redact_commit_roles(payload, roles)
+            )
             if redacted != payload:
                 raw_ev.payload_json = redacted
                 raw_ev.payload_hash = _payload_hash(redacted)
@@ -545,7 +547,12 @@ class BackfillService:
         ).first()
 
     def _store_raw_event(self, event_type: str, payload: dict[str, Any]) -> None:
-        clean, _ = strip_payload(payload)
+        source = (
+            strip_commit_verification(payload)
+            if event_type == "backfill.commit"
+            else payload
+        )
+        clean, _ = strip_payload(source)
         event = RawEvent(
             tenant_id=self.tenant_id,
             repo_id=self.repo.id,
