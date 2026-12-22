@@ -7,15 +7,19 @@ service has applied them (same image, overridden command).
 
 from __future__ import annotations
 
+import logging
 import uuid
-from typing import Any, ClassVar
+from datetime import UTC, datetime, timedelta
+from typing import Any, ClassVar, cast
 
 from arq.connections import RedisSettings
 from arq.cron import cron
+from sqlalchemy import func
 from sqlmodel import Session, select
 
 from app.consents.service import (
     CONSENT_VERSION,
+    SCOPE_INGESTION,
     ingestion_purge_eligibility,
     lock_member,
     lock_tenants,
@@ -37,6 +41,11 @@ from app.models import Consent, RawEvent, Tenant
 from app.rules.runner import execute_rules
 
 RULES_DEBOUNCE_SECONDS = 30
+PURGE_RECOVERY_BATCH_SIZE = 50
+PURGE_RECOVERY_RETRY_COOLDOWN_SECONDS = 300.0
+PURGE_SLA_WARNING_HOURS = 18
+PURGE_SLA_BREACH_HOURS = 24
+logger = logging.getLogger(__name__)
 
 
 async def process_webhook_event(ctx: dict[str, Any], delivery_id: str) -> str:
@@ -168,6 +177,7 @@ async def recover_pending_member_purge(
     tenant_id: uuid.UUID,
     member_id: uuid.UUID,
     withdrawn_consent_id: uuid.UUID,
+    min_failed_age_seconds: float = 0.0,
 ) -> str:
     """Internal recovery for one exact pending ingestion withdrawal obligation.
 
@@ -209,6 +219,7 @@ async def recover_pending_member_purge(
         str(member_id),
         str(withdrawn_consent_id),
         allow_failed_recovery=is_marker_key_configured(),
+        min_failed_age_seconds=min_failed_age_seconds,
     )
     if q_status in ("enqueued", "already_queued", "already_in_progress"):
         return q_status
@@ -229,7 +240,7 @@ async def recover_pending_member_purge(
             member_id=member_id,
             expected_withdrawn_consent_id=withdrawn_consent_id,
             require_withdrawn_ingestion=True,
-            allow_multiple_pending=True,
+            allow_multiple_pending=False,
         )
     except WithdrawalMarkerKeyError:
         return "pending_unavailable"
@@ -240,6 +251,197 @@ async def recover_pending_member_purge(
         if purge_status == "skipped_already_purged"
         else purge_status
     )
+
+
+def _count_pending_purge_deadlines(
+    session: Session, *, current: datetime
+) -> tuple[int, int, int]:
+    """Return zero-PII ``(total_pending, approaching_deadline, overdue)`` counts."""
+    base_filters = (
+        Consent.scope_item == SCOPE_INGESTION,
+        Consent.consent_version == CONSENT_VERSION,
+        Consent.withdrawn_at != None,
+        Consent.purged_at == None,
+        Consent.legacy_unreconciled == False,
+    )
+    warn_cutoff = current - timedelta(hours=PURGE_SLA_WARNING_HOURS)
+    breach_cutoff = current - timedelta(hours=PURGE_SLA_BREACH_HOURS)
+    total_pending = int(
+        session.exec(select(func.count()).select_from(Consent).where(*base_filters)).one()
+    )
+    overdue = int(
+        session.exec(
+            select(func.count())
+            .select_from(Consent)
+            .where(*base_filters, cast(Any, Consent.withdrawn_at) <= breach_cutoff)
+        ).one()
+    )
+    approaching = int(
+        session.exec(
+            select(func.count())
+            .select_from(Consent)
+            .where(
+                *base_filters,
+                cast(Any, Consent.withdrawn_at) <= warn_cutoff,
+                cast(Any, Consent.withdrawn_at) > breach_cutoff,
+            )
+        ).one()
+    )
+    return total_pending, approaching, overdue
+
+
+async def run_pending_purge_recovery_sweep(
+    ctx: dict[str, Any],
+    *,
+    batch_size: int = PURGE_RECOVERY_BATCH_SIZE,
+    min_failed_age_seconds: float = PURGE_RECOVERY_RETRY_COOLDOWN_SECONDS,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Bounded periodic recovery for pending ingestion purge obligations (#177).
+
+    Scans oldest ordinary pending rows first (using
+    ``ix_consents_pending_ingestion_purge``), delegates each exact
+    ``(tenant_id, member_id, consent_id)`` obligation to
+    ``recover_pending_member_purge``, enforces retry cooldowns, and logs
+    zero-PII counts for obligations approaching (18h) or breaching (24h) the
+    deletion deadline.
+    """
+    del ctx
+    current = now or datetime.now(UTC)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=UTC)
+    if batch_size <= 0:
+        raise ValueError("batch_size must be positive")
+
+    with Session(engine) as scan_session:
+        total_pending, approaching, overdue = _count_pending_purge_deadlines(
+            scan_session, current=current
+        )
+        obligations = list(
+            scan_session.exec(
+                select(Consent.id, Consent.tenant_id, Consent.member_id)
+                .where(
+                    Consent.scope_item == SCOPE_INGESTION,
+                    Consent.consent_version == CONSENT_VERSION,
+                    Consent.withdrawn_at != None,
+                    Consent.purged_at == None,
+                    Consent.legacy_unreconciled == False,
+                )
+                .order_by(
+                    cast(Any, Consent.withdrawn_at).asc(),
+                    cast(Any, Consent.id).asc(),
+                )
+                .limit(batch_size)
+            ).all()
+        )
+
+    marker_key_ready = is_marker_key_configured()
+    summary: dict[str, Any] = {
+        "total_pending": total_pending,
+        "scanned": len(obligations),
+        "enqueued": 0,
+        "already_queued": 0,
+        "already_in_progress": 0,
+        "completed_inline": 0,
+        "already_purged": 0,
+        "skipped_regranted": 0,
+        "skipped_other": 0,
+        "pending_unavailable": 0,
+        "errors": 0,
+        "approaching_deadline": approaching,
+        "overdue": overdue,
+        "marker_key_ready": marker_key_ready,
+    }
+
+    if not marker_key_ready:
+        summary["pending_unavailable"] = len(obligations)
+        if total_pending > 0:
+            logger.error(
+                "pending purge recovery paused: marker key unavailable "
+                "(total_pending=%d, approaching=%d, overdue=%d)",
+                total_pending,
+                approaching,
+                overdue,
+            )
+        return summary
+
+    for consent_id, tenant_id, member_id in obligations:
+        try:
+            with Session(engine) as obligation_session:
+                status = await recover_pending_member_purge(
+                    obligation_session,
+                    tenant_id=tenant_id,
+                    member_id=member_id,
+                    withdrawn_consent_id=consent_id,
+                    min_failed_age_seconds=min_failed_age_seconds,
+                )
+        except Exception as exc:  # noqa: BLE001 - isolate obligation errors
+            summary["errors"] += 1
+            logger.error(
+                "pending purge recovery failed for obligation (error_type=%s)",
+                type(exc).__name__,
+            )
+            continue
+
+        if status == "enqueued":
+            summary["enqueued"] += 1
+        elif status == "already_queued":
+            summary["already_queued"] += 1
+        elif status == "already_in_progress":
+            summary["already_in_progress"] += 1
+        elif status == "completed":
+            summary["completed_inline"] += 1
+        elif status == "already_purged":
+            summary["already_purged"] += 1
+        elif status == "skipped_regranted":
+            summary["skipped_regranted"] += 1
+        elif status == "pending_unavailable":
+            summary["pending_unavailable"] += 1
+        else:
+            summary["skipped_other"] += 1
+
+    if overdue > 0:
+        logger.error(
+            "pending ingestion purge obligations exceeded 24h deadline "
+            "(overdue=%d, approaching=%d, scanned=%d, enqueued=%d, "
+            "completed_inline=%d, pending_unavailable=%d, errors=%d)",
+            overdue,
+            approaching,
+            summary["scanned"],
+            summary["enqueued"],
+            summary["completed_inline"],
+            summary["pending_unavailable"],
+            summary["errors"],
+        )
+    elif approaching > 0:
+        logger.warning(
+            "pending ingestion purge obligations approaching 24h deadline "
+            "(approaching=%d, scanned=%d, enqueued=%d, "
+            "completed_inline=%d, pending_unavailable=%d, errors=%d)",
+            approaching,
+            summary["scanned"],
+            summary["enqueued"],
+            summary["completed_inline"],
+            summary["pending_unavailable"],
+            summary["errors"],
+        )
+    elif summary["scanned"] > 0:
+        logger.info(
+            "pending purge recovery sweep finished "
+            "(scanned=%d, enqueued=%d, already_queued=%d, already_in_progress=%d, "
+            "completed_inline=%d, already_purged=%d, skipped_regranted=%d, "
+            "pending_unavailable=%d, errors=%d)",
+            summary["scanned"],
+            summary["enqueued"],
+            summary["already_queued"],
+            summary["already_in_progress"],
+            summary["completed_inline"],
+            summary["already_purged"],
+            summary["skipped_regranted"],
+            summary["pending_unavailable"],
+            summary["errors"],
+        )
+    return summary
 
 
 async def run_retention_job(ctx: dict[str, Any]) -> dict[str, int]:
@@ -261,10 +463,16 @@ class WorkerSettings:
         evaluate_tenant_rules,
         run_rules_sweep,
         purge_member_job,
+        run_pending_purge_recovery_sweep,
         run_retention_job,
     ]
     on_startup: ClassVar[Any] = verify_worker_marker_key_startup
     cron_jobs: ClassVar[list[Any]] = [
+        cron(
+            run_pending_purge_recovery_sweep,
+            minute={0, 15, 30, 45},
+            unique=True,
+        ),
         cron(run_retention_job, hour=3, minute=17, unique=True),
         cron(run_rules_sweep, minute=0, unique=True),
     ]

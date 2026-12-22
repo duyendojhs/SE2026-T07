@@ -138,18 +138,20 @@ def _make_result(
     args: tuple[str, ...],
     success: bool,
     result: Any,
+    finished_ms: int | None = None,
 ) -> bytes:
     now_ms = int(datetime.now(UTC).timestamp() * 1000)
+    done_ms = now_ms if finished_ms is None else finished_ms
     data = serialize_result(
         function=function,
         args=args,
         kwargs={},
         job_try=1,
-        enqueue_time_ms=now_ms - 2000,
+        enqueue_time_ms=done_ms - 2000,
         success=success,
         result=result,
-        start_ms=now_ms - 1000,
-        finished_ms=now_ms,
+        start_ms=done_ms - 1000,
+        finished_ms=done_ms,
         ref="test",
         queue_name="arq:queue",
         job_id=f"purge:{':'.join(args)}",
@@ -514,3 +516,349 @@ def test_worker_propagates_key_error_preserves_pulse_and_24h_cron_backstop(
     assert w_pulse.json()["pulse_rows_deleted"] == 1
     assert session.exec(select(PulseResponse)).all() == []
     assert isinstance(week_monday, date)
+
+
+def test_recovery_cron_registered_every_15_minutes_unique() -> None:
+    assert (
+        worker_module.run_pending_purge_recovery_sweep
+        in worker_module.WorkerSettings.functions
+    )
+    matches = [
+        job
+        for job in worker_module.WorkerSettings.cron_jobs
+        if job.coroutine is worker_module.run_pending_purge_recovery_sweep
+    ]
+    assert len(matches) == 1
+    cron_job = matches[0]
+    assert cron_job.minute == {0, 15, 30, 45}
+    assert cron_job.unique is True
+
+
+def test_recovery_sweep_recovers_failed_job_with_cooldown_and_no_queue_growth(
+    session: Session, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant, member, withdrawn = _seed_withdrawn_member(
+        session, slug="r2-fail", github_id=801, login="alice"
+    )
+    monkeypatch.setattr(worker_module, "engine", engine)
+    fake = _FakeArqRedis()
+
+    async def fake_pool(_settings: Any) -> _FakeArqRedis:
+        return fake
+
+    monkeypatch.setattr(queue_module, "create_pool", fake_pool)
+    job_id = f"purge:{tenant.id}:{member.id}:{withdrawn.id}"
+    recent_fail = _make_result(
+        args=(str(tenant.id), str(member.id), str(withdrawn.id)),
+        success=False,
+        result=RuntimeError("transient"),
+        finished_ms=int((datetime.now(UTC) - timedelta(seconds=30)).timestamp() * 1000),
+    )
+    fake.kv[result_key_prefix + job_id] = recent_fail
+
+    # Cooldown prevents immediate retry storms.
+    during_cooldown = asyncio.run(
+        worker_module.run_pending_purge_recovery_sweep({})
+    )
+    assert during_cooldown["scanned"] == 1
+    assert during_cooldown["enqueued"] == 0
+    assert during_cooldown["pending_unavailable"] == 1
+    assert fake.queues["arq:queue"] == {}
+
+    # Once failure age exceeds cooldown, CAS replaces the failed result exactly once.
+    old_fail = _make_result(
+        args=(str(tenant.id), str(member.id), str(withdrawn.id)),
+        success=False,
+        result=RuntimeError("transient"),
+        finished_ms=int((datetime.now(UTC) - timedelta(seconds=600)).timestamp() * 1000),
+    )
+    fake.kv[result_key_prefix + job_id] = old_fail
+    recovered = asyncio.run(worker_module.run_pending_purge_recovery_sweep({}))
+    assert recovered["enqueued"] == 1
+    assert recovered["pending_unavailable"] == 0
+    assert list(fake.queues["arq:queue"]) == [job_id]
+
+    # A second sweep while queued does not duplicate the queue entry.
+    second = asyncio.run(worker_module.run_pending_purge_recovery_sweep({}))
+    assert second["already_queued"] == 1
+    assert second["enqueued"] == 0
+    assert list(fake.queues["arq:queue"]) == [job_id]
+
+
+def test_recovery_sweep_inline_fallback_when_redis_unavailable(
+    session: Session, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant, member, withdrawn = _seed_withdrawn_member(
+        session, slug="r2-redis-down", github_id=802, login="alice"
+    )
+    monkeypatch.setattr(worker_module, "engine", engine)
+
+    async def boom_pool(_settings: Any) -> Any:
+        raise ConnectionError("redis temporarily unreachable")
+
+    monkeypatch.setattr(queue_module, "create_pool", boom_pool)
+    first = asyncio.run(worker_module.run_pending_purge_recovery_sweep({}))
+    assert first["scanned"] == 1
+    assert first["completed_inline"] == 1
+    assert first["errors"] == 0
+
+    session.expire_all()
+    m_after = session.get(Member, member.id)
+    c_after = session.get(Consent, withdrawn.id)
+    assert m_after is not None and m_after.login.startswith("withdrawn-")
+    assert c_after is not None and c_after.purged_at is not None
+    assert len(session.exec(select(WithdrawalLoginMarker)).all()) == 1
+    assert (
+        len(
+            session.exec(
+                select(AuditLog).where(
+                    AuditLog.tenant_id == tenant.id,
+                    AuditLog.action == "member.personal_data_purged",
+                )
+            ).all()
+        )
+        == 1
+    )
+
+    # Subsequent sweep finds no remaining pending obligations.
+    second = asyncio.run(worker_module.run_pending_purge_recovery_sweep({}))
+    assert second["total_pending"] == 0
+    assert second["scanned"] == 0
+
+
+def test_recovery_sweep_skips_while_marker_key_missing_and_recovers_after_restore(
+    session: Session,
+    engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    tenant, member, withdrawn = _seed_withdrawn_member(
+        session, slug="r2-key-restore", github_id=803, login="alice"
+    )
+    monkeypatch.setattr(worker_module, "engine", engine)
+    pool_called = {"n": 0}
+
+    async def spy_pool(_settings: Any) -> Any:
+        pool_called["n"] += 1
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr(queue_module, "create_pool", spy_pool)
+    monkeypatch.setattr(settings, "withdrawal_marker_hmac_secret", None)
+    with caplog.at_level("ERROR", logger="app.worker"):
+        paused = asyncio.run(worker_module.run_pending_purge_recovery_sweep({}))
+    assert paused["marker_key_ready"] is False
+    assert paused["pending_unavailable"] == 1
+    assert paused["completed_inline"] == 0
+    assert pool_called["n"] == 0
+    assert "marker key unavailable" in caplog.text
+    assert "alice" not in caplog.text
+
+    session.expire_all()
+    c_mid = session.get(Consent, withdrawn.id)
+    m_mid = session.get(Member, member.id)
+    assert c_mid is not None and c_mid.withdrawn_at is not None and c_mid.purged_at is None
+    assert m_mid is not None and m_mid.login == "alice"
+
+    # Once the marker key is restored, the next sweep completes the purge.
+    monkeypatch.setattr(
+        settings,
+        "withdrawal_marker_hmac_secret",
+        "test-only-withdrawal-marker-hmac-secret-32b",
+    )
+    restored = asyncio.run(worker_module.run_pending_purge_recovery_sweep({}))
+    assert restored["marker_key_ready"] is True
+    assert restored["completed_inline"] == 1
+    session.expire_all()
+    m_end = session.get(Member, member.id)
+    assert m_end is not None and m_end.login.startswith("withdrawn-")
+    assert len(session.exec(select(WithdrawalLoginMarker)).all()) == 1
+    assert (
+        len(
+            session.exec(
+                select(AuditLog).where(
+                    AuditLog.tenant_id == tenant.id,
+                    AuditLog.action == "member.personal_data_purged",
+                )
+            ).all()
+        )
+        == 1
+    )
+
+
+def test_recovery_sweep_before_daily_retention_and_deadline_observability(
+    session: Session,
+    engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    now = datetime.now(UTC)
+    t1, m1, c1 = _seed_withdrawn_member(
+        session, slug="r2-sla-warn", github_id=804, login="warnuser"
+    )
+    _t2, _m2, c2 = _seed_withdrawn_member(
+        session, slug="r2-sla-over", github_id=805, login="overuser"
+    )
+    c1_row = session.get(Consent, c1.id)
+    c2_row = session.get(Consent, c2.id)
+    assert c1_row is not None and c2_row is not None
+    c1_row.withdrawn_at = now - timedelta(hours=19)
+    c2_row.withdrawn_at = now - timedelta(hours=25)
+    session.add_all([c1_row, c2_row])
+    session.commit()
+    monkeypatch.setattr(worker_module, "engine", engine)
+
+    # Simulate failure right before the daily retention sweep: marker key missing.
+    monkeypatch.setattr(settings, "withdrawal_marker_hmac_secret", None)
+    with caplog.at_level("WARNING", logger="app.worker"):
+        obs = asyncio.run(
+            worker_module.run_pending_purge_recovery_sweep(
+                {}, batch_size=1, now=now
+            )
+        )
+    # Aggregate deadline counts cover ALL pending obligations even beyond batch_size.
+    assert obs["total_pending"] == 2
+    assert obs["scanned"] == 1
+    assert obs["approaching_deadline"] == 1
+    assert obs["overdue"] == 1
+    assert "warnuser" not in caplog.text
+    assert "overuser" not in caplog.text
+
+    # Restoring key lets the 15-minute recovery sweep finish without waiting for 03:17 cron.
+    monkeypatch.setattr(
+        settings,
+        "withdrawal_marker_hmac_secret",
+        "test-only-withdrawal-marker-hmac-secret-32b",
+    )
+
+    async def boom_pool(_settings: Any) -> Any:
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr(queue_module, "create_pool", boom_pool)
+    with caplog.at_level("ERROR", logger="app.worker"):
+        res = asyncio.run(
+            worker_module.run_pending_purge_recovery_sweep(
+                {}, batch_size=1, now=now
+            )
+        )
+    # Oldest (overdue) obligation is picked first.
+    assert res["completed_inline"] == 1
+    assert res["overdue"] == 1
+    assert "exceeded 24h deadline" in caplog.text
+    session.expire_all()
+    assert session.get(Consent, c2.id).purged_at is not None  # type: ignore[union-attr]
+    assert session.get(Consent, c1.id).purged_at is None  # type: ignore[union-attr]
+
+    # Next tick completes the remaining approaching-deadline obligation.
+    res2 = asyncio.run(
+        worker_module.run_pending_purge_recovery_sweep({}, batch_size=1, now=now)
+    )
+    assert res2["completed_inline"] == 1
+    session.expire_all()
+    assert session.get(Consent, c1.id).purged_at is not None  # type: ignore[union-attr]
+    assert session.get(Member, m1.id).login.startswith("withdrawn-")  # type: ignore[union-attr]
+    assert t1.id is not None
+
+
+def test_recovery_sweep_preserves_regrant_and_handles_multiple_generations(
+    session: Session, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant, member, c1 = _seed_withdrawn_member(
+        session, slug="r2-gen", github_id=806, login="alice"
+    )
+    # New active grant supersedes c1.
+    grant_consent(session, tenant.id, member.id, SCOPE_INGESTION)
+    session.commit()
+    monkeypatch.setattr(worker_module, "engine", engine)
+
+    async def boom_pool(_settings: Any) -> Any:
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr(queue_module, "create_pool", boom_pool)
+    skipped = asyncio.run(worker_module.run_pending_purge_recovery_sweep({}))
+    assert skipped["skipped_regranted"] == 1
+    assert skipped["completed_inline"] == 0
+    session.expire_all()
+    m_regrant = session.get(Member, member.id)
+    assert m_regrant is not None and m_regrant.login == "alice" and m_regrant.active is True
+    assert session.get(Consent, c1.id).purged_at is None  # type: ignore[union-attr]
+    assert (
+        session.exec(
+            select(AuditLog).where(
+                AuditLog.tenant_id == tenant.id,
+                AuditLog.action == "member.personal_data_purged",
+            )
+        ).all()
+        == []
+    )
+
+    # Later withdrawal creates a second distinct consent generation (c2).
+    c2, changed = withdraw_consent(session, tenant.id, member.id, SCOPE_INGESTION)
+    assert changed is True and c2 is not None and c2.id != c1.id
+    session.commit()
+    done = asyncio.run(worker_module.run_pending_purge_recovery_sweep({}))
+    assert done["scanned"] == 2
+    assert done["completed_inline"] + done["already_purged"] == 2
+    assert done["completed_inline"] == 1
+    assert done["already_purged"] == 1
+    session.expire_all()
+    assert session.get(Consent, c1.id).purged_at is not None  # type: ignore[union-attr]
+    assert session.get(Consent, c2.id).purged_at is not None  # type: ignore[union-attr]
+    assert (
+        len(
+            session.exec(
+                select(AuditLog).where(
+                    AuditLog.tenant_id == tenant.id,
+                    AuditLog.action == "member.personal_data_purged",
+                )
+            ).all()
+        )
+        == 1
+    )
+
+
+def test_recovery_sweep_ignores_legacy_and_isolates_per_obligation_errors(
+    session: Session, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    t_leg, m_leg, c_leg = _seed_withdrawn_member(
+        session, slug="r2-legacy", github_id=807, login="legacyuser"
+    )
+    c_leg_row = session.get(Consent, c_leg.id)
+    assert c_leg_row is not None
+    c_leg_row.legacy_unreconciled = True
+    session.add(c_leg_row)
+    _t_ok, m_ok, _c_ok = _seed_withdrawn_member(
+        session, slug="r2-ok", github_id=808, login="okuser"
+    )
+    _t_err, m_err, c_err = _seed_withdrawn_member(
+        session, slug="r2-err", github_id=809, login="erruser"
+    )
+    c_err_row = session.get(Consent, c_err.id)
+    assert c_err_row is not None
+    c_err_row.withdrawn_at = datetime.now(UTC) - timedelta(hours=2)
+    session.add(c_err_row)
+    session.commit()
+    monkeypatch.setattr(worker_module, "engine", engine)
+
+    orig_recover = worker_module.recover_pending_member_purge
+
+    async def flaky_recover(s: Session, **kwargs: Any) -> str:
+        if kwargs["member_id"] == m_err.id:
+            raise RuntimeError("isolated failure")
+        return await orig_recover(s, **kwargs)
+
+    async def boom_pool(_settings: Any) -> Any:
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr(worker_module, "recover_pending_member_purge", flaky_recover)
+    monkeypatch.setattr(queue_module, "create_pool", boom_pool)
+    summary = asyncio.run(worker_module.run_pending_purge_recovery_sweep({}))
+    assert summary["total_pending"] == 2  # legacy row excluded
+    assert summary["scanned"] == 2
+    assert summary["errors"] == 1
+    assert summary["completed_inline"] == 1
+
+    session.expire_all()
+    assert session.get(Member, m_leg.id).login == "legacyuser"  # type: ignore[union-attr]
+    assert session.get(Member, m_err.id).login == "erruser"  # type: ignore[union-attr]
+    assert session.get(Member, m_ok.id).login.startswith("withdrawn-")  # type: ignore[union-attr]
+    assert t_leg.id is not None

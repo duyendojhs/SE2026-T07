@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, cast
 
 from arq import create_pool
@@ -173,6 +173,7 @@ async def enqueue_member_purge_status(
     withdrawn_consent_id: str,
     *,
     allow_failed_recovery: bool = False,
+    min_failed_age_seconds: float = 0.0,
 ) -> PurgeEnqueueStatus:
     """Queue or inspect the deterministic purge job for one withdrawal generation.
 
@@ -180,7 +181,9 @@ async def enqueue_member_purge_status(
     ``enqueue_job`` returns ``None`` due to a terminal result or orphaned key.
     When ``allow_failed_recovery=True`` and Redis holds a verified failed
     terminal result matching ``(tenant_id, member_id, withdrawn_consent_id)``,
-    atomically replaces that exact failed result via Lua CAS.
+    atomically replaces that exact failed result via Lua CAS. When
+    ``min_failed_age_seconds > 0``, recent failures wait until the cooldown
+    window elapses to prevent retry storms across worker replicas.
     """
     job_id = f"purge:{tenant_id}:{member_id}:{withdrawn_consent_id}"
     try:
@@ -226,6 +229,18 @@ async def enqueue_member_purge_status(
                     if info.success:
                         return "terminal_complete"
                     if allow_failed_recovery:
+                        if min_failed_age_seconds > 0:
+                            finish_time = info.finish_time
+                            if finish_time.tzinfo is None:
+                                finish_time = finish_time.replace(tzinfo=UTC)
+                            age_seconds = (
+                                datetime.now(UTC) - finish_time
+                            ).total_seconds()
+                            if age_seconds < min_failed_age_seconds:
+                                logger.info(
+                                    "skipping purge job recovery during failure cooldown"
+                                )
+                                return "terminal_failed"
                         recovered = await _recover_failed_job(
                             pool,
                             job_id=job_id,
