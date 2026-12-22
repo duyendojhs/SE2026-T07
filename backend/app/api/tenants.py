@@ -6,6 +6,7 @@ import uuid
 from typing import Any, cast
 
 from fastapi import APIRouter, HTTPException, Request
+from sqlalchemy import update
 from sqlmodel import select
 
 from app.api.deps import DbSession
@@ -15,7 +16,7 @@ from app.core.config import settings
 from app.github.app_auth import GitHubAPIError, GitHubAppAuth, GitHubAppNotConfigured
 from app.github.client import GitHubClient
 from app.ingestion.backfill import BackfillService
-from app.models import AuditLog, Installation, Repository
+from app.models import AuditLog, Installation, Issue, Repository
 
 router = APIRouter(prefix="/api/v1/tenants/{slug}", tags=["tenants"])
 
@@ -94,7 +95,68 @@ def sync_repo(
         "counts": result.counts,
         "errors": result.errors,
         "backfill_days": settings.backfill_days,
+        "issue_title_undo_handles": result.issue_title_undo_handles,
     }
+
+
+@router.post("/repos/{repo_id}/issues/{issue_id}/title/undo")
+def undo_issue_title(
+    session: DbSession,
+    request: Request,
+    slug: str,
+    repo_id: uuid.UUID,
+    issue_id: uuid.UUID,
+    sync_id: uuid.UUID,
+) -> dict[str, Any]:
+    """Restore the latest local sync snapshot without writing to GitHub."""
+    current = require_tenant(slug, require_session(request))
+    require_role(current, "owner", "member")
+    tenant_id = _tenant_id(session, slug)
+    columns = cast(Any, Issue).__table__.c
+    scope = (
+        columns.id == issue_id,
+        columns.repo_id == repo_id,
+        columns.tenant_id == tenant_id,
+        select(Repository)
+        .where(Repository.id == repo_id, Repository.tenant_id == tenant_id)
+        .exists(),
+    )
+    try:
+        # Claim the snapshot in the write itself. Only the winner appends an audit entry.
+        number = session.execute(
+            update(Issue)
+            .where(
+                *scope, columns.title_change_sync_id == sync_id, columns.previous_title.is_not(None)
+            )
+            .values(title=columns.previous_title, previous_title=None)
+            .returning(columns.number)
+            .execution_options(synchronize_session=False)
+        ).scalar_one_or_none()
+        if number is None:
+            issue = session.exec(select(Issue).where(*scope)).first()
+            if issue is None:
+                raise HTTPException(status_code=404, detail="issue not found")
+            if issue.title_change_sync_id != sync_id or issue.previous_title is not None:
+                raise HTTPException(status_code=409, detail="undo handle is stale")
+            return {
+                "status": "already_undone",
+                "issue_id": str(issue_id),
+                "issue_number": issue.number,
+            }
+
+        AuditService().append(
+            session,
+            tenant_id=tenant_id,
+            actor_id=f"github:{current.github_id}",
+            action="issue.title.undo",
+            resource=f"repos/{repo_id}/issues/{issue_id}/title",
+            request_payload={"issue_id": str(issue_id), "sync_id": str(sync_id)},
+        )
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+    return {"status": "undone", "issue_id": str(issue_id), "issue_number": number}
 
 
 @router.get("/audit")

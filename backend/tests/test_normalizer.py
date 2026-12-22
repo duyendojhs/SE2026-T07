@@ -132,3 +132,14 @@ def test_commit_normalisation_keeps_only_subject() -> None:
     assert data["message_subject"] == "feat: add login"
     assert "message" not in data
     assert data["author_login"] == "alice"
+
+
+@pytest.mark.parametrize("title", [None, 123, [], "", "  ", "x" * 501, "x" * 500, "  valid  "])
+def test_issue_title_validation(title: object) -> None:
+    data = normalize_issue(
+        {"id": 1, "number": 1, "title": title}, tenant_id=uuid.uuid4(), repo_id=uuid.uuid4()
+    )
+    if isinstance(title, str) and title.strip() and len(title) <= 500:
+        assert data["title"] == title
+    else:
+        assert "title" not in data

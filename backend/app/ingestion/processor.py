@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from typing import Any
 
 from sqlmodel import Session, select
 
@@ -34,11 +35,19 @@ def _sender_login(payload: dict) -> str | None:
     return None
 
 
-def _upsert(session: Session, model: type, *conditions: object, data: dict) -> None:
-    existing = session.exec(select(model).where(*conditions)).first()  # type: ignore[arg-type]
+def _upsert(session: Session, model: type[Issue | PullRequest], *conditions: Any, data: dict) -> None:
+    query = select(model).where(*conditions)
+    if model is Issue:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    existing = session.exec(query).first()
     if existing is None:
+        if model is Issue and "title" not in data:
+            return
         session.add(model(**data))
         return
+    if isinstance(existing, Issue) and "title" in data and data["title"] != existing.title:
+        existing.previous_title = None
+        existing.title_change_sync_id = None
     for key, value in data.items():
         setattr(existing, key, value)
     session.add(existing)

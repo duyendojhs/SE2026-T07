@@ -72,12 +72,11 @@ def normalize_issue(
         str(milestone["title"])[:300] if milestone.get("title") else None
     )
     has_milestone = milestone_number is not None or milestone_title is not None
-    return {
+    normalized: dict[str, Any] = {
         "tenant_id": tenant_id,
         "repo_id": repo_id,
         "github_id": int(payload["id"]),
         "number": int(payload["number"]),
-        "title": str(payload.get("title") or "")[:500],
         "state": str(payload.get("state") or "open")[:20],
         "author_login": _login(payload.get("user")),
         "assignee_logins": [
@@ -102,6 +101,10 @@ def normalize_issue(
             _parse_date(milestone.get("due_on")) if has_milestone else None
         ),
     }
+    title = payload.get("title")
+    if isinstance(title, str) and title.strip() and len(title) <= 500:
+        normalized["title"] = title
+    return normalized
 
 
 def normalize_pull_request(

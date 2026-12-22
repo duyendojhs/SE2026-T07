@@ -56,6 +56,7 @@ class BackfillResult:
     status: str
     counts: dict[str, int] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
+    issue_title_undo_handles: list[dict[str, str | int]] = field(default_factory=list)
 
 
 class BackfillService:
@@ -85,6 +86,7 @@ class BackfillService:
             "pr_commits_linked": 0,
         }
         self.errors: list[str] = []
+        self._handles: dict[uuid.UUID, dict[str, str | int]] = {}
         self._ai_flag: bool | None = None
         # Lightweight per-run SHA -> role maps so partial payloads cannot
         # restore withdrawn actors and conflicting trusted IDs are preserved
@@ -99,6 +101,7 @@ class BackfillService:
         return self._ai_flag
 
     def run(self, *, days: int | None = None) -> BackfillResult:
+        self._handles.clear()
         since = utcnow() - timedelta(days=days or settings.backfill_days)
         self.repo.sync_status = "syncing"
         self.repo.sync_error = None
@@ -173,9 +176,15 @@ class BackfillService:
             self.repo.sync_error = None
         self.session.add(self.repo)
         self.session.commit()
-        return BackfillResult(status=self.repo.sync_status, counts=self.counts, errors=self.errors)
+        return BackfillResult(
+            status=self.repo.sync_status,
+            counts=self.counts,
+            errors=self.errors,
+            issue_title_undo_handles=list(self._handles.values()),
+        )
 
     def _ingest_issues(self, since: datetime) -> set[int]:
+        sync_id = uuid.uuid4()
         numbers: set[int] = set()
         for page in self.client.paginate(
             f"/repos/{self.repo.full_name}/issues",
@@ -195,21 +204,37 @@ class BackfillService:
                 github_ids,
                 include_login_fallback=has_missing_id,
             )
+            pending: dict[uuid.UUID, dict[str, str | int]] = {}
+            page_count = 0
             for item in issue_items:
                 safe_item, redacted_fields = redact_issue_actors(item, actor_filter)
                 data = normalize_issue(
                     safe_item, tenant_id=self.tenant_id, repo_id=self.repo.id
                 )
-                self._upsert_issue(
-                    data, closed_by_redacted="closed_by" in redacted_fields
+                if "title" not in data:
+                    self.errors.append(f"issue {data['number']}: invalid title")
+                issue = self._upsert_issue(
+                    data, sync_id=sync_id, closed_by_redacted="closed_by" in redacted_fields
                 )
+                self._store_raw_event(
+                    "backfill.issue", {k: v for k, v in safe_item.items() if k != "title"}
+                )
+                if issue is None:
+                    continue
+                if issue.title_change_sync_id == sync_id:
+                    pending[issue.id] = {
+                        "issue_id": str(issue.id),
+                        "issue_number": issue.number,
+                        "sync_id": str(sync_id),
+                    }
                 numbers.add(data["number"])
-                self.counts["issues"] += 1
-                self._store_raw_event("backfill.issue", safe_item)
+                page_count += 1
             self._audit("issues", len(page))
             # Commit per page to bound memory and release privacy locks before
             # the next network pagination fetch.
             self.session.commit()
+            self._handles.update(pending)
+            self.counts["issues"] += page_count
         self._touch_cursor("issues")
         return numbers
 
@@ -629,26 +654,34 @@ class BackfillService:
             self.session.flush()
 
     def _upsert_issue(
-        self, data: dict[str, Any], *, closed_by_redacted: bool = False
-    ) -> Issue:
-        if not closed_by_redacted and data.get("closed_by_login") is None:
-            # Keep closer attribution already recorded from a webhook; the
-            # backfill issue list may omit `closed_by`.
-            existing = self.session.exec(
-                select(Issue).where(
-                    Issue.repo_id == self.repo.id,
-                    Issue.github_id == data["github_id"],
-                )
-            ).first()
-            if existing is not None and existing.closed_by_login:
-                data = {k: v for k, v in data.items() if k != "closed_by_login"}
-        return _upsert(
-            self.session,
-            Issue,
-            Issue.repo_id == self.repo.id,
-            Issue.github_id == data["github_id"],
-            data=data,
-        )
+        self,
+        data: dict[str, Any],
+        *,
+        sync_id: uuid.UUID | None = None,
+        closed_by_redacted: bool = False,
+    ) -> Issue | None:
+        issue = self.session.exec(
+            select(Issue)
+            .where(Issue.repo_id == self.repo.id, Issue.github_id == data["github_id"])
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).first()
+        if issue is None:
+            if "title" not in data:
+                return None
+            issue = Issue(**data)
+            self.session.add(issue)
+        else:
+            if "title" in data and data["title"] != issue.title:
+                issue.previous_title = issue.title
+                issue.title_change_sync_id = sync_id or uuid.uuid4()
+            for key, value in data.items():
+                # Preserve webhook attribution on omission, but honor privacy redaction.
+                if key == "closed_by_login" and value is None and not closed_by_redacted:
+                    continue
+                setattr(issue, key, value)
+        self.session.flush()
+        return issue
 
     def _upsert_pull_request(self, data: dict[str, Any]) -> PullRequest:
         return _upsert(

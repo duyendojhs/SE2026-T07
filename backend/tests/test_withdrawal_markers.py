@@ -25,7 +25,8 @@ from app.consents.service import grant_consent
 from app.core.config import settings
 from app.models import Member, Tenant, WithdrawalLoginMarker
 
-EXPECTED_HEAD = "f7a8b9c0d1e2"
+EXPECTED_HEAD = "a8d7c6e5f401"
+MARKER_REVISION = "f7a8b9c0d1e2"
 PARENT_REVISION = "e6f7a8b9c0d1"
 VALID_FP = "a" * 64
 VALID_HMAC = "b" * 64
@@ -315,7 +316,9 @@ def test_alembic_single_head_chains_from_merged_e6() -> None:
     script = ScriptDirectory.from_config(_alembic_config())
     heads = script.get_heads()
     assert heads == [EXPECTED_HEAD]
-    rev = script.get_revision(EXPECTED_HEAD)
+    undo = script.get_revision(EXPECTED_HEAD)
+    assert undo is not None and undo.down_revision == MARKER_REVISION
+    rev = script.get_revision(MARKER_REVISION)
     assert rev is not None
     assert rev.down_revision == PARENT_REVISION
     assert "ab1770000091" not in {r.revision for r in script.walk_revisions()}
@@ -335,6 +338,43 @@ def test_sqlite_constraints_partial_nulls_and_uniqueness() -> None:
         _assert_marker_constraints(fk_engine)
     finally:
         fk_engine.dispose()
+
+
+def test_pg_issue_title_upgrade_preserves_existing_rows(
+    pg_disposable_db: tuple[str, Engine],
+) -> None:
+    _, engine = pg_disposable_db
+    cfg = _alembic_config()
+    command.upgrade(cfg, MARKER_REVISION)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO tenants (id, slug, name, timezone, created_at) "
+                "VALUES (gen_random_uuid(), 'undo', 'Undo', 'UTC', now())"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO repositories (id, tenant_id, github_id, full_name, default_branch, "
+                "private, connected_at, sync_status) "
+                "SELECT gen_random_uuid(), id, 1, 'org/repo', 'main', false, now(), 'pending' "
+                "FROM tenants"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO issues (id, tenant_id, repo_id, github_id, number, title, state, "
+                "assignee_logins, labels, created_at, updated_at, is_stale) "
+                "SELECT gen_random_uuid(), tenant_id, id, 42, 7, 'Existing', 'open', "
+                "'[]', '[]', now(), now(), false FROM repositories"
+            )
+        )
+        original = conn.execute(text("SELECT * FROM issues")).mappings().one()
+
+    command.upgrade(cfg, "head")
+    with engine.connect() as conn:
+        upgraded = conn.execute(text("SELECT * FROM issues")).mappings().one()
+        assert dict(upgraded) == {**original, "previous_title": None, "title_change_sync_id": None}
 
 
 def test_pg_clean_upgrade_and_empty_downgrade(
@@ -640,7 +680,7 @@ def test_offline_downgrade_refused_without_destructive_sql(
             "-m",
             "alembic",
             "downgrade",
-            f"{EXPECTED_HEAD}:{PARENT_REVISION}",
+            f"{MARKER_REVISION}:{PARENT_REVISION}",
             "--sql",
         ],
         cwd=backend_dir,
@@ -688,7 +728,7 @@ def test_offline_upgrade_still_generates_sql(database_url: str) -> None:
             "-m",
             "alembic",
             "upgrade",
-            f"{PARENT_REVISION}:{EXPECTED_HEAD}",
+            f"{PARENT_REVISION}:{MARKER_REVISION}",
             "--sql",
         ],
         cwd=backend_dir,
