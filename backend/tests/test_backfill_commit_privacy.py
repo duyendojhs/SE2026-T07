@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 from alembic.config import Config
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.pool import NullPool
@@ -959,3 +959,125 @@ def test_reconciliation_handles_author_and_committer_roles_separately(
     assert "9001" not in str(ev.payload_json)
     assert "Alice Example" not in str(ev.payload_json)
     _assert_payload_hash_matches(ev)
+
+
+def test_reconciliation_bounds_sql_reads_and_chunks_sha_batches(
+    session: Session,
+) -> None:
+    tenant, repo, alice, _bob = _seed(
+        session, slug="cf4-scan", install_id=8701, repo_gh_id=9701
+    )
+    withdraw_consent(session, tenant.id, alice.id, "ingestion")
+    session.commit()
+    assert execute_member_purge(
+        session,
+        tenant_id=tenant.id,
+        member_id=alice.id,
+        require_withdrawn_ingestion=True,
+    )[0] == "purged"
+
+    for i in range(200):
+        session.add(
+            RawEvent(
+                tenant_id=tenant.id,
+                repo_id=repo.id,
+                event_type="backfill.commit",
+                payload_json={"sha": f"unrelated-{i}"},
+                payload_hash="a" * 64,
+            )
+        )
+    session.commit()
+
+    # Include >100 affected SHAs to exercise chunked SQL IN batches.
+    affected_shas = [f"{i:040x}" for i in range(1, 106)]
+    affected_set = set(affected_shas)
+    alice_items = [
+        _commit_payload(sha, {"id": 9001, "login": "alice"}, message="feat: batch")
+        for sha in affected_shas
+    ]
+    unrelated_reads: list[uuid.UUID] = []
+
+    @event.listens_for(session, "loaded_as_persistent")
+    def _track_loads(_s: Any, obj: Any) -> None:
+        if (
+            isinstance(obj, RawEvent)
+            and obj.payload_json.get("sha") not in affected_set
+        ):
+            unrelated_reads.append(obj.id)
+
+    client = _CommitFakeClient(alice_items, alice_items[:1])
+    assert BackfillService(session, client, tenant_id=tenant.id, repo=repo).run().status == "ready"
+    assert unrelated_reads == [], f"loaded {len(unrelated_reads)} unrelated RawEvent rows"
+
+
+def test_pg_reconciliation_loads_zero_unrelated_raw_events(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    url_str = settings.database_url
+    if not url_str.startswith("postgresql"):
+        pytest.skip("PostgreSQL DATABASE_URL not configured")
+    parent_url = make_url(url_str)
+    probe = create_engine(parent_url, poolclass=NullPool)
+    try:
+        with probe.connect() as conn:
+            conn.execute(text("SELECT 1"))
+    except OperationalError:
+        pytest.skip("PostgreSQL not reachable")
+    finally:
+        probe.dispose()
+
+    db_name = f"test_bf_scan_{uuid.uuid4().hex[:12]}"
+    isolated_url = parent_url.set(database=db_name).render_as_string(hide_password=False)
+    admin = create_engine(parent_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
+    created_db = False
+    eng = None
+    try:
+        with admin.connect() as conn:
+            conn.execute(text(f'CREATE DATABASE "{db_name}"'))
+            created_db = True
+        monkeypatch.setattr(settings, "database_url", isolated_url)
+        monkeypatch.setenv("DATABASE_URL", isolated_url)
+        cfg = Config()
+        cfg.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
+        command.upgrade(cfg, "head")
+        eng = create_engine(isolated_url, poolclass=NullPool)
+        sha = "a" * 40
+        with Session(eng) as s:
+            tenant, repo, alice, _bob = _seed(s, slug="pg-scan", install_id=8702, repo_gh_id=9702)
+            withdraw_consent(s, tenant.id, alice.id, "ingestion")
+            s.commit()
+            for i in range(50):
+                s.add(
+                    RawEvent(
+                        tenant_id=tenant.id,
+                        repo_id=repo.id,
+                        event_type="backfill.commit",
+                        payload_json={"sha": f"unrelated-{i}"},
+                        payload_hash="a" * 64,
+                    )
+                )
+            s.commit()
+            unrelated_reads: list[uuid.UUID] = []
+
+            @event.listens_for(s, "loaded_as_persistent")
+            def _track_pg(_s: Any, obj: Any) -> None:
+                if isinstance(obj, RawEvent) and obj.payload_json.get("sha") != sha:
+                    unrelated_reads.append(obj.id)
+
+            item = _commit_payload(sha, {"id": 9001, "login": "alice"})
+            assert BackfillService(s, _CommitFakeClient([item], [item]), tenant_id=tenant.id, repo=repo).run().status == "ready"
+            assert unrelated_reads == []
+    finally:
+        if eng is not None:
+            eng.dispose()
+        if created_db:
+            with admin.connect() as conn:
+                conn.execute(
+                    text(
+                        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                        "WHERE datname = :db_name AND pid <> pg_backend_pid()"
+                    ),
+                    {"db_name": db_name},
+                )
+                conn.execute(text(f'DROP DATABASE IF EXISTS "{db_name}"'))
+        admin.dispose()

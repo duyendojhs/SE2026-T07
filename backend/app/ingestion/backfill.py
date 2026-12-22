@@ -8,7 +8,7 @@ import logging
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 from sqlmodel import Session, select
 
@@ -29,8 +29,6 @@ from app.ingestion.privacy import (
     redact_commit_roles,
     withdrawn_github_ids,
 )
-
-logger = logging.getLogger(__name__)
 from app.models import (
     Comment,
     Commit,
@@ -44,6 +42,9 @@ from app.models import (
     utcnow,
 )
 from app.rules.runner import execute_rules
+
+logger = logging.getLogger(__name__)
+_RECONCILE_SHA_CHUNK_SIZE = 100
 
 
 @dataclass
@@ -333,47 +334,52 @@ class BackfillService:
     ) -> None:
         if not sha_roles:
             return
-        raw_events = self.session.exec(
-            select(RawEvent)
-            .where(
-                RawEvent.tenant_id == self.tenant_id,
-                RawEvent.repo_id == self.repo.id,
-                RawEvent.event_type == "backfill.commit",
-            )
-            .order_by(RawEvent.id)  # type: ignore[arg-type]
-        ).all()
+        all_shas = sorted(sha_roles)
         changed = False
-        for raw_ev in raw_events:
-            payload = raw_ev.payload_json or {}
-            ev_sha = str(payload.get("sha") or "")[:64]
-            roles = sha_roles.get(ev_sha)
-            if not roles:
-                continue
-            redact_for_row: set[str] = set()
-            allowed_for_sha = self._allowed_commit_roles.get(ev_sha, set())
-            for role in roles:
-                ev_id = extract_github_user_id(payload.get(role))
-                if ev_id is None:
-                    if role not in allowed_for_sha:
+        sha_json_expr = cast(Any, RawEvent.payload_json)["sha"].as_string()
+        for offset in range(0, len(all_shas), _RECONCILE_SHA_CHUNK_SIZE):
+            chunk = all_shas[offset : offset + _RECONCILE_SHA_CHUNK_SIZE]
+            raw_events = self.session.exec(
+                select(RawEvent)
+                .where(
+                    RawEvent.tenant_id == self.tenant_id,
+                    RawEvent.repo_id == self.repo.id,
+                    RawEvent.event_type == "backfill.commit",
+                    sha_json_expr.in_(chunk),
+                )
+                .order_by(cast(Any, RawEvent.id))
+            ).all()
+            for raw_ev in raw_events:
+                payload = raw_ev.payload_json or {}
+                ev_sha = str(payload.get("sha") or "")[:64]
+                roles = sha_roles.get(ev_sha)
+                if not roles:
+                    continue
+                redact_for_row: set[str] = set()
+                allowed_for_sha = self._allowed_commit_roles.get(ev_sha, set())
+                for role in roles:
+                    ev_id = extract_github_user_id(payload.get(role))
+                    if ev_id is None:
+                        if role not in allowed_for_sha:
+                            redact_for_row.add(role)
+                    elif ev_id in blocked_ids:
                         redact_for_row.add(role)
-                elif ev_id in blocked_ids:
-                    redact_for_row.add(role)
-                else:
-                    self._allowed_commit_roles.setdefault(ev_sha, set()).add(role)
-                    logger.warning(
-                        "preserving distinct commit actor ID during reconciliation "
-                        "(sha_prefix=%s, role=%s)",
-                        ev_sha[:12],
-                        role,
-                    )
-            redacted = strip_raw_commit_metadata(
-                redact_commit_roles(payload, redact_for_row)
-            )
-            if redacted != payload:
-                raw_ev.payload_json = redacted
-                raw_ev.payload_hash = _payload_hash(redacted)
-                self.session.add(raw_ev)
-                changed = True
+                    else:
+                        self._allowed_commit_roles.setdefault(ev_sha, set()).add(role)
+                        logger.warning(
+                            "preserving distinct commit actor ID during reconciliation "
+                            "(sha_prefix=%s, role=%s)",
+                            ev_sha[:12],
+                            role,
+                        )
+                redacted = strip_raw_commit_metadata(
+                    redact_commit_roles(payload, redact_for_row)
+                )
+                if redacted != payload:
+                    raw_ev.payload_json = redacted
+                    raw_ev.payload_hash = _payload_hash(redacted)
+                    self.session.add(raw_ev)
+                    changed = True
         if changed:
             self.session.flush()
 
@@ -383,18 +389,22 @@ class BackfillService:
             if "author" in roles
             and "author" not in self._allowed_commit_roles.get(sha, set())
         )
-        if author_shas:
+        commit_changed = False
+        for offset in range(0, len(author_shas), _RECONCILE_SHA_CHUNK_SIZE):
+            chunk = author_shas[offset : offset + _RECONCILE_SHA_CHUNK_SIZE]
             commits = self.session.exec(
                 select(Commit).where(
                     Commit.tenant_id == self.tenant_id,
                     Commit.repo_id == self.repo.id,
-                    Commit.sha.in_(author_shas),  # type: ignore[attr-defined]
+                    cast(Any, Commit.sha).in_(chunk),
                 )
             ).all()
             for commit_row in commits:
                 if commit_row.author_login is not None:
                     commit_row.author_login = None
                     self.session.add(commit_row)
+                    commit_changed = True
+        if commit_changed:
             self.session.flush()
 
     def _collect_proven_withdrawn(
