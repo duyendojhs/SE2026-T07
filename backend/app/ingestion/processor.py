@@ -7,12 +7,21 @@ so both paths behave identically.
 
 from __future__ import annotations
 
+import hashlib
+import json
+
 from sqlmodel import Session, select
 
 from app.ingestion.normalizer import (
     is_pull_request_payload,
     normalize_issue,
     normalize_pull_request,
+)
+from app.ingestion.privacy import (
+    WithdrawalMarkerKeyError,
+    collect_webhook_actors,
+    load_withdrawal_actor_filter,
+    redact_webhook_actors,
 )
 from app.models import Issue, PullRequest, RawEvent, Repository, utcnow
 
@@ -53,6 +62,27 @@ def process_raw_event(session: Session, event: RawEvent) -> str:
         return "skipped_no_repo"
 
     payload = event.payload_json or {}
+    # Recheck fresh ingestion consent under Tenant -> Member locks so queued
+    # events received before withdrawal and replays cannot restore actors.
+    github_ids, has_missing_id = collect_webhook_actors(payload)
+    try:
+        actor_filter = load_withdrawal_actor_filter(
+            session,
+            event.tenant_id,
+            github_ids,
+            include_login_fallback=has_missing_id,
+        )
+    except WithdrawalMarkerKeyError:
+        session.rollback()
+        raise
+    safe_payload = redact_webhook_actors(payload, actor_filter)
+    if safe_payload is not payload:
+        encoded = json.dumps(
+            safe_payload, sort_keys=True, separators=(",", ":"), default=str
+        )
+        event.payload_json = safe_payload
+        event.payload_hash = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        payload = safe_payload
     try:
         if event.event_type == "issues":
             issue_payload = payload.get("issue") or {}
@@ -62,20 +92,30 @@ def process_raw_event(session: Session, event: RawEvent) -> str:
                 data = normalize_issue(
                     issue_payload, tenant_id=event.tenant_id, repo_id=repo.id
                 )
+                # Distinguish absent actor fields (partial updates) from
+                # explicitly supplied empty lists or redacted null/empty objects.
+                if "user" not in issue_payload:
+                    data.pop("author_login", None)
+                if "assignees" not in issue_payload:
+                    data.pop("assignee_logins", None)
                 action = str(payload.get("action") or "")
                 if action == "closed":
                     # The webhook sender is the account that closed the issue;
-                    # the embedded issue payload may come from a different actor.
-                    closer = _sender_login(payload) or data.get("closed_by_login")
-                    if closer:
-                        data["closed_by_login"] = closer
-                    else:
+                    # when present (even if redacted/empty), never fall back to
+                    # closed_by or preserve an existing closer.
+                    if "sender" in payload:
+                        data["closed_by_login"] = _sender_login(payload)
+                    elif "closed_by" not in issue_payload:
                         data.pop("closed_by_login", None)
                 elif action == "reopened":
                     data["closed_by_login"] = None
-                elif data.get("closed_by_login") is None:
-                    # Later events (label, edit, assign) often omit `closed_by`;
-                    # never wipe an attribution already recorded.
+                elif (
+                    data.get("closed_by_login") is None
+                    and not isinstance(issue_payload.get("closed_by"), dict)
+                ):
+                    # Later events (label, edit, assign) often omit `closed_by`
+                    # or send JSON null; preserve existing closer attribution,
+                    # unless `closed_by` is an explicitly redacted user object.
                     data.pop("closed_by_login", None)
                 if action == "milestoned":
                     data["milestone_assigned_at"] = utcnow()
@@ -93,11 +133,14 @@ def process_raw_event(session: Session, event: RawEvent) -> str:
                 )
                 result = "issue_upserted"
         elif event.event_type == "pull_request":
+            pr_payload = payload.get("pull_request") or {}
             data = normalize_pull_request(
-                payload.get("pull_request") or {},
+                pr_payload,
                 tenant_id=event.tenant_id,
                 repo_id=repo.id,
             )
+            if "user" not in pr_payload:
+                data.pop("author_login", None)
             _upsert(
                 session,
                 PullRequest,

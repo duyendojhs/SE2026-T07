@@ -4,16 +4,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 from sqlmodel import Session, select
 
 from app.audit.service import AuditService
 from app.core.config import settings
-from app.github.allowed_endpoints import strip_payload
+from app.github.allowed_endpoints import strip_payload, strip_raw_commit_metadata
 from app.ingestion.ai_signal import ai_flag_enabled
 from app.ingestion.normalizer import (
     is_pull_request_payload,
@@ -22,6 +23,15 @@ from app.ingestion.normalizer import (
     normalize_issue,
     normalize_pull_request,
     normalize_review,
+)
+from app.ingestion.privacy import (
+    WithdrawalActorFilter,
+    extract_github_user_id,
+    load_withdrawal_actor_filter,
+    redact_commit_roles,
+    redact_issue_actors,
+    redact_pull_request_actors,
+    redact_user_actor,
 )
 from app.models import (
     Comment,
@@ -36,6 +46,9 @@ from app.models import (
     utcnow,
 )
 from app.rules.runner import execute_rules
+
+logger = logging.getLogger(__name__)
+_RECONCILE_SHA_CHUNK_SIZE = 100
 
 
 @dataclass
@@ -73,6 +86,11 @@ class BackfillService:
         }
         self.errors: list[str] = []
         self._ai_flag: bool | None = None
+        # Lightweight per-run SHA -> role maps so partial payloads cannot
+        # restore withdrawn actors and conflicting trusted IDs are preserved
+        # without buffering extra full payloads in memory.
+        self._withdrawn_commit_roles: dict[str, set[str]] = {}
+        self._allowed_commit_roles: dict[str, set[str]] = {}
 
     def _ai_enabled(self) -> bool:
         """ADR-013 gate, evaluated once per run (unanimous consent (c))."""
@@ -169,15 +187,29 @@ class BackfillService:
                 "direction": "desc",
             },
         ):
-            for item in page:
-                if is_pull_request_payload(item):
-                    continue
-                data = normalize_issue(item, tenant_id=self.tenant_id, repo_id=self.repo.id)
-                self._upsert_issue(data)
+            issue_items = [item for item in page if not is_pull_request_payload(item)]
+            github_ids, has_missing_id = _collect_issue_actors(issue_items)
+            actor_filter = load_withdrawal_actor_filter(
+                self.session,
+                self.tenant_id,
+                github_ids,
+                include_login_fallback=has_missing_id,
+            )
+            for item in issue_items:
+                safe_item, redacted_fields = redact_issue_actors(item, actor_filter)
+                data = normalize_issue(
+                    safe_item, tenant_id=self.tenant_id, repo_id=self.repo.id
+                )
+                self._upsert_issue(
+                    data, closed_by_redacted="closed_by" in redacted_fields
+                )
                 numbers.add(data["number"])
                 self.counts["issues"] += 1
-                self._store_raw_event("backfill.issue", item)
+                self._store_raw_event("backfill.issue", safe_item)
             self._audit("issues", len(page))
+            # Commit per page to bound memory and release privacy locks before
+            # the next network pagination fetch.
+            self.session.commit()
         self._touch_cursor("issues")
         return numbers
 
@@ -192,12 +224,22 @@ class BackfillService:
                 "per_page": 100,
             },
         ):
-            for item in page:
-                updated = item.get("updated_at")
-                if updated and _parse(updated) < since:
-                    continue
+            page_items = [
+                item
+                for item in page
+                if not ((updated := item.get("updated_at")) and _parse(updated) < since)
+            ]
+            github_ids, has_missing_id = _collect_pull_request_actors(page_items)
+            actor_filter = load_withdrawal_actor_filter(
+                self.session,
+                self.tenant_id,
+                github_ids,
+                include_login_fallback=has_missing_id,
+            )
+            for item in page_items:
+                safe_item = redact_pull_request_actors(item, actor_filter)
                 data = normalize_pull_request(
-                    item, tenant_id=self.tenant_id, repo_id=self.repo.id
+                    safe_item, tenant_id=self.tenant_id, repo_id=self.repo.id
                 )
                 if not self._ai_enabled():
                     data["ai_signal"] = False
@@ -205,8 +247,11 @@ class BackfillService:
                 self._upsert_pull_request(data)
                 numbers.add(data["number"])
                 self.counts["pull_requests"] += 1
-                self._store_raw_event("backfill.pull_request", item)
+                self._store_raw_event("backfill.pull_request", safe_item)
             self._audit("pull_requests", len(page))
+            # Commit per page to bound memory and release privacy locks before
+            # the next network pagination fetch.
+            self.session.commit()
         self._touch_cursor("pull_requests")
         return numbers
 
@@ -255,43 +300,239 @@ class BackfillService:
             pr = self._get_pr(number)
             if pr is None:
                 return
+            github_ids, has_missing_id = _collect_user_actors(page)
+            actor_filter = load_withdrawal_actor_filter(
+                self.session,
+                self.tenant_id,
+                github_ids,
+                include_login_fallback=has_missing_id,
+            )
             for item in page:
-                data = normalize_review(item, tenant_id=self.tenant_id, pr_id=pr.id)
+                safe_item = redact_user_actor(item, actor_filter)
+                data = normalize_review(
+                    safe_item, tenant_id=self.tenant_id, pr_id=pr.id
+                )
                 self._upsert_review(data)
                 self.counts["reviews"] += 1
-                self._store_raw_event("backfill.review", item)
+                self._store_raw_event("backfill.review", safe_item)
+            # Commit per page to release privacy locks before the next
+            # pagination fetch and before fetching comments for this PR.
+            self.session.commit()
 
     def _ingest_comments(self, number: int) -> None:
         for page in self.client.paginate(
             f"/repos/{self.repo.full_name}/issues/{number}/comments",
             params={"per_page": 100},
         ):
+            parent_type = "pr" if self._get_pr(number) else "issue"
+            github_ids, has_missing_id = _collect_user_actors(page)
+            actor_filter = load_withdrawal_actor_filter(
+                self.session,
+                self.tenant_id,
+                github_ids,
+                include_login_fallback=has_missing_id,
+            )
             for item in page:
+                safe_item = redact_user_actor(item, actor_filter)
                 data = normalize_comment(
-                    item,
+                    safe_item,
                     tenant_id=self.tenant_id,
                     repo_id=self.repo.id,
-                    parent_type="pr" if self._get_pr(number) else "issue",
+                    parent_type=parent_type,
                     parent_id=number,
                 )
                 self._upsert_comment(data)
                 self.counts["comments"] += 1
-                self._store_raw_event("backfill.comment", item)
+                self._store_raw_event("backfill.comment", safe_item)
+            # Commit per page to release privacy locks before the next
+            # pagination fetch and before syncing the next issue/PR number.
+            self.session.commit()
+
+    def _apply_commit_redaction(
+        self, item: dict[str, Any], actor_filter: WithdrawalActorFilter
+    ) -> tuple[dict[str, Any], str, set[str]]:
+        sha = str(item.get("sha") or "")[:64]
+        blocked_ids = actor_filter.blocked_github_ids
+        proven_withdrawn: set[str] = set()
+        proven_allowed: set[str] = set()
+        login_withdrawn: set[str] = set()
+        for role in ("author", "committer"):
+            actor = item.get(role)
+            gh_id = extract_github_user_id(actor)
+            if gh_id is not None:
+                if gh_id in blocked_ids:
+                    proven_withdrawn.add(role)
+                else:
+                    proven_allowed.add(role)
+            elif actor_filter.is_actor_withdrawn(actor):
+                # Prospective redaction only: never feed untrusted-ID login
+                # matches into historical reconciliation or commit clearing.
+                login_withdrawn.add(role)
+        if sha and proven_allowed:
+            self._allowed_commit_roles.setdefault(sha, set()).update(proven_allowed)
+        if sha and proven_withdrawn:
+            self._withdrawn_commit_roles.setdefault(sha, set()).update(proven_withdrawn)
+        effective: set[str] = set(proven_withdrawn) | login_withdrawn
+        if sha:
+            prior_withdrawn = self._withdrawn_commit_roles.get(sha, set())
+            prior_allowed = self._allowed_commit_roles.get(sha, set())
+            for role in prior_withdrawn:
+                if (
+                    extract_github_user_id(item.get(role)) is None
+                    and role not in prior_allowed
+                ):
+                    effective.add(role)
+            contradictions = proven_withdrawn & prior_allowed
+            if contradictions:
+                logger.warning(
+                    "contradictory commit actor IDs detected (sha_prefix=%s, roles=%s)",
+                    sha[:12],
+                    ",".join(sorted(contradictions)),
+                )
+        return redact_commit_roles(item, effective), sha, proven_withdrawn
+
+    def _reconcile_withdrawn_commit_records(
+        self, sha_roles: dict[str, set[str]], blocked_ids: set[int]
+    ) -> None:
+        if not sha_roles:
+            return
+        all_shas = sorted(sha_roles)
+        changed = False
+        sha_json_expr = cast(Any, RawEvent.payload_json)["sha"].as_string()
+        for offset in range(0, len(all_shas), _RECONCILE_SHA_CHUNK_SIZE):
+            chunk = all_shas[offset : offset + _RECONCILE_SHA_CHUNK_SIZE]
+            raw_events = self.session.exec(
+                select(RawEvent)
+                .where(
+                    RawEvent.tenant_id == self.tenant_id,
+                    RawEvent.repo_id == self.repo.id,
+                    RawEvent.event_type == "backfill.commit",
+                    sha_json_expr.in_(chunk),
+                )
+                .order_by(cast(Any, RawEvent.id))
+            ).all()
+            for raw_ev in raw_events:
+                payload = raw_ev.payload_json or {}
+                ev_sha = str(payload.get("sha") or "")[:64]
+                roles = sha_roles.get(ev_sha)
+                if not roles:
+                    continue
+                redact_for_row: set[str] = set()
+                allowed_for_sha = self._allowed_commit_roles.get(ev_sha, set())
+                for role in roles:
+                    ev_id = extract_github_user_id(payload.get(role))
+                    if ev_id is None:
+                        if role not in allowed_for_sha:
+                            redact_for_row.add(role)
+                    elif ev_id in blocked_ids:
+                        redact_for_row.add(role)
+                    else:
+                        self._allowed_commit_roles.setdefault(ev_sha, set()).add(role)
+                        logger.warning(
+                            "preserving distinct commit actor ID during reconciliation "
+                            "(sha_prefix=%s, role=%s)",
+                            ev_sha[:12],
+                            role,
+                        )
+                redacted = strip_raw_commit_metadata(
+                    redact_commit_roles(payload, redact_for_row)
+                )
+                if redacted != payload:
+                    raw_ev.payload_json = redacted
+                    raw_ev.payload_hash = _payload_hash(redacted)
+                    self.session.add(raw_ev)
+                    changed = True
+        if changed:
+            self.session.flush()
+
+        author_shas = sorted(
+            sha
+            for sha, roles in sha_roles.items()
+            if "author" in roles
+            and "author" not in self._allowed_commit_roles.get(sha, set())
+        )
+        commit_changed = False
+        for offset in range(0, len(author_shas), _RECONCILE_SHA_CHUNK_SIZE):
+            chunk = author_shas[offset : offset + _RECONCILE_SHA_CHUNK_SIZE]
+            commits = self.session.exec(
+                select(Commit).where(
+                    Commit.tenant_id == self.tenant_id,
+                    Commit.repo_id == self.repo.id,
+                    cast(Any, Commit.sha).in_(chunk),
+                )
+            ).all()
+            for commit_row in commits:
+                if commit_row.author_login is not None:
+                    commit_row.author_login = None
+                    self.session.add(commit_row)
+                    commit_changed = True
+        if commit_changed:
+            self.session.flush()
+
+    def _collect_proven_withdrawn(
+        self, pages: list[list[dict[str, Any]]], blocked_ids: set[int]
+    ) -> dict[str, set[str]]:
+        proven_map: dict[str, set[str]] = {}
+        for page in pages:
+            for item in page:
+                sha = str(item.get("sha") or "")[:64]
+                if not sha:
+                    continue
+                for role in ("author", "committer"):
+                    gh_id = extract_github_user_id(item.get(role))
+                    if gh_id is None:
+                        continue
+                    if gh_id in blocked_ids:
+                        proven_map.setdefault(sha, set()).add(role)
+                    else:
+                        self._allowed_commit_roles.setdefault(sha, set()).add(role)
+        return proven_map
 
     def _ingest_commits(self, since: datetime) -> None:
-        for page in self.client.paginate(
-            f"/repos/{self.repo.full_name}/commits",
-            params={"since": since.isoformat(), "per_page": 100},
-        ):
+        # Materialize all pages before acquiring tenant/member locks so no
+        # database locks are held across network pagination calls.
+        pages = [
+            list(page)
+            for page in self.client.paginate(
+                f"/repos/{self.repo.full_name}/commits",
+                params={"since": since.isoformat(), "per_page": 100},
+            )
+        ]
+        actor_ids, has_missing_id = _collect_commit_actors(pages)
+        actor_filter = load_withdrawal_actor_filter(
+            self.session,
+            self.tenant_id,
+            actor_ids,
+            include_login_fallback=has_missing_id,
+        )
+        blocked_ids = set(actor_filter.blocked_github_ids)
+        newly_proven = self._collect_proven_withdrawn(pages, blocked_ids)
+        # Reconcile persisted history first so conflicting trusted IDs from
+        # prior runs are recorded before _upsert_commit writes this batch.
+        self._reconcile_withdrawn_commit_records(newly_proven, blocked_ids)
+        for page in pages:
             for item in page:
-                data = normalize_commit(item, tenant_id=self.tenant_id, repo_id=self.repo.id)
+                has_trusted_author = (
+                    extract_github_user_id(item.get("author")) is not None
+                )
+                safe_item, sha, proven_roles = self._apply_commit_redaction(
+                    item, actor_filter
+                )
+                data = normalize_commit(
+                    safe_item, tenant_id=self.tenant_id, repo_id=self.repo.id
+                )
                 if not self._ai_enabled():
                     data["ai_coauthored"] = False
-                self._upsert_commit(data)
+                self._upsert_commit(
+                    data,
+                    has_trusted_author_id=has_trusted_author,
+                    author_redacted="author" in proven_roles,
+                    sha=sha,
+                )
                 if data["ai_coauthored"]:
                     self._apply_trailer_signal(data["sha"])
                 self.counts["commits"] += 1
-                self._store_raw_event("backfill.commit", item)
+                self._store_raw_event("backfill.commit", safe_item)
             self._audit("commits", len(page))
         self._touch_cursor("commits")
 
@@ -306,32 +547,58 @@ class BackfillService:
         if pr is None:
             return
         size_fetch = getattr(self.client, "pull_request_size", None)
-        if size_fetch is not None:
-            size = size_fetch(self.repo.full_name, number)
-            if size:
-                for size_field in ("additions", "deletions"):
-                    value = size.get(size_field)
-                    if isinstance(value, int):
-                        setattr(pr, size_field, value)
-                changed = size.get("changedFiles")
-                if isinstance(changed, int):
-                    pr.changed_files = changed
-                self.session.add(pr)
-                self.session.flush()
+        size = size_fetch(self.repo.full_name, number) if size_fetch is not None else None
+        pages = [
+            list(page)
+            for page in self.client.paginate(
+                f"/repos/{self.repo.full_name}/pulls/{number}/commits",
+                params={"per_page": 100},
+            )
+        ]
+        actor_ids, has_missing_id = _collect_commit_actors(pages)
+        actor_filter = load_withdrawal_actor_filter(
+            self.session,
+            self.tenant_id,
+            actor_ids,
+            include_login_fallback=has_missing_id,
+        )
+        blocked_ids = set(actor_filter.blocked_github_ids)
+        newly_proven = self._collect_proven_withdrawn(pages, blocked_ids)
+        self._reconcile_withdrawn_commit_records(newly_proven, blocked_ids)
+        if size:
+            for size_field in ("additions", "deletions"):
+                value = size.get(size_field)
+                if isinstance(value, int):
+                    setattr(pr, size_field, value)
+            changed = size.get("changedFiles")
+            if isinstance(changed, int):
+                pr.changed_files = changed
+            self.session.add(pr)
+            self.session.flush()
         linked_shas: list[str] = []
         any_trailer = False
-        for page in self.client.paginate(
-            f"/repos/{self.repo.full_name}/pulls/{number}/commits",
-            params={"per_page": 100},
-        ):
+        for page in pages:
             for item in page:
-                data = normalize_commit(item, tenant_id=self.tenant_id, repo_id=self.repo.id)
+                has_trusted_author = (
+                    extract_github_user_id(item.get("author")) is not None
+                )
+                safe_item, sha, proven_roles = self._apply_commit_redaction(
+                    item, actor_filter
+                )
+                data = normalize_commit(
+                    safe_item, tenant_id=self.tenant_id, repo_id=self.repo.id
+                )
                 data["pr_id"] = pr.id
                 if data.get("ai_coauthored"):
                     any_trailer = True
                 if not self._ai_enabled():
                     data["ai_coauthored"] = False
-                self._upsert_commit(data)
+                self._upsert_commit(
+                    data,
+                    has_trusted_author_id=has_trusted_author,
+                    author_redacted="author" in proven_roles,
+                    sha=sha,
+                )
                 linked_shas.append(data["sha"])
                 self.counts["pr_commits_linked"] += 1
         if any_trailer and self._ai_enabled() and not pr.ai_signal:
@@ -361,8 +628,10 @@ class BackfillService:
             self.session.add(pr)
             self.session.flush()
 
-    def _upsert_issue(self, data: dict[str, Any]) -> Issue:
-        if data.get("closed_by_login") is None:
+    def _upsert_issue(
+        self, data: dict[str, Any], *, closed_by_redacted: bool = False
+    ) -> Issue:
+        if not closed_by_redacted and data.get("closed_by_login") is None:
             # Keep closer attribution already recorded from a webhook; the
             # backfill issue list may omit `closed_by`.
             existing = self.session.exec(
@@ -408,14 +677,39 @@ class BackfillService:
             data=data,
         )
 
-    def _upsert_commit(self, data: dict[str, Any]) -> Commit:
-        return _upsert(
-            self.session,
-            Commit,
-            Commit.repo_id == self.repo.id,
-            Commit.sha == data["sha"],
-            data=data,
-        )
+    def _upsert_commit(
+        self,
+        data: dict[str, Any],
+        *,
+        has_trusted_author_id: bool = True,
+        author_redacted: bool = False,
+        sha: str = "",
+    ) -> Commit:
+        target_sha = sha or data["sha"]
+        existing = self.session.exec(
+            select(Commit).where(
+                Commit.repo_id == self.repo.id,
+                Commit.sha == data["sha"],
+            )
+        ).first()
+        if existing is None:
+            existing = Commit(**data)
+            self.session.add(existing)
+            self.session.flush()
+            return existing
+        if (
+            author_redacted
+            and "author" in self._allowed_commit_roles.get(target_sha, set())
+        ) or (not has_trusted_author_id and not author_redacted):
+            # Missing author ID alone must never replace or clear an existing
+            # author_login (including PR-only trusted IDs, absent Git names,
+            # or expired raw history); keep updating all other commit fields.
+            data = {k: v for k, v in data.items() if k != "author_login"}
+        for key, value in data.items():
+            setattr(existing, key, value)
+        self.session.add(existing)
+        self.session.flush()
+        return existing
 
     def _get_pr(self, number: int) -> PullRequest | None:
         return self.session.exec(
@@ -426,14 +720,18 @@ class BackfillService:
         ).first()
 
     def _store_raw_event(self, event_type: str, payload: dict[str, Any]) -> None:
-        clean, _ = strip_payload(payload)
-        encoded = json.dumps(clean, sort_keys=True, separators=(",", ":"), default=str)
+        source = (
+            strip_raw_commit_metadata(payload)
+            if event_type == "backfill.commit"
+            else payload
+        )
+        clean, _ = strip_payload(source)
         event = RawEvent(
             tenant_id=self.tenant_id,
             repo_id=self.repo.id,
             event_type=event_type,
             payload_json=clean,
-            payload_hash=hashlib.sha256(encoded.encode("utf-8")).hexdigest(),
+            payload_hash=_payload_hash(clean),
         )
         self.session.add(event)
 
@@ -459,6 +757,118 @@ class BackfillService:
         cursor.cursor = None
         cursor.last_synced_at = utcnow()
         self.session.add(cursor)
+
+
+def _payload_hash(clean: Any) -> str:
+    encoded = json.dumps(clean, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _collect_issue_actors(
+    items: list[dict[str, Any]],
+) -> tuple[set[int], bool]:
+    github_ids: set[int] = set()
+    has_missing_id = False
+
+    def _visit(actor: Any) -> None:
+        nonlocal has_missing_id
+        if not isinstance(actor, dict):
+            return
+        gh_id = extract_github_user_id(actor)
+        if gh_id is not None:
+            github_ids.add(gh_id)
+        elif actor.get("login"):
+            has_missing_id = True
+
+    for item in items:
+        for field_name in ("user", "closed_by", "assignee"):
+            _visit(item.get(field_name))
+        assignees = item.get("assignees")
+        if isinstance(assignees, list):
+            for entry in assignees:
+                _visit(entry)
+        milestone = item.get("milestone")
+        if isinstance(milestone, dict):
+            _visit(milestone.get("creator"))
+    return github_ids, has_missing_id
+
+
+def _collect_pull_request_actors(
+    items: list[dict[str, Any]],
+) -> tuple[set[int], bool]:
+    github_ids: set[int] = set()
+    has_missing_id = False
+
+    def _visit(actor: Any) -> None:
+        nonlocal has_missing_id
+        if not isinstance(actor, dict):
+            return
+        gh_id = extract_github_user_id(actor)
+        if gh_id is not None:
+            github_ids.add(gh_id)
+        elif actor.get("login"):
+            has_missing_id = True
+
+    for item in items:
+        for field_name in ("user", "merged_by", "closed_by", "assignee"):
+            _visit(item.get(field_name))
+        for list_field in ("assignees", "requested_reviewers"):
+            entries = item.get(list_field)
+            if isinstance(entries, list):
+                for entry in entries:
+                    _visit(entry)
+        for parent_key, actor_key in (
+            ("milestone", "creator"),
+            ("auto_merge", "enabled_by"),
+            ("head", "user"),
+            ("base", "user"),
+        ):
+            parent = item.get(parent_key)
+            if isinstance(parent, dict):
+                _visit(parent.get(actor_key))
+        for branch_key in ("head", "base"):
+            branch = item.get(branch_key)
+            if isinstance(branch, dict):
+                repo = branch.get("repo")
+                if isinstance(repo, dict):
+                    _visit(repo.get("owner"))
+    return github_ids, has_missing_id
+
+
+def _collect_user_actors(
+    items: list[dict[str, Any]],
+) -> tuple[set[int], bool]:
+    github_ids: set[int] = set()
+    has_missing_id = False
+    for item in items:
+        user = item.get("user")
+        if not isinstance(user, dict):
+            continue
+        gh_id = extract_github_user_id(user)
+        if gh_id is not None:
+            github_ids.add(gh_id)
+        elif user.get("login"):
+            has_missing_id = True
+    return github_ids, has_missing_id
+
+
+def _collect_commit_actors(
+    pages: list[list[dict[str, Any]]],
+) -> tuple[set[int], bool]:
+    ids: set[int] = set()
+    has_missing_id = False
+    for page in pages:
+        for item in page:
+            for role in ("author", "committer"):
+                actor = item.get(role)
+                if not isinstance(actor, dict):
+                    continue
+                gh_id = extract_github_user_id(actor)
+                if gh_id is not None:
+                    ids.add(gh_id)
+                elif actor.get("login"):
+                    has_missing_id = True
+    return ids, has_missing_id
 
 
 def _parse(value: str) -> datetime:

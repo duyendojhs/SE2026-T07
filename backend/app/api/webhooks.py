@@ -13,6 +13,12 @@ from app.audit.service import AuditService
 from app.core.config import settings
 from app.github.allowed_endpoints import strip_payload
 from app.github.webhook import verify_signature
+from app.ingestion.privacy import (
+    WithdrawalMarkerKeyError,
+    collect_webhook_actors,
+    load_withdrawal_actor_filter,
+    redact_webhook_actors,
+)
 from app.ingestion.processor import process_raw_event
 from app.ingestion.queue import enqueue_webhook_event
 from app.models import Installation, ProcessedDelivery, RawEvent, Repository
@@ -66,7 +72,24 @@ async def github_webhook(
             )
         ).first()
 
-    clean, _ = strip_payload(payload)
+    # Lock tenant and relevant members BEFORE audit advisory locks, and redact
+    # withdrawn actors BEFORE stripping content and hashing RawEvent.
+    github_ids, has_missing_id = collect_webhook_actors(payload)
+    try:
+        actor_filter = load_withdrawal_actor_filter(
+            session,
+            installation.tenant_id,
+            github_ids,
+            include_login_fallback=has_missing_id,
+        )
+    except WithdrawalMarkerKeyError as exc:
+        session.rollback()
+        raise HTTPException(
+            status_code=503,
+            detail="withdrawal marker key configuration is unavailable",
+        ) from exc
+    safe_payload = redact_webhook_actors(payload, actor_filter)
+    clean, _ = strip_payload(safe_payload)
     encoded = json.dumps(clean, sort_keys=True, separators=(",", ":"), default=str)
     event = RawEvent(
         tenant_id=installation.tenant_id,
