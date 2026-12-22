@@ -70,10 +70,12 @@ PULSE_RETENTION_DAYS = 90
 AGGREGATE_RETENTION_DAYS = 365
 METADATA_ANONYMIZE_DAYS = 365
 INGESTION_CONSENT_SCOPE = SCOPE_INGESTION
-_PURGE_EVIDENCE_EVENT_TYPES = (
+_WEBHOOK_EVIDENCE_EVENT_TYPES = (
     "issues",
-    "backfill.issue",
     "pull_request",
+)
+_BACKFILL_EVIDENCE_EVENT_TYPES = (
+    "backfill.issue",
     "backfill.pull_request",
     "backfill.review",
     "backfill.comment",
@@ -153,9 +155,13 @@ def _record_single_role(
     mapping: dict[tuple[uuid.UUID, Any], _RoleOwner],
     key: tuple[uuid.UUID, Any],
     actor: Any,
+    *,
+    pop_if_missing: bool = False,
 ) -> None:
     gh_id = extract_github_user_id(actor)
     if gh_id is None:
+        if pop_if_missing:
+            mapping.pop(key, None)
         return
     norm_login = _norm_evidence_login(actor.get("login")) or ""
     mapping[key] = _RoleOwner(github_id=gh_id, login=norm_login)
@@ -204,10 +210,19 @@ def _collect_member_raw_evidence(
         .where(
             RawEvent.tenant_id == tenant_id,
             cast(Any, RawEvent.repo_id).is_not(None),
-            cast(Any, RawEvent.event_type).in_(_PURGE_EVIDENCE_EVENT_TYPES),
+            or_(
+                cast(Any, RawEvent.event_type).in_(_BACKFILL_EVIDENCE_EVENT_TYPES),
+                and_(
+                    cast(Any, RawEvent.event_type).in_(_WEBHOOK_EVIDENCE_EVENT_TYPES),
+                    cast(Any, RawEvent.processed_at).is_not(None),
+                ),
+            ),
         )
         .order_by(
-            cast(Any, RawEvent.received_at).asc(),
+            func.coalesce(
+                cast(Any, RawEvent.processed_at),
+                cast(Any, RawEvent.received_at),
+            ).asc(),
             cast(Any, RawEvent.id).asc(),
         )
         .execution_options(populate_existing=True)
@@ -229,19 +244,36 @@ def _collect_member_raw_evidence(
                 continue
             issue_key = (repo_id, int(issue["id"]))
             if "user" in issue:
-                _record_single_role(evidence.issue_authors, issue_key, issue.get("user"))
+                _record_single_role(
+                    evidence.issue_authors,
+                    issue_key,
+                    issue.get("user"),
+                    pop_if_missing=True,
+                )
             action = str(payload_json.get("action") or "")
-            if action == "closed" and "sender" in payload_json:
-                sender = payload_json.get("sender")
-                if sender is None or sender == {}:
-                    evidence.issue_closers.pop(issue_key, None)
-                else:
-                    _record_single_role(evidence.issue_closers, issue_key, sender)
+            if action == "closed":
+                if "sender" in payload_json:
+                    _record_single_role(
+                        evidence.issue_closers,
+                        issue_key,
+                        payload_json.get("sender"),
+                        pop_if_missing=True,
+                    )
+                elif "closed_by" in issue:
+                    _record_single_role(
+                        evidence.issue_closers,
+                        issue_key,
+                        issue.get("closed_by"),
+                        pop_if_missing=True,
+                    )
             elif action == "reopened":
                 evidence.issue_closers.pop(issue_key, None)
-            elif isinstance(issue.get("closed_by"), dict) and issue["closed_by"]:
+            elif isinstance(issue.get("closed_by"), dict):
                 _record_single_role(
-                    evidence.issue_closers, issue_key, issue["closed_by"]
+                    evidence.issue_closers,
+                    issue_key,
+                    issue["closed_by"],
+                    pop_if_missing=True,
                 )
             if "assignees" in issue:
                 _record_assignees(
@@ -256,14 +288,17 @@ def _collect_member_raw_evidence(
             issue_key = (repo_id, int(payload_json["id"]))
             if "user" in payload_json:
                 _record_single_role(
-                    evidence.issue_authors, issue_key, payload_json.get("user")
+                    evidence.issue_authors,
+                    issue_key,
+                    payload_json.get("user"),
+                    pop_if_missing=True,
                 )
-            if (
-                isinstance(payload_json.get("closed_by"), dict)
-                and payload_json["closed_by"]
-            ):
+            if isinstance(payload_json.get("closed_by"), dict):
                 _record_single_role(
-                    evidence.issue_closers, issue_key, payload_json["closed_by"]
+                    evidence.issue_closers,
+                    issue_key,
+                    payload_json["closed_by"],
+                    pop_if_missing=True,
                 )
             if "assignees" in payload_json:
                 _record_assignees(
@@ -280,7 +315,10 @@ def _collect_member_raw_evidence(
                 and "user" in pr
             ):
                 _record_single_role(
-                    evidence.pr_authors, (repo_id, int(pr["id"])), pr.get("user")
+                    evidence.pr_authors,
+                    (repo_id, int(pr["id"])),
+                    pr.get("user"),
+                    pop_if_missing=True,
                 )
         elif event_type == "backfill.pull_request":
             if _is_valid_entity_int_id(payload_json.get("id")) and "user" in payload_json:
@@ -288,6 +326,7 @@ def _collect_member_raw_evidence(
                     evidence.pr_authors,
                     (repo_id, int(payload_json["id"])),
                     payload_json.get("user"),
+                    pop_if_missing=True,
                 )
         elif event_type == "backfill.review":
             if _is_valid_entity_int_id(payload_json.get("id")) and "user" in payload_json:
@@ -295,6 +334,7 @@ def _collect_member_raw_evidence(
                     evidence.review_reviewers,
                     (repo_id, int(payload_json["id"])),
                     payload_json.get("user"),
+                    pop_if_missing=True,
                 )
         elif event_type == "backfill.comment":
             if _is_valid_entity_int_id(payload_json.get("id")) and "user" in payload_json:
@@ -302,6 +342,7 @@ def _collect_member_raw_evidence(
                     evidence.comment_authors,
                     (repo_id, int(payload_json["id"])),
                     payload_json.get("user"),
+                    pop_if_missing=True,
                 )
         elif event_type == "backfill.commit":
             sha = payload_json.get("sha")

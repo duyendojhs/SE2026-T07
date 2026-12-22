@@ -420,6 +420,9 @@ def _make_issue_row(
     )
 
 
+_UNSET = object()
+
+
 def _make_raw_issue_event(
     tenant: Tenant,
     repo: Repository,
@@ -432,6 +435,7 @@ def _make_raw_issue_event(
     closed_by: dict[str, object] | None,
     assignees: list[dict[str, object]],
     received_at: datetime | None = None,
+    processed_at: object = _UNSET,
     delivery_id: str = "raw",
 ) -> RawEvent:
     payload: dict[str, object] = {
@@ -450,6 +454,8 @@ def _make_raw_issue_event(
     }
     if sender is not None:
         payload["sender"] = sender
+    ts = received_at or datetime(2026, 10, 1, 12, 0, tzinfo=UTC)
+    effective_processed = ts if processed_at is _UNSET else processed_at
     return RawEvent(
         tenant_id=tenant.id,
         repo_id=repo.id,
@@ -457,7 +463,8 @@ def _make_raw_issue_event(
         event_type="issues",
         payload_json=payload,
         payload_hash=hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest(),
-        received_at=received_at or datetime(2026, 10, 1, 12, 0, tzinfo=UTC),
+        received_at=ts,
+        processed_at=effective_processed,  # type: ignore[arg-type]
     )
 
 
@@ -562,6 +569,40 @@ def test_repeat_withdrawal_preserves_distinct_id_sharing_login(
         )
     )
     session.commit()
+
+    # Queued/unapplied webhook targeting issue 702 must NOT override external 9100's
+    # closer or assignee ownership before it is actually applied.
+    async def queued(*_args: object, **_kwargs: object) -> bool:
+        return True
+
+    monkeypatch.setattr("app.api.webhooks.enqueue_webhook_event", queued)
+    _post_webhook(
+        client,
+        event="issues",
+        delivery_id="queued-702",
+        payload={
+            "action": "closed",
+            "installation": {"id": 9501},
+            "repository": {"id": 9502},
+            "sender": alice,
+            "issue": {
+                "id": 702,
+                "number": 702,
+                "title": "External alice issue",
+                "state": "closed",
+                "user": external_alice,
+                "closed_by": alice,
+                "assignees": [alice, bob],
+            },
+        },
+    )
+    session.expire_all()
+    assert (
+        session.exec(select(RawEvent).where(RawEvent.delivery_id == "queued-702"))
+        .one()
+        .processed_at
+        is None
+    )
 
     assert client.post(f"{_CONSENTS_URL}/a/withdraw").json()["purge"] == "completed"
     session.expire_all()
@@ -811,6 +852,203 @@ def test_repeat_withdrawal_reopened_then_reclosed_by_bob_keeps_bob(
         "bob",
         ["bob"],
     )
+
+
+def test_repeat_withdrawal_respects_replay_order_and_preserves_backfill_evidence(
+    client: TestClient,
+    session: Session,
+    monkeypatch,  # type: ignore[no-untyped-def]
+) -> None:
+    """Replay order uses processed_at for webhooks while keeping backfill.* (processed_at=None)."""
+    tenant, repo, _member = _seed_cycle2_member(client, session, monkeypatch)
+    alice = {"id": 9001, "login": "alice"}
+    external_alice = {"id": 9100, "login": "alice"}
+    bob = {"id": 9002, "login": "bob"}
+    t0 = datetime(2026, 10, 1, 10, 0, tzinfo=UTC)
+
+    # Issue 961: older webhook (received t0) replayed AFTER newer webhook (t0+10m).
+    # Actual normalized state matches the replayed webhook (external closer & assignees).
+    session.add(
+        _make_issue_row(
+            tenant,
+            repo,
+            github_id=961,
+            number=961,
+            author_login="alice",
+            closed_by_login="alice",
+            assignee_logins=["alice", "bob"],
+        )
+    )
+    session.add_all(
+        [
+            _make_raw_issue_event(
+                tenant,
+                repo,
+                issue_id=961,
+                number=961,
+                action="closed",
+                sender=external_alice,
+                user=external_alice,
+                closed_by=external_alice,
+                assignees=[external_alice, bob],
+                received_at=t0,
+                processed_at=t0 + timedelta(minutes=20),
+                delivery_id="replay-older-applied-last",
+            ),
+            _make_raw_issue_event(
+                tenant,
+                repo,
+                issue_id=961,
+                number=961,
+                action="closed",
+                sender=alice,
+                user=alice,
+                closed_by=alice,
+                assignees=[alice, bob],
+                received_at=t0 + timedelta(minutes=10),
+                processed_at=t0 + timedelta(minutes=10),
+                delivery_id="replay-newer-applied-first",
+            ),
+        ]
+    )
+
+    # Issue 962: backfill.issue (processed_at=None) must still be honored.
+    session.add(
+        _make_issue_row(
+            tenant,
+            repo,
+            github_id=962,
+            number=962,
+            author_login="alice",
+            closed_by_login="alice",
+            assignee_logins=["alice", "bob"],
+        )
+    )
+    bf_payload = {
+        "id": 962,
+        "number": 962,
+        "title": "Backfill issue",
+        "state": "closed",
+        "user": alice,
+        "closed_by": alice,
+        "assignees": [alice, bob],
+    }
+    session.add(
+        RawEvent(
+            tenant_id=tenant.id,
+            repo_id=repo.id,
+            event_type="backfill.issue",
+            payload_json=bf_payload,
+            payload_hash=hashlib.sha256(
+                json.dumps(bf_payload, sort_keys=True).encode()
+            ).hexdigest(),
+            received_at=t0 + timedelta(minutes=5),
+            processed_at=None,
+        )
+    )
+
+    # Issue 963: later applied webhook with ID-less sender clears stale closer ownership
+    # from the prior trusted event so an unrelated closer is not wrongly attributed.
+    session.add(
+        _make_issue_row(
+            tenant,
+            repo,
+            github_id=963,
+            number=963,
+            author_login="alice",
+            closed_by_login="alice",
+            assignee_logins=["alice", "bob"],
+        )
+    )
+    session.add_all(
+        [
+            _make_raw_issue_event(
+                tenant,
+                repo,
+                issue_id=963,
+                number=963,
+                action="closed",
+                sender=alice,
+                user=alice,
+                closed_by=alice,
+                assignees=[alice, bob],
+                received_at=t0,
+                processed_at=t0,
+                delivery_id="stale-closer-1",
+            ),
+            _make_raw_issue_event(
+                tenant,
+                repo,
+                issue_id=963,
+                number=963,
+                action="closed",
+                sender={"login": "alice"},
+                user=alice,
+                closed_by={"login": "alice"},
+                assignees=[alice, bob],
+                received_at=t0 + timedelta(minutes=5),
+                processed_at=t0 + timedelta(minutes=5),
+                delivery_id="stale-closer-2-no-id",
+            ),
+        ]
+    )
+
+    # Issue 964: unapplied webhook (processed_at=None) must be ignored completely.
+    session.add(
+        _make_issue_row(
+            tenant,
+            repo,
+            github_id=964,
+            number=964,
+            author_login="alice",
+            closed_by_login="alice",
+            assignee_logins=["alice", "bob"],
+        )
+    )
+    session.add(
+        _make_raw_issue_event(
+            tenant,
+            repo,
+            issue_id=964,
+            number=964,
+            action="closed",
+            sender=alice,
+            user=alice,
+            closed_by=alice,
+            assignees=[alice, bob],
+            received_at=t0 + timedelta(minutes=15),
+            processed_at=None,
+            delivery_id="unapplied-964",
+        )
+    )
+    session.commit()
+
+    assert client.post(f"{_CONSENTS_URL}/a/withdraw").json()["purge"] == "completed"
+    session.expire_all()
+    by_id = {
+        row.github_id: row
+        for row in session.exec(select(Issue).where(Issue.tenant_id == tenant.id)).all()
+    }
+    assert (
+        by_id[961].author_login,
+        by_id[961].closed_by_login,
+        by_id[961].assignee_logins,
+    ) == ("alice", "alice", ["alice", "bob"])
+    assert (
+        by_id[962].author_login,
+        by_id[962].closed_by_login,
+        by_id[962].assignee_logins,
+    ) == (None, None, ["bob"])
+    assert (
+        by_id[963].author_login,
+        by_id[963].closed_by_login,
+        by_id[963].assignee_logins,
+    ) == (None, "alice", ["bob"])
+    assert (
+        by_id[964].author_login,
+        by_id[964].closed_by_login,
+        by_id[964].assignee_logins,
+    ) == ("alice", "alice", ["alice", "bob"])
 
 
 @pytest.mark.parametrize("mode", ["expired_31d", "missing_raw", "missing_id_only"])
