@@ -9,6 +9,8 @@ deployment/rollback procedures for `scope_item = "ingestion"` records.
 Schema history:
 - `c4d5e6f7a8b9` (`consents.purged_at`, parent `a3b4c5d6e7f8`)
 - `d5e6f7a8b9c0` (`consents.legacy_unreconciled`, parent `c4d5e6f7a8b9`)
+- `e6f7a8b9c0d1` (merge consent lifecycle and audit chain heads)
+- `f7a8b9c0d1e2` (`withdrawal_login_markers`, parent `e6f7a8b9c0d1`)
 
 ## 1. Consent States & Transitions (`scope_item = "ingestion"`)
 
@@ -70,11 +72,35 @@ ordering, or missing data, and no destructive cleanup runs inside DDL.
   safely across `a3b4c5d6e7f8`, `c4d5e6f7a8b9`, and `d5e6f7a8b9c0`. Output is
   aggregate integer counts only (no member IDs, tenant IDs, logins, display
   names, or resource strings).
-- **Preflight gate (`check_legacy_withdrawal_rollout` / `python -m app.consents.preflight --require-migrated`):**
+- **Preflight gate (`check_legacy_withdrawal_rollout` / `python -m app.consents.preflight --require-migrated --require-marker-key`):**
   Exits `2` (blocking `backend/entrypoint.sh` before `uvicorn` starts) when
-  required columns are missing, invalid consent states exist, or
-  `legacy_unreconciled_rows > 0`. Ordinary runtime multiple pending rows do not
-  block backend startup or restart.
+  required columns/tables are missing, invalid consent states exist,
+  `legacy_unreconciled_rows > 0`, or the dedicated withdrawal marker HMAC key
+  ring is missing/invalid/mismatched (even when `withdrawal_login_markers` is
+  empty). `WorkerSettings.on_startup` runs the same
+  `verify_runtime_marker_key_readiness` check before processing jobs.
+  Ordinary runtime multiple pending rows do not block backend startup or
+  restart.
+
+### Shared HMAC Key Provisioning & Rotation (Backend + Worker)
+
+- Provision the same `WITHDRAWAL_MARKER_HMAC_SECRET`,
+  `WITHDRAWAL_MARKER_KEY_ID`, and `WITHDRAWAL_MARKER_PREVIOUS_SECRETS` to both
+  `backend` and `worker` from the same secret manager/environment source (see
+  `.env.example`, `compose.yml`, and `compose.coolify.yml`).
+- Never reuse `AUDIT_HMAC_SECRET` or `SESSION_SECRET`; validation rejects
+  reused values with static secret-free diagnostic codes.
+- Verify backend and worker parity by comparing the non-secret
+  `active_key_fingerprint` emitted in preflight JSON and worker startup logs
+  (never log raw secrets).
+- During rotation, move the prior secret under its existing `key_id` into
+  `WITHDRAWAL_MARKER_PREVIOUS_SECRETS`, set a new `key_id` and secret as
+  active, restart both services, and retain every `key_id` referenced by active
+  marker rows. Never overwrite an existing active or retired `key_id` with
+  different secret bytes.
+- Recording a member's consent withdrawal remains committed even if an inline
+  purge cannot execute due to marker key unavailability; the response reports
+  `purge: "pending_unavailable"` instead of falsely claiming `"completed"`.
 
 ## 4. Operator Reconciliation Dispositions
 
@@ -127,16 +153,20 @@ Retry behavior:
    (zero PII) and archive the JSON counts.
 4. **Isolate queued legacy Redis jobs:** Inspect and quarantine pending
    `purge:*` jobs before upgrading.
-5. **Apply migrations:** Run `alembic upgrade head` (`-> d5e6f7a8b9c0`) with
+5. **Apply migrations:** Run `alembic upgrade head` (`-> f7a8b9c0d1e2`) with
    API and worker stopped.
 6. **Reconcile unresolved legacy rows:** Resolve each flagged row with
    `reconcile_legacy_withdrawal` until
-   `python -m app.consents.preflight --require-migrated` exits `0`.
+   `python -m app.consents.preflight --require-migrated --require-marker-key` exits `0`.
 7. **Activate services:** Start `backend` (entrypoint runs
-   `preflight --require-migrated` before `uvicorn`), then start `worker`.
+   `preflight --require-migrated --require-marker-key` before `uvicorn`), then
+   start `worker` (`WorkerSettings.on_startup` validates the same key ring and
+   logs the non-secret `active_key_fingerprint`).
 8. **Post-upgrade checks:** Verify `/health`, confirm `preflight` exits `0`,
-   run `AuditService.verify` on affected tenants, and alert on any non-zero
-   `skipped_ambiguous` or `skipped_ambiguous_legacy` results.
+   confirm backend and worker report identical non-secret
+   `active_key_fingerprint` values, run `AuditService.verify` on affected
+   tenants, and alert on any non-zero `skipped_ambiguous`,
+   `skipped_ambiguous_legacy`, or `pending_unavailable` results.
 
 **Rollback:**
 - **Preferred (app-only):** Roll back API and worker images while leaving

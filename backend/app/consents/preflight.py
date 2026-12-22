@@ -32,6 +32,14 @@ def main(argv: list[str] | None = None) -> int:
             "withdrawal_login_markers is missing."
         ),
     )
+    parser.add_argument(
+        "--require-marker-key",
+        action="store_true",
+        help=(
+            "Fail if WITHDRAWAL_MARKER_HMAC_SECRET is missing or invalid even "
+            "when withdrawal_login_markers is empty."
+        ),
+    )
     args = parser.parse_args(argv)
     with Session(engine) as session:
         report = check_legacy_withdrawal_rollout(
@@ -54,7 +62,9 @@ def main(argv: list[str] | None = None) -> int:
                 }
                 report["status"] = "blocked"
             else:
-                marker_report = check_withdrawal_marker_key_integrity(session)
+                marker_report = check_withdrawal_marker_key_integrity(
+                    session, require_active_key=args.require_marker_key
+                )
                 report["withdrawal_markers"] = marker_report
                 if marker_report["status"] != "pass":
                     report["status"] = "blocked"

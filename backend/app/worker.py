@@ -16,6 +16,7 @@ from sqlmodel import Session, select
 
 from app.core.config import settings
 from app.db import engine
+from app.ingestion.privacy import verify_runtime_marker_key_readiness
 from app.ingestion.processor import process_raw_event
 from app.ingestion.queue import enqueue_tenant_rules
 from app.ingestion.retention import execute_member_purge, run_retention
@@ -114,6 +115,13 @@ async def run_retention_job(ctx: dict[str, Any]) -> dict[str, int]:
         return run_retention(session)
 
 
+async def verify_worker_marker_key_startup(ctx: dict[str, Any]) -> None:
+    """Fail fast on worker boot if the marker HMAC key ring is not ready."""
+    del ctx
+    with Session(engine) as session:
+        verify_runtime_marker_key_readiness(session)
+
+
 class WorkerSettings:
     functions: ClassVar[list[Any]] = [
         process_webhook_event,
@@ -122,6 +130,7 @@ class WorkerSettings:
         purge_member_job,
         run_retention_job,
     ]
+    on_startup: ClassVar[Any] = verify_worker_marker_key_startup
     cron_jobs: ClassVar[list[Any]] = [
         cron(run_retention_job, hour=3, minute=17, unique=True),
         cron(run_rules_sweep, minute=0, unique=True),

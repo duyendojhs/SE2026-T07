@@ -384,6 +384,157 @@ def test_preflight_cli_preserves_empty_schema_without_marker_secret(
         assert strict["status"] == "blocked"
 
 
+def test_shared_secret_reuse_rejected_without_secret_leaks(
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.ERROR)
+    for shared_value in (settings.audit_hmac_secret, settings.session_secret):
+        _set_keys(monkeypatch, secret=shared_value, key_id="v1", previous=None)
+        with pytest.raises(WithdrawalMarkerKeyError):
+            active_withdrawal_marker_key()
+        report = check_withdrawal_marker_key_integrity(session, require_active_key=True)
+        assert report["status"] == "blocked"
+        assert "current_secret_reuses_shared_secret" in report["key_ring_errors"]
+        assert shared_value not in json.dumps(report) + caplog.text
+
+    _set_keys(
+        monkeypatch,
+        secret=KEY_V2,
+        key_id="v2",
+        previous=json.dumps({"v1": settings.audit_hmac_secret}),
+    )
+    prev_report = check_withdrawal_marker_key_integrity(session)
+    assert prev_report["status"] == "blocked"
+    assert "previous_secret_reuses_shared_secret" in prev_report["key_ring_errors"]
+    assert settings.audit_hmac_secret not in json.dumps(prev_report) + caplog.text
+
+
+def test_backend_preflight_and_worker_startup_enforce_marker_key_on_empty_table(
+    engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import asyncio
+
+    from app import worker as worker_module
+
+    monkeypatch.setattr(preflight, "engine", engine)
+    monkeypatch.setattr(worker_module, "engine", engine)
+    assert worker_module.WorkerSettings.on_startup is worker_module.verify_worker_marker_key_startup
+
+    # Empty table + missing key: --require-marker-key blocks both backend and worker.
+    _set_keys(monkeypatch, secret=None, key_id="v1", previous=None)
+    rc_missing = preflight.main(["--require-migrated", "--require-marker-key"])
+    out_missing = json.loads(capsys.readouterr().out)
+    assert rc_missing == 2
+    assert out_missing["status"] == "blocked"
+    assert out_missing["withdrawal_markers"]["active_key_configured"] is False
+    assert out_missing["withdrawal_markers"]["active_key_fingerprint"] is None
+    with pytest.raises(WithdrawalMarkerKeyError, match="active_key_missing"):
+        asyncio.run(worker_module.verify_worker_marker_key_startup({}))
+
+    # Empty table + valid dedicated key: both pass with matching non-secret fingerprint.
+    _set_keys(monkeypatch, secret=KEY_V1, key_id="v1", previous=None)
+    caplog.set_level(logging.INFO)
+    rc_ok = preflight.main(["--require-migrated", "--require-marker-key"])
+    out_ok = json.loads(capsys.readouterr().out)
+    assert rc_ok == 0
+    assert out_ok["status"] == "pass"
+    wm = out_ok["withdrawal_markers"]
+    expected_fp = compute_marker_key_fingerprint(KEY_V1.encode())
+    assert wm["active_key_id"] == "v1"
+    assert wm["active_key_fingerprint"] == expected_fp
+    assert KEY_V1 not in json.dumps(out_ok)
+
+    asyncio.run(worker_module.verify_worker_marker_key_startup({}))
+    assert expected_fp in caplog.text
+    assert KEY_V1 not in caplog.text
+
+    # Seed an active marker under KEY_V1, then boot worker with a diverged secret KEY_V2.
+    with Session(engine) as s:
+        tenant, member, consent = _seed_tenant_member_consent(s, slug="parity-t")
+        s.add(
+            WithdrawalLoginMarker(
+                tenant_id=tenant.id,
+                member_id=member.id,
+                source_consent_id=consent.id,
+                source_consent_scope="ingestion",
+                key_id="v1",
+                key_fingerprint=expected_fp,
+                login_hmac=compute_login_marker_hmac(KEY_V1.encode(), tenant.id, "alice"),
+            )
+        )
+        s.commit()
+
+    _set_keys(monkeypatch, secret=KEY_V2, key_id="v1", previous=None)
+    with pytest.raises(WithdrawalMarkerKeyError, match="mismatched_marker_key_fingerprints"):
+        asyncio.run(worker_module.verify_worker_marker_key_startup({}))
+    assert KEY_V2 not in caplog.text
+
+
+def test_withdraw_commits_independently_when_inline_purge_lacks_marker_key(
+    client: Any,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sqlmodel import select
+
+    from app.auth.session import SessionData, create_session_token
+    from app.models import AuditLog
+
+    tenant, member, _consent = _seed_tenant_member_consent(
+        session, slug="withdraw-indep", github_id=8801, login="alice"
+    )
+    token = create_session_token(
+        SessionData(
+            github_id=8801,
+            login="alice",
+            tenant_slug=tenant.slug,
+            role="owner",
+        )
+    )
+    client.cookies.set(settings.session_cookie_name, token)
+
+    async def redis_down(*args: Any, **kwargs: Any) -> bool:
+        return False
+
+    monkeypatch.setattr("app.api.consents.enqueue_member_purge", redis_down)
+    _set_keys(monkeypatch, secret=None, key_id="v1", previous=None)
+
+    resp = client.post(f"/api/v1/tenants/{tenant.slug}/me/consents/a/withdraw")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["granted"] is False
+    assert body["changed"] is True
+    assert body["withdrawn_at"] is not None
+    assert body["purge"] == "pending_unavailable"
+
+    session.expire_all()
+    m_after = session.get(Member, member.id)
+    assert m_after is not None and m_after.login == "alice"
+    consent_rows = session.exec(
+        select(Consent).where(Consent.member_id == member.id)
+    ).all()
+    assert len(consent_rows) == 1
+    assert consent_rows[0].withdrawn_at is not None
+    assert consent_rows[0].purged_at is None
+    assert session.exec(select(WithdrawalLoginMarker)).all() == []
+    assert (
+        len(
+            session.exec(
+                select(AuditLog).where(
+                    AuditLog.tenant_id == tenant.id,
+                    AuditLog.action == "consent.withdrawn",
+                )
+            ).all()
+        )
+        == 1
+    )
+
+
 @pytest.mark.parametrize(
     ("previous", "expected_code"),
     [

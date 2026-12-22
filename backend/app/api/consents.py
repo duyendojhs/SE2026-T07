@@ -10,6 +10,7 @@ Scopes accept canonical names and brief item aliases (a/b/c).
 
 from __future__ import annotations
 
+import logging
 import uuid
 from typing import Any
 
@@ -33,6 +34,7 @@ from app.consents.service import (
     resolve_scope,
     withdraw_consent,
 )
+from app.ingestion.privacy import WithdrawalMarkerKeyError
 from app.ingestion.queue import enqueue_member_purge
 from app.ingestion.retention import (
     execute_member_purge,
@@ -43,6 +45,7 @@ from app.models import Member, Tenant
 from app.rules.runner import execute_rules
 
 router = APIRouter(prefix="/api/v1/tenants/{slug}", tags=["consents"])
+logger = logging.getLogger(__name__)
 
 
 class ConsentRequest(BaseModel):
@@ -168,20 +171,27 @@ async def withdraw_my_consent(
         if scheduled:
             response["purge"] = "scheduled"
         else:
-            purge_status, _counts = execute_member_purge(
-                session,
-                tenant_id=tenant_id,
-                member_id=member_id,
-                expected_withdrawn_consent_id=consent.id,
-                require_withdrawn_ingestion=True,
-                allow_multiple_pending=True,
-            )
-            response["purge"] = (
-                "completed"
-                if purge_status == "purged"
-                else "already_purged"
-                if purge_status == "skipped_already_purged"
-                else purge_status
-            )
+            try:
+                purge_status, _counts = execute_member_purge(
+                    session,
+                    tenant_id=tenant_id,
+                    member_id=member_id,
+                    expected_withdrawn_consent_id=consent.id,
+                    require_withdrawn_ingestion=True,
+                    allow_multiple_pending=True,
+                )
+            except WithdrawalMarkerKeyError:
+                logger.error(
+                    "inline member purge pending due to unavailable withdrawal marker key configuration"
+                )
+                response["purge"] = "pending_unavailable"
+            else:
+                response["purge"] = (
+                    "completed"
+                    if purge_status == "purged"
+                    else "already_purged"
+                    if purge_status == "skipped_already_purged"
+                    else purge_status
+                )
     invalidate_dashboard_cache(tenant_id)
     return response

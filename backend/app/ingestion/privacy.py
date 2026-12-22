@@ -118,6 +118,11 @@ def _parse_marker_key_ring() -> tuple[dict[str, bytes], dict[str, str], list[str
             else:
                 if len(secret_bytes) < _MIN_MARKER_SECRET_LEN:
                     errors.append("current_secret_too_short")
+                elif current_secret in {
+                    settings.audit_hmac_secret,
+                    settings.session_secret,
+                }:
+                    errors.append("current_secret_reuses_shared_secret")
                 else:
                     ring[current_key_id] = secret_bytes
                     fingerprints[current_key_id] = compute_marker_key_fingerprint(
@@ -158,6 +163,12 @@ def _parse_marker_key_ring() -> tuple[dict[str, bytes], dict[str, str], list[str
                     continue
                 if len(secret_bytes) < _MIN_MARKER_SECRET_LEN:
                     errors.append("previous_secret_too_short")
+                    continue
+                if secret_val in {
+                    settings.audit_hmac_secret,
+                    settings.session_secret,
+                }:
+                    errors.append("previous_secret_reuses_shared_secret")
                     continue
                 ring[key_id] = secret_bytes
                 fingerprints[key_id] = compute_marker_key_fingerprint(secret_bytes)
@@ -240,6 +251,8 @@ def check_withdrawal_marker_key_integrity(
         and active_key_id in fps
         and not errors
     )
+    active_key_fp = fps[active_key_id] if active_key_configured else None
+    safe_active_key_id = active_key_id if active_key_configured else None
 
     missing_key_ids: set[str] = set()
     mismatched_key_ids: set[str] = set()
@@ -275,6 +288,8 @@ def check_withdrawal_marker_key_integrity(
     return {
         "status": "blocked" if blocking else "pass",
         "active_key_configured": active_key_configured,
+        "active_key_id": safe_active_key_id,
+        "active_key_fingerprint": active_key_fp,
         "key_ring_error_count": len(errors),
         "key_ring_errors": sorted(set(errors)),
         "missing_key_ids": sorted(missing_key_ids),
@@ -282,3 +297,37 @@ def check_withdrawal_marker_key_integrity(
         "active_distinct_keys": len(active_rows),
         "retired_distinct_keys": len(retired_rows),
     }
+
+
+def verify_runtime_marker_key_readiness(session: Session) -> dict[str, Any]:
+    """Fail-closed startup check shared by backend preflight and ARQ worker.
+
+    Requires a valid dedicated active key (even when the table is empty) and
+    validates every active/retired marker row against the loaded key ring.
+    Raises ``WithdrawalMarkerKeyError`` with static diagnostic codes only.
+    """
+    report = check_withdrawal_marker_key_integrity(session, require_active_key=True)
+    if report["status"] != "pass":
+        reasons: list[str] = list(report["key_ring_errors"])
+        if not report["active_key_configured"] and not reasons:
+            reasons.append("active_key_missing")
+        if report["missing_key_ids"]:
+            reasons.append("missing_active_marker_keys")
+        if report["mismatched_key_ids"]:
+            reasons.append("mismatched_marker_key_fingerprints")
+        logger.error(
+            "withdrawal marker key readiness failed (codes=%s)",
+            ",".join(sorted(set(reasons))),
+        )
+        raise WithdrawalMarkerKeyError(
+            "withdrawal marker key readiness failed: "
+            + ",".join(sorted(set(reasons)))
+        )
+    logger.info(
+        "withdrawal marker key readiness passed (key_id=%s, fingerprint=%s, active_keys=%d, retired_keys=%d)",
+        report["active_key_id"],
+        report["active_key_fingerprint"],
+        report["active_distinct_keys"],
+        report["retired_distinct_keys"],
+    )
+    return report
