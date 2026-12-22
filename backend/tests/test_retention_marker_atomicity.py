@@ -605,3 +605,441 @@ def test_pg_sweep_persists_marker_atomically_and_respects_regrant(
             eng.dispose()
         if created:
             _drop_db(parent_url, db_name)
+
+
+def _create_isolated_pg_db(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prefix: str
+) -> tuple[URL, str, Engine]:
+    parent_url_str = settings.database_url
+    if not parent_url_str.startswith("postgresql"):
+        pytest.skip("PostgreSQL DATABASE_URL not configured")
+    parent_url = make_url(parent_url_str)
+    probe = create_engine(parent_url, poolclass=NullPool, pool_pre_ping=True)
+    try:
+        with probe.connect() as conn:
+            conn.execute(text("SELECT 1"))
+    except OperationalError:
+        pytest.skip("PostgreSQL is not reachable")
+    finally:
+        probe.dispose()
+
+    db_name = f"{prefix}_{uuid.uuid4().hex[:12]}"
+    isolated_url = parent_url.set(database=db_name).render_as_string(hide_password=False)
+    admin = create_engine(parent_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
+    try:
+        with admin.connect() as conn:
+            conn.execute(text(f'CREATE DATABASE "{db_name}"'))
+    finally:
+        admin.dispose()
+
+    try:
+        monkeypatch.setattr(settings, "database_url", isolated_url)
+        monkeypatch.setenv("DATABASE_URL", isolated_url)
+        monkeypatch.setattr(settings, "audit_checkpoint_path", str(tmp_path))
+        cfg = Config()
+        cfg.set_main_option(
+            "script_location", str(Path(__file__).resolve().parents[1] / "alembic")
+        )
+        command.upgrade(cfg, "head")
+        eng = create_engine(
+            isolated_url, pool_size=6, max_overflow=0, pool_pre_ping=True
+        )
+        with eng.connect() as check_conn:
+            active_db = str(
+                check_conn.execute(text("SELECT current_database()")).scalar_one()
+            )
+        if active_db != db_name:
+            eng.dispose()
+            raise RuntimeError(f"expected isolated DB {db_name!r}, got {active_db!r}")
+        return parent_url, db_name, eng
+    except Exception:
+        _drop_db(parent_url, db_name)
+        raise
+
+
+def _wait_for_pg_blocker(engine: Engine, blocking_pid: int, future: Any) -> bool:
+    import time
+
+    deadline = time.monotonic() + 5.0
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as observer:
+        while time.monotonic() < deadline:
+            blocked = observer.execute(
+                text(
+                    "SELECT pid FROM pg_stat_activity "
+                    "WHERE datname = current_database() "
+                    "AND wait_event_type = 'Lock' "
+                    "AND :pid = ANY(pg_blocking_pids(pid))"
+                ),
+                {"pid": blocking_pid},
+            ).fetchone()
+            if blocked is not None:
+                return True
+            if future.done():
+                return False
+            time.sleep(0.015)
+    return False
+
+
+def _seed_two_tenants_withdrawn(
+    eng: Engine,
+) -> list[tuple[uuid.UUID, uuid.UUID, uuid.UUID]]:
+    out: list[tuple[uuid.UUID, uuid.UUID, uuid.UUID]] = []
+    with Session(eng) as s:
+        for i in range(2):
+            t, m = _seed_member_with_issue(
+                s,
+                slug=f"r1-tenant-{i}-{uuid.uuid4().hex[:6]}",
+                github_id=700 + i,
+                login="alice",
+                repo_github_id=7000 + i,
+                issue_github_id=8000 + i,
+            )
+            grant_consent(s, t.id, m.id, SCOPE_INGESTION)
+            c, _ = withdraw_consent(s, t.id, m.id, SCOPE_INGESTION)
+            assert c is not None
+            out.append((t.id, m.id, c.id))
+            s.commit()
+    return out
+
+
+def test_pg_marker_key_registration_serializes_conflicting_first_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Concurrent cross-tenant first-writes with same key_id and different secrets cannot split."""
+    import threading
+
+    from app.ingestion.privacy import verify_runtime_marker_key_readiness
+
+    parent_url, db_name, eng = _create_isolated_pg_db(tmp_path, monkeypatch, "test_r1_split")
+    tls = threading.local()
+    orig_active_key = retention_module.active_withdrawal_marker_key
+
+    def _per_thread_key() -> tuple[str, bytes]:
+        return tls.pair  # type: ignore[no-any-return]
+
+    try:
+        rows = _seed_two_tenants_withdrawn(eng)
+        (t0, m0, c0), (t1, m1, c1) = rows
+        secret0 = "0" * 32
+        secret1 = "1" * 32
+        fp0 = compute_marker_key_fingerprint(secret0.encode("utf-8"))
+        monkeypatch.setattr(
+            retention_module, "active_withdrawal_marker_key", _per_thread_key
+        )
+
+        with Session(eng) as s0, ThreadPoolExecutor(max_workers=1) as pool:
+            tls.pair = ("v1", secret0.encode("utf-8"))
+            s0.execute(text("SET LOCAL lock_timeout = '6s'"))
+            pid0 = int(s0.execute(text("SELECT pg_backend_pid()")).scalar_one())
+            st0, _ = execute_member_purge(
+                s0,
+                tenant_id=t0,
+                member_id=m0,
+                expected_withdrawn_consent_id=c0,
+                require_withdrawn_ingestion=True,
+                commit=False,
+            )
+            assert st0 == "purged"
+
+            def writer1() -> tuple[str, dict[str, int]]:
+                tls.pair = ("v1", secret1.encode("utf-8"))
+                with Session(eng) as s1:
+                    s1.execute(text("SET LOCAL lock_timeout = '6s'"))
+                    return execute_member_purge(
+                        s1,
+                        tenant_id=t1,
+                        member_id=m1,
+                        expected_withdrawn_consent_id=c1,
+                        require_withdrawn_ingestion=True,
+                        commit=True,
+                    )
+
+            f1 = pool.submit(writer1)
+            blocked = _wait_for_pg_blocker(eng, pid0, f1)
+            s0.commit()
+
+            with pytest.raises(WithdrawalMarkerKeyError, match="mismatch"):
+                f1.result(timeout=10)
+
+        assert blocked is True
+        monkeypatch.setattr(
+            retention_module, "active_withdrawal_marker_key", orig_active_key
+        )
+
+        with Session(eng) as chk:
+            markers = chk.exec(select(WithdrawalLoginMarker)).all()
+            assert len(markers) == 1
+            assert markers[0].tenant_id == t0
+            assert markers[0].key_id == "v1"
+            assert markers[0].key_fingerprint == fp0
+
+            m0_row = chk.get(Member, m0)
+            m1_row = chk.get(Member, m1)
+            c0_row = chk.get(Consent, c0)
+            c1_row = chk.get(Consent, c1)
+            assert m0_row is not None and m0_row.login.startswith("withdrawn-")
+            assert m1_row is not None and m1_row.login == "alice" and m1_row.active is True
+            assert c0_row is not None and c0_row.purged_at is not None
+            assert c1_row is not None and c1_row.purged_at is None
+
+            audits_t0 = chk.exec(
+                select(AuditLog).where(
+                    AuditLog.tenant_id == t0,
+                    AuditLog.action == "member.personal_data_purged",
+                )
+            ).all()
+            audits_t1 = chk.exec(
+                select(AuditLog).where(
+                    AuditLog.tenant_id == t1,
+                    AuditLog.action == "member.personal_data_purged",
+                )
+            ).all()
+            assert len(audits_t0) == 1
+            assert audits_t1 == []
+            assert AuditService().verify(chk, tenant_id=t0)["valid"] is True
+
+            _set_marker_key(monkeypatch, secret=secret0, key_id="v1")
+            assert verify_runtime_marker_key_readiness(chk)["status"] == "pass"
+
+            _set_marker_key(monkeypatch, secret=secret1, key_id="v1")
+            with pytest.raises(WithdrawalMarkerKeyError, match="mismatch"):
+                verify_runtime_marker_key_readiness(chk)
+    finally:
+        eng.dispose()
+        _drop_db(parent_url, db_name)
+
+
+def test_pg_marker_key_registration_allows_matching_concurrent_first_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Concurrent cross-tenant first-writes with matching key_id and secret both commit."""
+    parent_url, db_name, eng = _create_isolated_pg_db(tmp_path, monkeypatch, "test_r1_match")
+    secret = "m" * 32
+    expected_fp = compute_marker_key_fingerprint(secret.encode("utf-8"))
+    _set_marker_key(monkeypatch, secret=secret, key_id="v1")
+    try:
+        (t0, m0, c0), (t1, m1, c1) = _seed_two_tenants_withdrawn(eng)
+        with Session(eng) as s0, ThreadPoolExecutor(max_workers=1) as pool:
+            s0.execute(text("SET LOCAL lock_timeout = '6s'"))
+            pid0 = int(s0.execute(text("SELECT pg_backend_pid()")).scalar_one())
+            st0, _ = execute_member_purge(
+                s0,
+                tenant_id=t0,
+                member_id=m0,
+                expected_withdrawn_consent_id=c0,
+                require_withdrawn_ingestion=True,
+                commit=False,
+            )
+            assert st0 == "purged"
+
+            def writer1() -> tuple[str, dict[str, int]]:
+                with Session(eng) as s1:
+                    s1.execute(text("SET LOCAL lock_timeout = '6s'"))
+                    return execute_member_purge(
+                        s1,
+                        tenant_id=t1,
+                        member_id=m1,
+                        expected_withdrawn_consent_id=c1,
+                        require_withdrawn_ingestion=True,
+                        commit=True,
+                    )
+
+            f1 = pool.submit(writer1)
+            blocked = _wait_for_pg_blocker(eng, pid0, f1)
+            s0.commit()
+            st1, _ = f1.result(timeout=10)
+
+        assert blocked is True
+        assert st1 == "purged"
+        with Session(eng) as chk:
+            markers = chk.exec(select(WithdrawalLoginMarker)).all()
+            assert len(markers) == 2
+            assert {m.key_id for m in markers} == {"v1"}
+            assert {m.key_fingerprint for m in markers} == {expected_fp}
+            assert AuditService().verify(chk, tenant_id=t0)["valid"] is True
+            assert AuditService().verify(chk, tenant_id=t1)["valid"] is True
+    finally:
+        eng.dispose()
+        _drop_db(parent_url, db_name)
+
+
+def test_pg_marker_key_registration_first_writer_rollback_unblocks_second(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When the first writer rolls back, the waiting writer sees an empty table and succeeds."""
+    import threading
+
+    from app.ingestion.privacy import verify_runtime_marker_key_readiness
+
+    parent_url, db_name, eng = _create_isolated_pg_db(tmp_path, monkeypatch, "test_r1_rb")
+    tls = threading.local()
+
+    def _per_thread_key() -> tuple[str, bytes]:
+        return tls.pair  # type: ignore[no-any-return]
+
+    try:
+        (t0, m0, c0), (t1, m1, c1) = _seed_two_tenants_withdrawn(eng)
+        secret0 = "a" * 32
+        secret1 = "b" * 32
+        fp1 = compute_marker_key_fingerprint(secret1.encode("utf-8"))
+        monkeypatch.setattr(
+            retention_module, "active_withdrawal_marker_key", _per_thread_key
+        )
+
+        with Session(eng) as s0, ThreadPoolExecutor(max_workers=1) as pool:
+            tls.pair = ("v1", secret0.encode("utf-8"))
+            s0.execute(text("SET LOCAL lock_timeout = '6s'"))
+            pid0 = int(s0.execute(text("SELECT pg_backend_pid()")).scalar_one())
+            execute_member_purge(
+                s0,
+                tenant_id=t0,
+                member_id=m0,
+                expected_withdrawn_consent_id=c0,
+                require_withdrawn_ingestion=True,
+                commit=False,
+            )
+
+            def writer1() -> tuple[str, dict[str, int]]:
+                tls.pair = ("v1", secret1.encode("utf-8"))
+                with Session(eng) as s1:
+                    s1.execute(text("SET LOCAL lock_timeout = '6s'"))
+                    return execute_member_purge(
+                        s1,
+                        tenant_id=t1,
+                        member_id=m1,
+                        expected_withdrawn_consent_id=c1,
+                        require_withdrawn_ingestion=True,
+                        commit=True,
+                    )
+
+            f1 = pool.submit(writer1)
+            blocked = _wait_for_pg_blocker(eng, pid0, f1)
+            s0.rollback()
+            st1, _ = f1.result(timeout=10)
+
+        assert blocked is True
+        assert st1 == "purged"
+        with Session(eng) as chk:
+            markers = chk.exec(select(WithdrawalLoginMarker)).all()
+            assert len(markers) == 1
+            assert markers[0].tenant_id == t1
+            assert markers[0].key_fingerprint == fp1
+            m0_row = chk.get(Member, m0)
+            m1_row = chk.get(Member, m1)
+            assert m0_row is not None and m0_row.login == "alice" and m0_row.active is True
+            assert m1_row is not None and m1_row.login.startswith("withdrawn-")
+            _set_marker_key(monkeypatch, secret=secret1, key_id="v1")
+            assert verify_runtime_marker_key_readiness(chk)["status"] == "pass"
+    finally:
+        eng.dispose()
+        _drop_db(parent_url, db_name)
+
+
+def test_pg_marker_key_registration_rejects_conflict_with_retired_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Conflicting key_id reuse against a retired marker row fails without mutating member."""
+    parent_url, db_name, eng = _create_isolated_pg_db(tmp_path, monkeypatch, "test_r1_ret")
+    try:
+        (t0, m0, c0), (t1, m1, c1) = _seed_two_tenants_withdrawn(eng)
+        _set_marker_key(monkeypatch, secret=KEY_V1, key_id="v1")
+        with Session(eng) as s:
+            st, _ = execute_member_purge(
+                s,
+                tenant_id=t0,
+                member_id=m0,
+                expected_withdrawn_consent_id=c0,
+                require_withdrawn_ingestion=True,
+                commit=True,
+            )
+            assert st == "purged"
+            marker = s.exec(select(WithdrawalLoginMarker)).one()
+            marker.retired_at = datetime.now(UTC)
+            s.add(marker)
+            s.commit()
+
+        _set_marker_key(monkeypatch, secret=KEY_V2, key_id="v1")
+        with Session(eng) as s, pytest.raises(WithdrawalMarkerKeyError, match="mismatch"):
+            execute_member_purge(
+                s,
+                tenant_id=t1,
+                member_id=m1,
+                expected_withdrawn_consent_id=c1,
+                require_withdrawn_ingestion=True,
+                commit=True,
+            )
+
+        with Session(eng) as chk:
+            assert len(chk.exec(select(WithdrawalLoginMarker)).all()) == 1
+            m1_row = chk.get(Member, m1)
+            c1_row = chk.get(Consent, c1)
+            assert m1_row is not None and m1_row.login == "alice"
+            assert c1_row is not None and c1_row.purged_at is None
+            assert (
+                chk.exec(
+                    select(AuditLog).where(
+                        AuditLog.tenant_id == t1,
+                        AuditLog.action == "member.personal_data_purged",
+                    )
+                ).all()
+                == []
+            )
+    finally:
+        eng.dispose()
+        _drop_db(parent_url, db_name)
+
+
+def test_pg_marker_key_lock_does_not_deadlock_sweep_and_regrant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two-tenant retention sweep + concurrent re-grant completes without deadlock."""
+    parent_url, db_name, eng = _create_isolated_pg_db(tmp_path, monkeypatch, "test_r1_swp")
+    _set_marker_key(monkeypatch, secret=KEY_V1, key_id="v1")
+    try:
+        (t0, m0, c0), (t1, m1, c1) = _seed_two_tenants_withdrawn(eng)
+        with Session(eng) as grant_session, ThreadPoolExecutor(max_workers=1) as pool:
+            grant_session.execute(text("SET LOCAL lock_timeout = '6s'"))
+            grant_pid = int(
+                grant_session.execute(text("SELECT pg_backend_pid()")).scalar_one()
+            )
+            _consent, created = grant_consent(
+                grant_session, t0, m0, SCOPE_INGESTION
+            )
+            assert created is True
+
+            def do_sweep() -> dict[str, int]:
+                with Session(eng) as s:
+                    s.execute(text("SET LOCAL lock_timeout = '6s'"))
+                    return run_retention(s)
+
+            f_sweep = pool.submit(do_sweep)
+            blocked = _wait_for_pg_blocker(eng, grant_pid, f_sweep)
+            AuditService().append(
+                grant_session,
+                tenant_id=t0,
+                actor_id="fixture:regrant",
+                action="consent.granted",
+                resource=f"consent:{SCOPE_INGESTION}",
+                request_payload={"scope": SCOPE_INGESTION, "version": 1},
+            )
+            grant_session.commit()
+            counts = f_sweep.result(timeout=10)
+
+        assert blocked is True
+        assert counts["members_purged"] == 1
+        with Session(eng) as chk:
+            m0_row = chk.get(Member, m0)
+            m1_row = chk.get(Member, m1)
+            assert m0_row is not None and m0_row.login == "alice" and m0_row.active is True
+            assert m1_row is not None and m1_row.login.startswith("withdrawn-")
+            markers = chk.exec(select(WithdrawalLoginMarker)).all()
+            assert len(markers) == 1
+            assert markers[0].tenant_id == t1
+            assert markers[0].source_consent_id == c1
+            assert chk.get(Consent, c0) is not None
+            assert chk.get(Consent, c0).purged_at is None  # type: ignore[union-attr]
+            assert AuditService().verify(chk, tenant_id=t0)["valid"] is True
+            assert AuditService().verify(chk, tenant_id=t1)["valid"] is True
+    finally:
+        eng.dispose()
+        _drop_db(parent_url, db_name)

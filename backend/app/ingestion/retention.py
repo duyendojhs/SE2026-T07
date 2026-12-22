@@ -1150,10 +1150,13 @@ def execute_member_purge(
         if norm_marker_login is not None:
             marker_key_id, marker_key_bytes = active_withdrawal_marker_key()
             marker_fingerprint = compute_marker_key_fingerprint(marker_key_bytes)
+            # Lock order: Tenant -> Member -> marker key registry advisory lock
+            # -> DML -> per-tenant audit advisory lock.
             verify_marker_key_fingerprint_compatibility(
                 session,
                 key_id=marker_key_id,
                 key_fingerprint=marker_fingerprint,
+                acquire_lock=True,
             )
             marker_digest = compute_login_marker_hmac(
                 marker_key_bytes, tenant_id, norm_marker_login

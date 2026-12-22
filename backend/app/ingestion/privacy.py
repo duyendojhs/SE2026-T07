@@ -15,6 +15,7 @@ import re
 import uuid
 from typing import Any
 
+from sqlalchemy import text
 from sqlmodel import Session, select
 
 from app.core.config import settings
@@ -23,6 +24,14 @@ from app.models import WithdrawalLoginMarker
 _WITHDRAWN_LOGIN_PREFIX = "withdrawn-"
 _KEY_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
 _MIN_MARKER_SECRET_LEN = 16
+# Two-argument PostgreSQL advisory lock namespace (objsubid=2) stays completely
+# disjoint from AuditService's one-argument per-tenant locks (objsubid=1).
+_MARKER_KEY_LOCK_CLASSID = int.from_bytes(
+    hashlib.sha256(b"withdrawal-marker-key-registry:v1").digest()[:4],
+    "big",
+    signed=True,
+)
+_MARKER_KEY_LOCK_OBJID = 0
 logger = logging.getLogger(__name__)
 
 
@@ -219,10 +228,41 @@ def active_withdrawal_marker_key() -> tuple[str, bytes]:
     return key_id, secret_bytes
 
 
+def acquire_marker_key_write_lock(session: Session) -> None:
+    """Serialize withdrawal marker key registration across tenants on PostgreSQL.
+
+    Must be acquired strictly AFTER tenant and member row locks and strictly
+    BEFORE reading/writing ``withdrawal_login_markers`` or acquiring per-tenant
+    audit advisory locks. Released automatically on commit or rollback.
+    """
+    bind = session.get_bind()
+    if bind.dialect.name != "postgresql":
+        return
+    session.execute(
+        text("SELECT pg_advisory_xact_lock(:classid, :objid)"),
+        {
+            "classid": _MARKER_KEY_LOCK_CLASSID,
+            "objid": _MARKER_KEY_LOCK_OBJID,
+        },
+    )
+
+
 def verify_marker_key_fingerprint_compatibility(
-    session: Session, *, key_id: str, key_fingerprint: str
+    session: Session,
+    *,
+    key_id: str,
+    key_fingerprint: str,
+    acquire_lock: bool = False,
 ) -> None:
-    """Reject reusing ``key_id`` if any stored row (active or retired) differs."""
+    """Reject reusing ``key_id`` if any stored row (active or retired) differs.
+
+    When ``acquire_lock=True``, takes the transaction-scoped marker registry
+    advisory lock first so concurrent first-writes across tenants serialize
+    under PostgreSQL ``READ COMMITTED`` and cannot split a single ``key_id``
+    across incompatible fingerprints.
+    """
+    if acquire_lock:
+        acquire_marker_key_write_lock(session)
     rows = session.exec(
         select(WithdrawalLoginMarker.key_fingerprint)
         .where(WithdrawalLoginMarker.key_id == key_id)
