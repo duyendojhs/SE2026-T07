@@ -30,6 +30,7 @@ from app.ingestion.privacy import (
     redact_commit_roles,
     redact_issue_actors,
     redact_pull_request_actors,
+    redact_user_actor,
     withdrawn_github_ids,
 )
 from app.models import (
@@ -299,11 +300,24 @@ class BackfillService:
             pr = self._get_pr(number)
             if pr is None:
                 return
+            github_ids, has_missing_id = _collect_user_actors(page)
+            actor_filter = load_withdrawal_actor_filter(
+                self.session,
+                self.tenant_id,
+                github_ids,
+                include_login_fallback=has_missing_id,
+            )
             for item in page:
-                data = normalize_review(item, tenant_id=self.tenant_id, pr_id=pr.id)
+                safe_item = redact_user_actor(item, actor_filter)
+                data = normalize_review(
+                    safe_item, tenant_id=self.tenant_id, pr_id=pr.id
+                )
                 self._upsert_review(data)
                 self.counts["reviews"] += 1
-                self._store_raw_event("backfill.review", item)
+                self._store_raw_event("backfill.review", safe_item)
+            # Commit per page to release privacy locks before the next
+            # pagination fetch and before fetching comments for this PR.
+            self.session.commit()
 
     def _ingest_comments(self, number: int) -> None:
         for page in self.client.paginate(
@@ -788,6 +802,23 @@ def _collect_pull_request_actors(
                 repo = branch.get("repo")
                 if isinstance(repo, dict):
                     _visit(repo.get("owner"))
+    return github_ids, has_missing_id
+
+
+def _collect_user_actors(
+    items: list[dict[str, Any]],
+) -> tuple[set[int], bool]:
+    github_ids: set[int] = set()
+    has_missing_id = False
+    for item in items:
+        user = item.get("user")
+        if not isinstance(user, dict):
+            continue
+        gh_id = extract_github_user_id(user)
+        if gh_id is not None:
+            github_ids.add(gh_id)
+        elif user.get("login"):
+            has_missing_id = True
     return github_ids, has_missing_id
 
 

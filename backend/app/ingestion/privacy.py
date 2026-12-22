@@ -789,3 +789,15 @@ def redact_pull_request_actors(
                 branch_copy["repo"] = updated_repo
                 out[branch_key] = branch_copy
     return out
+
+
+def redact_user_actor(
+    payload: dict[str, Any], actor_filter: WithdrawalActorFilter
+) -> dict[str, Any]:
+    """Return a copy of a payload with a withdrawn top-level ``user`` removed."""
+    user = payload.get("user")
+    if user is not None and actor_filter.is_actor_withdrawn(user):
+        out = dict(payload)
+        out["user"] = None
+        return out
+    return payload
