@@ -601,31 +601,6 @@ class BackfillService:
             data=data,
         )
 
-    def _commit_has_trusted_author(self, sha: str) -> bool:
-        """Return True if a trusted GitHub author ID is already recorded for ``sha``.
-
-        Checks the per-run cache first, then runs a bounded column-only SQL
-        lookup scoped to ``(tenant_id, repo_id, 'backfill.commit', sha)`` so
-        partial payloads across fresh services cannot replace an established
-        trusted author with a nested Git ``commit.author.name`` fallback.
-        """
-        if "author" in self._allowed_commit_roles.get(sha, set()):
-            return True
-        sha_json_expr = cast(Any, RawEvent.payload_json)["sha"].as_string()
-        payloads = self.session.exec(
-            select(RawEvent.payload_json).where(
-                RawEvent.tenant_id == self.tenant_id,
-                RawEvent.repo_id == self.repo.id,
-                RawEvent.event_type == "backfill.commit",
-                sha_json_expr == sha,
-            )
-        ).all()
-        for payload in payloads:
-            if extract_github_user_id((payload or {}).get("author")) is not None:
-                self._allowed_commit_roles.setdefault(sha, set()).add("author")
-                return True
-        return False
-
     def _upsert_commit(
         self,
         data: dict[str, Any],
@@ -635,33 +610,30 @@ class BackfillService:
         sha: str = "",
     ) -> Commit:
         target_sha = sha or data["sha"]
-        if author_redacted and "author" in self._allowed_commit_roles.get(
-            target_sha, set()
-        ):
-            # Contradictory trusted IDs for the same commit/role: preserve the
-            # proven non-withdrawn author attribution instead of overwriting it.
+        existing = self.session.exec(
+            select(Commit).where(
+                Commit.repo_id == self.repo.id,
+                Commit.sha == data["sha"],
+            )
+        ).first()
+        if existing is None:
+            existing = Commit(**data)
+            self.session.add(existing)
+            self.session.flush()
+            return existing
+        if (
+            author_redacted
+            and "author" in self._allowed_commit_roles.get(target_sha, set())
+        ) or (not has_trusted_author_id and not author_redacted):
+            # Missing author ID alone must never replace or clear an existing
+            # author_login (including PR-only trusted IDs, absent Git names,
+            # or expired raw history); keep updating all other commit fields.
             data = {k: v for k, v in data.items() if k != "author_login"}
-        elif not has_trusted_author_id and data.get("author_login") is not None:
-            existing = self.session.exec(
-                select(Commit).where(
-                    Commit.repo_id == self.repo.id,
-                    Commit.sha == data["sha"],
-                )
-            ).first()
-            if existing is not None and (
-                existing.author_login is None
-                or self._commit_has_trusted_author(target_sha)
-            ):
-                # Never overwrite a previously redacted author or an established
-                # trusted author with an unlinked commit.author.name fallback.
-                data = {k: v for k, v in data.items() if k != "author_login"}
-        return _upsert(
-            self.session,
-            Commit,
-            Commit.repo_id == self.repo.id,
-            Commit.sha == data["sha"],
-            data=data,
-        )
+        for key, value in data.items():
+            setattr(existing, key, value)
+        self.session.add(existing)
+        self.session.flush()
+        return existing
 
     def _get_pr(self, number: int) -> PullRequest | None:
         return self.session.exec(

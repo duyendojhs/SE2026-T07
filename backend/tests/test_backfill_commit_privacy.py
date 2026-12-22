@@ -1152,3 +1152,65 @@ def test_first_time_unlinked_commit_keeps_git_author_name(session: Session) -> N
     session.expire_all()
     row = session.exec(select(Commit).where(Commit.repo_id == repo.id, Commit.sha == sha)).one()
     assert row.author_login == "Unlinked Author"
+
+
+@pytest.mark.parametrize("mode", ["pr_only", "expired", "no_name"])
+def test_existing_commit_author_preserved_when_author_id_missing(
+    session: Session, mode: str
+) -> None:
+    id_offset = {"pr_only": 1, "expired": 2, "no_name": 3}[mode]
+    tenant, repo, alice, _bob = _seed(
+        session,
+        slug=f"v119-{mode}",
+        install_id=8900 + id_offset,
+        repo_gh_id=9900 + id_offset,
+    )
+    withdraw_consent(session, tenant.id, alice.id, "ingestion")
+    session.commit()
+    assert execute_member_purge(
+        session,
+        tenant_id=tenant.id,
+        member_id=alice.id,
+        require_withdrawn_ingestion=True,
+    )[0] == "purged"
+
+    sha = "a" * 40
+    other = _commit_payload(sha, {"id": 9100, "login": "other"}, name="Other", message="feat: init")
+    partial = _commit_payload(sha, None, message="feat: updated")
+
+    def _run_step(repo_item: dict[str, Any], pr_item: dict[str, Any]) -> None:
+        client = _CommitFakeClient([repo_item], [pr_item])
+        res = BackfillService(session, client, tenant_id=tenant.id, repo=repo).run()
+        session.expire_all()
+        assert res.status == "ready"
+
+    if mode == "pr_only":
+        _run_step(partial, other)
+        assert session.exec(select(Commit)).one().author_login == "other"
+        _run_step(partial, partial)
+    elif mode == "expired":
+        _run_step(other, other)
+        assert session.exec(select(Commit)).one().author_login == "other"
+        for ev in session.exec(
+            select(RawEvent).where(RawEvent.event_type == "backfill.commit")
+        ).all():
+            session.delete(ev)
+        session.commit()
+        _run_step(partial, partial)
+    else:
+        _run_step(other, other)
+        partial["commit"]["author"] = None
+        _run_step(partial, partial)
+
+    row = session.exec(select(Commit).where(Commit.repo_id == repo.id, Commit.sha == sha)).one()
+    pr = session.exec(select(PullRequest).where(PullRequest.repo_id == repo.id)).one()
+    assert row.author_login == "other"
+    # Non-author fields still update on partial syncs.
+    assert row.message_subject == "feat: updated"
+    assert row.pr_id == pr.id
+    raw_rows = session.exec(
+        select(RawEvent).where(RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit")
+    ).all()
+    for ev in raw_rows:
+        assert "Alice Example" not in str(ev.payload_json)
+        _assert_payload_hash_matches(ev)
