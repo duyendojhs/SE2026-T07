@@ -447,3 +447,212 @@ def test_backfill_redacts_withdrawn_committers_independently(
         assert "email" not in raw["commit"]["committer"]
         assert "Alice Example" not in str(raw)
         assert "9001" not in str(raw)
+
+
+class _MultiPrCommitClient:
+    def __init__(
+        self,
+        repo_commits: list[dict[str, Any]],
+        pr_commits_by_number: dict[int, list[dict[str, Any]]],
+        *,
+        on_paginate: Any = None,
+    ) -> None:
+        self._repo_commits = repo_commits
+        self._pr_commits = pr_commits_by_number
+        self._on_paginate = on_paginate
+
+    def pull_request_size(self, full_name: str, number: int) -> dict[str, int] | None:
+        return {"additions": 4, "deletions": 1, "changedFiles": 1}
+
+    def pull_request_files(self, full_name: str, number: int) -> list[dict[str, Any]]:
+        return []
+
+    def paginate(
+        self, path: str, *, params: dict[str, Any] | None = None
+    ) -> Iterator[list[dict[str, Any]]]:
+        if path.endswith(("/issues", "/reviews", "/comments")):
+            return
+        if path.endswith("/pulls"):
+            yield [
+                {
+                    "id": 2000 + num,
+                    "number": num,
+                    "title": f"PR {num}",
+                    "state": "open",
+                    "draft": False,
+                    "user": {"id": 9002, "login": "bob"},
+                    "base": {"ref": "main"},
+                    "head": {"sha": "a" * 40},
+                    "created_at": "2026-10-01T00:00:00Z",
+                    "updated_at": "2026-10-03T00:00:00Z",
+                }
+                for num in sorted(self._pr_commits)
+            ]
+            return
+        if path.endswith("/commits"):
+            if self._on_paginate is not None:
+                self._on_paginate(path)
+            for num, items in self._pr_commits.items():
+                if path.endswith(f"/pulls/{num}/commits"):
+                    yield items
+                    return
+            yield self._repo_commits
+
+
+@pytest.mark.parametrize("mode", ["pr_null", "repo_null"])
+def test_backfill_reconciles_partial_commit_payloads_across_repo_and_pr(
+    session: Session, mode: str
+) -> None:
+    tenant, repo, alice, _bob = _seed(
+        session,
+        slug=f"reconcile-{mode}",
+        install_id=8100 if mode == "pr_null" else 8101,
+        repo_gh_id=9100 if mode == "pr_null" else 9101,
+    )
+    withdraw_consent(session, tenant.id, alice.id, "ingestion")
+    session.commit()
+    assert execute_member_purge(
+        session, tenant_id=tenant.id, member_id=alice.id, require_withdrawn_ingestion=True
+    )[0] == "purged"
+
+    alice_actor = {"id": 9001, "login": "alice"}
+    repo_item = _commit_payload("a" * 40, None if mode == "repo_null" else alice_actor)
+    pr_item = _commit_payload("a" * 40, None if mode == "pr_null" else alice_actor)
+    # Unrelated unlinked-author control must stay untouched.
+    unlinked_ctrl = _commit_payload("e" * 40, None, name="Alice Example", email="u@example.invalid")
+
+    client = _CommitFakeClient([repo_item, unlinked_ctrl], [pr_item, unlinked_ctrl])
+    assert BackfillService(session, client, tenant_id=tenant.id, repo=repo).run().status == "ready"
+    session.expire_all()
+
+    by_sha = {c.sha: c for c in session.exec(select(Commit).where(Commit.repo_id == repo.id)).all()}
+    assert by_sha["a" * 40].author_login is None
+    assert by_sha["e" * 40].author_login == "Alice Example"
+
+    raw_rows = session.exec(
+        select(RawEvent).where(RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit")
+    ).all()
+    raw_by_sha = {ev.payload_json["sha"]: ev for ev in raw_rows}
+    assert "Alice Example" not in str(raw_by_sha["a" * 40].payload_json)
+    assert "9001" not in str(raw_by_sha["a" * 40].payload_json)
+    assert "email" not in raw_by_sha["a" * 40].payload_json["commit"]["author"]
+    _assert_payload_hash_matches(raw_by_sha["a" * 40])
+    assert raw_by_sha["e" * 40].payload_json["commit"]["author"]["name"] == "Alice Example"
+
+
+@pytest.mark.parametrize("first_has_id", [True, False])
+def test_backfill_reconciles_same_sha_across_multiple_prs_and_repeat_sync(
+    session: Session, first_has_id: bool
+) -> None:
+    tenant, repo, alice, _bob = _seed(
+        session,
+        slug=f"multipr-{first_has_id}",
+        install_id=8200 if first_has_id else 8201,
+        repo_gh_id=9200 if first_has_id else 9201,
+    )
+    withdraw_consent(session, tenant.id, alice.id, "ingestion")
+    session.commit()
+
+    alice_actor = {"id": 9001, "login": "alice"}
+    linked = _commit_payload("a" * 40, alice_actor)
+    partial = _commit_payload("a" * 40, None)
+    pr_map = {12: [linked if first_has_id else partial], 13: [partial if first_has_id else linked]}
+    client = _MultiPrCommitClient([partial], pr_map)
+    assert BackfillService(session, client, tenant_id=tenant.id, repo=repo).run().status == "ready"
+    session.expire_all()
+
+    row = session.exec(select(Commit).where(Commit.repo_id == repo.id)).one()
+    raw_ev = session.exec(
+        select(RawEvent).where(RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit")
+    ).one()
+    assert row.author_login is None
+    assert "Alice Example" not in str(raw_ev.payload_json)
+    assert "9001" not in str(raw_ev.payload_json)
+    _assert_payload_hash_matches(raw_ev)
+
+    # Repeated sync with a fresh BackfillService receiving only partial data
+    # must not restore the withdrawn author_login on the Commit row.
+    partial_only = _MultiPrCommitClient([partial], {12: [partial], 13: [partial]})
+    assert BackfillService(session, partial_only, tenant_id=tenant.id, repo=repo).run().status == "ready"
+    session.expire_all()
+    row_after = session.exec(select(Commit).where(Commit.repo_id == repo.id)).one()
+    assert row_after.author_login is None
+
+
+def test_pg_withdrawal_racing_between_repo_and_pr_commits_reconciles_raw(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    url_str = settings.database_url
+    if not url_str.startswith("postgresql"):
+        pytest.skip("PostgreSQL DATABASE_URL not configured")
+    parent_url = make_url(url_str)
+    probe = create_engine(parent_url, poolclass=NullPool)
+    try:
+        with probe.connect() as conn:
+            conn.execute(text("SELECT 1"))
+    except OperationalError:
+        pytest.skip("PostgreSQL not reachable")
+    finally:
+        probe.dispose()
+
+    db_name = f"test_bf_reconcile_{uuid.uuid4().hex[:12]}"
+    isolated_url = parent_url.set(database=db_name).render_as_string(hide_password=False)
+    admin = create_engine(parent_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
+    created_db = False
+    eng = None
+    try:
+        with admin.connect() as conn:
+            conn.execute(text(f'CREATE DATABASE "{db_name}"'))
+            created_db = True
+        monkeypatch.setattr(settings, "database_url", isolated_url)
+        monkeypatch.setenv("DATABASE_URL", isolated_url)
+        cfg = Config()
+        cfg.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
+        command.upgrade(cfg, "head")
+        eng = create_engine(isolated_url, poolclass=NullPool)
+        with Session(eng) as s:
+            tenant, repo, alice, _bob = _seed(s, slug="race-pr", install_id=8301, repo_gh_id=9301)
+            tenant_id, repo_id, alice_id = tenant.id, repo.id, alice.id
+
+        withdrawn_now = threading.Event()
+
+        def _withdraw_on_pr_commits(path: str) -> None:
+            if path.endswith("/pulls/12/commits") and not withdrawn_now.is_set():
+                with Session(eng) as s2:
+                    _, changed = withdraw_consent(s2, tenant_id, alice_id, "ingestion")
+                    assert changed is True
+                    s2.commit()
+                    withdrawn_now.set()
+
+        partial_repo = _commit_payload("7" * 40, None)
+        linked_pr = _commit_payload("7" * 40, {"id": 9001, "login": "alice"})
+        client = _MultiPrCommitClient([partial_repo], {12: [linked_pr]}, on_paginate=_withdraw_on_pr_commits)
+        with Session(eng) as s_bf:
+            repo_row = s_bf.get(Repository, repo_id)
+            assert repo_row is not None
+            assert BackfillService(s_bf, client, tenant_id=tenant_id, repo=repo_row).run().status == "ready"
+
+        assert withdrawn_now.is_set()
+        with Session(eng) as s_check:
+            row = s_check.exec(select(Commit).where(Commit.repo_id == repo_id, Commit.sha == "7" * 40)).one()
+            raw_ev = s_check.exec(
+                select(RawEvent).where(RawEvent.repo_id == repo_id, RawEvent.event_type == "backfill.commit")
+            ).one()
+            assert row.author_login is None
+            assert "Alice Example" not in str(raw_ev.payload_json)
+            assert "9001" not in str(raw_ev.payload_json)
+            _assert_payload_hash_matches(raw_ev)
+    finally:
+        if eng is not None:
+            eng.dispose()
+        if created_db:
+            with admin.connect() as conn:
+                conn.execute(
+                    text(
+                        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                        "WHERE datname = :db_name AND pid <> pg_backend_pid()"
+                    ),
+                    {"db_name": db_name},
+                )
+                conn.execute(text(f'DROP DATABASE IF EXISTS "{db_name}"'))
+        admin.dispose()

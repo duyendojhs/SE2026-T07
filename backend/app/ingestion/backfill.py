@@ -24,8 +24,9 @@ from app.ingestion.normalizer import (
     normalize_review,
 )
 from app.ingestion.privacy import (
+    commit_blocked_roles,
     extract_github_user_id,
-    redact_commit_actors,
+    redact_commit_roles,
     withdrawn_github_ids,
 )
 from app.models import (
@@ -78,6 +79,10 @@ class BackfillService:
         }
         self.errors: list[str] = []
         self._ai_flag: bool | None = None
+        # Lightweight per-run SHA -> redacted roles map so partial payloads
+        # across repo and PR commit endpoints cannot restore withdrawn actors
+        # without buffering extra full payloads in memory.
+        self._withdrawn_commit_roles: dict[str, set[str]] = {}
 
     def _ai_enabled(self) -> bool:
         """ADR-013 gate, evaluated once per run (unanimous consent (c))."""
@@ -283,6 +288,61 @@ class BackfillService:
                 self.counts["comments"] += 1
                 self._store_raw_event("backfill.comment", item)
 
+    def _apply_commit_redaction(
+        self, item: dict[str, Any], blocked_ids: set[int]
+    ) -> tuple[dict[str, Any], str, set[str]]:
+        sha = str(item.get("sha") or "")[:64]
+        proven = commit_blocked_roles(item, blocked_ids)
+        if sha and proven:
+            self._withdrawn_commit_roles.setdefault(sha, set()).update(proven)
+        effective = self._withdrawn_commit_roles.get(sha, set()) if sha else proven
+        return redact_commit_roles(item, effective), sha, proven
+
+    def _reconcile_withdrawn_commit_records(
+        self, sha_roles: dict[str, set[str]]
+    ) -> None:
+        if not sha_roles:
+            return
+        author_shas = sorted(sha for sha, roles in sha_roles.items() if "author" in roles)
+        if author_shas:
+            commits = self.session.exec(
+                select(Commit).where(
+                    Commit.tenant_id == self.tenant_id,
+                    Commit.repo_id == self.repo.id,
+                    Commit.sha.in_(author_shas),  # type: ignore[attr-defined]
+                )
+            ).all()
+            for commit_row in commits:
+                if commit_row.author_login is not None:
+                    commit_row.author_login = None
+                    self.session.add(commit_row)
+            self.session.flush()
+
+        raw_events = self.session.exec(
+            select(RawEvent)
+            .where(
+                RawEvent.tenant_id == self.tenant_id,
+                RawEvent.repo_id == self.repo.id,
+                RawEvent.event_type == "backfill.commit",
+            )
+            .order_by(RawEvent.id)  # type: ignore[arg-type]
+        ).all()
+        changed = False
+        for raw_ev in raw_events:
+            payload = raw_ev.payload_json or {}
+            ev_sha = str(payload.get("sha") or "")[:64]
+            roles = sha_roles.get(ev_sha)
+            if not roles:
+                continue
+            redacted = redact_commit_roles(payload, roles)
+            if redacted != payload:
+                raw_ev.payload_json = redacted
+                raw_ev.payload_hash = _payload_hash(redacted)
+                self.session.add(raw_ev)
+                changed = True
+        if changed:
+            self.session.flush()
+
     def _ingest_commits(self, since: datetime) -> None:
         # Materialize all pages before acquiring tenant/member locks so no
         # database locks are held across network pagination calls.
@@ -295,20 +355,31 @@ class BackfillService:
         ]
         actor_ids = _collect_commit_actor_ids(pages)
         blocked_ids = withdrawn_github_ids(self.session, self.tenant_id, actor_ids)
+        newly_proven: dict[str, set[str]] = {}
         for page in pages:
             for item in page:
-                safe_item = redact_commit_actors(item, blocked_ids)
+                has_trusted_author = (
+                    extract_github_user_id(item.get("author")) is not None
+                )
+                safe_item, sha, proven = self._apply_commit_redaction(
+                    item, blocked_ids
+                )
+                if sha and proven:
+                    newly_proven.setdefault(sha, set()).update(proven)
                 data = normalize_commit(
                     safe_item, tenant_id=self.tenant_id, repo_id=self.repo.id
                 )
                 if not self._ai_enabled():
                     data["ai_coauthored"] = False
-                self._upsert_commit(data)
+                self._upsert_commit(
+                    data, has_trusted_author_id=has_trusted_author
+                )
                 if data["ai_coauthored"]:
                     self._apply_trailer_signal(data["sha"])
                 self.counts["commits"] += 1
                 self._store_raw_event("backfill.commit", safe_item)
             self._audit("commits", len(page))
+        self._reconcile_withdrawn_commit_records(newly_proven)
         self._touch_cursor("commits")
 
     def _ingest_pr_commits(self, number: int) -> None:
@@ -344,9 +415,17 @@ class BackfillService:
             self.session.flush()
         linked_shas: list[str] = []
         any_trailer = False
+        newly_proven: dict[str, set[str]] = {}
         for page in pages:
             for item in page:
-                safe_item = redact_commit_actors(item, blocked_ids)
+                has_trusted_author = (
+                    extract_github_user_id(item.get("author")) is not None
+                )
+                safe_item, sha, proven = self._apply_commit_redaction(
+                    item, blocked_ids
+                )
+                if sha and proven:
+                    newly_proven.setdefault(sha, set()).update(proven)
                 data = normalize_commit(
                     safe_item, tenant_id=self.tenant_id, repo_id=self.repo.id
                 )
@@ -355,9 +434,12 @@ class BackfillService:
                     any_trailer = True
                 if not self._ai_enabled():
                     data["ai_coauthored"] = False
-                self._upsert_commit(data)
+                self._upsert_commit(
+                    data, has_trusted_author_id=has_trusted_author
+                )
                 linked_shas.append(data["sha"])
                 self.counts["pr_commits_linked"] += 1
+        self._reconcile_withdrawn_commit_records(newly_proven)
         if any_trailer and self._ai_enabled() and not pr.ai_signal:
             pr.ai_signal = True
             pr.ai_signal_reason = "trailer"
@@ -432,7 +514,20 @@ class BackfillService:
             data=data,
         )
 
-    def _upsert_commit(self, data: dict[str, Any]) -> Commit:
+    def _upsert_commit(
+        self, data: dict[str, Any], *, has_trusted_author_id: bool = True
+    ) -> Commit:
+        if not has_trusted_author_id and data.get("author_login") is not None:
+            existing = self.session.exec(
+                select(Commit).where(
+                    Commit.repo_id == self.repo.id,
+                    Commit.sha == data["sha"],
+                )
+            ).first()
+            if existing is not None and existing.author_login is None:
+                # Never overwrite a previously cleared/redacted author with an
+                # unlinked nested commit.author.name fallback on a partial sync.
+                data = {k: v for k, v in data.items() if k != "author_login"}
         return _upsert(
             self.session,
             Commit,
@@ -451,13 +546,12 @@ class BackfillService:
 
     def _store_raw_event(self, event_type: str, payload: dict[str, Any]) -> None:
         clean, _ = strip_payload(payload)
-        encoded = json.dumps(clean, sort_keys=True, separators=(",", ":"), default=str)
         event = RawEvent(
             tenant_id=self.tenant_id,
             repo_id=self.repo.id,
             event_type=event_type,
             payload_json=clean,
-            payload_hash=hashlib.sha256(encoded.encode("utf-8")).hexdigest(),
+            payload_hash=_payload_hash(clean),
         )
         self.session.add(event)
 
@@ -483,6 +577,11 @@ class BackfillService:
         cursor.cursor = None
         cursor.last_synced_at = utcnow()
         self.session.add(cursor)
+
+
+def _payload_hash(clean: Any) -> str:
+    encoded = json.dumps(clean, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 def _collect_commit_actor_ids(pages: list[list[dict[str, Any]]]) -> set[int]:

@@ -439,21 +439,28 @@ def _strip_nested_git_identity(
     return commit_copy
 
 
-def redact_commit_actors(
+def commit_blocked_roles(
     payload: dict[str, Any], blocked_github_ids: set[int]
-) -> dict[str, Any]:
-    """Return a copy of a commit payload with withdrawn author/committer removed.
+) -> set[str]:
+    """Return commit actor roles (``author``/``committer``) matching blocked IDs."""
+    if not blocked_github_ids:
+        return set()
+    blocked: set[str] = set()
+    for role in ("author", "committer"):
+        gh_id = extract_github_user_id(payload.get(role))
+        if gh_id is not None and gh_id in blocked_github_ids:
+            blocked.add(role)
+    return blocked
 
-    Evaluates ``author`` and ``committer`` independently using trusted positive
-    integer GitHub IDs. Preserves timestamps (``date``), ``commit.message``
-    (for transient AI-trailer/subject derivation), and unrelated actors.
+
+def redact_commit_roles(payload: dict[str, Any], roles: set[str]) -> dict[str, Any]:
+    """Return a copy of a commit payload with the named actor roles redacted.
+
+    Preserves timestamps (``date``), ``commit.message`` (for transient
+    AI-trailer/subject derivation), and any role not in ``roles``.
     """
-    author_id = extract_github_user_id(payload.get("author"))
-    committer_id = extract_github_user_id(payload.get("committer"))
-    redact_author = author_id is not None and author_id in blocked_github_ids
-    redact_committer = (
-        committer_id is not None and committer_id in blocked_github_ids
-    )
+    redact_author = "author" in roles
+    redact_committer = "committer" in roles
     if not redact_author and not redact_committer:
         return payload
     redacted = dict(payload)
@@ -470,6 +477,18 @@ def redact_commit_actors(
     if commit_copy is not None:
         redacted["commit"] = commit_copy
     return redacted
+
+
+def redact_commit_actors(
+    payload: dict[str, Any], blocked_github_ids: set[int]
+) -> dict[str, Any]:
+    """Return a copy of a commit payload with withdrawn author/committer removed.
+
+    Evaluates ``author`` and ``committer`` independently using trusted positive
+    integer GitHub IDs. Preserves timestamps (``date``), ``commit.message``
+    (for transient AI-trailer/subject derivation), and unrelated actors.
+    """
+    return redact_commit_roles(payload, commit_blocked_roles(payload, blocked_github_ids))
 
 
 def redact_commit_author(payload: dict[str, Any]) -> dict[str, Any]:
