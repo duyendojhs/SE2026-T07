@@ -342,3 +342,108 @@ def test_pg_backfill_rechecks_concurrent_withdrawal_without_holding_locks_on_fet
                 )
                 conn.execute(text(f'DROP DATABASE IF EXISTS "{db_name}"'))
         admin.dispose()
+
+
+def _assert_payload_hash_matches(ev: RawEvent) -> None:
+    expected = hashlib.sha256(
+        json.dumps(
+            ev.payload_json, sort_keys=True, separators=(",", ":"), default=str
+        ).encode("utf-8")
+    ).hexdigest()
+    assert ev.payload_hash == expected
+
+
+@pytest.mark.parametrize("stage", ["pending", "purged"])
+@pytest.mark.parametrize("mode", ["same", "other", "committer_only"])
+def test_backfill_redacts_withdrawn_committers_independently(
+    session: Session, stage: str, mode: str
+) -> None:
+    id_offset = (0 if stage == "pending" else 10) + {"same": 0, "other": 1, "committer_only": 2}[mode]
+    tenant, repo, alice, _bob = _seed(
+        session,
+        slug=f"committer-{stage}-{mode}",
+        install_id=7900 + id_offset,
+        repo_gh_id=8900 + id_offset,
+    )
+    withdraw_consent(session, tenant.id, alice.id, "ingestion")
+    session.commit()
+    if stage == "purged":
+        result, _ = execute_member_purge(
+            session,
+            tenant_id=tenant.id,
+            member_id=alice.id,
+            require_withdrawn_ingestion=True,
+        )
+        assert result == "purged"
+
+    alice_actor = {"id": 9001, "login": "alice"}
+    bob_actor = {"id": 9002, "login": "bob"}
+    if mode == "same":
+        author, committer = alice_actor, alice_actor
+        author_name, committer_name = "Alice Example", "Alice Example"
+    elif mode == "other":
+        author, committer = alice_actor, bob_actor
+        author_name, committer_name = "Alice Example", "Bob"
+    else:
+        author, committer = bob_actor, alice_actor
+        author_name, committer_name = "Bob", "Alice Example"
+
+    item = _commit_payload(
+        "c" * 40,
+        author,
+        name=author_name,
+        email="author@example.invalid",
+        message="feat: committer test",
+    )
+    item["committer"] = committer
+    item["commit"]["committer"] = {
+        "name": committer_name,
+        "email": "committer@example.invalid",
+        "date": "2026-10-02T01:00:00Z",
+    }
+    client = _CommitFakeClient([item])
+    res = BackfillService(session, client, tenant_id=tenant.id, repo=repo).run()
+    assert res.status == "ready"
+    session.expire_all()
+
+    row = session.exec(select(Commit).where(Commit.repo_id == repo.id)).one()
+    pr = session.exec(select(PullRequest).where(PullRequest.repo_id == repo.id)).one()
+    ev = session.exec(
+        select(RawEvent).where(
+            RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit"
+        )
+    ).one()
+    raw = ev.payload_json
+    _assert_payload_hash_matches(ev)
+    assert pr.additions == 12
+    assert pr.deletions == 3
+    assert pr.changed_files == 2
+    assert raw["commit"]["author"]["date"] == "2026-10-02T00:00:00Z"
+    assert raw["commit"]["committer"]["date"] == "2026-10-02T01:00:00Z"
+
+    if mode == "same":
+        assert row.author_login is None
+        assert raw["author"] is None
+        assert raw["committer"] is None
+        assert "name" not in raw["commit"]["author"]
+        assert "email" not in raw["commit"]["author"]
+        assert "name" not in raw["commit"]["committer"]
+        assert "email" not in raw["commit"]["committer"]
+        assert "Alice Example" not in str(raw)
+        assert "9001" not in str(raw)
+    elif mode == "other":
+        assert row.author_login is None
+        assert raw["author"] is None
+        assert raw["committer"]["login"] == "bob"
+        assert raw["commit"]["committer"]["name"] == "Bob"
+        assert "Alice Example" not in str(raw)
+        assert "9001" not in str(raw)
+    else:
+        assert row.author_login == "bob"
+        assert raw["author"]["login"] == "bob"
+        assert raw["commit"]["author"]["name"] == "Bob"
+        assert raw["committer"] is None
+        assert "name" not in raw["commit"]["committer"]
+        assert "email" not in raw["commit"]["committer"]
+        assert "Alice Example" not in str(raw)
+        assert "9001" not in str(raw)

@@ -25,7 +25,7 @@ from app.ingestion.normalizer import (
 )
 from app.ingestion.privacy import (
     extract_github_user_id,
-    redact_commit_author,
+    redact_commit_actors,
     withdrawn_github_ids,
 )
 from app.models import (
@@ -293,21 +293,11 @@ class BackfillService:
                 params={"since": since.isoformat(), "per_page": 100},
             )
         ]
-        author_ids = {
-            gh_id
-            for page in pages
-            for item in page
-            if (gh_id := extract_github_user_id(item.get("author"))) is not None
-        }
-        blocked_ids = withdrawn_github_ids(self.session, self.tenant_id, author_ids)
+        actor_ids = _collect_commit_actor_ids(pages)
+        blocked_ids = withdrawn_github_ids(self.session, self.tenant_id, actor_ids)
         for page in pages:
             for item in page:
-                gh_id = extract_github_user_id(item.get("author"))
-                safe_item = (
-                    redact_commit_author(item)
-                    if gh_id is not None and gh_id in blocked_ids
-                    else item
-                )
+                safe_item = redact_commit_actors(item, blocked_ids)
                 data = normalize_commit(
                     safe_item, tenant_id=self.tenant_id, repo_id=self.repo.id
                 )
@@ -340,13 +330,8 @@ class BackfillService:
                 params={"per_page": 100},
             )
         ]
-        author_ids = {
-            gh_id
-            for page in pages
-            for item in page
-            if (gh_id := extract_github_user_id(item.get("author"))) is not None
-        }
-        blocked_ids = withdrawn_github_ids(self.session, self.tenant_id, author_ids)
+        actor_ids = _collect_commit_actor_ids(pages)
+        blocked_ids = withdrawn_github_ids(self.session, self.tenant_id, actor_ids)
         if size:
             for size_field in ("additions", "deletions"):
                 value = size.get(size_field)
@@ -361,12 +346,7 @@ class BackfillService:
         any_trailer = False
         for page in pages:
             for item in page:
-                gh_id = extract_github_user_id(item.get("author"))
-                safe_item = (
-                    redact_commit_author(item)
-                    if gh_id is not None and gh_id in blocked_ids
-                    else item
-                )
+                safe_item = redact_commit_actors(item, blocked_ids)
                 data = normalize_commit(
                     safe_item, tenant_id=self.tenant_id, repo_id=self.repo.id
                 )
@@ -503,6 +483,17 @@ class BackfillService:
         cursor.cursor = None
         cursor.last_synced_at = utcnow()
         self.session.add(cursor)
+
+
+def _collect_commit_actor_ids(pages: list[list[dict[str, Any]]]) -> set[int]:
+    ids: set[int] = set()
+    for page in pages:
+        for item in page:
+            for role in ("author", "committer"):
+                gh_id = extract_github_user_id(item.get(role))
+                if gh_id is not None:
+                    ids.add(gh_id)
+    return ids
 
 
 def _parse(value: str) -> datetime:

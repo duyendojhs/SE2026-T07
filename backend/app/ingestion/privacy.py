@@ -424,25 +424,59 @@ def withdrawn_github_ids(
     return withdrawn
 
 
-def redact_commit_author(payload: dict[str, Any]) -> dict[str, Any]:
-    """Return a copy of a commit payload with author identity fields removed.
+def _strip_nested_git_identity(
+    commit: dict[str, Any], role: str
+) -> dict[str, Any]:
+    nested = commit.get(role)
+    if not isinstance(nested, dict):
+        return commit
+    commit_copy = dict(commit)
+    commit_copy[role] = {
+        key: value
+        for key, value in nested.items()
+        if key not in ("name", "email")
+    }
+    return commit_copy
 
-    Preserves ``commit.author.date`` (for timestamps), ``commit.message``
-    (for transient AI-trailer/subject derivation), and unrelated committer
-    fields while clearing login, ID, name, and email so neither normalized
-    rows nor raw events retain or fall back to the withdrawn author.
+
+def redact_commit_actors(
+    payload: dict[str, Any], blocked_github_ids: set[int]
+) -> dict[str, Any]:
+    """Return a copy of a commit payload with withdrawn author/committer removed.
+
+    Evaluates ``author`` and ``committer`` independently using trusted positive
+    integer GitHub IDs. Preserves timestamps (``date``), ``commit.message``
+    (for transient AI-trailer/subject derivation), and unrelated actors.
     """
+    author_id = extract_github_user_id(payload.get("author"))
+    committer_id = extract_github_user_id(payload.get("committer"))
+    redact_author = author_id is not None and author_id in blocked_github_ids
+    redact_committer = (
+        committer_id is not None and committer_id in blocked_github_ids
+    )
+    if not redact_author and not redact_committer:
+        return payload
+    redacted = dict(payload)
+    commit = payload.get("commit")
+    commit_copy = dict(commit) if isinstance(commit, dict) else None
+    if redact_author:
+        redacted["author"] = None
+        if commit_copy is not None:
+            commit_copy = _strip_nested_git_identity(commit_copy, "author")
+    if redact_committer:
+        redacted["committer"] = None
+        if commit_copy is not None:
+            commit_copy = _strip_nested_git_identity(commit_copy, "committer")
+    if commit_copy is not None:
+        redacted["commit"] = commit_copy
+    return redacted
+
+
+def redact_commit_author(payload: dict[str, Any]) -> dict[str, Any]:
+    """Return a copy of a commit payload with author identity fields removed."""
     redacted = dict(payload)
     redacted["author"] = None
     commit = payload.get("commit")
     if isinstance(commit, dict):
-        commit_copy = dict(commit)
-        commit_author = commit.get("author")
-        if isinstance(commit_author, dict):
-            commit_copy["author"] = {
-                key: value
-                for key, value in commit_author.items()
-                if key not in ("name", "email")
-            }
-        redacted["commit"] = commit_copy
+        redacted["commit"] = _strip_nested_git_identity(commit, "author")
     return redacted
