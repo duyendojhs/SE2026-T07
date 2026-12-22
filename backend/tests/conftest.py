@@ -8,8 +8,23 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine
 
 from app import models  # noqa: F401  # register tables
+from app.core.config import settings
 from app.db import get_session
 from app.main import app
+
+_TEST_WITHDRAWAL_MARKER_SECRET = "test-only-withdrawal-marker-hmac-secret-32b"
+
+
+@pytest.fixture(autouse=True)
+def configure_test_withdrawal_marker_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Inject a disposable test-only marker HMAC key ring without changing config defaults."""
+    monkeypatch.setattr(
+        settings,
+        "withdrawal_marker_hmac_secret",
+        _TEST_WITHDRAWAL_MARKER_SECRET,
+    )
+    monkeypatch.setattr(settings, "withdrawal_marker_key_id", "v1")
+    monkeypatch.setattr(settings, "withdrawal_marker_previous_secrets", None)
 
 
 @pytest.fixture(autouse=True)

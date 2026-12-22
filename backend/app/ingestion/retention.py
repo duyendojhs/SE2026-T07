@@ -37,6 +37,13 @@ from app.consents.service import (
     lock_members_in_order,
     lock_tenants,
 )
+from app.ingestion.privacy import (
+    active_withdrawal_marker_key,
+    compute_login_marker_hmac,
+    compute_marker_key_fingerprint,
+    normalize_login_for_marker,
+    verify_marker_key_fingerprint_compatibility,
+)
 from app.models import (
     AuditLog,
     Comment,
@@ -51,6 +58,7 @@ from app.models import (
     RawEvent,
     Review,
     Summary,
+    WithdrawalLoginMarker,
     utcnow,
 )
 
@@ -1132,6 +1140,25 @@ def execute_member_purge(
             return "skipped_already_purged", zero_counts
 
         login = member.login
+        # Fail fast BEFORE any Pulse/activity/Consent/Member mutation so a
+        # missing, invalid, or mismatched HMAC key leaves pending state clean.
+        # Placeholder logins never produce withdrawal markers.
+        norm_marker_login = normalize_login_for_marker(login)
+        marker_key_id: str | None = None
+        marker_fingerprint: str | None = None
+        marker_digest: str | None = None
+        if norm_marker_login is not None:
+            marker_key_id, marker_key_bytes = active_withdrawal_marker_key()
+            marker_fingerprint = compute_marker_key_fingerprint(marker_key_bytes)
+            verify_marker_key_fingerprint_compatibility(
+                session,
+                key_id=marker_key_id,
+                key_fingerprint=marker_fingerprint,
+            )
+            marker_digest = compute_login_marker_hmac(
+                marker_key_bytes, tenant_id, norm_marker_login
+            )
+
         pulse_deleted = 0
         if doomed:
             for row in doomed:
@@ -1197,6 +1224,47 @@ def execute_member_purge(
             pending_row.legacy_unreconciled = False
             stamped_ingestion_ids.append(str(pending_row.id))
             session.add(pending_row)
+
+        # Persist tenant-scoped HMAC login marker(s) strictly before replacing
+        # member.login with the anonymized placeholder.
+        if (
+            marker_key_id is not None
+            and marker_fingerprint is not None
+            and marker_digest is not None
+        ):
+            source_ids: list[uuid.UUID | None] = (
+                [uuid.UUID(cid) for cid in sorted(set(stamped_ingestion_ids))]
+                if stamped_ingestion_ids
+                else [None]
+            )
+            for source_cid in source_ids:
+                source_scope = (
+                    INGESTION_CONSENT_SCOPE if source_cid is not None else None
+                )
+                existing_marker = session.exec(
+                    select(WithdrawalLoginMarker)
+                    .where(
+                        WithdrawalLoginMarker.tenant_id == tenant_id,
+                        WithdrawalLoginMarker.member_id == member_id,
+                        WithdrawalLoginMarker.source_consent_id == source_cid,
+                        WithdrawalLoginMarker.key_id == marker_key_id,
+                        WithdrawalLoginMarker.login_hmac == marker_digest,
+                    )
+                    .execution_options(populate_existing=True)
+                ).first()
+                if existing_marker is None:
+                    session.add(
+                        WithdrawalLoginMarker(
+                            tenant_id=tenant_id,
+                            member_id=member_id,
+                            source_consent_id=source_cid,
+                            source_consent_scope=source_scope,
+                            key_id=marker_key_id,
+                            key_fingerprint=marker_fingerprint,
+                            login_hmac=marker_digest,
+                        )
+                    )
+            session.flush()
 
         member.login = withdrawn_login
         member.display_name = None

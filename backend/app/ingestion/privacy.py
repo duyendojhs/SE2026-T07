@@ -190,10 +190,10 @@ def active_withdrawal_marker_key() -> tuple[str, bytes]:
         )
     try:
         secret_bytes = secret.encode("utf-8")
-    except UnicodeEncodeError as exc:
+    except UnicodeEncodeError:
         raise WithdrawalMarkerKeyError(
             "withdrawal_marker_hmac_secret contains invalid encoding"
-        ) from exc
+        ) from None
     if len(secret_bytes) < _MIN_MARKER_SECRET_LEN:
         raise WithdrawalMarkerKeyError(
             "withdrawal_marker_hmac_secret is shorter than minimum length"
