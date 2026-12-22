@@ -139,6 +139,15 @@ Login and install flow (requires the GitHub App values in `.env`, see
    `last_synced_at` set. Verify the audit chain at
    `GET /api/v1/tenants/se2026-t07/audit/verify`.
 
+**Undo a synced issue title locally.** The sync response includes
+`issue_title_undo_handles` with `issue_id`, `issue_number` and `sync_id` for
+committed title changes. An owner or member can call
+`POST /api/v1/tenants/{slug}/repos/{repo_id}/issues/{issue_id}/title/undo?sync_id={sync_id}`.
+This restores one previous title and records an audit entry. It never writes
+to GitHub. A retry returns `already_undone` without another audit entry.
+A later title change from sync or webhook invalidates the handle (HTTP 409).
+The next sync can reapply the GitHub title.
+
 Live webhooks in local development: GitHub cannot reach `localhost`, so
 point the App webhook URL at a forwarding channel (e.g. smee.io) and run
 `smee-client --url <channel> --target http://localhost:8000/api/v1/webhooks/github`.
