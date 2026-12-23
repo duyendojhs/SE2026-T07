@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from datetime import UTC, datetime, timedelta
@@ -9,10 +10,11 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 import app.metrics.cache as cache_module
 from app.auth.session import SessionData, create_session_token
+from app.ingestion.processor import process_raw_event
 from app.metrics.cache import dashboard_key, progress_key
 from app.models import (
     Finding,
@@ -20,6 +22,7 @@ from app.models import (
     Issue,
     Member,
     PullRequest,
+    RawEvent,
     Repository,
     Review,
     Tenant,
@@ -551,3 +554,79 @@ def test_warm_dashboard_latency_p95_under_1_5s_on_seeded_dataset(
     timings.sort()
     p95 = timings[int(0.95 * (len(timings) - 1))]
     assert p95 <= 1.5, f"warm dashboard p95={p95:.3f}s timings={timings}"
+
+
+@pytest.mark.parametrize("omit_closed_at", [False, True])
+def test_progress_historical_closure_counts_characterize_current_row_projection(
+    client: TestClient,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    omit_closed_at: bool,
+) -> None:
+    """Characterize the current Progress API limitation for reopened issues (#78, R-1).
+
+    This endpoint buckets each issue by its currently stored ``Issue.closed_at``
+    rather than an immutable closure-event history. Reopening clears
+    ``closed_at`` (both when ``closed_at`` is explicit ``null`` and when it is
+    omitted), so an earlier historical ``as_of`` window no longer reports the
+    superseded closure, and closing again counts only the latest recorded date.
+    """
+    _install_fake_redis(monkeypatch)
+    tenant, repo = _seed_tenant(session, SLUG, 8001)
+    _login(client, SLUG)
+    url = f"/api/v1/tenants/{SLUG}/progress"
+
+    def closed_series(as_of: str) -> list[int]:
+        response = client.get(url, params={"as_of": as_of})
+        assert response.status_code == 200
+        return [int(row["issues_closed"]) for row in response.json()["series"]]
+
+    historical_as_of = "2026-11-12T12:00:00.123456+00:00"
+    later_as_of = "2026-12-10T12:00:00.123456+00:00"
+    events = [
+        ("closed", "2026-11-09T10:00:00Z", "closed"),
+        ("reopened", "2026-11-19T10:00:00Z", "open"),
+        ("closed", "2026-11-24T10:00:00Z", "closed"),
+    ]
+
+    for index, (action, timestamp, state) in enumerate(events):
+        issue_payload: dict[str, Any] = {
+            "id": 101,
+            "number": 1,
+            "title": "Reopened issue",
+            "created_at": "2026-11-01T00:00:00Z",
+            "updated_at": timestamp,
+            "state": state,
+            "closed_at": None if action == "reopened" else timestamp,
+        }
+        if omit_closed_at and action == "reopened":
+            del issue_payload["closed_at"]
+        payload = {"action": action, "issue": issue_payload}
+        event = RawEvent(
+            tenant_id=tenant.id,
+            repo_id=repo.id,
+            event_type="issues",
+            delivery_id=f"r1-char-{omit_closed_at}-{index}",
+            payload_json=payload,
+            payload_hash=hashlib.sha256(
+                json.dumps(payload, sort_keys=True).encode("utf-8")
+            ).hexdigest(),
+        )
+        assert process_raw_event(session, event) == "issue_upserted"
+        session.commit()
+
+        row = session.exec(select(Issue).where(Issue.tenant_id == tenant.id)).one()
+        historical_counts = closed_series(historical_as_of)
+        later_counts = closed_series(later_as_of)
+        if index == 0:
+            assert row.closed_at == datetime(2026, 11, 9, 10, 0, 0)
+            assert historical_counts == [0, 0, 0, 1]
+            assert later_counts == [0, 0, 0, 0]
+        elif index == 1:
+            assert row.closed_at is None
+            assert historical_counts == [0, 0, 0, 0]
+            assert later_counts == [0, 0, 0, 0]
+        else:
+            assert row.closed_at == datetime(2026, 11, 24, 10, 0, 0)
+            assert historical_counts == [0, 0, 0, 0]
+            assert later_counts == [0, 1, 0, 0]
