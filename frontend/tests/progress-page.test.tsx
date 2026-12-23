@@ -177,7 +177,8 @@ function expectCounts(counts: number[]) {
     screen.getByText("Issues opened", { selector: "dt" }).nextElementSibling,
   ).toHaveTextContent(new RegExp(`^${counts[0]}$`));
   expect(
-    screen.getByText("Issues closed", { selector: "dt" }).nextElementSibling,
+    screen.getByText("Issues by latest recorded closure", { selector: "dt" })
+      .nextElementSibling,
   ).toHaveTextContent(new RegExp(`^${counts[1]}$`));
   expect(
     screen.getByText("PRs merged", { selector: "dt" }).nextElementSibling,

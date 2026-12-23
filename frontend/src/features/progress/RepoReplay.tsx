@@ -29,6 +29,7 @@ export function RepoReplay({
   const [previousCurrent, setPreviousCurrent] = useState(current);
   const contentId = useId();
   const headingId = useId();
+  const closureNoteId = useId();
   const radios = useRef<Array<HTMLButtonElement | null>>([]);
   const boundary = replayBoundary(current);
   const historyPath =
@@ -182,8 +183,13 @@ export function RepoReplay({
                       </dd>
                     </div>
                     <div>
-                      <dt className="muted text-sm">Issues closed</dt>
-                      <dd className="text-2xl font-semibold tabular-nums">
+                      <dt className="muted text-sm">
+                        Issues by latest recorded closure
+                      </dt>
+                      <dd
+                        aria-describedby={closureNoteId}
+                        className="text-2xl font-semibold tabular-nums"
+                      >
                         {selected.issuesClosed}
                       </dd>
                     </div>
@@ -194,6 +200,14 @@ export function RepoReplay({
                       </dd>
                     </div>
                   </dl>
+                  <p
+                    id={closureNoteId}
+                    className="muted mt-3 max-w-2xl text-xs"
+                  >
+                    Counts use each issue’s currently stored closure date.
+                    Reopening an issue removes its earlier closure from this
+                    view. Closing it again counts only the latest closure.
+                  </p>
                   <div className="mt-4 flex flex-wrap items-center gap-3">
                     <button
                       type="button"
