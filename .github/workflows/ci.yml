@@ -125,6 +125,133 @@ jobs:
       - name: Build
         run: npm run build
 
+  frontend-ui:
+    name: Frontend UI Verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      NEXT_PUBLIC_API_ORIGIN: http://127.0.0.1:4174
+      NEXT_PUBLIC_FINDINGS_API_ORIGIN: http://127.0.0.1:4174
+      UI_FIXTURE_ORIGIN: http://127.0.0.1:4174
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Build production frontend
+        id: ui-build
+        run: npm run build
+
+      - name: Run Chromium UI verification
+        id: ui-tests
+        run: npm run test:ui
+
+      - name: Write UI verification summary
+        if: always()
+        env:
+          BUILD_OUTCOME: ${{ steps.ui-build.outcome }}
+          TEST_OUTCOME: ${{ steps.ui-tests.outcome }}
+        run: |
+          node <<'NODE'
+          const fs = require("node:fs");
+          const path = require("node:path");
+
+          const reportPath = path.join(process.cwd(), "test-results", "results.json");
+          const lines = [
+            "## Frontend UI Verification",
+            "",
+            `- Production build: ${process.env.BUILD_OUTCOME ?? "not run"}`,
+            `- Playwright suite: ${process.env.TEST_OUTCOME ?? "not run"}`,
+          ];
+
+          if (!fs.existsSync(reportPath)) {
+            lines.push("- Test counts: unavailable (Playwright JSON report was not produced).");
+            lines.push(
+              process.env.BUILD_OUTCOME === "success"
+                ? "- Cause: the UI runner failed before writing its JSON report; inspect the job log."
+                : "- Cause: dependency setup, browser installation, or build failed before test reporting.",
+            );
+          } else {
+            try {
+              const report = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+              const stats = report.stats ?? {};
+              const expected = Number(stats.expected ?? 0);
+              const unexpected = Number(stats.unexpected ?? 0);
+              const skipped = Number(stats.skipped ?? 0);
+              const flaky = Number(stats.flaky ?? 0);
+              const total = expected + unexpected + skipped + flaky;
+              lines.push(`- Tests: ${total} total; ${expected} passed; ${unexpected} failed; ${skipped} skipped; ${flaky} flaky.`);
+
+              const failures = [];
+              function visit(suites, parents = []) {
+                for (const suite of suites ?? []) {
+                  const titles = suite.title ? [...parents, suite.title] : parents;
+                  for (const spec of suite.specs ?? []) {
+                    for (const test of spec.tests ?? []) {
+                      if (test.status !== "unexpected") continue;
+                      const result = test.results?.at(-1);
+                      const errorMessage =
+                        result?.error?.message ?? result?.errors?.[0]?.message;
+                      const error =
+                        typeof errorMessage === "string"
+                          ? errorMessage
+                              .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")
+                              .split(/\r?\n/)
+                              .find((line) => line.trim())
+                              ?.trim()
+                          : undefined;
+                      failures.push(
+                        `- Failure: ${[...titles, spec.title].filter(Boolean).join(" › ")}${error ? ` — ${error}` : ""}`,
+                      );
+                    }
+                  }
+                  visit(suite.suites, titles);
+                }
+              }
+              visit(report.suites);
+              if (failures.length) lines.push(...failures);
+              else if (total === 0) {
+                lines.push("- Cause: no UI tests ran; the runner forbids empty suites.");
+              } else if (unexpected || skipped || flaky) {
+                lines.push("- Cause: see the Playwright job log and retained failure report.");
+              } else if (process.env.TEST_OUTCOME === "failure") {
+                lines.push("- Cause: the Playwright runner failed before recording a result; inspect the job log.");
+              }
+            } catch (error) {
+              lines.push(`- Test counts: unavailable (could not read JSON report: ${error.message}).`);
+            }
+          }
+
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join("\n")}\n`);
+          NODE
+
+      - name: Upload sanitized UI failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-ui-failure-${{ github.run_id }}
+          path: |
+            frontend/playwright-report/
+            frontend/test-results/**/*.png
+            frontend/test-results/**/*.zip
+          if-no-files-found: warn
+          retention-days: 7
+
   compose-config:
     name: Compose Configuration Check
     runs-on: ubuntu-latest

@@ -56,6 +56,30 @@ The workspace route group is a layout boundary, not access control. Source and
 module rules are documented in `docs/02-architecture/architecture.md`.
 Tests run offline. Vitest/Vite and jsdom/Testing Library test components; browser
 responsive layout and native modal focus require separate real-browser checks.
+
+The Chromium UI suite runs against a production standalone build with synthetic
+API fixtures only. Keep both API origins pointed at the fixture loopback origin
+for the build and test process, then install the browser and run the suite:
+
+```bash
+export NEXT_PUBLIC_API_ORIGIN=http://127.0.0.1:4174
+export NEXT_PUBLIC_FINDINGS_API_ORIGIN="$NEXT_PUBLIC_API_ORIGIN"
+export UI_FIXTURE_ORIGIN="$NEXT_PUBLIC_API_ORIGIN"
+npx playwright install chromium
+npm run build
+npm run test:ui
+```
+
+In PowerShell, set the same three variables with `$env:NAME = "value"` before
+running those commands. The test runner starts and shuts down its own
+standalone server on `127.0.0.1:4173`; no live backend is used.
+
+On failure, run `npx playwright show-report` to inspect
+`playwright-report/index.html`. Open a retained trace with
+`npx playwright show-trace test-results/<test-name>/trace.zip`. Screenshots and
+traces are written only for failed tests. The CI job retains these fixture-only
+artifacts and the HTML report for seven days.
+
 For frontend-only Docker execution, run from the repository root:
 
 ```bash
