@@ -19,6 +19,7 @@ from app.api import (
     qa,
     readiness,
     summary,
+    simulator,
     tenants,
     webhooks,
 )
@@ -75,6 +76,7 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
     application.include_router(consents.router)
     application.include_router(dashboard.router)
     application.include_router(summary.router)
+    application.include_router(simulator.router)
     application.include_router(webhooks.router)
     return application
 
