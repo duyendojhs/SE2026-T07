@@ -25,7 +25,7 @@ describe("simulator panel", () => {
     }, counts: { synthetic_fit_prs: 48, simulated_arrivals: 12, replications: 10 } });
     render(<SimulatorPanel />);
     fireEvent.change(screen.getByLabelText("Repository"), { target: { value: "repo-1" } });
-    fireEvent.click(screen.getByRole("button", { name: "Run synthetic scenario" }));
+    fireEvent.click(screen.getByRole("button", { name: "Run scenario" }));
     await waitFor(() => expect(mocks.post).toHaveBeenCalledOnce());
     expect(mocks.post.mock.calls[0][1]).toMatchObject({ calibration_mode: "synthetic", repository_id: "repo-1" });
     expect(await screen.findByText("Synthetic scenario results")).toBeInTheDocument();
@@ -37,7 +37,7 @@ describe("simulator panel", () => {
     render(<SimulatorPanel />);
     fireEvent.change(screen.getByLabelText("Repository"), { target: { value: "repo-1" } });
     fireEvent.change(screen.getByLabelText("Replications"), { target: { value: "501" } });
-    fireEvent.click(screen.getByRole("button", { name: "Run synthetic scenario" }));
+    fireEvent.click(screen.getByRole("button", { name: "Run scenario" }));
     expect(screen.getByRole("alert")).toHaveTextContent("10–500 replications");
     expect(mocks.post).not.toHaveBeenCalled();
   });
