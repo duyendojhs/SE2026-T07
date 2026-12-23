@@ -18,7 +18,16 @@ COPY alembic ./alembic
 COPY entrypoint.sh ./entrypoint.sh
 
 RUN pip install --no-cache-dir --no-deps --no-build-isolation . \
-    && chmod +x /app/entrypoint.sh
+    && chmod +x /app/entrypoint.sh \
+    && groupadd --system appuser \
+    && useradd --system --gid appuser --home-dir /app --no-create-home appuser \
+    && chown -R appuser:appuser /app
+
+# Set after dependency install so per-commit SHA updates keep layer cache warm.
+ARG APP_GIT_SHA=dev
+ENV APP_GIT_SHA=${APP_GIT_SHA}
+
+USER appuser
 
 EXPOSE 8000
 
