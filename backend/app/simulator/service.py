@@ -71,7 +71,7 @@ def run_synthetic_scenario(*, seed: int, replications: int = 100, weeks: int = 8
     model = fit_multistate(calibration, cutoff=cutoff)
     arrivals = [
         (PRRecord("synthetic-tenant", "synthetic-repository", 1000 + i,
-                  start + timedelta(days=i * 7 / max(1, weeks)),), False)
+                  start + timedelta(days=i * weeks * 7 / 12),), False)
         for i in range(12)
     ]
     window = ObservationWindow(start, end)

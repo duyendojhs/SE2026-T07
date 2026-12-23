@@ -99,6 +99,17 @@ def test_right_censoring_and_review_opportunity_counts_are_explicit() -> None:
     assert result.counts["review_24h_censored_before_opportunity_n"] == 1
 
 
+def test_carry_in_does_not_change_new_arrival_24h_denominator() -> None:
+    start = datetime(2025, 1, 8, tzinfo=UTC)
+    carry = PRRecord("t", "r", 1, start - timedelta(days=5))
+    window = ObservationWindow(start, start + timedelta(days=7))
+    baseline = simulate([carry], tenant_id="t", window=window)
+    scenario = simulate([carry], tenant_id="t", window=window, cap_review_24h=True)
+    assert baseline.counts["review_24h_complete_n"] == 0
+    assert baseline.metrics["reviewed_within_24h_pct"] is None
+    assert scenario.metrics["reviewed_within_24h_pct"] is None
+
+
 def test_unsupported_transition_tail_retains_open_state() -> None:
     start = datetime(2025, 1, 1, tzinfo=UTC)
     rows = [PRRecord("t", "r", 1, start, merged_at=start + timedelta(hours=2))]
@@ -133,6 +144,14 @@ def test_backtest_reports_synthetic_holdout_and_caveats() -> None:
     assert result["holdout"]["future_data_excluded"] is True
     assert result["holdout"]["metric_results"]["weekly_throughput"]["errors"]["n"] == 4
     assert "not predictive coverage" in result["conditional_interval"]
+
+
+def test_scenario_preserves_throughput_and_cycle_under_review_only_change() -> None:
+    result = run_synthetic_scenario(seed=123, replications=10, weeks=2)
+    throughput = result["metrics"]["weekly_pr_throughput_mean"]
+    cycle = result["metrics"]["median_pr_cycle_time_hours"]
+    assert throughput["baseline"]["median"] == throughput["scenario"]["median"]
+    assert cycle["baseline"]["median"] == cycle["scenario"]["median"]
 
 
 @pytest.mark.parametrize("seed,reps,weeks", [(-1, 10, 4), (0, 9, 4), (0, 10, 13)])

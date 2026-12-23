@@ -78,13 +78,15 @@ def simulate(
         )
         if reviewed_before_window:
             carry_in_reviewed.add(row.key)
+        if cap_review_24h and row.created_at < window.start and row.created_at + timedelta(hours=24) < window.start and not row.is_draft and not row.first_review_is_bot:
+            carry_in_reviewed.add(row.key)
         schedule(arrival, EventType.PR_ARRIVAL, row)
-        if not row.is_draft and not reviewed_before_window:
+        if not row.is_draft and row.key not in carry_in_reviewed:
             schedule(arrival, EventType.REVIEW_READY, row)
-        if row.first_review_at is not None and row.first_review_at >= window.start and not row.first_review_is_bot and not row.is_draft:
+        if row.first_review_at is not None and row.first_review_at >= window.start and not row.first_review_is_bot and not row.is_draft and row.key not in carry_in_reviewed:
             observed = row.first_review_at
             if cap_review_24h and observed < window.end:
-                observed = min(observed, row.created_at + timedelta(hours=24))
+                observed = max(window.start, min(observed, row.created_at + timedelta(hours=24)))
             if observed < window.end:
                 schedule(observed, EventType.FIRST_REVIEW_SUBMITTED, row)
         if row.merged_at is not None and window.start <= row.merged_at < window.end:
@@ -156,7 +158,7 @@ def simulate(
         })
         cursor = bucket_end
     observed_review_by_key = {r.key: reviewed[r.key] for r in eligible if r.key in reviewed}
-    review_opportunity = [r for r in rows if not r.is_draft]
+    review_opportunity = [r for r in rows if not r.is_draft and r.created_at >= window.start]
     fully_observed_24h = [r for r in review_opportunity if r.created_at + timedelta(hours=24) <= window.end]
     reviewed_within = sum(
         1 for r in fully_observed_24h
