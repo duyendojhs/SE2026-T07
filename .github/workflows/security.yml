@@ -99,6 +99,11 @@ jobs:
           docker build --build-arg APP_GIT_SHA="${{ github.sha }}" -t se2026-t07-backend:scan backend
           docker build -t se2026-t07-web:scan frontend
 
+      - name: Locate setuptools artifacts in backend image
+        run: |
+          docker run --rm --entrypoint sh se2026-t07-backend:scan -c \
+            'find / -iname "*setuptools*" 2>/dev/null || true'
+
       - name: Trivy Backend Image Scan
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -109,6 +114,7 @@ jobs:
           exit-code: "1"
 
       - name: Trivy Frontend Image Scan
+        if: ${{ !cancelled() }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
