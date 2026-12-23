@@ -46,6 +46,6 @@ One build running in Docker Compose, with the GitHub App installed for real (or 
 | Question | Decide by |
 |---|---|
 | Correct-answer threshold for the dashboard test (criterion 2) | Before S3, whole team |
-| LLM eval thresholds (faithfulness/citation targets) | Decided in code/config: faithfulness and citation ≥ 0.95, refusal = 1.0; a funded real-model run is still needed |
+| LLM eval thresholds (faithfulness/citation targets) | Decided in code/config: faithfulness and citation ≥ 0.95, refusal = 1.0; live 20-case eval passed 20/20 on 2026-12-17 against OpenRouter free model (see `docs/04-quality/llm-eval-results.md`), LLM remains opt-in via `LLM_ENABLED=true` with template fallback |
 | Room/label retention job (raw 30 days, aggregates 1 year) — exists in contract; execution sprint | S4a |
 | Table names `repositories`/`pr_reviews` in code vs `repos`/`reviews` in contract | Keep code; mapping documented in data-model |
