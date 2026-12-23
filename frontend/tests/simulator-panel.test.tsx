@@ -1,10 +1,11 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SimulatorPanel } from "@/features/simulator/SimulatorPanel";
 
 const mocks = vi.hoisted(() => ({ post: vi.fn(), apiState: null as unknown }))
 vi.mock("@/shared/components/layout/RequireTenant", () => ({
-  RequireTenant: ({ children }: { children: (context: { slug: string }) => React.ReactNode }) => children({ slug: "team-a" }),
+  RequireTenant: ({ children }: { children: (context: { slug: string }) => ReactNode }) => children({ slug: "team-a" }),
 }));
 vi.mock("@/shared/api/useApi", () => ({ useApi: () => mocks.apiState }));
 vi.mock("@/shared/api/http", () => ({ apiPost: mocks.post }));
@@ -48,5 +49,25 @@ describe("simulator panel", () => {
     render(<SimulatorPanel />);
     fireEvent.click(screen.getByRole("button", { name: "Retry repositories" }));
     expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("shows the explicit unavailable state for historical calibration", async () => {
+    mocks.post.mockResolvedValue({ status: "unavailable", reason: "chronology_not_approved", message: "Historical calibration is unavailable until team decisions are approved." });
+    render(<SimulatorPanel />);
+    fireEvent.change(screen.getByLabelText("Repository"), { target: { value: "repo-1" } });
+    fireEvent.change(screen.getByLabelText("Calibration mode"), { target: { value: "historical" } });
+    fireEvent.click(screen.getByRole("button", { name: "Run scenario" }));
+    expect(await screen.findByText(/Historical calibration is unavailable/)).toBeInTheDocument();
+  });
+
+  it("runs only the registered synthetic backtest fixture", async () => {
+    mocks.post.mockResolvedValue({ status: "available", holdout: { metric_results: {
+      weekly_throughput: { errors: { mae: 0.5, mape_pct: 20, zero_actual_n: 0 }, evaluation_sample_n: 4 },
+    } } });
+    render(<SimulatorPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "Run synthetic backtest" }));
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledOnce());
+    expect(mocks.post.mock.calls[0][1]).toMatchObject({ fixture_id: "synthetic-known-outcomes-v1" });
+    expect(await screen.findByText("Synthetic known-outcome backtest")).toBeInTheDocument();
   });
 });

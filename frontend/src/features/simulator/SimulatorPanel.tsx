@@ -49,11 +49,14 @@ function SimulatorWorkspace({ slug }: { slug: string }): React.JSX.Element {
   const [backtestError, setBacktestError] = useState<string | null>(null);
   const [backtestLoading, setBacktestLoading] = useState(false);
   const requestSequence = useRef(0);
+  const backtestSequence = useRef(0);
 
   useEffect(() => {
     requestSequence.current += 1;
+    backtestSequence.current += 1;
     setResult(null); setError(null); setBacktest(null); setBacktestError(null);
-  }, [slug]);
+    setLoading(false); setBacktestLoading(false);
+  }, [slug, repositoryId]);
 
   async function run(): Promise<void> {
     if (!repositoryId || !Number.isInteger(Number(seed)) || !Number.isInteger(Number(replications)) ||
@@ -81,15 +84,17 @@ function SimulatorWorkspace({ slug }: { slug: string }): React.JSX.Element {
       setBacktestError("Choose a non-negative seed and 10–500 replications.");
       return;
     }
+    const requestId = ++backtestSequence.current;
     setBacktestLoading(true); setBacktestError(null); setBacktest(null);
     try {
-      setBacktest(await apiPost<BacktestResult>(`/api/v1/tenants/${slug}/simulator/backtests`, {
+      const value = await apiPost<BacktestResult>(`/api/v1/tenants/${slug}/simulator/backtests`, {
         fixture_id: "synthetic-known-outcomes-v1", seed: Number(seed), replications: Number(replications),
-      }));
+      });
+      if (requestId === backtestSequence.current) setBacktest(value);
     } catch (caught) {
-      setBacktestError(caught instanceof Error ? caught.message : "Synthetic backtest failed.");
+      if (requestId === backtestSequence.current) setBacktestError(caught instanceof Error ? caught.message : "Synthetic backtest failed.");
     } finally {
-      setBacktestLoading(false);
+      if (requestId === backtestSequence.current) setBacktestLoading(false);
     }
   }
 
