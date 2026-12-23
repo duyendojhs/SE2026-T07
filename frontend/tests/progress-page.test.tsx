@@ -5,7 +5,7 @@ import { ME_READY, stubApi } from "./mockApi";
 
 afterEach(() => vi.unstubAllGlobals());
 
-const AS_OF = "2026-12-10T12:00:00+00:00";
+const AS_OF = "2026-12-10T12:00:00.123456+00:00";
 const TABLE_NOTE =
   "Each weekly value is a count; its sample size n equals that count. All bars share one scale.";
 const FALLBACK_REASON =
@@ -22,9 +22,27 @@ const week = (
 // Exact GET /api/v1/tenants/{slug}/progress?as_of=2026-12-10T12:00:00Z payloads
 // captured from backend/tests/test_dashboard_progress_api.py via FastAPI TestClient.
 const leadingZeroWeeks = [
-  week("2026-11-12T12:00:00+00:00", "2026-11-19T12:00:00+00:00", 0, 0, 0),
-  week("2026-11-19T12:00:00+00:00", "2026-11-26T12:00:00+00:00", 0, 0, 0),
-  week("2026-11-26T12:00:00+00:00", "2026-12-03T12:00:00+00:00", 0, 0, 0),
+  week(
+    "2026-11-12T12:00:00.123456+00:00",
+    "2026-11-19T12:00:00.123456+00:00",
+    0,
+    0,
+    0,
+  ),
+  week(
+    "2026-11-19T12:00:00.123456+00:00",
+    "2026-11-26T12:00:00.123456+00:00",
+    0,
+    0,
+    0,
+  ),
+  week(
+    "2026-11-26T12:00:00.123456+00:00",
+    "2026-12-03T12:00:00.123456+00:00",
+    0,
+    0,
+    0,
+  ),
 ];
 
 const backendPopulatedPayload = {
@@ -32,7 +50,7 @@ const backendPopulatedPayload = {
   weeks: 4,
   series: [
     ...leadingZeroWeeks,
-    week("2026-12-03T12:00:00+00:00", AS_OF, 0, 4, 2),
+    week("2026-12-03T12:00:00.123456+00:00", AS_OF, 0, 4, 2),
   ],
   milestones: [
     {
@@ -109,37 +127,32 @@ function renderReplayProgress(
   current: Record<string, unknown>,
   historical: Record<string, unknown>,
 ) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(
-      async (
-        input: RequestInfo | URL,
-        init?: RequestInit,
-      ): Promise<Response> => {
-        const raw =
-          typeof input === "string"
-            ? input
-            : input instanceof URL
-              ? input.toString()
-              : input.url;
-        const parsed = new URL(raw);
-        const key = `${(init?.method ?? "GET").toUpperCase()} ${parsed.pathname}`;
-        if (key === "GET /api/v1/me")
-          return {
-            ok: true,
-            status: 200,
-            json: async () => ME_READY,
-          } as Response;
+  const fetchMock = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const raw =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url;
+      const parsed = new URL(raw);
+      const key = `${(init?.method ?? "GET").toUpperCase()} ${parsed.pathname}`;
+      if (key === "GET /api/v1/me")
         return {
           ok: true,
           status: 200,
-          json: async () =>
-            parsed.searchParams.has("as_of") ? historical : current,
+          json: async () => ME_READY,
         } as Response;
-      },
-    ),
+      return {
+        ok: true,
+        status: 200,
+        json: async () =>
+          parsed.searchParams.has("as_of") ? historical : current,
+      } as Response;
+    },
   );
-  return render(<ProgressPage />);
+  vi.stubGlobal("fetch", fetchMock);
+  return { ...render(<ProgressPage />), fetchMock };
 }
 
 function assertSeriesRows(expected: typeof backendPopulatedPayload.series) {
@@ -166,14 +179,42 @@ describe("progress page", () => {
   it("renders an accessible eight-week Repo Replay from current and historical Progress metadata", async () => {
     const historical = {
       ...backendPopulatedPayload,
+      as_of: "2026-11-12T12:00:00.123456+00:00",
       series: [
-        week("2026-10-15T12:00:00+00:00", "2026-10-22T12:00:00+00:00", 1, 2, 3),
-        week("2026-10-22T12:00:00+00:00", "2026-10-29T12:00:00+00:00", 2, 3, 4),
-        week("2026-10-29T12:00:00+00:00", "2026-11-05T12:00:00+00:00", 3, 4, 5),
-        week("2026-11-05T12:00:00+00:00", "2026-11-12T12:00:00+00:00", 4, 5, 6),
+        week(
+          "2026-10-15T12:00:00.123456+00:00",
+          "2026-10-22T12:00:00.123456+00:00",
+          1,
+          2,
+          3,
+        ),
+        week(
+          "2026-10-22T12:00:00.123456+00:00",
+          "2026-10-29T12:00:00.123456+00:00",
+          2,
+          3,
+          4,
+        ),
+        week(
+          "2026-10-29T12:00:00.123456+00:00",
+          "2026-11-05T12:00:00.123456+00:00",
+          3,
+          4,
+          5,
+        ),
+        week(
+          "2026-11-05T12:00:00.123456+00:00",
+          "2026-11-12T12:00:00.123456+00:00",
+          4,
+          5,
+          6,
+        ),
       ],
     };
-    renderReplayProgress(backendPopulatedPayload, historical);
+    const { fetchMock } = renderReplayProgress(
+      backendPopulatedPayload,
+      historical,
+    );
 
     const replayTable = await waitFor(() =>
       screen.getByRole("table", {
@@ -190,6 +231,18 @@ describe("progress page", () => {
     ).toBeVisible();
     expect(within(replayTable).getByText("2026-10-15")).toBeVisible();
     expect(within(replayTable).getByText("2026-12-03")).toBeVisible();
+    const replayUrl = fetchMock.mock.calls
+      .map(
+        ([input]) =>
+          new URL(
+            typeof input === "string" ? input : input.toString(),
+            "http://localhost",
+          ),
+      )
+      .find((url) => url.searchParams.has("as_of"));
+    expect(replayUrl?.searchParams.get("as_of")).toBe(
+      "2026-11-12T12:00:00.123456+00:00",
+    );
   });
 
   it("renders the backend Sprint 1 payload with exact 4-week series, milestone and scope change", async () => {

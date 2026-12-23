@@ -4,7 +4,7 @@ import { useApi } from "@/shared/api/useApi";
 import type { MetricKpi, ProgressPayload } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
-import { buildRepoReplay, REPLAY_WEEKS } from "./replay";
+import { buildRepoReplay, replayBoundary, REPLAY_WEEKS } from "./replay";
 import {
   formatKpiValue,
   formatNumber,
@@ -19,26 +19,19 @@ function formatWeekStart(value: string): string {
   return match ? match[1] : value;
 }
 
-function replayAsOf(asOf: string): string | null {
-  const parsed = new Date(asOf);
-  if (Number.isNaN(parsed.getTime())) return null;
-  parsed.setUTCDate(parsed.getUTCDate() - 28);
-  return parsed.toISOString();
-}
-
 function RepoReplayPanel({
   current,
   historical,
   historicalError,
+  invalidHistory,
 }: {
   current: ProgressPayload;
   historical: ProgressPayload | null;
   historicalError: string | null;
+  invalidHistory: boolean;
 }): React.JSX.Element {
-  const replay = buildRepoReplay(
-    historical ? [historical, current] : [current],
-  );
-  const replayMax = replay.maxActivity;
+  const replay = historical ? buildRepoReplay(historical, current) : null;
+  const replayMax = replay?.maxActivity ?? 0;
 
   return (
     <Panel>
@@ -54,90 +47,94 @@ function RepoReplayPanel({
           Metadata only
         </span>
       </div>
-      {historicalError ? (
+      {historicalError || invalidHistory ? (
         <p
           className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"
           role="status"
         >
-          Earlier weeks could not be loaded. Showing the available Progress
-          window.
+          {invalidHistory
+            ? "Earlier weeks were incomplete or invalid. The eight-week replay is unavailable."
+            : "Earlier weeks could not be loaded. The eight-week replay is unavailable."}
         </p>
       ) : null}
-      <div className="mt-4 overflow-x-auto" data-testid="replay-table-scroll">
-        <table
-          className="w-full min-w-[42rem] text-left text-sm"
-          aria-label={`Repo Replay for the latest ${REPLAY_WEEKS} weeks`}
-        >
-          <caption className="sr-only">
-            Repo Replay for the latest {REPLAY_WEEKS} weeks, as of {replay.asOf}
-          </caption>
-          <thead>
-            <tr className="border-b border-[var(--border)]">
-              <th scope="col" className="whitespace-nowrap py-2 pr-4">
-                Week starting
-              </th>
-              <th scope="col" className="py-2 pr-4">
-                Issues opened
-              </th>
-              <th scope="col" className="py-2 pr-4">
-                Issues closed
-              </th>
-              <th scope="col" className="py-2 pr-4">
-                PRs merged
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {replay.weeks.map((week) => {
-              const weekLabel = formatWeekStart(week.weekStart);
-              const isIsoDate = weekLabel !== week.weekStart;
-              const bar = (count: number, color: string) => (
-                <div className="min-w-24">
-                  <span>{count}</span>
-                  <div
-                    className="mt-1 h-2 rounded bg-[var(--border)]"
-                    aria-hidden="true"
-                  >
+      {!historicalError && !invalidHistory && replay ? (
+        <div className="mt-4 overflow-x-auto" data-testid="replay-table-scroll">
+          <table
+            className="w-full min-w-[42rem] text-left text-sm"
+            aria-label={`Repo Replay for the latest ${REPLAY_WEEKS} weeks`}
+          >
+            <caption className="sr-only">
+              Repo Replay for the latest {REPLAY_WEEKS} weeks, as of{" "}
+              {replay.asOf}
+            </caption>
+            <thead>
+              <tr className="border-b border-[var(--border)]">
+                <th scope="col" className="whitespace-nowrap py-2 pr-4">
+                  Week starting
+                </th>
+                <th scope="col" className="py-2 pr-4">
+                  Issues opened
+                </th>
+                <th scope="col" className="py-2 pr-4">
+                  Issues closed
+                </th>
+                <th scope="col" className="py-2 pr-4">
+                  PRs merged
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {replay.weeks.map((week) => {
+                const weekLabel = formatWeekStart(week.weekStart);
+                const isIsoDate = weekLabel !== week.weekStart;
+                const bar = (count: number, color: string) => (
+                  <div className="min-w-24">
+                    <span>{count}</span>
                     <div
-                      className={`h-2 rounded ${color}`}
-                      style={{
-                        width: `${replayMax > 0 ? (count / replayMax) * 100 : 0}%`,
-                      }}
-                    />
+                      className="mt-1 h-2 rounded bg-[var(--border)]"
+                      aria-hidden="true"
+                    >
+                      <div
+                        className={`h-2 rounded ${color}`}
+                        style={{
+                          width: `${replayMax > 0 ? (count / replayMax) * 100 : 0}%`,
+                        }}
+                      />
+                    </div>
                   </div>
-                </div>
-              );
-              return (
-                <tr
-                  key={week.weekStart}
-                  className="border-b border-[var(--border)]"
-                >
-                  <th
-                    scope="row"
-                    className={`py-2 pr-4 font-normal ${isIsoDate ? "whitespace-nowrap" : "break-all"}`}
+                );
+                return (
+                  <tr
+                    key={week.weekStart}
+                    className="border-b border-[var(--border)]"
                   >
-                    <time dateTime={week.weekStart} title={week.weekStart}>
-                      {weekLabel}
-                      {isIsoDate ? (
-                        <span className="sr-only"> ({week.weekStart})</span>
-                      ) : null}
-                    </time>
-                  </th>
-                  <td className="py-2 pr-4">
-                    {bar(week.issuesOpened, "bg-sky-700")}
-                  </td>
-                  <td className="py-2 pr-4">
-                    {bar(week.issuesClosed, "bg-emerald-700")}
-                  </td>
-                  <td className="py-2 pr-4">
-                    {bar(week.prsMerged, "bg-violet-700")}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+                    <th
+                      scope="row"
+                      className={`py-2 pr-4 font-normal ${isIsoDate ? "whitespace-nowrap" : "break-all"}`}
+                    >
+                      <time dateTime={week.weekStart} title={week.weekStart}>
+                        {weekLabel}
+                        {isIsoDate ? (
+                          <span className="sr-only"> ({week.weekStart})</span>
+                        ) : null}
+                      </time>
+                    </th>
+                    <td className="py-2 pr-4">
+                      {bar(week.issuesOpened, "bg-sky-700")}
+                    </td>
+                    <td className="py-2 pr-4">
+                      {bar(week.issuesClosed, "bg-emerald-700")}
+                    </td>
+                    <td className="py-2 pr-4">
+                      {bar(week.prsMerged, "bg-violet-700")}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
       <p className="muted mt-3 text-xs">
         Counts are team-level metadata from the existing Progress API. Bars
         share one scale; the numbers remain the source of truth.
@@ -181,7 +178,7 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
   const { data, error, loading, reload } = useApi<ProgressPayload>(
     `/api/v1/tenants/${slug}/progress`,
   );
-  const historicalAsOf = data ? replayAsOf(data.as_of) : null;
+  const historicalAsOf = data ? replayBoundary(data) : null;
   const historicalApi = useApi<ProgressPayload>(
     data && historicalAsOf
       ? `/api/v1/tenants/${slug}/progress?as_of=${encodeURIComponent(historicalAsOf)}`
@@ -248,6 +245,9 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
           current={data}
           historical={historicalApi.data}
           historicalError={historicalApi.error}
+          invalidHistory={Boolean(
+            historicalApi.data && !buildRepoReplay(historicalApi.data, data),
+          )}
         />
       )}
       <Panel>
