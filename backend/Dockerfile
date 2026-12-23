@@ -5,14 +5,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Install dependencies from pyproject.toml before copying source so code edits
-# reuse the cached dependency layer.
-COPY pyproject.toml ./
+# Install pinned runtime dependencies before copying source to keep cache hits
+# and guarantee parity between CI and container images.
+COPY requirements.lock ./
 RUN pip install --no-cache-dir --upgrade pip setuptools wheel \
-    && mkdir -p app && touch app/__init__.py \
-    && pip install --no-cache-dir --no-build-isolation . \
-    && rm -rf app
+    && pip install --no-cache-dir -r requirements.lock
 
+COPY pyproject.toml ./
 COPY alembic.ini ./
 COPY app ./app
 COPY alembic ./alembic
