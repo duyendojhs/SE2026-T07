@@ -56,6 +56,7 @@ def test_weekly_boundary_merge_belongs_to_following_half_open_bucket() -> None:
     row = PRRecord("t", "r", 1, start, merged_at=start + timedelta(days=7))
     result = simulate([row], tenant_id="t", window=ObservationWindow(start, start + timedelta(days=14)))
     assert [week["throughput"] for week in result.weekly] == [0, 1]
+    assert [week["wip_at_end"] for week in result.weekly] == [1, 0]
 
 
 def test_window_start_merge_is_counted_and_carry_in_is_retained() -> None:

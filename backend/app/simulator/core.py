@@ -154,7 +154,7 @@ def simulate(
             # Mirrors repository throughput's rolling window (as_of - 7d, as_of].
             # The outer observation end remains exclusive, so a merge at window.end is omitted.
             "throughput": sum(1 for r in rows if r.key in merged and cursor <= merged[r.key] < bucket_end),
-            "wip_at_end": sum(1 for r in rows if r.created_at <= bucket_end and not r.is_draft and not (r.key in merged and merged[r.key] <= bucket_end) and not (r.key in closed and closed[r.key] <= bucket_end)),
+            "wip_at_end": sum(1 for r in rows if r.created_at < bucket_end and not r.is_draft and not (r.key in merged and merged[r.key] < bucket_end) and not (r.key in closed and closed[r.key] < bucket_end)),
         })
         cursor = bucket_end
     observed_review_by_key = {r.key: reviewed[r.key] for r in eligible if r.key in reviewed}
@@ -185,7 +185,7 @@ def simulate(
         "weekly_buckets": len(weekly), "review_sample_n": len(review_hours), "cycle_sample_n": len(cycle_hours),
     }
     metrics["weekly_buckets"] = len(weekly)
-    metrics["wip_at_window_end"] = sum(1 for r in rows if not r.is_draft and not (r.key in merged and merged[r.key] <= window.end) and not (r.key in closed and closed[r.key] <= window.end))
+    metrics["wip_at_window_end"] = sum(1 for r in rows if r.created_at < window.end and not r.is_draft and not (r.key in merged and merged[r.key] < window.end) and not (r.key in closed and closed[r.key] < window.end))
     scenario = "review_within_24h" if cap_review_24h else "baseline"
     return SimulationResult(
         tenant_id=tenant_id,
