@@ -56,13 +56,13 @@ jobs:
           persist-credentials: false
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@107d1bed955603d0450c957e04541fd3660ec063 # v3
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           languages: ${{ matrix.language }}
           build-mode: none
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@107d1bed955603d0450c957e04541fd3660ec063 # v3
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           category: /language:${{ matrix.language }}
 
@@ -98,11 +98,6 @@ jobs:
         run: |
           docker build --build-arg APP_GIT_SHA="${{ github.sha }}" -t se2026-t07-backend:scan backend
           docker build -t se2026-t07-web:scan frontend
-
-      - name: Locate setuptools artifacts in backend image
-        run: |
-          docker run --rm --entrypoint sh se2026-t07-backend:scan -c \
-            'find / -iname "*setuptools*" 2>/dev/null || true'
 
       - name: Trivy Backend Image Scan
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0

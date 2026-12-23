@@ -18,6 +18,8 @@ COPY alembic ./alembic
 COPY entrypoint.sh ./entrypoint.sh
 
 RUN pip install --no-cache-dir --no-deps --no-build-isolation . \
+    && python -m pip uninstall -y pip setuptools wheel \
+    && rm -rf /usr/local/lib/python3.12/ensurepip \
     && chmod +x /app/entrypoint.sh \
     && groupadd --system appuser \
     && useradd --system --gid appuser --home-dir /app --no-create-home appuser \
