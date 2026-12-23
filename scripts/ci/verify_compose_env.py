@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-COMPOSE_FILES = ("compose.yml", "compose.coolify.yml")
+COMPOSE_FILES = ("compose.yml", "compose.coolify.yml", "compose.release.yml")
 REQUIRED_DOCKERFILES = ("backend/Dockerfile", "frontend/Dockerfile")
 TARGET_SERVICES = ("backend", "worker")
 SYNTHETIC_ENV = {
