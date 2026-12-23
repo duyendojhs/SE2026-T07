@@ -11,12 +11,14 @@ const boundaries = {
     type: "problem",
     schema: [],
     messages: {
-      boundary: "Forbidden module dependency: {{source}}",
-      ownership: "Production module has no architectural owner: {{source}}",
+      boundary:
+        "Forbidden module dependency '{{source}}'. Allowed flow: app -> features/domain/shared; features -> domain/shared (no cross-feature private imports); shared -> shared only; domain -> domain only (no external/runtime packages). See ADR-015.",
+      ownership:
+        "Production module '{{source}}' has no architectural owner. Place files inside src/app, src/features/<feature>, src/domain, or src/shared. See ADR-015.",
       testSource:
-        "Test or fixture source is not allowed in production src: {{source}}",
+        "Test or fixture source '{{source}}' is not allowed in production src/. Move tests, mocks, and fixtures under frontend/tests/. See ADR-015.",
       computed:
-        "Module specifiers must be string literals for dependency verification.",
+        "Module specifiers must be static string literals so dependency boundaries can be verified. Replace dynamic expressions with a literal import path.",
     },
   },
   create(context) {

@@ -11,13 +11,39 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from typing import Any
 
 from sqlalchemy import inspect
 from sqlmodel import Session
 
+from app.core.config import (
+    INSECURE_DEV_SECRET,
+    MIN_PROD_SECRET_LENGTH,
+    Settings,
+    settings,
+)
 from app.db import engine
 from app.ingestion.privacy import check_withdrawal_marker_key_integrity
 from app.ingestion.retention import check_legacy_withdrawal_rollout
+
+
+def check_production_config(app_settings: Settings) -> dict[str, Any]:
+    """Fail closed if production runs with default/short secrets or insecure cookies."""
+    if not app_settings.is_production:
+        return {"status": "pass", "errors": []}
+    errors: list[str] = []
+    for field_name, secret_value in (
+        ("session_secret", app_settings.session_secret),
+        ("audit_hmac_secret", app_settings.audit_hmac_secret),
+    ):
+        trimmed = secret_value.strip()
+        if trimmed == INSECURE_DEV_SECRET:
+            errors.append(f"default_{field_name}")
+        elif len(trimmed) < MIN_PROD_SECRET_LENGTH:
+            errors.append(f"short_{field_name}")
+    if not app_settings.cookie_secure:
+        errors.append("insecure_cookie_in_production")
+    return {"status": "blocked" if errors else "pass", "errors": errors}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -74,6 +100,10 @@ def main(argv: list[str] | None = None) -> int:
                 "reason": "missing_table",
             }
             report["status"] = "blocked"
+    prod_report = check_production_config(settings)
+    report["production_config"] = prod_report
+    if prod_report["status"] != "pass":
+        report["status"] = "blocked"
     print(json.dumps(report, sort_keys=True))
     return 0 if report["status"] == "pass" else 2
 
