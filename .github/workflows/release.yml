@@ -201,7 +201,7 @@ jobs:
             Requires Docker Desktop (Windows/macOS) or Docker Engine + Compose v2 (Linux). No local Python or Node.js required.
 
             ```bash
-            cp .env.example .env
+            cp default.env.example .env
             IMAGE_TAG=${{ github.ref_name }} docker compose -f compose.release.yml up -d
             ```
 

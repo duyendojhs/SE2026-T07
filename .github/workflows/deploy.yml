@@ -29,7 +29,7 @@ jobs:
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       API_URL: https://ghcoach-api.duyendo.id.vn
       WEB_URL: https://ghcoach.duyendo.id.vn
@@ -46,15 +46,34 @@ jobs:
           TARGET_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: echo "sha=${TARGET_SHA}" >> "$GITHUB_OUTPUT"
 
-      - name: Trigger Coolify Deploy Webhook
+      - name: Sync SOURCE_COMMIT & Trigger Coolify Deploy
         env:
           COOLIFY_DEPLOY_WEBHOOK_URL: ${{ secrets.COOLIFY_DEPLOY_WEBHOOK_URL }}
           COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
+          DEPLOYED_SHA: ${{ steps.meta.outputs.sha }}
         run: |
           if [ -z "$COOLIFY_DEPLOY_WEBHOOK_URL" ] || [ -z "$COOLIFY_API_TOKEN" ]; then
             echo "ERROR: Set COOLIFY_DEPLOY_WEBHOOK_URL and COOLIFY_API_TOKEN in repo secrets (see deploy/coolify-runbook.md)."
             exit 1
           fi
+          # Coolify dockercompose re-creates empty SOURCE_COMMIT on parse; sync it before deploy.
+          python3 - <<'PY'
+          import json, os, urllib.error, urllib.parse, urllib.request
+          parsed = urllib.parse.urlsplit(os.environ["COOLIFY_DEPLOY_WEBHOOK_URL"])
+          app_uuid = urllib.parse.parse_qs(parsed.query).get("uuid", [""])[0]
+          if parsed.scheme not in ("http", "https") or not parsed.netloc or not app_uuid:
+              raise SystemExit("ERROR: COOLIFY_DEPLOY_WEBHOOK_URL must include scheme, host, and uuid query param.")
+          url = f"{parsed.scheme}://{parsed.netloc}/api/v1/applications/{urllib.parse.quote(app_uuid, safe='')}/envs"
+          body = json.dumps({"key": "SOURCE_COMMIT", "value": os.environ["DEPLOYED_SHA"], "is_buildtime": True, "is_runtime": True, "is_preview": False}).encode()
+          req = urllib.request.Request(url, data=body, method="PATCH", headers={"Authorization": f"Bearer {os.environ['COOLIFY_API_TOKEN']}", "Accept": "application/json", "Content-Type": "application/json"})
+          try:
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  print(f"Coolify SOURCE_COMMIT PATCH HTTP status: {resp.status}")
+          except urllib.error.HTTPError as exc:
+              raise SystemExit(f"ERROR: Coolify SOURCE_COMMIT PATCH returned HTTP {exc.code}.") from None
+          except (urllib.error.URLError, OSError):
+              raise SystemExit("ERROR: Coolify SOURCE_COMMIT PATCH request failed.") from None
+          PY
           http_code=$(curl -sS -o /dev/null -w "%{http_code}" -X POST \
             -H "Authorization: Bearer ${COOLIFY_API_TOKEN}" \
             -H "Accept: application/json" \
@@ -80,7 +99,7 @@ jobs:
             --web-url "$WEB_URL" \
             --expect-sha "$DEPLOYED_SHA" \
             --check-security-headers \
-            --timeout 240
+            --timeout 420
 
       - name: Rollback Instructions on Failure
         if: failure()
