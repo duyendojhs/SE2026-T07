@@ -1,3 +1,12 @@
-# Shell scripts run inside Linux containers; CRLF breaks the shebang.
+# Enforce LF for files executed in Linux containers or cross-OS scripts.
 *.sh text eol=lf
+backend/entrypoint.sh text eol=lf
+Dockerfile text eol=lf
+Dockerfile.* text eol=lf
 benchmark/** text eol=lf
+scripts/** text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.py text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
