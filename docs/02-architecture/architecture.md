@@ -71,7 +71,7 @@ by offline tests.
 | GitHub client: rate limit, retry, allowlist, ETag | Present | GraphQL `pr_files` only if readiness map needs it | `backend/app/github/` |
 | Ingestion: 90-day backfill, webhook, normalizer + strip | Present — PR filtering, milestones, closer attribution (`closed_by_login`), AI trailer detection | Keep event coverage tests | `backend/app/ingestion/` |
 | Audit hash chain + verify API | Present — canonical JSON + external checkpoint | Maintain archive policy | `backend/app/audit/` |
-| Schema + migrations | Present through `d5e6f7a8b9c0` (milestones, findings soft delete, consents history with `purged_at` and `legacy_unreconciled`, `pr_files`, AI columns, `closed_by_login`) | Add a chained migration for every schema change | `backend/app/models.py`, `backend/alembic/` |
+| Schema + migrations | Present through `a8d7c6e5f401` (`issue_title_undo`, chained after `f7a8b9c0d1e2` withdrawal markers and merge `e6f7a8b9c0d1`) | Add a chained migration for every schema change | `backend/app/models.py`, `backend/alembic/` |
 | Metrics / contributions / rules | Present — snapshots, weak-signal `n < 6`, rules registry/runner, contribution map (consent-gated) | Keep rule tests and determinism | `backend/app/{metrics,contributions,rules}/` |
 | AI narration + fallback | Present - facts, prompt, validator, Mock/OpenAI/Gemini adapters, daily budget, 20-case eval; template default with LLM off, OpenRouter free-model eval passed 20/20; FR-21 Q&A uses fixed metric/findings lookups, safe facts, citations, and refusal | Keep eval report current; preserve the unverified S3–S4a gate caveat for Stretch FR-21 | `backend/app/ai/`, `backend/app/api/qa.py` |
 | Workspace frontend | Present — `/`, `/progress`, `/findings`, `/findings/[id]`, `/contribution-map`, `/weekly-summary`, `/settings/consents`, `/transparency`, `/privacy`, `/login`, `/install`, `/not-authorized`; offline tests | Browser/Docker runtime acceptance | `frontend/src/`, `frontend/tests/` |
@@ -109,8 +109,7 @@ by offline tests.
 Server Components are the default. Interactive shell and active navigation are
 client boundaries; server route children pass through composition. The workspace
 layout owns the shell; the root owns HTML, metadata and styles. Semantic CSS
-tokens centralize background, surface, text, border and focus colors. ADR-015
-remains Proposed with candidate implementation authorized for review.
+tokens centralize background, surface, text, border and focus colors. ADR-015 remains Proposed (enforced in CI candidate — pending formal team acceptance vote).
 
 ## 5. Dependency rules
 
@@ -181,8 +180,15 @@ Per-flow detail in [`sequences.md`](sequences.md). Data boundaries in [`data-mod
 
 ## 7. Deploy & CI
 
-- Demo: Docker Compose (`compose.yml`); public deploy (Fly.io/Render) later — not implemented.
-- CI (`.github/workflows/ci.yml`): governance audit (core files exist) · backend Ruff/mypy/Alembic/pytest (PostgreSQL service, offline) · frontend `npm ci` + build · compose config check.
+- **Online production:** Coolify runs `compose.coolify.yml` (Traefik HTTPS routing to internal ports 3000/8000; no host port bindings).
+- **Offline self-hosted:** `compose.release.yml` runs prebuilt multi-arch GHCR images on Windows, macOS, and Linux.
+- **Local dev:** Docker Compose (`compose.yml`).
+- **CI (`.github/workflows/ci.yml`):** 5-job pipeline ending in the single required aggregator **`CI Gate`**:
+  1. `lint-and-types` — governance presence, Ruff lint, mypy, frontend lint/typecheck/format.
+  2. `backend-tests` — PostgreSQL 16 + Redis 7 services, Alembic upgrade/downgrade round-trip & drift check, offline privacy/allowlist tests, real Redis+PG integration (`0 skipped` enforced), `pytest --cov=app --cov-fail-under=85`.
+  3. `frontend-tests` — `npm ci`, offline Vitest tests, production build.
+  4. `docker-fullstack-smoke` — `scripts/ci/verify_compose_env.py`, full `docker compose up -d --build`, `scripts/ci/docker_smoke.py`.
+  5. `ci-gate` (`CI Gate`) — fails if any upstream job fails, cancels, or skips.
 - Tests run offline from `backend/tests/fixtures/` + `httpx.MockTransport`; CI makes no external calls.
 
 Frontend checks include lint, typecheck, formatting, offline Vitest tests and
