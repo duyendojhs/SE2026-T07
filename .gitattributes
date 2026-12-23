@@ -1,5 +1,6 @@
 # Enforce LF for files executed in Linux containers or cross-OS scripts.
 *.sh text eol=lf
+*.lock text eol=lf
 backend/entrypoint.sh text eol=lf
 Dockerfile text eol=lf
 Dockerfile.* text eol=lf
