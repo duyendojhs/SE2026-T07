@@ -4,6 +4,7 @@ import { useApi } from "@/shared/api/useApi";
 import type { MetricKpi, ProgressPayload } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
+import { RepoReplay } from "./RepoReplay";
 import {
   formatKpiValue,
   formatNumber,
@@ -53,7 +54,6 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
   const { data, error, loading, reload } = useApi<ProgressPayload>(
     `/api/v1/tenants/${slug}/progress`,
   );
-
   if (loading) return <p role="status">Loading progress…</p>;
   if (error) {
     return (
@@ -102,6 +102,7 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
 
   return (
     <div className="space-y-8">
+      <RepoReplay key={`${slug}:${data.as_of}`} slug={slug} current={data} />
       <Panel>
         <h2 className="text-xl font-semibold">
           Last {data.weeks} weeks (issues and merged PRs)
@@ -114,6 +115,7 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
           <table
             className="w-full text-left text-sm"
             aria-describedby="weekly-table-note"
+            data-testid="weekly-progress-table"
           >
             <thead>
               <tr className="border-b border-[var(--border)]">
