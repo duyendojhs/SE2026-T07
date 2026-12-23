@@ -1,11 +1,19 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ProgressPage from "@/app/(workspace)/progress/page";
+import { RepoReplay } from "@/features/progress/RepoReplay";
+import * as session from "@/shared/api/session";
 import { ME_READY, stubApi } from "./mockApi";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 const AS_OF = "2026-12-10T12:00:00.123456+00:00";
+const BOUNDARY = "2026-11-12T12:00:00.123456+00:00";
+const HISTORICAL_QUERY = `?as_of=${encodeURIComponent(BOUNDARY)}`;
 const TABLE_NOTE =
   "Each weekly value is a count; its sample size n equals that count. All bars share one scale.";
 const FALLBACK_REASON =
@@ -19,8 +27,7 @@ const week = (
   prs_merged: number,
 ) => ({ week_start, week_end, issues_opened, issues_closed, prs_merged });
 
-// Exact GET /api/v1/tenants/{slug}/progress?as_of=2026-12-10T12:00:00Z payloads
-// captured from backend/tests/test_dashboard_progress_api.py via FastAPI TestClient.
+// Derived from the backend Progress fixtures, with a six-digit timestamp.
 const leadingZeroWeeks = [
   week(
     "2026-11-12T12:00:00.123456+00:00",
@@ -88,7 +95,7 @@ const backendNoMilestonesPayload = {
   weeks: 4,
   series: [
     ...leadingZeroWeeks,
-    week("2026-12-03T12:00:00+00:00", AS_OF, 1, 0, 1),
+    week("2026-12-03T12:00:00.123456+00:00", AS_OF, 1, 0, 1),
   ],
   milestones: [],
   has_milestones: false,
@@ -123,36 +130,58 @@ function renderProgress(body: Record<string, unknown>) {
   return render(<ProgressPage />);
 }
 
+const dates = ["10-15", "10-22", "10-29", "11-05", "11-12"].map(
+  (date) => `2026-${date}T12:00:00.123456+00:00`,
+);
+const history = {
+  ...backendNoMilestonesPayload,
+  as_of: BOUNDARY,
+  scope_change: { ...backendNoMilestonesPayload.scope_change, as_of: BOUNDARY },
+  throughput_fallback: null,
+  series: dates
+    .slice(0, 4)
+    .map((date, index) =>
+      week(date, dates[index + 1], index + 1, index + 2, index + 3),
+    ),
+};
+
 function renderReplayProgress(
-  current: Record<string, unknown>,
-  historical: Record<string, unknown>,
+  historyResponse: (url: URL) => Response | Promise<Response> = () =>
+    Response.json(history),
+  current = backendPopulatedPayload,
 ) {
-  const fetchMock = vi.fn(
-    async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-      const raw =
-        typeof input === "string"
-          ? input
-          : input instanceof URL
-            ? input.toString()
-            : input.url;
-      const parsed = new URL(raw);
-      const key = `${(init?.method ?? "GET").toUpperCase()} ${parsed.pathname}`;
-      if (key === "GET /api/v1/me")
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ME_READY,
-        } as Response;
-      return {
-        ok: true,
-        status: 200,
-        json: async () =>
-          parsed.searchParams.has("as_of") ? historical : current,
-      } as Response;
-    },
+  const requests: URL[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string) => {
+      const url = new URL(input);
+      requests.push(url);
+      if (url.pathname === "/api/v1/me") return Response.json(ME_READY);
+      if (!/^\/api\/v1\/tenants\/(acme|beta)\/progress$/.test(url.pathname)) {
+        throw new Error(`Unexpected request: ${url}`);
+      }
+      return url.search ? historyResponse(url) : Response.json(current);
+    }),
   );
-  vi.stubGlobal("fetch", fetchMock);
-  return { ...render(<ProgressPage />), fetchMock };
+  return { ...render(<ProgressPage />), requests };
+}
+
+const toggle = () => screen.getByRole("button", { name: "Repo Replay" });
+const previous = () => screen.getByRole("button", { name: "Previous week" });
+const next = () => screen.getByRole("button", { name: "Next week" });
+const weeks = () => screen.findAllByRole("radio");
+const selected = () => screen.getByRole("heading", { name: /selected week/i });
+
+function expectCounts(counts: number[]) {
+  expect(
+    screen.getByText("Issues opened", { selector: "dt" }).nextElementSibling,
+  ).toHaveTextContent(new RegExp(`^${counts[0]}$`));
+  expect(
+    screen.getByText("Issues closed", { selector: "dt" }).nextElementSibling,
+  ).toHaveTextContent(new RegExp(`^${counts[1]}$`));
+  expect(
+    screen.getByText("PRs merged", { selector: "dt" }).nextElementSibling,
+  ).toHaveTextContent(new RegExp(`^${counts[2]}$`));
 }
 
 function assertSeriesRows(expected: typeof backendPopulatedPayload.series) {
@@ -176,73 +205,204 @@ function assertSeriesRows(expected: typeof backendPopulatedPayload.series) {
 }
 
 describe("progress page", () => {
-  it("renders an accessible eight-week Repo Replay from current and historical Progress metadata", async () => {
-    const historical = {
-      ...backendPopulatedPayload,
-      as_of: "2026-11-12T12:00:00.123456+00:00",
-      series: [
-        week(
-          "2026-10-15T12:00:00.123456+00:00",
-          "2026-10-22T12:00:00.123456+00:00",
-          1,
-          2,
-          3,
-        ),
-        week(
-          "2026-10-22T12:00:00.123456+00:00",
-          "2026-10-29T12:00:00.123456+00:00",
-          2,
-          3,
-          4,
-        ),
-        week(
-          "2026-10-29T12:00:00.123456+00:00",
-          "2026-11-05T12:00:00.123456+00:00",
-          3,
-          4,
-          5,
-        ),
-        week(
-          "2026-11-05T12:00:00.123456+00:00",
-          "2026-11-12T12:00:00.123456+00:00",
-          4,
-          5,
-          6,
-        ),
-      ],
-    };
-    const { fetchMock } = renderReplayProgress(
-      backendPopulatedPayload,
-      historical,
-    );
+  it("loads exact history only on expansion and selects weeks without refetching", async () => {
+    const user = userEvent.setup();
+    const { requests } = renderReplayProgress();
+    await screen.findByTestId("weekly-progress-table");
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+    expect(requests.map((url) => url.search)).toEqual(["", ""]);
 
-    const replayTable = await waitFor(() =>
-      screen.getByRole("table", {
-        name: /Repo Replay for the latest 8 weeks/i,
-      }),
-    );
-    expect(replayTable).toHaveAccessibleName(
-      /Repo Replay for the latest 8 weeks/i,
-    );
-    expect(within(replayTable).getAllByRole("row")).toHaveLength(9);
-    expect(screen.getByText(/Metadata only/)).toBeVisible();
-    expect(
-      screen.getByText(/never reads source code, diffs, or patches/),
-    ).toBeVisible();
-    expect(within(replayTable).getByText("2026-10-15")).toBeVisible();
-    expect(within(replayTable).getByText("2026-12-03")).toBeVisible();
-    const replayUrl = fetchMock.mock.calls
-      .map(
-        ([input]) =>
-          new URL(
-            typeof input === "string" ? input : input.toString(),
-            "http://localhost",
-          ),
+    await user.click(toggle());
+    const radios = await weeks();
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    expect(radios).toHaveLength(8);
+    expect(radios[7]).toBeChecked();
+    expect(selected()).toHaveTextContent("Dec 3, 2026 – Dec 10, 2026");
+    expect(next()).toBeDisabled();
+    expectCounts([0, 4, 2]);
+
+    await user.click(radios[1]);
+    expect(radios[1]).toBeChecked();
+    expectCounts([2, 3, 4]);
+    await user.keyboard("{ArrowLeft}");
+    expect(radios[0]).toBeChecked();
+    expect(radios[0]).toHaveFocus();
+    expect(previous()).toBeDisabled();
+    expectCounts([1, 2, 3]);
+    await user.click(next());
+    expect(radios[1]).toBeChecked();
+    await user.click(previous());
+    expect(radios[0]).toBeChecked();
+    await user.click(toggle());
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+    await user.click(toggle());
+    const reopenedWeeks = await weeks();
+    expect(reopenedWeeks[0]).toBeChecked();
+    await user.tab();
+    expect(reopenedWeeks[0]).toHaveFocus();
+    await user.keyboard("{ArrowLeft}");
+    expect(reopenedWeeks[7]).toBeChecked();
+    expect(reopenedWeeks[7]).toHaveFocus();
+
+    expect(requests.map((url) => url.pathname + url.search)).toEqual([
+      "/api/v1/me",
+      "/api/v1/tenants/acme/progress",
+      `/api/v1/tenants/acme/progress${HISTORICAL_QUERY}`,
+    ]);
+    expect(requests[2].searchParams.get("as_of")).toBe(BOUNDARY);
+    assertSeriesRows(backendPopulatedPayload.series);
+  });
+
+  it("announces a failed history request and retries only history", async () => {
+    const user = userEvent.setup();
+    const response = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ detail: "Unavailable" }, { status: 503 }),
       )
-      .find((url) => url.searchParams.has("as_of"));
-    expect(replayUrl?.searchParams.get("as_of")).toBe(
-      "2026-11-12T12:00:00.123456+00:00",
+      .mockResolvedValueOnce(Response.json(history));
+    const { requests } = renderReplayProgress(response);
+    await user.click(
+      await screen.findByRole("button", { name: "Repo Replay" }),
     );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /could not load earlier weeks/i,
+    );
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+    assertSeriesRows(backendPopulatedPayload.series);
+    await user.click(screen.getByRole("button", { name: "Retry history" }));
+    expect(await weeks()).toHaveLength(8);
+    expect(requests.map((url) => url.search)).toEqual([
+      "",
+      "",
+      HISTORICAL_QUERY,
+      HISTORICAL_QUERY,
+    ]);
+  });
+
+  it("rejects incomplete history without hiding four-week Progress", async () => {
+    const user = userEvent.setup();
+    renderReplayProgress(() =>
+      Response.json({ ...history, series: history.series.slice(1) }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Repo Replay" }),
+    );
+    expect(
+      await screen.findByText(/earlier weeks are incomplete or invalid/i),
+    ).toBeVisible();
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+    assertSeriesRows(backendPopulatedPayload.series);
+  });
+
+  it("does not request history for an incomplete current window", async () => {
+    const user = userEvent.setup();
+    const current = { ...backendPopulatedPayload, series: leadingZeroWeeks };
+    const { requests } = renderReplayProgress(undefined, current);
+    await user.click(
+      await screen.findByRole("button", { name: "Repo Replay" }),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /current Progress window is invalid/i,
+    );
+    expect(requests.map((url) => url.search)).toEqual(["", ""]);
+    assertSeriesRows(current.series);
+  });
+
+  it("resets selection when the current Progress response changes", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json(history)),
+    );
+    const { rerender } = render(
+      <RepoReplay slug="acme" current={backendPopulatedPayload} />,
+    );
+    await user.click(toggle());
+    const initialWeeks = await weeks();
+    await user.click(initialWeeks[0]);
+    expect(initialWeeks[0]).toBeChecked();
+
+    const updated = {
+      ...backendPopulatedPayload,
+      series: backendPopulatedPayload.series.map((item, index) =>
+        index === 3
+          ? { ...item, issues_opened: 80, issues_closed: 81, prs_merged: 82 }
+          : item,
+      ),
+    };
+    rerender(<RepoReplay slug="acme" current={updated} />);
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    await user.click(toggle());
+    const refreshedWeeks = await weeks();
+    expect(refreshedWeeks[7]).toBeChecked();
+    expectCounts([80, 81, 82]);
+  });
+
+  it("shows all eight weeks and exact zero counts when activity is zero", async () => {
+    const user = userEvent.setup();
+    const zero = (item: (typeof history.series)[number]) =>
+      week(item.week_start, item.week_end, 0, 0, 0);
+    renderReplayProgress(
+      () => Response.json({ ...history, series: history.series.map(zero) }),
+      {
+        ...backendPopulatedPayload,
+        series: backendPopulatedPayload.series.map(zero),
+      },
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Repo Replay" }),
+    );
+    expect(await weeks()).toHaveLength(8);
+    expectCounts([0, 0, 0]);
+  });
+
+  it("resets on a tenant change and ignores the earlier tenant's delayed history", async () => {
+    const user = userEvent.setup();
+    const useMe = vi.spyOn(session, "useMe");
+    const setTenant = (tenant_slug: string) =>
+      useMe.mockReturnValue({
+        state: {
+          status: "ready",
+          me: { ...ME_READY, role: "owner", tenant_slug },
+        },
+        reload: vi.fn(),
+      });
+    setTenant("acme");
+    let resolveOld!: (body: Response) => void;
+    const old = new Promise<Response>((resolve) => {
+      resolveOld = resolve;
+    });
+    const { rerender, requests } = renderReplayProgress((url) =>
+      url.pathname.includes("/acme/") ? old : Response.json(history),
+    );
+    const open = () =>
+      user.click(screen.getByRole("button", { name: "Repo Replay" }));
+    await screen.findByTestId("weekly-progress-table");
+    await open();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /loading earlier weeks/i,
+    );
+    setTenant("beta");
+    rerender(<ProgressPage />);
+    await screen.findByTestId("weekly-progress-table");
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    await open();
+    const radios = await weeks();
+    expect(radios[7]).toBeChecked();
+    await user.click(radios[0]);
+    await act(async () =>
+      resolveOld(Response.json({ ...history, series: [] })),
+    );
+    expectCounts([1, 2, 3]);
+    expect(
+      requests.filter((url) => url.search).map((url) => url.pathname),
+    ).toEqual([
+      "/api/v1/tenants/acme/progress",
+      "/api/v1/tenants/beta/progress",
+    ]);
   });
 
   it("renders the backend Sprint 1 payload with exact 4-week series, milestone and scope change", async () => {
