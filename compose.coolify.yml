@@ -1,9 +1,16 @@
 # Production Docker Compose file for Coolify (no host port bindings;
 # Traefik routes HTTPS traffic to internal ports 3000/8000 over Docker network).
 # Keep compose.yml unchanged for local development.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   postgres:
     image: postgres:16-alpine
+    logging: *default-logging
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-coach_user}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-coach_password}
@@ -18,6 +25,7 @@ services:
 
   redis:
     image: redis:7-alpine
+    logging: *default-logging
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -27,6 +35,10 @@ services:
   backend:
     build:
       context: ./backend
+      args:
+        # Coolify injects SOURCE_COMMIT during build so /health reports the live SHA.
+        APP_GIT_SHA: ${SOURCE_COMMIT:-dev}
+    logging: *default-logging
     environment:
       APP_ENV: ${APP_ENV:-production}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-coach_user}:${POSTGRES_PASSWORD:-coach_password}@postgres:5432/${POSTGRES_DB:-github_coach_db}
@@ -82,6 +94,9 @@ services:
   worker:
     build:
       context: ./backend
+      args:
+        APP_GIT_SHA: ${SOURCE_COMMIT:-dev}
+    logging: *default-logging
     command: ["arq", "app.worker.WorkerSettings"]
     environment:
       APP_ENV: ${APP_ENV:-production}
@@ -105,6 +120,7 @@ services:
       context: ./frontend
       args:
         NEXT_PUBLIC_API_ORIGIN: ${NEXT_PUBLIC_API_ORIGIN:-http://localhost:8000}
+    logging: *default-logging
     expose:
       - "3000"
     depends_on:
