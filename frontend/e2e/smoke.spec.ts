@@ -1,0 +1,95 @@
+import { expect, test } from "@playwright/test";
+import { ME_READY, installApiFixture } from "./fixtures/api";
+
+test("loads the production dashboard with fixture data and assets", async ({
+  page,
+}) => {
+  const fixture = installApiFixture(page);
+  const failedAssets: string[] = [];
+  const loadedAssets = new Set<string>();
+  page.on("response", (response) => {
+    const type = response.request().resourceType();
+    if (type !== "stylesheet" && type !== "script") return;
+    loadedAssets.add(type);
+    if (response.status() >= 400) {
+      failedAssets.push(`${type} ${response.status()} ${response.url()}`);
+    }
+  });
+
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(page.getByTestId("kpi-prs_awaiting_review")).toHaveText("3");
+  await expect(page.getByText("No open findings right now.")).toBeVisible();
+  await expect(page.getByText("fixture/example")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Progress" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Consents" })).toBeVisible();
+
+  expect(loadedAssets).toEqual(new Set(["stylesheet", "script"]));
+  expect(failedAssets).toEqual([]);
+  expect(fixture.unexpectedRequests).toEqual([]);
+});
+
+test("switches Replay weeks and updates the selected metrics", async ({
+  page,
+}) => {
+  const fixture = installApiFixture(page);
+  await page.goto("/progress");
+  await expect(
+    page.getByRole("heading", { name: /Last 4 weeks/ }),
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: "Repo Replay" }).click();
+  const weeks = page.getByRole("radio");
+  await expect(weeks).toHaveCount(8);
+  await expect(
+    page.getByRole("heading", { name: /Selected week/ }),
+  ).toContainText("Dec 24, 2026");
+  const selectedWeek = page
+    .getByRole("heading", { name: /Selected week/ })
+    .locator("..");
+  await expect(selectedWeek.locator("dl dd").nth(0)).toHaveText("3");
+
+  await weeks.nth(0).click();
+  await expect(
+    page.getByRole("heading", { name: /Selected week/ }),
+  ).toContainText("Nov 5, 2026");
+  await expect(selectedWeek.locator("dl dd").nth(0)).toHaveText("1");
+  await expect(selectedWeek.locator("dl dd").nth(2)).toHaveText("3");
+  expect(fixture.unexpectedRequests).toEqual([]);
+});
+
+test("opens consent settings without mutating read-only state", async ({
+  page,
+}) => {
+  const fixture = installApiFixture(page, {
+    me: ME_READY,
+  });
+  await page.goto("/settings/consents");
+  await expect(page.getByRole("heading", { name: "Consents" })).toBeVisible();
+  await expect(page.getByRole("checkbox")).toHaveCount(4);
+  await expect(
+    page.getByRole("checkbox", { name: /Contribution map/ }),
+  ).toBeChecked();
+  await expect(
+    page.getByRole("checkbox", { name: /Ingestion/ }),
+  ).not.toBeChecked();
+  await expect(page.getByRole("button", { name: /Withdraw/ })).toHaveCount(1);
+  expect(fixture.unexpectedRequests).toEqual([]);
+});
+
+test("shows a backend error state and keeps retry available", async ({
+  page,
+}) => {
+  const fixture = installApiFixture(page, {
+    dashboard: {
+      status: 503,
+      body: { detail: "Synthetic dashboard failure" },
+    },
+  });
+  await page.goto("/");
+  await expect(
+    page.getByText("Synthetic dashboard failure", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+  expect(fixture.unexpectedRequests).toEqual([]);
+});
