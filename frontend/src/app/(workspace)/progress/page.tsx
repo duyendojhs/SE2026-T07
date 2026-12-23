@@ -6,7 +6,7 @@ export default function ProgressPage(): React.JSX.Element {
     <>
       <PageHeader
         title="Progress"
-        description="Four-week issue and PR throughput, milestone completion with issue counts, and scope change."
+        description="Current four-week issue and PR throughput, milestone completion with issue counts, scope change, and an eight-week metadata-only Repo Replay."
       />
       <ProgressView />
     </>
