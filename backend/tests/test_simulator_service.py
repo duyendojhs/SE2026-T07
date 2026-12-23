@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+import random
 
 import pytest
 
@@ -39,7 +40,7 @@ def test_tenant_and_repository_identity_are_enforced() -> None:
 def test_exact_24h_boundary_counts_as_met() -> None:
     start = datetime(2025, 1, 1, tzinfo=UTC)
     row = PRRecord("t", "r", 1, start, first_review_at=start + timedelta(hours=24))
-    result = simulate([row], tenant_id="t", window=ObservationWindow(start, start + timedelta(days=3)))
+    result = simulate([row], tenant_id="t", window=ObservationWindow(start, start + timedelta(hours=36)))
     assert result.metrics["reviewed_within_24h_pct"] == 100
 
 
@@ -67,6 +68,51 @@ def test_window_start_merge_is_counted_and_carry_in_is_retained() -> None:
     assert result.counts["reviewed"] == 0
 
 
+def test_pre_window_terminal_cannot_enter_open_risk_set() -> None:
+    start = datetime(2025, 1, 8, tzinfo=UTC)
+    row = PRRecord("t", "r", 1, start - timedelta(days=2), merged_at=start - timedelta(hours=1))
+    with pytest.raises(ValueError, match="not at risk"):
+        simulate([row], tenant_id="t", window=ObservationWindow(start, start + timedelta(days=7)))
+
+
+def test_same_time_review_precedes_competing_merge_terminal() -> None:
+    start = datetime(2025, 1, 1, tzinfo=UTC)
+    event_time = start + timedelta(hours=5)
+    row = PRRecord("t", "r", 1, start, first_review_at=event_time, merged_at=event_time)
+    result = simulate([row], tenant_id="t", window=ObservationWindow(start, start + timedelta(days=7)))
+    assert result.counts["reviewed"] == 1
+    assert result.counts["merged"] == 1
+
+
+def test_empty_cohort_is_a_valid_empty_aggregate() -> None:
+    start = datetime(2025, 1, 1, tzinfo=UTC)
+    result = simulate([], tenant_id="t", window=ObservationWindow(start, start + timedelta(days=7)))
+    assert result.counts["arrivals"] == 0
+    assert result.metrics["weekly_pr_throughput_mean"] == 0
+
+
+def test_right_censoring_and_review_opportunity_counts_are_explicit() -> None:
+    start = datetime(2025, 1, 1, tzinfo=UTC)
+    row = PRRecord("t", "r", 1, start + timedelta(days=1))
+    result = simulate([row], tenant_id="t", window=ObservationWindow(start, start + timedelta(hours=36)))
+    assert result.counts["open_right_censored"] == 1
+    assert result.counts["review_24h_censored_before_opportunity_n"] == 1
+
+
+def test_unsupported_transition_tail_retains_open_state() -> None:
+    start = datetime(2025, 1, 1, tzinfo=UTC)
+    rows = [PRRecord("t", "r", 1, start, merged_at=start + timedelta(hours=2))]
+    model = fit_multistate(rows, cutoff=start + timedelta(days=1))
+    assert model.unreviewed.sample_residual(10**9, random.Random(1)) is None
+
+
+def test_method_c_rejects_mixed_repository_calibration() -> None:
+    start = datetime(2025, 1, 1, tzinfo=UTC)
+    rows = [PRRecord("t", repo, 1, start) for repo in ("r1", "r2")]
+    with pytest.raises(ValueError, match="cross-repository"):
+        fit_multistate(rows, cutoff=start + timedelta(days=1))
+
+
 def test_duplicate_repo_pr_identity_rejected() -> None:
     start = datetime(2025, 1, 1, tzinfo=UTC)
     window = ObservationWindow(start, start + timedelta(days=7))
@@ -85,7 +131,7 @@ def test_mape_zero_denominators_are_reported() -> None:
 def test_backtest_reports_synthetic_holdout_and_caveats() -> None:
     result = run_backtest(seed=90, replications=10)
     assert result["holdout"]["future_data_excluded"] is True
-    assert result["holdout"]["errors"]["n"] == 4
+    assert result["holdout"]["metric_results"]["weekly_throughput"]["errors"]["n"] == 4
     assert "not predictive coverage" in result["conditional_interval"]
 
 

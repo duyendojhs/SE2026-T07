@@ -46,6 +46,8 @@ def validate_records(records: Iterable[PRRecord], tenant_id: str, window: Observ
         seen.add(record.key)
         if record.created_at >= window.end:
             raise ValueError("PR arrivals must precede the half-open window end")
+        if any(terminal is not None and terminal < window.start for terminal in (record.merged_at, record.closed_at)):
+            raise ValueError("terminal PRs before the observation window are not at risk")
     return accepted
 
 
@@ -85,9 +87,9 @@ def simulate(
                 observed = min(observed, row.created_at + timedelta(hours=24))
             if observed < window.end:
                 schedule(observed, EventType.FIRST_REVIEW_SUBMITTED, row)
-        if row.merged_at is not None and row.merged_at < window.end:
+        if row.merged_at is not None and window.start <= row.merged_at < window.end:
             schedule(row.merged_at, EventType.PR_MERGED, row)
-        elif row.closed_at is not None and row.closed_at < window.end:
+        elif row.closed_at is not None and window.start <= row.closed_at < window.end:
             schedule(row.closed_at, EventType.PR_CLOSED_UNMERGED, row)
     schedule(window.end, EventType.WINDOW_END)
 

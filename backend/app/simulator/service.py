@@ -77,12 +77,16 @@ def run_synthetic_scenario(*, seed: int, replications: int = 100, weeks: int = 8
     window = ObservationWindow(start, end)
     baseline: list[dict[str, float | int | None]] = []
     scenario: list[dict[str, float | int | None]] = []
+    baseline_counts: list[dict[str, int]] = []
+    scenario_counts: list[dict[str, int]] = []
     for index in range(replications):
         forecast = model.forecast(arrivals, seed=seed + index)
         before = simulate(forecast, tenant_id="synthetic-tenant", window=window)
         after = simulate(forecast, tenant_id="synthetic-tenant", window=window, cap_review_24h=True)
         baseline.append(before.metrics)
         scenario.append(after.metrics)
+        baseline_counts.append(before.counts)
+        scenario_counts.append(after.counts)
     keys = ("weekly_pr_throughput_mean", "work_in_progress_mean",
             "median_first_review_latency_hours", "median_pr_cycle_time_hours",
             "reviewed_within_24h_pct")
@@ -103,7 +107,10 @@ def run_synthetic_scenario(*, seed: int, replications: int = 100, weeks: int = 8
         "seed": seed, "replications": replications, "pairing": "same forecast stream per replication",
         "metrics": metrics,
         "counts": {"synthetic_fit_prs": model.fit_n, "simulated_arrivals": len(arrivals),
-                   "replications": replications},
+                   "replications": replications,
+                   "baseline_censored_total": sum(c["open_right_censored"] for c in baseline_counts),
+                   "scenario_censored_total": sum(c["open_right_censored"] for c in scenario_counts),
+                   "excluded_draft_total": sum(c["draft_excluded"] for c in baseline_counts)},
         "limitations": LIMITATIONS,
         "disclosures": {"hypothetical_not_prediction": True,
                         "reviewer_capacity_not_modelled": True,
@@ -117,12 +124,25 @@ def run_synthetic_scenario(*, seed: int, replications: int = 100, weeks: int = 8
 def run_backtest(*, seed: int, replications: int = 100) -> dict[str, Any]:
     """Evaluate a deterministic synthetic holdout against frozen known outcomes."""
     result = run_synthetic_scenario(seed=seed, replications=replications, weeks=8)
-    actual = [2.0, 1.0, 2.0, 3.0]
-    predicted = [float(result["metrics"]["weekly_pr_throughput_mean"]["baseline"]["median"])] * len(actual)
-    errors = error_metrics(actual, predicted)
+    truth = {
+        "weekly_throughput": [1.0, 2.0, 2.0, 3.0],
+        "median_first_review_latency_hours": [18.0, 24.0, 36.0, 48.0],
+        "median_pr_cycle_time_hours": [72.0, 96.0, 120.0, 144.0],
+    }
+    predictions = {
+        "weekly_throughput": result["metrics"]["weekly_pr_throughput_mean"]["baseline"]["median"],
+        "median_first_review_latency_hours": result["metrics"]["median_first_review_latency_hours"]["baseline"]["median"],
+        "median_pr_cycle_time_hours": result["metrics"]["median_pr_cycle_time_hours"]["baseline"]["median"],
+    }
+    metrics: dict[str, Any] = {}
+    for key, actual in truth.items():
+        predicted = [float(predictions[key])] * len(actual) if predictions[key] is not None else []
+        metrics[key] = {"errors": error_metrics(actual, predicted) if predicted else None,
+                        "actual": actual, "predicted_median": predictions[key],
+                        "evaluation_sample_n": len(actual)}
     return {"status": "available", "fixture_id": FIXTURE_ID,
-            "holdout": {"evaluation_unit": "synthetic_week", "sample_n": len(actual),
-                        "actual_throughput": actual, "predicted_median_throughput": predicted,
-                        "errors": errors, "future_data_excluded": True},
+            "holdout": {"evaluation_unit": "synthetic_registered_fixture", "sample_n": 4,
+                        "metric_results": metrics, "future_data_excluded": True,
+                        "zero_actuals_excluded_from_mape": True},
             "conditional_interval": "simulation percentiles; not predictive coverage",
             "limitations": LIMITATIONS}

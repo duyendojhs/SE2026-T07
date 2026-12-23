@@ -29,7 +29,7 @@ EVENT_PRECEDENCE = {
 
 def require_utc(value: datetime, field: str) -> datetime:
     """Reject naive timestamps; normalize aware instants to UTC."""
-    if value.tzinfo is None or value.utcoffset() is None:
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
         raise ValueError(f"{field} must be timezone-aware UTC")
     return value.astimezone(UTC)
 
