@@ -7,6 +7,13 @@ import { Panel } from "@/shared/components/ui/Panel";
 import { PulseAggregatePanel } from "./PulseAggregatePanel";
 import { PulseSurveyForm, type PulseConsentState } from "./PulseSurveyForm";
 
+function targetLabel(source: string): string {
+  if (source === "agreement") return "Target: team agreement";
+  if (source === "baseline_6w")
+    return "Target: 6-week median (no agreement set)";
+  return `Target: ${source}`;
+}
+
 function PerceptionGapPanel({
   data,
   loading,
@@ -21,6 +28,10 @@ function PerceptionGapPanel({
   return (
     <Panel>
       <h2 className="text-xl font-semibold">Perception Gap</h2>
+      <p className="muted mt-1 text-sm">
+        Team-level signals from the last 21 days. Each score runs from 0 to 1;
+        higher is better.
+      </p>
       {loading ? (
         <p role="status" className="muted mt-3">
           Loading Perception Gap…
@@ -49,7 +60,7 @@ function PerceptionGapPanel({
           </p>
           <p className="muted">
             Currently counted: {data.merged_prs} merged PRs ·{" "}
-            {data.reviews_counted} reviews · target source: {data.target_source}
+            {data.reviews_counted} reviews · {targetLabel(data.target_source)}
           </p>
         </div>
       ) : (
@@ -60,6 +71,10 @@ function PerceptionGapPanel({
               <dd className="mt-1 text-2xl font-bold">
                 {data.flow_score !== null ? data.flow_score.toFixed(2) : "—"}
               </dd>
+              <dd className="muted mt-1 text-xs">
+                How far the median PR cycle time is below the target. 0 means at
+                or above the target.
+              </dd>
             </div>
             <div className="surface shell-border rounded-lg border p-3">
               <dt className="muted text-xs">Collaboration score</dt>
@@ -68,16 +83,20 @@ function PerceptionGapPanel({
                   ? data.collab_score.toFixed(2)
                   : "—"}
               </dd>
+              <dd className="muted mt-1 text-xs">
+                How evenly reviews are shared across the team.
+              </dd>
             </div>
             <div className="surface shell-border rounded-lg border p-3">
               <dt className="muted text-xs">Composite</dt>
               <dd className="mt-1 text-2xl font-bold">
                 {data.composite !== null ? data.composite.toFixed(2) : "—"}
               </dd>
+              <dd className="muted mt-1 text-xs">Average of the two scores.</dd>
             </div>
           </dl>
           <p className="muted text-xs">
-            Target source: {data.target_source} · {data.merged_prs} merged PRs ·{" "}
+            {targetLabel(data.target_source)} · {data.merged_prs} merged PRs ·{" "}
             {data.reviews_counted} reviews counted
           </p>
         </div>

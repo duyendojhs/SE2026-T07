@@ -234,9 +234,52 @@ jobs:
           docker compose down -v --remove-orphans
           rm -f .env
 
+  frontend-ui:
+    name: Frontend UI Verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps --only-shell chromium
+
+      - name: Build production frontend
+        run: npm run build
+
+      - name: Run Chromium UI verification
+        run: npm run test:ui
+
+      - name: Upload UI failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: frontend-ui-failure-${{ github.run_id }}
+          path: |
+            frontend/playwright-report/
+            frontend/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
   ci-gate:
     name: CI Gate
-    needs: [lint-and-types, backend-tests, frontend-tests, docker-fullstack-smoke]
+    needs: [lint-and-types, backend-tests, frontend-tests, frontend-ui, docker-fullstack-smoke]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -246,6 +289,7 @@ jobs:
           LINT_RESULT: ${{ needs.lint-and-types.result }}
           BACKEND_RESULT: ${{ needs.backend-tests.result }}
           FRONTEND_RESULT: ${{ needs.frontend-tests.result }}
+          UI_RESULT: ${{ needs.frontend-ui.result }}
           DOCKER_RESULT: ${{ needs.docker-fullstack-smoke.result }}
         run: |
           failed=0
@@ -253,6 +297,7 @@ jobs:
             "lint-and-types:$LINT_RESULT" \
             "backend-tests:$BACKEND_RESULT" \
             "frontend-tests:$FRONTEND_RESULT" \
+            "frontend-ui:$UI_RESULT" \
             "docker-fullstack-smoke:$DOCKER_RESULT"; do
             name="${pair%%:*}"
             result="${pair#*:}"

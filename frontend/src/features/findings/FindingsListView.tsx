@@ -6,6 +6,7 @@ import { useApi } from "@/shared/api/useApi";
 import type { Finding } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
+import { findingSubject } from "@/shared/lib/format";
 
 function FindingsListContent({ slug }: { slug: string }): React.JSX.Element {
   const [severity, setSeverity] = useState("");
@@ -139,6 +140,14 @@ function FindingsListContent({ slug }: { slug: string }): React.JSX.Element {
                     href={`/findings/${finding.id}`}
                   >
                     {finding.title}
+                    {findingSubject(finding.evidence) ? (
+                      <>
+                        {" "}
+                        <span className="block [overflow-wrap:anywhere]">
+                          {findingSubject(finding.evidence)}
+                        </span>
+                      </>
+                    ) : null}
                   </Link>
                   <p className="muted mt-1 text-sm">
                     {finding.severity} · {finding.status} · {finding.rule_id}
