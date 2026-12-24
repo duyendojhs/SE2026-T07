@@ -9,11 +9,20 @@ export class ApiError extends Error {
 }
 
 /**
- * Public backend origin baked into the client bundle at build time.
- * Falls back to the legacy findings variable and then localhost.
+ * Public backend origin: prefers runtime <meta name="gpc-api-origin"> in the
+ * browser (or process.env.API_ORIGIN during SSR), then build-time env vars,
+ * and finally localhost.
  */
 export function apiOrigin(): string {
+  const runtimeOrigin =
+    typeof document !== "undefined"
+      ? document
+          .querySelector('meta[name="gpc-api-origin"]')
+          ?.getAttribute("content")
+          ?.trim()
+      : process.env.API_ORIGIN?.trim();
   const configured =
+    runtimeOrigin ||
     process.env.NEXT_PUBLIC_API_ORIGIN ||
     process.env.NEXT_PUBLIC_FINDINGS_API_ORIGIN ||
     "http://localhost:8000";

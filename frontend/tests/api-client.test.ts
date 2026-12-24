@@ -9,11 +9,36 @@ import {
 import { stubApi } from "./mockApi";
 
 afterEach(() => {
+  document.head
+    .querySelectorAll('meta[name="gpc-api-origin"]')
+    .forEach((el) => el.remove());
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
 
+function setApiOriginMeta(content: string): void {
+  const meta = document.createElement("meta");
+  meta.name = "gpc-api-origin";
+  meta.content = content;
+  document.head.appendChild(meta);
+}
+
 describe("api client", () => {
+  it("prefers runtime meta[name=gpc-api-origin] over build-time env and strips trailing slashes", () => {
+    vi.stubEnv("NEXT_PUBLIC_API_ORIGIN", "http://localhost:8000");
+    setApiOriginMeta("https://runtime-api.example.test///");
+    expect(apiOrigin()).toBe("https://runtime-api.example.test");
+    expect(apiUrl("/api/v1/me")).toBe(
+      "https://runtime-api.example.test/api/v1/me",
+    );
+  });
+
+  it("falls back to build-time env when meta[name=gpc-api-origin] is empty", () => {
+    vi.stubEnv("NEXT_PUBLIC_API_ORIGIN", "https://api.example.test/");
+    setApiOriginMeta("   ");
+    expect(apiOrigin()).toBe("https://api.example.test");
+  });
+
   it("prefers NEXT_PUBLIC_API_ORIGIN and strips trailing slashes", () => {
     vi.stubEnv("NEXT_PUBLIC_API_ORIGIN", "https://api.example.test/");
     vi.stubEnv("NEXT_PUBLIC_FINDINGS_API_ORIGIN", "https://old.example.test");
