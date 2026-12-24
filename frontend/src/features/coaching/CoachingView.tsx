@@ -15,8 +15,26 @@ import { Panel } from "@/shared/components/ui/Panel";
 const COMPARATORS = ["<=", ">=", "<", ">", "=="] as const;
 const CUSTOM_METRIC_VALUE = "__custom__";
 
-function todayIsoDate(): string {
-  return new Date().toISOString().slice(0, 10);
+// The browser's local calendar date; toISOString() would give the UTC one.
+function localIsoDate(date: Date = new Date()): string {
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+type Period = "active" | "upcoming" | "historical";
+
+const PERIOD_HEADINGS: Record<Period, string> = {
+  active: "Active",
+  upcoming: "Upcoming",
+  historical: "Historical",
+};
+
+function agreementPeriod(agreement: AgreementItem, today: string): Period {
+  if (agreement.active_from > today) return "upcoming";
+  if (agreement.active_to !== null && agreement.active_to < today)
+    return "historical";
+  return "active";
 }
 
 function formatHours(value: number | null | undefined): string {
@@ -93,10 +111,10 @@ function EffectSummary({
 
 function AgreementRow({
   agreement,
-  historical,
+  period,
 }: {
   agreement: AgreementItem;
-  historical: boolean;
+  period: Period;
 }): React.JSX.Element {
   return (
     <li className="rounded border border-[var(--border)] p-4">
@@ -108,8 +126,10 @@ function AgreementRow({
             {agreement.comparator} {agreement.target}
           </p>
           <p className="muted mt-1 text-xs">
-            Active: {agreement.active_from} – {agreement.active_to ?? "present"}
-            {historical ? " (historical)" : ""}
+            {period === "upcoming"
+              ? `Starts ${agreement.active_from}${agreement.active_to ? `, ends ${agreement.active_to}` : ""}`
+              : `Active: ${agreement.active_from} – ${agreement.active_to ?? "present"}`}
+            {period === "historical" ? " (historical)" : ""}
           </p>
         </div>
         <EnforcedBadge enforcedBy={agreement.enforced_by} />
@@ -138,7 +158,7 @@ function AgreementsSection({
   const [customMetricKey, setCustomMetricKey] = useState("");
   const [comparator, setComparator] = useState<string>("<=");
   const [target, setTarget] = useState("48");
-  const [activeFrom, setActiveFrom] = useState(todayIsoDate);
+  const [activeFrom, setActiveFrom] = useState(() => localIsoDate());
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -189,8 +209,13 @@ function AgreementsSection({
   }
 
   const agreements = agreementsApi.data ?? [];
-  const activeAgreements = agreements.filter((a) => a.active_to === null);
-  const historicalAgreements = agreements.filter((a) => a.active_to !== null);
+  const today = localIsoDate();
+  const groups = (["active", "upcoming", "historical"] as const).map(
+    (period) => ({
+      period,
+      items: agreements.filter((a) => agreementPeriod(a, today) === period),
+    }),
+  );
 
   return (
     <Panel>
@@ -335,43 +360,31 @@ function AgreementsSection({
         </p>
       ) : (
         <div className="mt-5 space-y-5">
-          <div>
-            <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-600">
-              Active
-            </h3>
-            {activeAgreements.length === 0 ? (
-              <p className="muted mt-2 text-sm">No active agreements.</p>
-            ) : (
-              <ul className="mt-2 space-y-2" data-testid="active-agreements">
-                {activeAgreements.map((agreement) => (
-                  <AgreementRow
-                    key={agreement.id}
-                    agreement={agreement}
-                    historical={false}
-                  />
-                ))}
-              </ul>
-            )}
-          </div>
-          {historicalAgreements.length > 0 ? (
-            <div>
-              <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-600">
-                Historical
-              </h3>
-              <ul
-                className="mt-2 space-y-2"
-                data-testid="historical-agreements"
-              >
-                {historicalAgreements.map((agreement) => (
-                  <AgreementRow
-                    key={agreement.id}
-                    agreement={agreement}
-                    historical={true}
-                  />
-                ))}
-              </ul>
-            </div>
-          ) : null}
+          {groups.map(({ period, items }) =>
+            period !== "active" && items.length === 0 ? null : (
+              <div key={period}>
+                <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-600">
+                  {PERIOD_HEADINGS[period]}
+                </h3>
+                {items.length === 0 ? (
+                  <p className="muted mt-2 text-sm">No active agreements.</p>
+                ) : (
+                  <ul
+                    className="mt-2 space-y-2"
+                    data-testid={`${period}-agreements`}
+                  >
+                    {items.map((agreement) => (
+                      <AgreementRow
+                        key={agreement.id}
+                        agreement={agreement}
+                        period={period}
+                      />
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ),
+          )}
         </div>
       )}
     </Panel>
