@@ -1,5 +1,8 @@
+import type { Metadata } from "next";
 import { FindingDetailView } from "@/features/finding-detail/FindingDetailView";
 import { PageHeader } from "@/shared/components/layout/PageHeader";
+
+export const metadata: Metadata = { title: "Finding detail" };
 
 export default async function FindingDetailPage({
   params,
