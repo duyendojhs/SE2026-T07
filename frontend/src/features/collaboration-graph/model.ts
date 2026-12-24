@@ -129,6 +129,22 @@ export function edgeCountText(
   }
 }
 
+/** Review edges run from reviewer to pull request author. */
+export const REVIEW_KIND_LABEL = "Review (reviewer → PR author)";
+
+export function edgeSummaryText(
+  kind: CollaborationEdgeKind,
+  source: string,
+  target: string,
+  count: number,
+): string {
+  const relation =
+    kind === "review"
+      ? `${source} reviewed ${target}`
+      : `${source} → ${target}`;
+  return `${relation} (${edgeCountText(kind, count)})`;
+}
+
 export function summarizeCollaborationGraph(
   graph: CollaborationGraphPayload,
   readiness: ReadinessMapPayload | null,
