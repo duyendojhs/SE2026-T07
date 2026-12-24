@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ConsentsPage from "@/app/(workspace)/settings/consents/page";
@@ -285,5 +285,37 @@ describe("consents page", () => {
     await waitFor(() => expect(pulse).not.toBeChecked());
     expect(result("pulse")).toBeEmptyDOMElement();
     expect(result("ingestion")).toHaveTextContent("deleted or anonymized");
+  });
+
+  it("closes a confirmation for good when its consent is no longer granted", async () => {
+    const granted: Record<string, boolean> = { pulse: true };
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/me/consents": () => ({ body: state(granted) }),
+      "POST /api/v1/tenants/acme/me/consents": (init) => {
+        const { scope } = jsonBody(init) as { scope: string };
+        granted[scope] = true;
+        // Another withdrawal ends pulse while its confirmation is open.
+        if (scope !== "pulse") granted.pulse = false;
+        return { body: { scope, granted: true } };
+      },
+    });
+    const user = userEvent.setup();
+    render(<ConsentsPage />);
+    await user.click(
+      await screen.findByRole("button", { name: "Withdraw pulse" }),
+    );
+    expect(screen.getByRole("group")).toHaveFocus();
+
+    // fireEvent leaves focus inside the confirmation.
+    fireEvent.click(screen.getByRole("checkbox", { name: /Contribution map/ }));
+    const pulse = screen.getByRole("checkbox", { name: /Pulse survey/ });
+    await waitFor(() => expect(pulse).not.toBeChecked());
+    expect(screen.queryByRole("group")).not.toBeInTheDocument();
+    expect(pulse).toHaveFocus();
+
+    await user.click(pulse);
+    await waitFor(() => expect(pulse).toBeChecked());
+    expect(screen.queryByRole("group")).not.toBeInTheDocument();
   });
 });

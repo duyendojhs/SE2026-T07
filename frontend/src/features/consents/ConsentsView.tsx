@@ -232,7 +232,16 @@ function ConsentsContent({
         const ended = payload.scopes
           .filter((state) => !state.granted)
           .map((state) => state.scope);
-        // The ingestion purge withdraws other scopes: drop their grant messages.
+        // The ingestion purge withdraws other scopes. Their confirmations and
+        // grant messages no longer apply.
+        for (const scope of ended) {
+          const toggle = toggleRefs.current[scope];
+          // Keep focus in the row when its button and confirmation go away.
+          if (toggle?.closest("li")?.contains(document.activeElement)) {
+            toggle.focus();
+          }
+        }
+        setConfirming((open) => (open && ended.includes(open) ? null : open));
         setResults((all) =>
           Object.fromEntries(
             Object.entries(all).filter(
