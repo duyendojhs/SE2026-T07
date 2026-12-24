@@ -275,6 +275,12 @@ def test_comment_backfill_id_precedence_regrant_and_tenant_isolation(
 ) -> None:
     t1, r1, alice1, _bob1 = _seed(session, slug="cmt-p-t1", install_id=5301, repo_gh_id=5401)
     t2, r2, _alice2, _bob2 = _seed(session, slug="cmt-p-t2", install_id=5302, repo_gh_id=5402)
+    other_alice = Member(
+        tenant_id=t1.id, github_id=9100, login="alice-alt", role="member", active=True
+    )
+    session.add(other_alice)
+    session.flush()
+    grant_consent(session, t1.id, other_alice.id, "ingestion")
     withdraw_consent(session, t1.id, alice1.id, "ingestion")
     session.commit()
     assert (

@@ -175,6 +175,9 @@ async def _true() -> bool:
 def _seed_webhook_repo(
     session: Session, slug: str = "partial-actor-test"
 ) -> tuple[Tenant, Repository]:
+    from app.consents.service import grant_consent
+    from app.models import Member
+
     tenant = Tenant(slug=slug, name=slug)
     session.add(tenant)
     session.commit()
@@ -188,6 +191,18 @@ def _seed_webhook_repo(
         full_name="acme/partial-actors",
     )
     session.add(repo)
+    session.flush()
+    for gh_id, login in ((9001, "alice"), (9002, "bob")):
+        m = Member(
+            tenant_id=tenant.id,
+            github_id=gh_id,
+            login=login,
+            role="member",
+            active=True,
+        )
+        session.add(m)
+        session.flush()
+        grant_consent(session, tenant.id, m.id, "ingestion")
     session.commit()
     return tenant, repo
 
