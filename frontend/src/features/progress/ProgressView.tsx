@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiUrl } from "@/shared/api/http";
 import { useApi } from "@/shared/api/useApi";
 import type {
@@ -160,6 +160,27 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
   );
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const retryButtonRef = useRef<HTMLButtonElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const pendingRetryFocusRef = useRef(false);
+
+  useEffect(() => {
+    pendingRetryFocusRef.current = false;
+  }, [slug]);
+
+  useEffect(() => {
+    if (!pendingRetryFocusRef.current || loading) return;
+    pendingRetryFocusRef.current = false;
+    // Only when focus was lost with the Retry button.
+    if (document.activeElement !== document.body) return;
+    if (error) retryButtonRef.current?.focus();
+    else headingRef.current?.focus();
+  }, [error, loading]);
+
+  function handleRetry(): void {
+    pendingRetryFocusRef.current = true;
+    reload();
+  }
 
   async function handleExportMarkdown(): Promise<void> {
     if (exporting) return;
@@ -203,10 +224,11 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
   if (error) {
     return (
       <Panel>
-        <p>{error}</p>
+        <p role="alert">{error}</p>
         <button
+          ref={retryButtonRef}
           type="button"
-          onClick={reload}
+          onClick={handleRetry}
           className="mt-4 rounded border border-[var(--border)] px-4 py-2"
         >
           Retry
@@ -255,16 +277,16 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
         ) : null}
         <button
           type="button"
-          disabled={exporting}
+          aria-disabled={exporting}
           onClick={() => void handleExportMarkdown()}
-          className="rounded border border-[#7c8aa0] px-4 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-60"
+          className="rounded border border-[#7c8aa0] px-4 py-2 text-sm font-medium aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
         >
           {exporting ? "Exporting…" : "Export Markdown"}
         </button>
       </div>
       <RepoReplay key={`${slug}:${data.as_of}`} slug={slug} current={data} />
       <Panel>
-        <h2 className="text-xl font-semibold">
+        <h2 ref={headingRef} tabIndex={-1} className="text-xl font-semibold">
           Last {data.weeks} weeks (issues and merged PRs)
         </h2>
         <p id="weekly-table-note" className="muted mt-2 text-sm">

@@ -220,7 +220,7 @@ describe("progress page", () => {
     expect(radios).toHaveLength(8);
     expect(radios[7]).toBeChecked();
     expect(selected()).toHaveTextContent("Dec 3, 2026 – Dec 10, 2026");
-    expect(next()).toBeDisabled();
+    expect(next()).toHaveAttribute("aria-disabled", "true");
     expectCounts([0, 4, 2]);
 
     await user.click(radios[1]);
@@ -229,7 +229,7 @@ describe("progress page", () => {
     await user.keyboard("{ArrowLeft}");
     expect(radios[0]).toBeChecked();
     expect(radios[0]).toHaveFocus();
-    expect(previous()).toBeDisabled();
+    expect(previous()).toHaveAttribute("aria-disabled", "true");
     expectCounts([1, 2, 3]);
     await user.click(next());
     expect(radios[1]).toBeChecked();
@@ -792,5 +792,141 @@ describe("progress weekly table week column", () => {
     first.forEach((cell) => {
       expect(cell).toHaveClass("sticky", "left-0", "bg-[var(--surface)]");
     });
+  });
+});
+
+describe("progress load errors and keyboard focus", () => {
+  const down = () => Response.json({ detail: "Down" }, { status: 500 });
+
+  function stubFetch(
+    handler: (url: URL) => Response | undefined | Promise<Response | undefined>,
+  ) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const url = new URL(input);
+        if (url.pathname === "/api/v1/me") return Response.json(ME_READY);
+        return (
+          (await handler(url)) ??
+          Response.json(url.search ? history : backendPopulatedPayload)
+        );
+      }),
+    );
+  }
+
+  it("announces a load error and returns focus after each retry", async () => {
+    let calls = 0;
+    stubFetch(() => (++calls < 3 ? down() : undefined));
+    const user = userEvent.setup();
+    render(<ProgressPage />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Down");
+    expect(document.body).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Retry" })).toHaveFocus(),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("Down");
+
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: /^Last 4 weeks/ }),
+      ).toHaveFocus(),
+    );
+  });
+
+  it.each([
+    ["success", () => new Response("# Report")],
+    ["server error", down],
+    [
+      "network error",
+      () => {
+        throw new TypeError("offline");
+      },
+    ],
+  ])(
+    "keeps focus on Export Markdown through a %s and sends one request",
+    async (_outcome, respond) => {
+      Object.defineProperty(URL, "createObjectURL", {
+        value: () => "blob:x",
+        configurable: true,
+      });
+      Object.defineProperty(URL, "revokeObjectURL", {
+        value: () => {},
+        configurable: true,
+      });
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
+        () => {},
+      );
+      let release: () => void = () => {};
+      let exports = 0;
+      stubFetch(async (url) => {
+        if (!url.pathname.endsWith("/progress.md")) return undefined;
+        exports += 1;
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return respond();
+      });
+      const user = userEvent.setup();
+      render(<ProgressPage />);
+      const button = await screen.findByRole("button", {
+        name: "Export Markdown",
+      });
+
+      await user.click(button);
+      expect(button).toHaveTextContent("Exporting…");
+      expect(button).toHaveAttribute("aria-disabled", "true");
+      expect(button).toHaveFocus();
+      await user.keyboard("{Enter}");
+      expect(exports).toBe(1);
+
+      await act(async () => release());
+      await waitFor(() => expect(button).toHaveTextContent("Export Markdown"));
+      expect(button).toHaveFocus();
+    },
+  );
+
+  it("keeps focus on the week buttons at both ends of Replay", async () => {
+    stubFetch(() => undefined);
+    const user = userEvent.setup();
+    render(<ProgressPage />);
+    await user.click(
+      await screen.findByRole("button", { name: "Repo Replay" }),
+    );
+    const radios = await weeks();
+
+    await user.click(radios[1]);
+    await user.click(previous());
+    expect(radios[0]).toBeChecked();
+    expect(previous()).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(radios[0]).toBeChecked();
+
+    await user.click(radios[6]);
+    await user.click(next());
+    expect(radios[7]).toBeChecked();
+    expect(next()).toHaveFocus();
+  });
+
+  it("returns focus after Retry history", async () => {
+    let calls = 0;
+    stubFetch((url) => (url.search && ++calls < 3 ? down() : undefined));
+    const user = userEvent.setup();
+    render(<ProgressPage />);
+    await user.click(
+      await screen.findByRole("button", { name: "Repo Replay" }),
+    );
+    const retry = () => screen.getByRole("button", { name: "Retry history" });
+    await screen.findByRole("alert");
+
+    await user.click(retry());
+    await waitFor(() => expect(retry()).toHaveFocus());
+
+    await user.keyboard("{Enter}");
+    const radios = await weeks();
+    await waitFor(() => expect(radios[7]).toHaveFocus());
   });
 });
