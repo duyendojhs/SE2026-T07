@@ -1,4 +1,5 @@
 import { apiOrigin } from "@/shared/api/http";
+import { DemoLoginButton } from "@/shared/components/layout/DemoLoginButton";
 import { PageHeader } from "@/shared/components/layout/PageHeader";
 import { Panel } from "@/shared/components/ui/Panel";
 
@@ -21,6 +22,7 @@ export default function LoginPage(): React.JSX.Element {
         >
           Sign in with GitHub
         </a>
+        <DemoLoginButton />
       </Panel>
     </>
   );

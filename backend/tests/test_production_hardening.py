@@ -232,3 +232,50 @@ def test_cors_allow_headers_is_explicit_allowlist() -> None:
     allow_headers = cors.kwargs["allow_headers"]
     assert "*" not in allow_headers
     assert {"Content-Type", "Accept"}.issubset(set(allow_headers))
+
+
+def test_preflight_rejects_demo_mode_in_production(
+    migrated_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(preflight, "engine", migrated_engine)
+    _configure_prod(monkeypatch)
+    monkeypatch.setattr(preflight.settings, "demo_mode", True)
+
+    rc = preflight.main(["--require-migrated", "--require-marker-key"])
+    report = json.loads(capsys.readouterr().out)
+
+    assert rc == 2
+    assert report["status"] == "blocked"
+    assert "demo_mode_in_production" in report["production_config"]["errors"]
+
+
+def test_preflight_rejects_default_marker_secret_in_production(
+    migrated_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(preflight, "engine", migrated_engine)
+    _configure_prod(monkeypatch)
+    monkeypatch.setattr(
+        preflight.settings,
+        "withdrawal_marker_hmac_secret",
+        "dev-only-marker-secret-change-me-32b",
+    )
+
+    rc = preflight.main(["--require-migrated", "--require-marker-key"])
+    out = capsys.readouterr().out
+    report = json.loads(out)
+
+    assert rc == 2
+    assert report["status"] == "blocked"
+    assert "default_withdrawal_marker_hmac_secret" in report["production_config"]["errors"]
+    assert "dev-only-marker-secret-change-me-32b" not in out
+
+
+def test_create_app_fails_closed_when_demo_mode_in_production() -> None:
+    from app.main import create_app
+
+    with pytest.raises(RuntimeError, match="DEMO_MODE"):
+        create_app(Settings(app_env="production", demo_mode=True))
