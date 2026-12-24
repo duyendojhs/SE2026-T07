@@ -142,12 +142,9 @@ Login and install flow (requires the GitHub App values in `.env`, see
    on this repository only. GitHub redirects to the install callback, which
    stores the installation and repository.
 4. Confirm at `GET /api/v1/tenants/se2026-t07/repos` (`sync_status: pending`),
-   then trigger the first sync from the browser console on the backend origin:
-
-   ```js
-   fetch('/api/v1/tenants/se2026-t07/repos/<repo_id>/sync', {method: 'POST'})
-     .then(r => r.text()).then(console.log)
-   ```
+   then open `http://localhost:3000` (`/`), find the repository under
+   **Repository sync status**, and click **Sync now** (available to `owner`
+   and `member` roles).
 
 5. Re-check the repos endpoint: `sync_status` should be `ready` with
    `last_synced_at` set. Verify the audit chain at

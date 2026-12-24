@@ -454,4 +454,106 @@ describe("overview dashboard", () => {
       "[overflow-wrap:anywhere]",
     );
   });
+
+  it("syncs a repository on Sync now click, displays counts and backfill_days, and reloads dashboard", async () => {
+    let dashboardCalls = 0;
+    const fetchMock = stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/dashboard": () => {
+        dashboardCalls += 1;
+        return { body: dashboardPayload() };
+      },
+      "GET /api/v1/tenants/acme/repos": () => ({ body: [repositories[0]] }),
+      "POST /api/v1/tenants/acme/repos/repo-1/sync": () => ({
+        body: {
+          status: "ready",
+          counts: { issues: 5, prs: 3 },
+          errors: [],
+          backfill_days: 90,
+        },
+      }),
+    });
+    const user = userEvent.setup();
+    render(<HomePage />);
+
+    const syncBtn = await screen.findByRole("button", { name: "Sync now" });
+    await user.click(syncBtn);
+
+    expect(
+      await screen.findByText(/Synced \(90-day backfill\): 5 issues, 3 prs\./),
+    ).toBeVisible();
+    await waitFor(() => expect(dashboardCalls).toBe(2));
+    const syncCall = fetchMock.mock.calls.find(([input]) =>
+      String(input).endsWith("/repos/repo-1/sync"),
+    );
+    expect(syncCall?.[1]).toMatchObject({
+      method: "POST",
+      credentials: "include",
+    });
+  });
+
+  it("shows cooldown Retry-After message on 429 and hides Sync now for viewer", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/dashboard": () => ({
+        body: dashboardPayload(),
+      }),
+      "GET /api/v1/tenants/acme/repos": () => ({ body: [repositories[0]] }),
+      "POST /api/v1/tenants/acme/repos/repo-1/sync": () => ({
+        status: 429,
+        headers: { "Retry-After": "42" },
+        body: { detail: "sync cooldown active" },
+      }),
+    });
+    const user = userEvent.setup();
+    const { unmount } = render(<HomePage />);
+
+    await user.click(await screen.findByRole("button", { name: "Sync now" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Sync cooldown active. Try again in 42s.",
+    );
+    unmount();
+
+    stubApi({
+      "GET /api/v1/me": () => ({ body: { ...ME_READY, role: "viewer" } }),
+      "GET /api/v1/tenants/acme/dashboard": () => ({
+        body: dashboardPayload(),
+      }),
+      "GET /api/v1/tenants/acme/repos": () => ({ body: [repositories[0]] }),
+    });
+    render(<HomePage />);
+    expect(await screen.findByText("org/alpha")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Sync now" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows clear inline messages for 409 and 503 sync errors", async () => {
+    let status = 409;
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/dashboard": () => ({
+        body: dashboardPayload(),
+      }),
+      "GET /api/v1/tenants/acme/repos": () => ({ body: [repositories[0]] }),
+      "POST /api/v1/tenants/acme/repos/repo-1/sync": () => ({
+        status,
+        body: { detail: status === 409 ? "in progress" : "app not configured" },
+      }),
+    });
+    const user = userEvent.setup();
+    render(<HomePage />);
+
+    const syncBtn = await screen.findByRole("button", { name: "Sync now" });
+    await user.click(syncBtn);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Sync is already in progress for this repository.",
+    );
+
+    status = 503;
+    await user.click(syncBtn);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "app not configured",
+    );
+  });
 });

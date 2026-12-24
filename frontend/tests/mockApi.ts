@@ -3,6 +3,7 @@ import { vi } from "vitest";
 export interface MockResult {
   status?: number;
   body: unknown;
+  headers?: Record<string, string>;
 }
 
 export type MockHandler = (init?: RequestInit) => MockResult;
@@ -51,10 +52,23 @@ export function stubApi(routes: Record<string, MockHandler>): FetchMockHandle {
       }
       const result = handler(init);
       const status = result.status ?? 200;
+      const responseHeaders = new Headers(result.headers);
       return {
         ok: status >= 200 && status < 300,
         status,
+        headers: responseHeaders,
         json: async () => result.body,
+        blob: async () =>
+          new Blob(
+            [
+              typeof result.body === "string"
+                ? result.body
+                : JSON.stringify(result.body),
+            ],
+            {
+              type: responseHeaders.get("Content-Type") ?? "application/json",
+            },
+          ),
       } as Response;
     },
   );

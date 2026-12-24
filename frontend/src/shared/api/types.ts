@@ -55,14 +55,47 @@ export interface ProgressWeek {
   prs_merged: number;
 }
 
+export interface MilestoneForecast {
+  milestone: string | null;
+  status: "ok" | "weak_signal" | "complete" | "not_applicable";
+  remaining: number;
+  weeks_of_data: number;
+  p50_weeks: number | null;
+  p80_weeks: number | null;
+  prob_finish_by_deadline: number | null;
+  median_weekly_closes: number | null;
+}
+
 export interface ProgressPayload {
   as_of: string;
   weeks: number;
   series: ProgressWeek[];
   milestones: MetricKpi[];
+  milestone_forecasts?: MilestoneForecast[];
   has_milestones: boolean;
   scope_change: MetricKpi;
   throughput_fallback: FallbackMetric | null;
+}
+
+export interface SyncRepoResult {
+  status: string;
+  counts: Record<string, number>;
+  errors: string[];
+  backfill_days: number;
+  issue_title_undo_handles?: Array<{
+    issue_id: string;
+    issue_number: number;
+    sync_id: string;
+  }>;
+}
+
+export interface AgreementMetricOption {
+  metric_key: string;
+  label: string;
+  unit: string;
+  default_comparator: string;
+  default_target: number;
+  enforced_by: string;
 }
 
 export interface ContributionMember {
@@ -200,4 +233,20 @@ export interface PulseAggregatePayload {
   respondents: number | null;
   suppressed: boolean;
   questions: Record<PulseQuestionKey, PulseQuestionAggregate>;
+}
+
+export interface PerceptionGapPayload {
+  window_start: string;
+  window_end: string;
+  min_n: number;
+  merged_prs: number;
+  reviews_counted: number;
+  target_source: string;
+  status: "measured" | "insufficient_data";
+  flow_score: number | null;
+  collab_score: number | null;
+  composite: number | null;
+  median_cycle_hours?: number;
+  target_cycle_hours?: number;
+  hhi?: number;
 }

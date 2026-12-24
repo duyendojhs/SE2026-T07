@@ -1,9 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { apiUrl } from "@/shared/api/http";
 import { useApi } from "@/shared/api/useApi";
-import type { DashboardPayload, Finding, MetricKpi } from "@/shared/api/types";
+import type {
+  DashboardPayload,
+  Finding,
+  MetricKpi,
+  SyncRepoResult,
+} from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
 import {
@@ -104,10 +110,35 @@ interface RepositorySync {
   last_synced_at: string | null;
 }
 
-function RepositorySyncStatus({ slug }: { slug: string }): React.JSX.Element {
+interface RepoSyncFeedback {
+  kind: "success" | "error";
+  message: string;
+}
+
+function formatSyncCounts(counts: Record<string, number>): string {
+  const entries = Object.entries(counts);
+  if (entries.length === 0) return "no records updated";
+  return entries.map(([key, value]) => `${value} ${key}`).join(", ");
+}
+
+function RepositorySyncStatus({
+  slug,
+  role,
+  feedbackByRepo,
+  onFeedback,
+  onSynced,
+}: {
+  slug: string;
+  role: string | null;
+  feedbackByRepo: Record<string, RepoSyncFeedback>;
+  onFeedback: (repoId: string, feedback: RepoSyncFeedback | null) => void;
+  onSynced: () => void;
+}): React.JSX.Element {
+  const canSync = role === "owner" || role === "member";
   const { data, error, loading, reload } = useApi<RepositorySync[]>(
     `/api/v1/tenants/${slug}/repos`,
   );
+  const [syncingRepoId, setSyncingRepoId] = useState<string | null>(null);
   const retryButtonRef = useRef<HTMLButtonElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const pendingRetryFocusRef = useRef(false);
@@ -129,6 +160,62 @@ function RepositorySyncStatus({ slug }: { slug: string }): React.JSX.Element {
   function handleRetry(): void {
     pendingRetryFocusRef.current = true;
     reload();
+  }
+
+  async function handleSync(repoId: string): Promise<void> {
+    if (syncingRepoId === repoId) return;
+    setSyncingRepoId(repoId);
+    onFeedback(repoId, null);
+    try {
+      const response = await fetch(
+        apiUrl(`/api/v1/tenants/${slug}/repos/${repoId}/sync`),
+        {
+          method: "POST",
+          credentials: "include",
+        },
+      );
+      if (response.ok) {
+        const result = (await response.json()) as SyncRepoResult;
+        const countsText = formatSyncCounts(result.counts);
+        onFeedback(repoId, {
+          kind: "success",
+          message: `Synced (${result.backfill_days}-day backfill): ${countsText}.`,
+        });
+        reload();
+        onSynced();
+        return;
+      }
+      let detail = "";
+      try {
+        const body = (await response.json()) as { detail?: unknown };
+        if (typeof body.detail === "string") detail = body.detail;
+      } catch {
+        detail = "";
+      }
+      let message: string;
+      if (response.status === 409) {
+        message = "Sync is already in progress for this repository.";
+      } else if (response.status === 429) {
+        const retryAfter = response.headers?.get?.("Retry-After");
+        message = retryAfter
+          ? `Sync cooldown active. Try again in ${retryAfter}s.`
+          : "Sync cooldown active. Please try again later.";
+      } else if (response.status === 502 || response.status === 503) {
+        message =
+          detail ||
+          `GitHub sync is currently unavailable (HTTP ${response.status}).`;
+      } else {
+        message = detail || `Sync failed with status ${response.status}.`;
+      }
+      onFeedback(repoId, { kind: "error", message });
+    } catch {
+      onFeedback(repoId, {
+        kind: "error",
+        message: "Network error: the backend could not be reached.",
+      });
+    } finally {
+      setSyncingRepoId((current) => (current === repoId ? null : current));
+    }
   }
 
   const timestamp = (value: string): string =>
@@ -171,37 +258,90 @@ function RepositorySyncStatus({ slug }: { slug: string }): React.JSX.Element {
         <p className="muted mt-3">No repositories connected.</p>
       ) : (
         <ul className="mt-3">
-          {data.map((repo) => (
-            <li
-              key={repo.id}
-              className="border-t border-[var(--border)] py-3 first:border-t-0"
-            >
-              <p className="break-all font-semibold">{repo.full_name}</p>
-              <p className="muted break-words text-sm [overflow-wrap:anywhere]">
-                Status: {repo.sync_status}
-              </p>
-              <p className="muted text-sm">
-                Last synced:{" "}
-                {repo.last_synced_at ? (
-                  <time dateTime={repo.last_synced_at}>
-                    {timestamp(repo.last_synced_at)}
-                  </time>
-                ) : (
-                  "No recorded sync"
-                )}
-              </p>
-            </li>
-          ))}
+          {data.map((repo) => {
+            const feedback = feedbackByRepo[repo.id];
+            const isSyncing = syncingRepoId === repo.id;
+            return (
+              <li
+                key={repo.id}
+                className="border-t border-[var(--border)] py-3 first:border-t-0"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="break-all font-semibold">{repo.full_name}</p>
+                    <p className="muted break-words text-sm [overflow-wrap:anywhere]">
+                      Status: {repo.sync_status}
+                    </p>
+                    <p className="muted text-sm">
+                      Last synced:{" "}
+                      {repo.last_synced_at ? (
+                        <time dateTime={repo.last_synced_at}>
+                          {timestamp(repo.last_synced_at)}
+                        </time>
+                      ) : (
+                        "No recorded sync"
+                      )}
+                    </p>
+                  </div>
+                  {canSync ? (
+                    <button
+                      type="button"
+                      disabled={isSyncing}
+                      onClick={() => void handleSync(repo.id)}
+                      className="rounded border border-[#7c8aa0] px-3 py-1.5 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {isSyncing ? "Syncing…" : "Sync now"}
+                    </button>
+                  ) : null}
+                </div>
+                {feedback ? (
+                  <p
+                    role={feedback.kind === "error" ? "alert" : "status"}
+                    className={`mt-2 break-words text-sm [overflow-wrap:anywhere] ${
+                      feedback.kind === "error"
+                        ? "text-red-700 dark:text-red-400"
+                        : "text-emerald-700 dark:text-emerald-400"
+                    }`}
+                  >
+                    {feedback.message}
+                  </p>
+                ) : null}
+              </li>
+            );
+          })}
         </ul>
       )}
     </Panel>
   );
 }
 
-function DashboardContent({ slug }: { slug: string }): React.JSX.Element {
+function DashboardContent({
+  slug,
+  role,
+}: {
+  slug: string;
+  role: string | null;
+}): React.JSX.Element {
   const { data, error, loading, reload } = useApi<DashboardPayload>(
     `/api/v1/tenants/${slug}/dashboard`,
   );
+  const [feedbackByRepo, setFeedbackByRepo] = useState<
+    Record<string, RepoSyncFeedback>
+  >({});
+
+  function handleSyncFeedback(
+    repoId: string,
+    feedback: RepoSyncFeedback | null,
+  ): void {
+    setFeedbackByRepo((prev) => {
+      if (feedback === null) {
+        const next = { ...prev };
+        delete next[repoId];
+        return next;
+      }
+      return { ...prev, [repoId]: feedback };
+    });
+  }
   const retryButtonRef = useRef<HTMLButtonElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const noDataRef = useRef<HTMLParagraphElement>(null);
@@ -297,7 +437,14 @@ function DashboardContent({ slug }: { slug: string }): React.JSX.Element {
         })}
       </div>
 
-      <RepositorySyncStatus slug={slug} />
+      <RepositorySyncStatus
+        key={slug}
+        slug={slug}
+        role={role}
+        feedbackByRepo={feedbackByRepo}
+        onFeedback={handleSyncFeedback}
+        onSynced={reload}
+      />
 
       <Panel>
         <h2 className="text-xl font-semibold">Recommended actions</h2>
@@ -322,7 +469,9 @@ function DashboardContent({ slug }: { slug: string }): React.JSX.Element {
 export function DashboardView(): React.JSX.Element {
   return (
     <RequireTenant>
-      {({ slug }) => <DashboardContent slug={slug} />}
+      {({ slug, me }) => (
+        <DashboardContent key={slug} slug={slug} role={me.role} />
+      )}
     </RequireTenant>
   );
 }
