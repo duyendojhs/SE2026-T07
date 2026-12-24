@@ -43,7 +43,7 @@ def check_once(
     expect_sha: str | None = None,
     check_security_headers: bool = False,
 ) -> list[str]:
-    """Run all 4 live checks once and return a list of failure descriptions."""
+    """Run all 5 live checks once and return a list of failure descriptions."""
     api = api_url.rstrip("/")
     web = web_url.rstrip("/")
     errors: list[str] = []
@@ -101,6 +101,15 @@ def check_once(
     except (OSError, urllib.error.URLError) as exc:
         errors.append(f"web / failed: {exc}")
 
+    try:
+        code, _, body = _fetch(f"{web}/privacy")
+        if code != 200:
+            errors.append(f"web /privacy returned HTTP {code}")
+        elif "Privacy statement" not in body.decode("utf-8", errors="replace"):
+            errors.append("web /privacy is missing the privacy statement")
+    except (OSError, urllib.error.URLError) as exc:
+        errors.append(f"web /privacy failed: {exc}")
+
     return errors
 
 
@@ -125,7 +134,7 @@ def wait_until_healthy(
             check_security_headers=check_security_headers,
         )
         if not errors:
-            print(f"Smoke check passed on attempt {attempt} (4/4 checks ok).")
+            print(f"Smoke check passed on attempt {attempt} (5/5 checks ok).")
             return 0
         print(f"Attempt {attempt} failed: {'; '.join(errors)}")
         remaining = deadline - time.monotonic()
@@ -140,6 +149,7 @@ def _self_test() -> int:
     redis_status = "ok"
     sha = "abc123"
     send_headers = True
+    privacy_status = 200
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: object) -> None:
@@ -151,6 +161,7 @@ def _self_test() -> int:
                 "/ready": (200, "application/json", json.dumps({"status": "ok", "database": "ok", "redis": redis_status})),
                 "/api/v1/me": (me_status, "application/json", "{}"),
                 "/": (200, "text/html", "<!doctype html><html><body>ok</body></html>"),
+                "/privacy": (privacy_status, "text/html", '<article aria-label="Privacy statement">ok</article>'),
             }
             code, ctype, body = routes.get(self.path, (404, "text/plain", "not found"))
             self.send_response(code)
@@ -175,6 +186,9 @@ def _self_test() -> int:
         redis_status = "down"
         assert any("redis" in e for e in check_once(base, base))
         redis_status = "ok"
+        privacy_status = 500
+        assert any("/privacy returned HTTP 500" in e for e in check_once(base, base))
+        privacy_status = 200
         assert any("git_sha" in e for e in check_once(base, base, expect_sha="deadbeef"))
         send_headers = False
         assert any("X-Content-Type-Options" in e for e in check_once(base, base, check_security_headers=True))
