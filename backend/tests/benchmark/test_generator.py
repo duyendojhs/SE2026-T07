@@ -16,6 +16,7 @@ from app.benchmark.generator import (
     EDGE_TYPES,
     EXPECTED_TEAM_COUNT,
     MASTER_SEED,
+    _generate_team,
     _reject_forbidden,
     build_artifacts,
     validate_artifacts,
@@ -287,3 +288,37 @@ def test_generation_succeeds_with_socket_access_blocked(monkeypatch: pytest.Monk
     monkeypatch.setattr(socket, "socket", blocked)
     artifacts = build_artifacts(MASTER_SEED + 2)
     validate_artifacts(artifacts)
+
+
+def test_supplementary_sparse_team_marks_review_rules_unobservable() -> None:
+    """A zero-human-review stress fixture complements the fixed 65-team corpus."""
+    team_id = "team-066"
+    scenario = {
+        "team_id": team_id,
+        "anomalies": [],
+        "observation_overrides": [
+            {
+                "rule_id": rule_id,
+                "evaluation_unit": "team",
+                "intended_label": "unobservable",
+                "reason": "no_human_reviews_in_observation_window",
+            }
+            for rule_id in ("review_latency", "review_concentration")
+        ],
+    }
+    data, truth = _generate_team(
+        MASTER_SEED + 66,
+        team_id,
+        "healthy_collaboration",
+        index=0,
+        edge=None,
+        scenario=scenario,
+    )
+    data["reviews"] = []
+    labels = {label["rule_id"]: label for label in truth["labels"]}
+
+    assert team_id == data["team_id"]
+    assert data["reviews"] == []
+    for rule_id in ("review_latency", "review_concentration"):
+        assert labels[rule_id]["label"] == "unobservable"
+        assert labels[rule_id]["observability"] == "limited"
