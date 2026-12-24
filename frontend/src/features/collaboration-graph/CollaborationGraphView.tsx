@@ -228,6 +228,12 @@ function CollaborationGraphContent({
             they opt in to contribution-map consent and repository metadata is
             synced.
           </p>
+          <a
+            href="/settings/consents"
+            className="mt-3 inline-block font-semibold underline"
+          >
+            Open consent settings
+          </a>
         </Panel>
         {readinessApi.error && (
           <Panel>

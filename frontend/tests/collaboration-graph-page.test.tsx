@@ -379,6 +379,9 @@ describe("collaboration graph page", () => {
     expect(
       await screen.findByText(/No collaboration graph data is available yet/i),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Open consent settings" }),
+    ).toHaveAttribute("href", "/settings/consents");
     unmount();
 
     // Partial failure: graph loads, readiness fails -> graph remains visible + retry button.
