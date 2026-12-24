@@ -192,13 +192,16 @@ describe("coaching page", () => {
 
     const active = await screen.findByTestId("active-agreements");
     expect(within(active).getByText("Fast review SLA")).toBeVisible();
+    expect(within(active).getByText("Checked automatically")).toBeVisible();
     expect(
-      within(active).getByText("Auto-enforced by rule:review_latency"),
+      await within(active).findByText("Median review latency <= 48 hours"),
     ).toBeVisible();
 
     const historical = screen.getByTestId("historical-agreements");
     expect(within(historical).getByText("Legacy docs freshness")).toBeVisible();
     expect(within(historical).getByText("Recorded only")).toBeVisible();
+    // A custom metric is not in the catalog, so its key is shown.
+    expect(within(historical).getByText("docs_freshness_days")).toBeVisible();
   });
 
   it("binds metric dropdown defaults and creates an agreement for owners", async () => {
@@ -376,7 +379,12 @@ describe("coaching page", () => {
     render(<CoachingPage />);
 
     const list = await screen.findByTestId("interventions-list");
-    expect(within(list).getByText("Finding: finding-123")).toBeVisible();
+    expect(
+      within(list).getByRole("link", { name: "View linked finding" }),
+    ).toHaveAttribute("href", "/findings/finding-123");
+    const planned = list.querySelector("time")!;
+    expect(planned).toHaveAttribute("dateTime", "2026-11-10T10:00:00+00:00");
+    expect(planned).toHaveTextContent("Nov 10, 2026, 5:00 PM GMT+7");
 
     const buttons = within(list).getAllByRole("button", {
       name: "Check 21-day effect",

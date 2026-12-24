@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { apiGet, apiPost, ApiError } from "@/shared/api/http";
 import { useApi } from "@/shared/api/useApi";
@@ -48,6 +49,17 @@ function errorMessage(reason: unknown): string {
     : "Request failed unexpectedly.";
 }
 
+function localTimestamp(value: string): string {
+  return new Intl.DateTimeFormat("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "short",
+  }).format(new Date(value));
+}
+
 function EnforcedBadge({
   enforcedBy,
 }: {
@@ -56,7 +68,7 @@ function EnforcedBadge({
   if (enforcedBy) {
     return (
       <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-900">
-        Auto-enforced by {enforcedBy}
+        Checked automatically
       </span>
     );
   }
@@ -122,9 +134,11 @@ function EffectSummary({
 function AgreementRow({
   agreement,
   period,
+  metric,
 }: {
   agreement: AgreementItem;
   period: Period;
+  metric: AgreementMetricOption | undefined;
 }): React.JSX.Element {
   return (
     <li className="rounded border border-[var(--border)] p-4">
@@ -132,8 +146,14 @@ function AgreementRow({
         <div className="min-w-0">
           <p className="font-semibold break-words">{agreement.name}</p>
           <p className="muted mt-1 text-sm">
-            <code className="text-xs">{agreement.metric_key}</code>{" "}
-            {agreement.comparator} {agreement.target}
+            {metric ? (
+              `${metric.label} ${agreement.comparator} ${agreement.target} ${metric.unit}`
+            ) : (
+              <>
+                <code className="text-xs">{agreement.metric_key}</code>{" "}
+                {agreement.comparator} {agreement.target}
+              </>
+            )}
           </p>
           <p className="muted mt-1 text-xs">
             {period === "upcoming"
@@ -292,7 +312,7 @@ function AgreementsSection({
             <p className="muted text-xs">
               Unit: {selectedOption.unit} ·{" "}
               {selectedOption.enforced_by
-                ? `Auto-enforced by ${selectedOption.enforced_by}`
+                ? "Checked automatically"
                 : "Recorded only, not auto-evaluated."}
             </p>
           ) : null}
@@ -388,6 +408,9 @@ function AgreementsSection({
                         key={agreement.id}
                         agreement={agreement}
                         period={period}
+                        metric={catalog.find(
+                          (item) => item.metric_key === agreement.metric_key,
+                        )}
                       />
                     ))}
                   </ul>
@@ -584,12 +607,22 @@ function InterventionsSection({
                     ) : null}
                     <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
                       {item.finding_id ? (
-                        <span className="rounded bg-blue-100 px-2 py-0.5 font-medium text-blue-900">
-                          Finding: {item.finding_id}
-                        </span>
+                        <Link
+                          href={`/findings/${encodeURIComponent(item.finding_id)}`}
+                          className="inline-block rounded bg-blue-100 px-2 py-1 font-medium text-blue-900 underline"
+                        >
+                          View linked finding
+                        </Link>
                       ) : null}
                       <span className="muted">
-                        Planned: {item.planned_at ?? "Not scheduled"}
+                        Planned:{" "}
+                        {item.planned_at ? (
+                          <time dateTime={item.planned_at}>
+                            {localTimestamp(item.planned_at)}
+                          </time>
+                        ) : (
+                          "Not scheduled"
+                        )}
                       </span>
                     </div>
                   </div>
