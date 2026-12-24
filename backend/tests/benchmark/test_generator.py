@@ -322,3 +322,42 @@ def test_supplementary_sparse_team_marks_review_rules_unobservable() -> None:
     for rule_id in ("review_latency", "review_concentration"):
         assert labels[rule_id]["label"] == "unobservable"
         assert labels[rule_id]["observability"] == "limited"
+
+
+def test_supplementary_bot_only_reviews_do_not_create_human_observability() -> None:
+    """A bot-only review history is distinct from an empty review history."""
+    team_id = "team-067"
+    scenario = {
+        "team_id": team_id,
+        "anomalies": [],
+        "observation_overrides": [
+            {
+                "rule_id": rule_id,
+                "evaluation_unit": "team",
+                "intended_label": "unobservable",
+                "reason": "no_human_reviews_in_observation_window",
+            }
+            for rule_id in ("review_latency", "review_concentration")
+        ],
+    }
+    data, truth = _generate_team(
+        MASTER_SEED + 67,
+        team_id,
+        "healthy_collaboration",
+        index=0,
+        edge="bot_heavy",
+        scenario=scenario,
+    )
+    bot_logins = {
+        member["login"] for member in data["members"] if member["login"].endswith("[bot]")
+    }
+    data["reviews"] = [
+        review for review in data["reviews"] if review["reviewer_login"] in bot_logins
+    ]
+    labels = {label["rule_id"]: label for label in truth["labels"]}
+
+    assert data["reviews"]
+    assert all(review["reviewer_login"] in bot_logins for review in data["reviews"])
+    for rule_id in ("review_latency", "review_concentration"):
+        assert labels[rule_id]["label"] == "unobservable"
+        assert labels[rule_id]["observability"] == "limited"
