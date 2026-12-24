@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Header } from "@/shared/components/layout/Header";
+import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { ME_READY } from "./mockApi";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -117,5 +118,50 @@ describe("sign out", () => {
     await user.click(button);
     await user.keyboard("{Enter}");
     expect(posts(fetch)).toHaveLength(1);
+  });
+});
+
+// The header and the page each ask /me, so one can fail while the other works.
+describe("header and page session checks that differ", () => {
+  const failure = () => Response.json({ detail: "Synthetic" }, { status: 500 });
+  const success = () => Response.json(ME_READY);
+
+  // The header comes first in the tree, so its request is the first one.
+  function renderBoth(header: () => Response, page: () => Response) {
+    const answers = [header, page];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => answers.shift()!()),
+    );
+    render(
+      <>
+        <Header
+          open={false}
+          onOpen={() => {}}
+          menuButtonRef={{ current: null }}
+        />
+        <RequireTenant>{() => <p>Workspace content</p>}</RequireTenant>
+      </>,
+    );
+  }
+
+  it("leaves the header empty and the page working", async () => {
+    renderBoth(failure, success);
+    expect(await screen.findByText("Workspace content")).toBeVisible();
+    expect(screen.getByRole("banner")).toHaveTextContent(
+      /^GitHub Project Coach$/,
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the account while the page offers Retry", async () => {
+    renderBoth(success, failure);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Workspace unavailable",
+    );
+    expect(
+      await screen.findByRole("button", { name: "Sign out" }),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
   });
 });
