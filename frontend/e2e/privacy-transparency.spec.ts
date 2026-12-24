@@ -34,7 +34,15 @@ test("explains an invalid audit chain", async ({ page }) => {
       checkpoint_id: "00000000-0000-4000-8000-000000000001",
       reason: "entry hash mismatch",
     },
-    "/api/v1/tenants/acme/audit": [],
+    "/api/v1/tenants/acme/audit": [
+      {
+        id: "e1",
+        actor_hash: "abcdef0123456789",
+        action: "rules.evaluated",
+        resource: "tenant:acme",
+        created_at: "2026-12-20T08:30:11+00:00",
+      },
+    ],
   };
   await page.route(`${API_ORIGIN}/api/v1/tenants/acme/audit**`, (route) =>
     route.fulfill({
@@ -52,5 +60,8 @@ test("explains an invalid audit chain", async ({ page }) => {
   );
   await expect(page.getByText("Reason: entry hash mismatch")).toBeVisible();
   await expect(page.getByText(/Checked entries/)).toHaveCount(0);
+  // The time stays on one line instead of one word per line.
+  const time = page.locator("tbody time");
+  expect((await time.boundingBox())!.height).toBeLessThan(30);
   expect(fixture.unexpectedRequests).toEqual([]);
 });

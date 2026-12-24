@@ -252,7 +252,7 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
                     key={entry.id}
                     className="border-b border-[var(--border)]"
                   >
-                    <td className="py-2 pr-4">
+                    <td className="whitespace-nowrap py-2 pr-4">
                       <AuditTime value={entry.created_at} />
                     </td>
                     <td className="py-2 pr-4">{entry.action}</td>
