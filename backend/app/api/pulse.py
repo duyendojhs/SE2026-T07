@@ -207,8 +207,8 @@ def perception_gap(session: DbSession, request: Request, slug: str) -> dict[str,
     ).all()
     reviewer_counts: dict[str, int] = {}
     for review in reviews:
-        login = review.reviewer_login or ""
-        if login.endswith("[bot]"):
+        login = (review.reviewer_login or "").strip()
+        if not login or login.endswith("[bot]"):
             continue
         reviewer_counts[login] = reviewer_counts.get(login, 0) + 1
     review_n = sum(reviewer_counts.values())

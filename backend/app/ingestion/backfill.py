@@ -27,6 +27,7 @@ from app.ingestion.normalizer import (
 from app.ingestion.privacy import (
     WithdrawalActorFilter,
     extract_github_user_id,
+    is_bot_or_org_actor,
     load_withdrawal_actor_filter,
     redact_commit_roles,
     redact_issue_actors,
@@ -776,7 +777,7 @@ def _collect_issue_actors(
 
     def _visit(actor: Any) -> None:
         nonlocal has_missing_id
-        if not isinstance(actor, dict):
+        if not isinstance(actor, dict) or is_bot_or_org_actor(actor):
             return
         gh_id = extract_github_user_id(actor)
         if gh_id is not None:
@@ -805,7 +806,7 @@ def _collect_pull_request_actors(
 
     def _visit(actor: Any) -> None:
         nonlocal has_missing_id
-        if not isinstance(actor, dict):
+        if not isinstance(actor, dict) or is_bot_or_org_actor(actor):
             return
         gh_id = extract_github_user_id(actor)
         if gh_id is not None:
@@ -846,7 +847,7 @@ def _collect_user_actors(
     has_missing_id = False
     for item in items:
         user = item.get("user")
-        if not isinstance(user, dict):
+        if not isinstance(user, dict) or is_bot_or_org_actor(user):
             continue
         gh_id = extract_github_user_id(user)
         if gh_id is not None:
@@ -865,7 +866,7 @@ def _collect_commit_actors(
         for item in page:
             for role in ("author", "committer"):
                 actor = item.get(role)
-                if not isinstance(actor, dict):
+                if not isinstance(actor, dict) or is_bot_or_org_actor(actor):
                     continue
                 gh_id = extract_github_user_id(actor)
                 if gh_id is not None:

@@ -30,6 +30,7 @@ from app.auth.session import (
     validate_oauth_state,
 )
 from app.core.config import settings
+from app.demo.seed import seed_demo_workspace
 from app.github.app_auth import GitHubAPIError, GitHubAppAuth, GitHubAppNotConfigured
 from app.models import Installation, Member, Tenant
 
@@ -262,6 +263,37 @@ def github_install_callback(
     )
 
 
+@router.get("/auth/mode")
+def auth_mode() -> dict[str, bool]:
+    return {"demo_mode": settings.demo_mode}
+
+
+@router.post("/auth/demo")
+def demo_login(session: DbSession) -> JSONResponse:
+    if not settings.demo_mode:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+    tenant, owner = seed_demo_workspace(session)
+    response = JSONResponse(
+        {
+            "tenant_slug": tenant.slug,
+            "role": owner.role,
+            "demo_mode": True,
+        }
+    )
+    set_session_cookie(
+        response,
+        create_session_token(
+            SessionData(
+                github_id=owner.github_id,
+                login=owner.login,
+                tenant_slug=tenant.slug,
+                role=owner.role,
+            )
+        ),
+    )
+    return response
+
+
 @router.post("/auth/logout")
 def logout() -> RedirectResponse:
     response = RedirectResponse(settings.frontend_url)
@@ -290,4 +322,5 @@ def me(session: DbSession, request: Request) -> dict[str, object]:
         "role": member.role if member else current.role,
         "member_id": str(member.id) if member else None,
         "authorized": tenant is not None,
+        "demo_mode": settings.demo_mode,
     }

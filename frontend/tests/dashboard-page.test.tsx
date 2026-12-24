@@ -557,3 +557,511 @@ describe("overview dashboard", () => {
     );
   });
 });
+
+async function syncAnswering(
+  answer: () => { status?: number; body: unknown },
+): Promise<ReturnType<typeof stubApi>> {
+  const fetchMock = stubApi({
+    "GET /api/v1/me": () => ({ body: ME_READY }),
+    "GET /api/v1/tenants/acme/dashboard": () => ({ body: dashboardPayload() }),
+    "GET /api/v1/tenants/acme/repos": () => ({ body: [repositories[0]] }),
+    "POST /api/v1/tenants/acme/repos/repo-1/sync": answer,
+  });
+  render(<HomePage />);
+  await userEvent
+    .setup()
+    .click(await screen.findByRole("button", { name: "Sync now" }));
+  return fetchMock;
+}
+
+function repositoryLoads(fetchMock: ReturnType<typeof stubApi>): number {
+  return fetchMock.mock.calls.filter(([input]) =>
+    String(input).endsWith("/acme/repos"),
+  ).length;
+}
+
+describe("overview sync result", () => {
+  const result = (
+    status: string,
+    errors: string[],
+    counts: Record<string, number>,
+  ) => ({ body: { status, errors, counts, backfill_days: 90 } });
+
+  it("reports a failed sync as an alert in plain words", async () => {
+    await syncAnswering(() =>
+      result(
+        "error",
+        ["issues: GitHubAPIError", "pull_requests: GitHubAPIError"],
+        { issues: 0, pull_requests: 0 },
+      ),
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Sync failed. Not synced: issues and their comments; pull requests with their files, reviews, comments and commits.",
+    );
+    expect(alert).not.toHaveTextContent(/GitHubAPIError|pull_requests|Synced/);
+  });
+
+  it("warns about a partial sync, names what is missing and shows no counts", async () => {
+    await syncAnswering(() =>
+      result(
+        "partial",
+        [
+          "issue 7: invalid title",
+          "pr_files 3: KeyError",
+          "comments/reviews 3: KeyError",
+          "comments/reviews 4: KeyError",
+          "commits: KeyError",
+          "pr_commits 3: KeyError",
+          "rules: ValueError: secret detail",
+        ],
+        { issues: 12, commits: 40 },
+      ),
+    );
+    const warning = await screen.findByText(/^Sync incomplete\./);
+    expect(warning).toHaveAttribute("role", "status");
+    expect(warning).toHaveClass("text-amber-800");
+    expect(warning.textContent).toBe(
+      "Sync incomplete. Not fully synced: some issue titles; files of some pull requests; comments and reviews of some items; commits; commits of some pull requests. Findings were not updated.",
+    );
+  });
+
+  it("says findings were not updated when only the rules failed", async () => {
+    await syncAnswering(() =>
+      result("error", ["rules: ValueError: secret detail"], { issues: 0 }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Sync failed. Findings were not updated.",
+    );
+  });
+
+  it("uses readable count names for a complete sync", async () => {
+    await syncAnswering(() =>
+      result("ready", [], {
+        pull_requests: 5,
+        pr_files: 40,
+        pr_commits_linked: 31,
+      }),
+    );
+    expect(
+      await screen.findByText(
+        "Synced (90-day backfill): 5 pull requests, 40 pull request files, 31 pull request commits.",
+      ),
+    ).toBeVisible();
+  });
+
+  it("does not show an unknown status as a success", async () => {
+    await syncAnswering(() => result("queued", [], { issues: 3 }));
+    const message = await screen.findByText(/unrecognised result/);
+    expect(message).toHaveClass("text-amber-800");
+    expect(screen.queryByText(/^Synced/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      "a network error",
+      () => {
+        throw new TypeError("Failed to fetch");
+      },
+    ],
+    ["a gateway timeout", () => ({ status: 504, body: "upstream timeout" })],
+    ["a bare server error", () => ({ status: 500, body: null })],
+  ])(
+    "says the result is unknown after %s and reloads the status",
+    async (_name, answer) => {
+      const fetchMock = await syncAnswering(answer);
+      expect(
+        await screen.findByText(
+          "The sync result is unknown: the server did not confirm a result. The sync may still be running, so check the repository status before syncing again.",
+        ),
+      ).toBeVisible();
+      await waitFor(() => expect(repositoryLoads(fetchMock)).toBe(2));
+    },
+  );
+});
+
+describe("overview reload after a sync", () => {
+  function setup(second: () => { status?: number; body: unknown }) {
+    let dashboardCalls = 0;
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let repoCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input)).pathname;
+        const reply = (body: unknown, status = 200) =>
+          Response.json(body, { status });
+        if (path === "/api/v1/me") return reply(ME_READY);
+        if (path.endsWith("/sync"))
+          return reply({
+            status: "ready",
+            counts: { issues: 1 },
+            errors: [],
+            backfill_days: 90,
+          });
+        if (path.endsWith("/repos")) {
+          if (++repoCalls > 1) await held;
+          return reply([repositories[0]]);
+        }
+        if (++dashboardCalls === 1) return reply(dashboardPayload());
+        await held;
+        const answer = second();
+        return reply(answer.body, answer.status);
+      }),
+    );
+    render(<HomePage />);
+    return { release: () => release(), user: userEvent.setup() };
+  }
+
+  const newer = () => {
+    const payload = dashboardPayload();
+    payload.kpis.prs_awaiting_review = kpi("prs_awaiting_review", 7, "prs", 8);
+    return { body: payload };
+  };
+
+  it("keeps the numbers, the repository list and the focus while reloading", async () => {
+    const { release, user } = setup(newer);
+    const button = await screen.findByRole("button", { name: "Sync now" });
+    await user.click(button);
+    await screen.findByText(/^Synced/);
+
+    expect(screen.queryByText("Loading dashboard…")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Loading repository sync…"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("kpi-prs_awaiting_review")).toHaveTextContent(
+      "3",
+    );
+    expect(button).toBeInTheDocument();
+    expect(button).toHaveFocus();
+
+    await act(async () => release());
+    await waitFor(() =>
+      expect(screen.getByTestId("kpi-prs_awaiting_review")).toHaveTextContent(
+        "7",
+      ),
+    );
+    expect(button).toHaveFocus();
+  });
+
+  it("keeps the old numbers and offers Retry when the reload fails", async () => {
+    let attempts = 0;
+    const { release, user } = setup(() =>
+      ++attempts === 1
+        ? { status: 500, body: { detail: "Dashboard down" } }
+        : newer(),
+    );
+    await user.click(await screen.findByRole("button", { name: "Sync now" }));
+    await act(async () => release());
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "The numbers below could not be refreshed. Dashboard down",
+    );
+    expect(screen.getByTestId("kpi-prs_awaiting_review")).toHaveTextContent(
+      "3",
+    );
+    const retry = screen.getByRole("button", { name: "Retry" });
+    await user.click(retry);
+    await waitFor(() =>
+      expect(screen.getByTestId("kpi-prs_awaiting_review")).toHaveTextContent(
+        "7",
+      ),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+describe("overview for new teams", () => {
+  const stubOverview = (repos: unknown[] = repositories) =>
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/dashboard": () => ({
+        body: dashboardPayload(),
+      }),
+      "GET /api/v1/tenants/acme/repos": () => ({ body: repos }),
+    });
+  afterEach(() => window.history.replaceState(null, "", "/"));
+
+  it.each([
+    ["installed", "GitHub App installation connected."],
+    ["connected", "Signed in with GitHub."],
+  ])("confirms the %s callback once", async (parameter, message) => {
+    window.history.replaceState(null, "", `/?${parameter}=1&keep=yes`);
+    stubOverview();
+    const first = render(<HomePage />);
+    expect(await screen.findByText(message)).toHaveAttribute("role", "status");
+    expect(window.location.search).toBe("?keep=yes");
+    first.unmount();
+
+    render(<HomePage />);
+    await screen.findByTestId("kpi-prs_awaiting_review");
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+  });
+
+  it("says what to do when no repository is connected", async () => {
+    stubOverview([]);
+    render(<HomePage />);
+    expect(
+      await screen.findByRole("link", { name: "install the GitHub App" }),
+    ).toHaveAttribute("href", "/install");
+  });
+});
+
+describe("overview explanations", () => {
+  async function renderOverview(payload: DashboardShape): Promise<void> {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/dashboard": () => ({ body: payload }),
+      "GET /api/v1/tenants/acme/repos": () => ({ body: repositories }),
+    });
+    render(<HomePage />);
+    await screen.findByTestId("kpi-prs_awaiting_review");
+  }
+  const card = (key: string) =>
+    screen.getByTestId(`kpi-${key}`).parentElement as HTMLElement;
+
+  it("says what each KPI and its n count", async () => {
+    const payload = dashboardPayload();
+    payload.kpis.stale_issue_count = kpi("stale_issue_count", 2, "issues", 9, {
+      meta: { stale_after_days: 14 },
+    });
+    await renderOverview(payload);
+
+    expect(card("prs_awaiting_review")).toHaveTextContent(
+      "Open, non-draft pull requests that no person has reviewed yet. n counts all pull requests on record.",
+    );
+    expect(card("stale_issue_count")).toHaveTextContent(
+      "Open issues with no comment for 14 days or more, counting from when they were opened. n counts all issues on record.",
+    );
+    expect(card("milestone_completion")).toHaveTextContent(
+      "Closed issues out of all issues in the milestone Sprint 1. n counts the issues in it.",
+    );
+    expect(card("review_concentration_hhi")).toHaveTextContent(
+      "1 means one person did every review; the lower the value, the more evenly reviews are shared. n counts reviews by people.",
+    );
+  });
+
+  it("does not name a stale limit the API did not send", async () => {
+    await renderOverview(dashboardPayload());
+    expect(card("stale_issue_count")).toHaveTextContent(
+      "Open issues with no recent comment",
+    );
+    expect(card("stale_issue_count")).not.toHaveTextContent(/\d+ days/);
+  });
+
+  it("shows the As of time like Last synced, without a sample size", async () => {
+    await renderOverview(dashboardPayload());
+    expect(
+      screen.getByText(
+        "As of Dec 10, 2026, 12:00 PM UTC. KPIs are team-level only.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/sample size is/)).not.toBeInTheDocument();
+  });
+
+  it("names the module or pull request of a finding and no other evidence", async () => {
+    const payload = dashboardPayload();
+    payload.top_findings[0].evidence = {
+      module: "backend/app/api",
+      pr_number: 12,
+      login: "someone",
+    };
+    await renderOverview(payload);
+    const link = screen.getByRole("link", { name: /Stale open pull requests/ });
+    expect(link).toHaveTextContent("Module: backend/app/api · PR #12");
+    expect(link).not.toHaveTextContent("someone");
+  });
+});
+
+describe("overview sync button", () => {
+  it("sends one request when pressed again while the sync is running", async () => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let posts = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input)).pathname;
+        if (path === "/api/v1/me") return Response.json(ME_READY);
+        if (path.endsWith("/repos")) return Response.json([repositories[0]]);
+        if (path.endsWith("/dashboard"))
+          return Response.json(dashboardPayload());
+        posts += 1;
+        await held;
+        return Response.json({
+          status: "ready",
+          counts: {},
+          errors: [],
+          backfill_days: 90,
+        });
+      }),
+    );
+    const user = userEvent.setup();
+    render(<HomePage />);
+    const button = await screen.findByRole("button", { name: "Sync now" });
+
+    await user.click(button);
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    await user.click(button);
+    expect(posts).toBe(1);
+
+    await act(async () => release());
+    await screen.findByText(/^Synced/);
+  });
+});
+
+describe("overview retry with kept data", () => {
+  it.each([
+    ["dashboard", "Retry", /The numbers below could not be refreshed\. Down/],
+    [
+      "repos",
+      "Retry repository sync",
+      /Repository status could not be refreshed\. Down/,
+    ],
+  ])(
+    "shows that a %s retry is running and announces the same failure again",
+    async (failing, label, message) => {
+      let calls = 0;
+      let release: () => void = () => {};
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL) => {
+          const path = new URL(String(input)).pathname;
+          if (path === "/api/v1/me") return Response.json(ME_READY);
+          if (path.endsWith("/sync"))
+            return Response.json({
+              status: "ready",
+              counts: {},
+              errors: [],
+              backfill_days: 90,
+            });
+          if (path.endsWith(`/${failing}`) && ++calls > 1) {
+            if (calls > 2)
+              await new Promise<void>((resolve) => {
+                release = resolve;
+              });
+            return Response.json({ detail: "Down" }, { status: 500 });
+          }
+          return Response.json(
+            path.endsWith("/repos") ? [repositories[0]] : dashboardPayload(),
+          );
+        }),
+      );
+      const user = userEvent.setup();
+      render(<HomePage />);
+      await user.click(await screen.findByRole("button", { name: "Sync now" }));
+      const first = await screen.findByRole("alert");
+      expect(first).toHaveTextContent(message);
+
+      const retry = screen.getByRole("button", { name: label });
+      await user.click(retry);
+      expect(screen.getByText("Retrying…")).toHaveAttribute("role", "status");
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(retry).toHaveAttribute("aria-disabled", "true");
+      expect(retry).toHaveFocus();
+      await user.click(retry);
+      expect(calls).toBe(3);
+
+      await act(async () => release());
+      const again = await screen.findByRole("alert");
+      expect(again).toHaveTextContent(message);
+      expect(again).not.toBe(first);
+      expect(screen.queryByText("Retrying…")).not.toBeInTheDocument();
+      expect(retry).toHaveFocus();
+    },
+  );
+});
+
+describe("overview syncing two repositories", () => {
+  it("keeps each button busy until its own answer", async () => {
+    const release: Record<string, () => void> = {};
+    let posts = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input)).pathname;
+        if (path === "/api/v1/me") return Response.json(ME_READY);
+        if (path.endsWith("/repos")) return Response.json(repositories);
+        if (path.endsWith("/dashboard"))
+          return Response.json(dashboardPayload());
+        posts += 1;
+        const repo = path.split("/").at(-2) as string;
+        await new Promise<void>((resolve) => {
+          release[repo] = resolve;
+        });
+        return Response.json({
+          status: "ready",
+          counts: {},
+          errors: [],
+          backfill_days: 90,
+        });
+      }),
+    );
+    const user = userEvent.setup();
+    render(<HomePage />);
+    const [first, second] = await screen.findAllByRole("button", {
+      name: "Sync now",
+    });
+
+    await user.click(first);
+    await user.click(second);
+    await user.click(first);
+    expect(posts).toBe(2);
+
+    await act(async () => release["repo-1"]());
+    await waitFor(() => expect(first).toHaveTextContent("Sync now"));
+    expect(second).toHaveTextContent("Syncing…");
+    expect(second).toHaveAttribute("aria-disabled", "true");
+
+    await act(async () => release["repo-2"]());
+    await waitFor(() => expect(second).toHaveTextContent("Sync now"));
+  });
+});
+
+describe("overview sync result position", () => {
+  afterEach(() => {
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
+  });
+
+  it("brings the result back into view when the refresh failure appears above it", async () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    let dashboardCalls = 0;
+    let release: () => void = () => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input)).pathname;
+        if (path === "/api/v1/me") return Response.json(ME_READY);
+        if (path.endsWith("/repos")) return Response.json([repositories[0]]);
+        if (path.endsWith("/sync"))
+          return Response.json({
+            status: "ready",
+            counts: {},
+            errors: [],
+            backfill_days: 90,
+          });
+        if (++dashboardCalls === 1) return Response.json(dashboardPayload());
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return Response.json({ detail: "Down" }, { status: 500 });
+      }),
+    );
+    const user = userEvent.setup();
+    render(<HomePage />);
+    await user.click(await screen.findByRole("button", { name: "Sync now" }));
+    await screen.findByText(/^Synced/);
+    expect(scrolled).toHaveBeenCalledTimes(1);
+
+    await act(async () => release());
+    await screen.findByRole("alert");
+    expect(scrolled).toHaveBeenCalledTimes(2);
+  });
+});
