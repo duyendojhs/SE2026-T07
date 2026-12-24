@@ -35,6 +35,20 @@ function showFilters(severity: string, status: string): void {
   );
 }
 
+// The same format as "Last synced" on Overview.
+function detectedTime(value: string): string | null {
+  if (Number.isNaN(Date.parse(value))) return null;
+  return new Intl.DateTimeFormat("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "UTC",
+    timeZoneName: "short",
+  }).format(new Date(value));
+}
+
 function FindingsListContent({ slug }: { slug: string }): React.JSX.Element {
   const query = filterQuery(useSearchParams());
   const filters = new URLSearchParams(query);
@@ -175,7 +189,14 @@ function FindingsListContent({ slug }: { slug: string }): React.JSX.Element {
                   </Link>
                   <p className="muted mt-1 text-sm">
                     {finding.severity} · {finding.status} · {finding.rule_id}
-                    @v{finding.rule_version} · detected {finding.detected_at}
+                    {detectedTime(finding.detected_at) ? (
+                      <>
+                        {" · detected "}
+                        <time dateTime={finding.detected_at}>
+                          {detectedTime(finding.detected_at)}
+                        </time>
+                      </>
+                    ) : null}
                   </p>
                 </li>
               ))}

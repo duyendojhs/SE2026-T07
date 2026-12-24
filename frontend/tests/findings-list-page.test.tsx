@@ -444,3 +444,25 @@ describe("Findings filters in the address", () => {
     expect(window.history.length).toBe(entries);
   });
 });
+
+describe("Findings list rows", () => {
+  it("shows a readable detection time without the rule version", async () => {
+    const exact = "2026-12-21T02:15:42.531904+00:00";
+    mockRequests(() =>
+      Response.json([
+        { ...first, detected_at: exact },
+        { ...second, detected_at: "not a date" },
+      ]),
+    );
+    render(<FindingsListView />);
+    const time = await screen.findByText("Dec 21, 2026, 2:15 AM UTC");
+    expect(time.tagName).toBe("TIME");
+    expect(time).toHaveAttribute("datetime", exact);
+    const [row, undated] = screen.getAllByRole("listitem");
+    expect(row).toHaveTextContent(
+      "warning · open · stale_pr · detected Dec 21, 2026, 2:15 AM UTC",
+    );
+    expect(undated).toHaveTextContent(/stale_pr$/);
+    expect(undated).not.toHaveTextContent(/Invalid|@v/);
+  });
+});
