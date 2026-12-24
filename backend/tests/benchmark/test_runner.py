@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from app.benchmark.generator import write_dataset
+from app.benchmark.generator import EXPECTED_TEAM_COUNT, write_dataset
 from app.benchmark.runner import _score_rule, evaluate_benchmark, render_report
 
 
@@ -20,7 +20,7 @@ def test_runner_scores_all_rules_and_renders_reproducible_report(
 
     assert first == second
     assert len(first["dataset_sha256"]) == 64
-    assert first["team_count"] == 60
+    assert first["team_count"] == EXPECTED_TEAM_COUNT
     assert first["ground_truth_approval_status"] == "proposed_pending_human_review"
     assert first["observation_window"] == {
         "start": "2025-01-01T00:00:00Z",
@@ -46,6 +46,8 @@ def test_runner_scores_all_rules_and_renders_reproducible_report(
     assert "ADR-010 — Level-5 evidence" in report
     assert "False positives" in report
     assert "False negatives" in report
+    assert "Synthetic Regression & Boundary Suite" in report
+    assert "human-eval-results.md" in report
     assert "pending human approval" in report
     assert "synthetic-" not in report
     assert report == render_report(second)
