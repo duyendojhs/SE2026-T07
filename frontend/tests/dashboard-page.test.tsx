@@ -557,3 +557,123 @@ describe("overview dashboard", () => {
     );
   });
 });
+
+async function syncAnswering(
+  answer: () => { status?: number; body: unknown },
+): Promise<ReturnType<typeof stubApi>> {
+  const fetchMock = stubApi({
+    "GET /api/v1/me": () => ({ body: ME_READY }),
+    "GET /api/v1/tenants/acme/dashboard": () => ({ body: dashboardPayload() }),
+    "GET /api/v1/tenants/acme/repos": () => ({ body: [repositories[0]] }),
+    "POST /api/v1/tenants/acme/repos/repo-1/sync": answer,
+  });
+  render(<HomePage />);
+  await userEvent
+    .setup()
+    .click(await screen.findByRole("button", { name: "Sync now" }));
+  return fetchMock;
+}
+
+function repositoryLoads(fetchMock: ReturnType<typeof stubApi>): number {
+  return fetchMock.mock.calls.filter(([input]) =>
+    String(input).endsWith("/acme/repos"),
+  ).length;
+}
+
+describe("overview sync result", () => {
+  const result = (
+    status: string,
+    errors: string[],
+    counts: Record<string, number>,
+  ) => ({ body: { status, errors, counts, backfill_days: 90 } });
+
+  it("reports a failed sync as an alert in plain words", async () => {
+    await syncAnswering(() =>
+      result(
+        "error",
+        ["issues: GitHubAPIError", "pull_requests: GitHubAPIError"],
+        { issues: 0, pull_requests: 0 },
+      ),
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Sync failed. Not synced: issues and their comments; pull requests with their files, reviews, comments and commits.",
+    );
+    expect(alert).not.toHaveTextContent(/GitHubAPIError|pull_requests|Synced/);
+  });
+
+  it("warns about a partial sync, names what is missing and shows no counts", async () => {
+    await syncAnswering(() =>
+      result(
+        "partial",
+        [
+          "issue 7: invalid title",
+          "pr_files 3: KeyError",
+          "comments/reviews 3: KeyError",
+          "comments/reviews 4: KeyError",
+          "commits: KeyError",
+          "pr_commits 3: KeyError",
+          "rules: ValueError: secret detail",
+        ],
+        { issues: 12, commits: 40 },
+      ),
+    );
+    const warning = await screen.findByText(/^Sync incomplete\./);
+    expect(warning).toHaveAttribute("role", "status");
+    expect(warning).toHaveClass("text-amber-800");
+    expect(warning.textContent).toBe(
+      "Sync incomplete. Not fully synced: some issue titles; files of some pull requests; comments and reviews of some items; commits; commits of some pull requests. Findings were not updated.",
+    );
+  });
+
+  it("says findings were not updated when only the rules failed", async () => {
+    await syncAnswering(() =>
+      result("error", ["rules: ValueError: secret detail"], { issues: 0 }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Sync failed. Findings were not updated.",
+    );
+  });
+
+  it("uses readable count names for a complete sync", async () => {
+    await syncAnswering(() =>
+      result("ready", [], {
+        pull_requests: 5,
+        pr_files: 40,
+        pr_commits_linked: 31,
+      }),
+    );
+    expect(
+      await screen.findByText(
+        "Synced (90-day backfill): 5 pull requests, 40 pull request files, 31 pull request commits.",
+      ),
+    ).toBeVisible();
+  });
+
+  it("does not show an unknown status as a success", async () => {
+    await syncAnswering(() => result("queued", [], { issues: 3 }));
+    const message = await screen.findByText(/unrecognised result/);
+    expect(message).toHaveClass("text-amber-800");
+    expect(screen.queryByText(/^Synced/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      "a network error",
+      () => {
+        throw new TypeError("Failed to fetch");
+      },
+    ],
+    ["a gateway timeout", () => ({ status: 504, body: "upstream timeout" })],
+    ["a bare server error", () => ({ status: 500, body: null })],
+  ])(
+    "says the result is unknown after %s and reloads the status",
+    async (_name, answer) => {
+      const fetchMock = await syncAnswering(answer);
+      expect(
+        await screen.findByText(/The sync result is unknown/),
+      ).toBeVisible();
+      await waitFor(() => expect(repositoryLoads(fetchMock)).toBe(2));
+    },
+  );
+});

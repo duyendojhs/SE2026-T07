@@ -111,14 +111,80 @@ interface RepositorySync {
 }
 
 interface RepoSyncFeedback {
-  kind: "success" | "error";
+  kind: "success" | "warning" | "error";
   message: string;
 }
+
+const FEEDBACK_COLORS: Record<RepoSyncFeedback["kind"], string> = {
+  success: "text-emerald-700",
+  warning: "text-amber-800",
+  error: "text-red-700",
+};
+
+const COUNT_NAMES: Record<string, string> = {
+  pull_requests: "pull requests",
+  pr_files: "pull request files",
+  pr_commits_linked: "pull request commits",
+};
+
+// Keyed by the prefix of an entry in the sync `errors` list. A failed issues or
+// pull request step also skips everything fetched per item.
+const SYNC_GAPS: Record<string, string> = {
+  issues: "issues and their comments",
+  issue: "some issue titles",
+  pull_requests:
+    "pull requests with their files, reviews, comments and commits",
+  pr_files: "files of some pull requests",
+  "comments/reviews": "comments and reviews of some items",
+  commits: "commits",
+  pr_commits: "commits of some pull requests",
+};
+
+const UNKNOWN_RESULT: RepoSyncFeedback = {
+  kind: "warning",
+  message:
+    "The sync result is unknown: no answer came back from the server. The sync may still be running, so check the repository status before syncing again.",
+};
 
 function formatSyncCounts(counts: Record<string, number>): string {
   const entries = Object.entries(counts);
   if (entries.length === 0) return "no records updated";
-  return entries.map(([key, value]) => `${value} ${key}`).join(", ");
+  return entries
+    .map(([key, value]) => `${value} ${COUNT_NAMES[key] ?? key}`)
+    .join(", ");
+}
+
+// Counts are only shown for a complete sync: after a failure they can include
+// rows that were rolled back.
+function describeSync(result: SyncRepoResult): RepoSyncFeedback {
+  if (result.status === "ready") {
+    return {
+      kind: "success",
+      message: `Synced (${result.backfill_days}-day backfill): ${formatSyncCounts(result.counts)}.`,
+    };
+  }
+  if (result.status !== "partial" && result.status !== "error") {
+    return {
+      kind: "warning",
+      message:
+        "The sync returned an unrecognised result. Check the repository status.",
+    };
+  }
+  const gaps = new Set<string>();
+  let rulesFailed = false;
+  for (const entry of result.errors) {
+    const prefix = entry.split(":")[0].replace(/ \d+$/, "");
+    if (prefix === "rules") rulesFailed = true;
+    else gaps.add(SYNC_GAPS[prefix] ?? "other data");
+  }
+  const failed = result.status === "error";
+  const parts = [failed ? "Sync failed." : "Sync incomplete."];
+  if (gaps.size > 0) {
+    const label = failed ? "Not synced" : "Not fully synced";
+    parts.push(`${label}: ${[...gaps].join("; ")}.`);
+  }
+  if (rulesFailed) parts.push("Findings were not updated.");
+  return { kind: failed ? "error" : "warning", message: parts.join(" ") };
 }
 
 function RepositorySyncStatus({
@@ -176,11 +242,7 @@ function RepositorySyncStatus({
       );
       if (response.ok) {
         const result = (await response.json()) as SyncRepoResult;
-        const countsText = formatSyncCounts(result.counts);
-        onFeedback(repoId, {
-          kind: "success",
-          message: `Synced (${result.backfill_days}-day backfill): ${countsText}.`,
-        });
+        onFeedback(repoId, describeSync(result));
         reload();
         onSynced();
         return;
@@ -192,6 +254,13 @@ function RepositorySyncStatus({
       } catch {
         detail = "";
       }
+      // A server error without a detail comes from a proxy or a crash, so the
+      // sync itself may have run.
+      if (response.status >= 500 && !detail) {
+        onFeedback(repoId, UNKNOWN_RESULT);
+        reload();
+        return;
+      }
       let message: string;
       if (response.status === 409) {
         message = "Sync is already in progress for this repository.";
@@ -200,19 +269,13 @@ function RepositorySyncStatus({
         message = retryAfter
           ? `Sync cooldown active. Try again in ${retryAfter}s.`
           : "Sync cooldown active. Please try again later.";
-      } else if (response.status === 502 || response.status === 503) {
-        message =
-          detail ||
-          `GitHub sync is currently unavailable (HTTP ${response.status}).`;
       } else {
         message = detail || `Sync failed with status ${response.status}.`;
       }
       onFeedback(repoId, { kind: "error", message });
     } catch {
-      onFeedback(repoId, {
-        kind: "error",
-        message: "Network error: the backend could not be reached.",
-      });
+      onFeedback(repoId, UNKNOWN_RESULT);
+      reload();
     } finally {
       setSyncingRepoId((current) => (current === repoId ? null : current));
     }
@@ -297,11 +360,7 @@ function RepositorySyncStatus({
                 {feedback ? (
                   <p
                     role={feedback.kind === "error" ? "alert" : "status"}
-                    className={`mt-2 break-words text-sm [overflow-wrap:anywhere] ${
-                      feedback.kind === "error"
-                        ? "text-red-700"
-                        : "text-emerald-700"
-                    }`}
+                    className={`mt-2 break-words text-sm [overflow-wrap:anywhere] ${FEEDBACK_COLORS[feedback.kind]}`}
                   >
                     {feedback.message}
                   </p>
