@@ -1,0 +1,149 @@
+"use client";
+
+import { useState, type FormEvent } from "react";
+import { apiPost, ApiError } from "@/shared/api/http";
+import type { QAResponse } from "@/shared/api/types";
+import { Panel } from "@/shared/components/ui/Panel";
+
+const STARTER_CHIPS = [
+  "Active findings",
+  "PRs awaiting review",
+  "Median cycle time",
+  "Stale PRs",
+] as const;
+
+export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
+  const [question, setQuestion] = useState("");
+  const [answer, setAnswer] = useState<QAResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  async function submitQuestion(text: string): Promise<void> {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await apiPost<QAResponse>(
+        `/api/v1/tenants/${slug}/ask`,
+        {
+          question: trimmed,
+        },
+      );
+      setAnswer(response);
+    } catch (reason: unknown) {
+      setError(
+        reason instanceof ApiError
+          ? reason.message
+          : "Request failed unexpectedly.",
+      );
+      setAnswer(null);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function handleSubmit(event: FormEvent): void {
+    event.preventDefault();
+    void submitQuestion(question);
+  }
+
+  function handleChipClick(chip: string): void {
+    setQuestion(chip);
+    void submitQuestion(chip);
+  }
+
+  return (
+    <Panel>
+      <h2 className="text-xl font-semibold">Ask team facts</h2>
+      <p className="muted mt-1 text-sm">
+        Allowlisted questions grounded only in code-computed team metrics and
+        active findings.
+      </p>
+
+      <div className="mt-3 flex flex-wrap gap-2" aria-label="Starter questions">
+        {STARTER_CHIPS.map((chip) => (
+          <button
+            key={chip}
+            type="button"
+            disabled={loading}
+            onClick={() => handleChipClick(chip)}
+            className="rounded-full border border-[#7c8aa0] bg-white px-3 py-1 text-xs font-medium hover:bg-slate-50 disabled:opacity-60"
+          >
+            {chip}
+          </button>
+        ))}
+      </div>
+
+      <form onSubmit={handleSubmit} className="mt-3 flex flex-wrap gap-2">
+        <input
+          type="text"
+          maxLength={500}
+          value={question}
+          onChange={(e) => setQuestion(e.target.value)}
+          placeholder="Ask about active findings, PRs awaiting review, cycle time, or stale PRs…"
+          aria-label="Ask a question about team facts"
+          className="min-w-0 flex-1 rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
+        />
+        <button
+          type="submit"
+          disabled={loading || !question.trim()}
+          className="rounded bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+        >
+          {loading ? "Asking…" : "Ask"}
+        </button>
+      </form>
+
+      {error ? (
+        <p role="alert" className="mt-3 text-sm text-red-700">
+          {error}
+        </p>
+      ) : null}
+
+      {answer ? (
+        <div
+          className={`mt-4 rounded border p-4 ${
+            answer.status === "refusal"
+              ? "border-slate-300 bg-slate-100 text-slate-900"
+              : "border-[var(--border)] bg-slate-50"
+          }`}
+          data-testid="qa-answer"
+        >
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span
+              className={`rounded px-2 py-0.5 font-semibold ${
+                answer.status === "refusal"
+                  ? "bg-slate-300 text-slate-900"
+                  : answer.status === "llm"
+                    ? "bg-emerald-100 text-emerald-900"
+                    : "bg-blue-100 text-blue-900"
+              }`}
+              data-testid="qa-status"
+            >
+              {answer.status === "refusal"
+                ? "Refusal"
+                : answer.status === "llm"
+                  ? "LLM"
+                  : "Template"}
+            </span>
+            <span className="muted">Provider: {answer.provider}</span>
+          </div>
+          <p className="mt-2 break-words text-sm leading-relaxed [overflow-wrap:anywhere]">
+            {answer.text}
+          </p>
+          {answer.citations.length > 0 ? (
+            <ul className="mt-3 space-y-1 border-t border-[var(--border)] pt-3 text-xs">
+              {answer.citations.map((citation) => (
+                <li key={citation.fact_id} className="break-words">
+                  <span className="font-semibold">[{citation.fact_id}]</span>{" "}
+                  <span className="muted">({citation.source})</span>{" "}
+                  {citation.text}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
+    </Panel>
+  );
+}

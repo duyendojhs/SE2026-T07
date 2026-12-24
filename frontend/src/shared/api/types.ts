@@ -235,6 +235,63 @@ export interface PulseAggregatePayload {
   questions: Record<PulseQuestionKey, PulseQuestionAggregate>;
 }
 
+export interface AgreementItem {
+  id: string;
+  tenant_id: string;
+  name: string;
+  metric_key: string;
+  comparator: string;
+  target: number;
+  active_from: string;
+  active_to: string | null;
+  created_by: string | null;
+  enforced_by: string | null;
+}
+
+export interface InterventionItem {
+  id: string;
+  tenant_id: string;
+  finding_id: string | null;
+  action: string;
+  owner_member_id: string | null;
+  planned_at: string | null;
+  expected_effect: string | null;
+  measured_at: string | null;
+  actual_effect: string | null;
+  notes: string | null;
+}
+
+export interface EffectWindowSummary {
+  n: number;
+  median_cycle_hours: number | null;
+}
+
+export interface InterventionEffectPayload {
+  intervention_id: string;
+  planned_at: string | null;
+  window_days: number;
+  min_n: number;
+  status: "measured" | "insufficient_data" | "not_scheduled";
+  baseline?: EffectWindowSummary;
+  post?: EffectWindowSummary;
+  delta_median_hours?: number | null;
+}
+
+export interface QACitation {
+  fact_id: string;
+  text: string;
+  source: string;
+}
+
+export interface QAResponse {
+  status: "llm" | "template" | "refusal";
+  text: string;
+  provider: string;
+  tool: string | null;
+  as_of: string;
+  citations: QACitation[];
+}
+
 export interface PerceptionGapPayload {
   window_start: string;
   window_end: string;

@@ -5,6 +5,7 @@ import { useApi } from "@/shared/api/useApi";
 import type { Citation, WeeklySummaryPayload } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
+import { FactsQaPanel } from "./FactsQaPanel";
 
 const STATUS_LABEL: Record<WeeklySummaryPayload["status"], string> = {
   llm: "LLM",
@@ -342,6 +343,7 @@ function WeeklySummaryContent({ slug }: { slug: string }): React.JSX.Element {
           unavailable or invalid.
         </p>
       </Panel>
+      <FactsQaPanel slug={slug} />
     </div>
   );
 }
