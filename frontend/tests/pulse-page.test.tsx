@@ -1071,9 +1071,17 @@ describe("pulse survey page", () => {
     expect(within(card).getByText("0.68")).toBeVisible();
     expect(
       within(card).getByText(
-        /Target source: agreement · 8 merged PRs · 12 reviews counted/i,
+        /Target: team agreement · 8 merged PRs · 12 reviews counted/i,
       ),
     ).toBeVisible();
+    for (const text of [
+      "Team-level signals from the last 21 days. Each score runs from 0 to 1; higher is better.",
+      "How far the median PR cycle time is below the target. 0 means at or above the target.",
+      "How evenly reviews are shared across the team.",
+      "Average of the two scores.",
+    ]) {
+      expect(within(card).getByText(text)).toBeVisible();
+    }
   });
 
   it("shows honest insufficient_data notice for Perception Gap when below min_n", async () => {
@@ -1108,7 +1116,7 @@ describe("pulse survey page", () => {
     expect(await within(card).findByText("Insufficient data")).toBeVisible();
     expect(
       within(card).getByText(
-        /2 merged PRs · 3 reviews · target source: baseline_6w/i,
+        /2 merged PRs · 3 reviews · Target: 6-week median \(no agreement set\)/i,
       ),
     ).toBeVisible();
   });
