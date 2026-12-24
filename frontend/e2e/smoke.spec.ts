@@ -100,3 +100,39 @@ test("shows a backend error state and keeps retry available", async ({
   await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
   expect(fixture.unexpectedRequests).toEqual([]);
 });
+
+test("shows a failed sync as an alert without moving the page", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = await installApiFixture(page, {
+    sync: {
+      body: {
+        status: "error",
+        counts: { issues: 0 },
+        errors: ["issues: GitHubAPIError"],
+        backfill_days: 90,
+      },
+    },
+  });
+  await page.goto("/");
+  const button = page.getByRole("button", { name: "Sync now" });
+  await button.scrollIntoViewIfNeeded();
+  await button.focus();
+  const before = await page.evaluate(() => window.scrollY);
+  expect(before).toBeGreaterThan(0);
+
+  const reloaded = page.waitForResponse(/\/dashboard$/);
+  await page.keyboard.press("Enter");
+  await reloaded;
+
+  const alert = page.locator("main").getByRole("alert");
+  await expect(alert).toContainText("Sync failed.");
+  await expect(alert).toBeInViewport({ ratio: 1 });
+  await expect(button).toBeFocused();
+  // The message may scroll into view; it must not send the reader to the top.
+  const after = await page.evaluate(() => window.scrollY);
+  expect(after).toBeGreaterThanOrEqual(before);
+  expect(after - before).toBeLessThan(200);
+  expect(fixture.unexpectedRequests).toEqual([]);
+});

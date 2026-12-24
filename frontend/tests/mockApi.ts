@@ -6,7 +6,9 @@ export interface MockResult {
   headers?: Record<string, string>;
 }
 
-export type MockHandler = (init?: RequestInit) => MockResult;
+export type MockHandler = (
+  init?: RequestInit,
+) => MockResult | Promise<MockResult>;
 
 export const ME_READY = {
   github_id: 42,
@@ -50,7 +52,7 @@ export function stubApi(routes: Record<string, MockHandler>): FetchMockHandle {
           json: async () => missing.body,
         } as Response;
       }
-      const result = handler(init);
+      const result = await handler(init);
       const status = result.status ?? 200;
       const responseHeaders = new Headers(result.headers);
       return {
