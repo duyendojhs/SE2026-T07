@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useEffect, useId, useRef, useState } from "react";
 import { apiGet, apiPost, ApiError } from "@/shared/api/http";
 import type { ConsentsPayload, ConsentScopeState } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
@@ -40,6 +41,90 @@ const SCOPE_INFO: Record<
   },
 };
 
+// Withdrawals that delete data ask once first. Each line follows
+// withdraw_my_consent and execute_member_purge in the backend.
+const CONFIRMATIONS: Record<
+  string,
+  { question: string; effects: React.ReactNode[] }
+> = {
+  ingestion: {
+    question: "Withdraw ingestion consent?",
+    effects: [
+      <>
+        Your pulse answers are deleted, and your login and name are removed from
+        stored activity. Some copies can remain for a while; the{" "}
+        <Link href="/privacy" className="underline">
+          Privacy page
+        </Link>{" "}
+        says which.
+      </>,
+      "Your other consents are withdrawn too, and your workspace membership is deactivated.",
+      "Granting ingestion again does not bring back deleted data or reactivate your membership.",
+    ],
+  },
+  pulse: {
+    question: "Withdraw pulse survey consent?",
+    effects: [
+      "Your past pulse answers are deleted right away.",
+      "Team results are recalculated and may be hidden.",
+      "Granting pulse consent again does not bring the answers back.",
+    ],
+  },
+};
+
+function ConfirmWithdrawal({
+  scope,
+  onConfirm,
+  onCancel,
+}: {
+  scope: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+}): React.JSX.Element {
+  const ref = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const { question, effects } = CONFIRMATIONS[scope]!;
+  useEffect(() => ref.current?.focus(), []);
+  return (
+    <div
+      ref={ref}
+      role="group"
+      tabIndex={-1}
+      aria-labelledby={`${id}-question`}
+      aria-describedby={`${id}-effects`}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") onCancel();
+      }}
+      className="mt-3 ml-7 rounded border border-[var(--border)] p-3 text-sm"
+    >
+      <p id={`${id}-question`} className="font-semibold">
+        {question}
+      </p>
+      <ul id={`${id}-effects`} className="mt-2 list-disc space-y-1 pl-5">
+        {effects.map((effect, index) => (
+          <li key={index}>{effect}</li>
+        ))}
+      </ul>
+      <div className="mt-3 flex flex-wrap gap-3">
+        <button
+          type="button"
+          onClick={onConfirm}
+          className="rounded border border-[var(--border)] px-3 py-1 font-semibold"
+        >
+          Confirm withdrawal
+        </button>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="rounded border border-[var(--border)] px-3 py-1"
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function ConsentsContent({
   slug,
   role,
@@ -52,6 +137,9 @@ function ConsentsContent({
   const [notice, setNotice] = useState<string | null>(null);
   const [busyScope, setBusyScope] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const toggleRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const readOnly = role === "viewer";
 
   useEffect(() => {
@@ -124,6 +212,15 @@ function ConsentsContent({
     }
   }
 
+  function askOrWithdraw(scope: string, opener: HTMLElement): void {
+    if (!CONFIRMATIONS[scope]) {
+      void withdraw(scope);
+      return;
+    }
+    openerRef.current = opener;
+    setConfirming(scope);
+  }
+
   if (error && scopes === null) {
     return (
       <Panel>
@@ -175,9 +272,12 @@ function ConsentsContent({
                     checked={state.granted}
                     disabled={readOnly || busy}
                     aria-label={info?.title ?? state.scope}
+                    ref={(node) => {
+                      toggleRefs.current[state.scope] = node;
+                    }}
                     onChange={(event) => {
                       if (event.target.checked) void grant(state.scope);
-                      else void withdraw(state.scope);
+                      else askOrWithdraw(state.scope, event.target);
                     }}
                   />
                   <span>
@@ -201,13 +301,29 @@ function ConsentsContent({
                     <button
                       type="button"
                       disabled={readOnly || busy}
-                      onClick={() => void withdraw(state.scope)}
+                      onClick={(event) =>
+                        askOrWithdraw(state.scope, event.currentTarget)
+                      }
                       className="rounded border border-[var(--border)] px-3 py-1 text-sm"
                     >
                       Withdraw {state.scope}
                     </button>
                   ) : null}
                 </div>
+                {confirming === state.scope ? (
+                  <ConfirmWithdrawal
+                    scope={state.scope}
+                    onConfirm={() => {
+                      setConfirming(null);
+                      toggleRefs.current[state.scope]?.focus();
+                      void withdraw(state.scope);
+                    }}
+                    onCancel={() => {
+                      setConfirming(null);
+                      openerRef.current?.focus();
+                    }}
+                  />
+                ) : null}
               </li>
             );
           })}

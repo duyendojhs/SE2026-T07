@@ -96,6 +96,9 @@ describe("consents page", () => {
     await user.click(
       screen.getByRole("button", { name: "Withdraw ingestion" }),
     );
+    await user.click(
+      screen.getByRole("button", { name: "Confirm withdrawal" }),
+    );
     await waitFor(() => expect(withdrawCalls).toEqual(["ingestion"]));
     expect(await screen.findByRole("status")).toHaveTextContent(
       /within 24 hours/,
@@ -147,6 +150,9 @@ describe("consents page", () => {
     });
     expect(checkbox).toBeChecked();
     await user.click(screen.getByRole("button", { name: "Withdraw pulse" }));
+    await user.click(
+      screen.getByRole("button", { name: "Confirm withdrawal" }),
+    );
     await waitFor(() => expect(calls).toEqual(["withdraw-pulse"]));
     expect(await screen.findByRole("status")).toHaveTextContent(
       /pulse responses are deleted immediately/i,
@@ -157,4 +163,48 @@ describe("consents page", () => {
       ).not.toBeChecked(),
     );
   });
+
+  it.each(["ingestion", "pulse"])(
+    "asks before withdrawing %s and sends nothing until confirmed",
+    async (scope) => {
+      const calls: string[] = [];
+      stubApi({
+        "GET /api/v1/me": () => ({ body: ME_READY }),
+        "GET /api/v1/tenants/acme/me/consents": () => ({
+          body: state({ [scope]: true }),
+        }),
+        [`POST /api/v1/tenants/acme/me/consents/${scope}/withdraw`]: () => {
+          calls.push(scope);
+          return { body: { scope, granted: false } };
+        },
+      });
+      const user = userEvent.setup();
+      render(<ConsentsPage />);
+
+      const box = await screen.findByRole("checkbox", { checked: true });
+      for (const opener of [
+        box,
+        screen.getByRole("button", { name: /^Withdraw/ }),
+      ]) {
+        await user.click(opener);
+        const confirmation = screen.getByRole("group", { name: /^Withdraw/ });
+        expect(confirmation).toHaveFocus();
+        expect(confirmation).toHaveTextContent(/Granting .*again/);
+        expect(box).toBeChecked();
+        await user.keyboard("{Escape}");
+        expect(screen.queryByRole("group")).not.toBeInTheDocument();
+        expect(opener).toHaveFocus();
+      }
+      await user.click(box);
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(box).toHaveFocus();
+      expect(calls).toEqual([]);
+
+      await user.click(box);
+      await user.click(
+        screen.getByRole("button", { name: "Confirm withdrawal" }),
+      );
+      await waitFor(() => expect(calls).toEqual([scope]));
+    },
+  );
 });
