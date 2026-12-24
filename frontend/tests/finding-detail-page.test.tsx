@@ -162,6 +162,60 @@ describe("finding detail page", () => {
     expect(evidenceLink).toHaveTextContent("(opens in a new tab)");
   });
 
+  it("says when a finding was resolved instead of offering acknowledge", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/findings/f-1": () => ({
+        body: {
+          ...finding,
+          status: "resolved",
+          resolved_at: "2026-12-12T05:00:00+00:00",
+        },
+      }),
+    });
+    render(<FindingDetailView findingId="f-1" />);
+
+    expect(
+      await screen.findByText("This finding was resolved on Dec 12, 2026."),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: /Acknowledg/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("reloads and keeps focus when the finding was resolved meanwhile", async () => {
+    let status = "open";
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/findings/f-1": () => ({
+        body: { ...finding, status },
+      }),
+      "POST /api/v1/tenants/acme/findings/f-1/acknowledge": () => {
+        status = "resolved";
+        return {
+          status: 409,
+          body: { detail: "This finding is already resolved." },
+        };
+      },
+    });
+    const user = userEvent.setup();
+    render(<FindingDetailView findingId="f-1" />);
+    const button = await screen.findByRole("button", {
+      name: "Acknowledge finding",
+    });
+    button.focus();
+    await user.keyboard("{Enter}");
+
+    expect(await screen.findByText(/warning · resolved/)).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This finding is already resolved.",
+    );
+    expect(button).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Stale open pull requests" }),
+    ).toHaveFocus();
+  });
+
   it("keeps focus off BODY during Enter acknowledge and prevents double submit", async () => {
     const postDeferred = deferred<Response>();
     const refreshDeferred = deferred<Response>();

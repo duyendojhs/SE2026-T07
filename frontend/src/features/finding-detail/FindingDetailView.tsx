@@ -22,6 +22,16 @@ function isFindingPayload(value: unknown): value is Finding {
   );
 }
 
+function resolvedSentence(resolvedAt: string | null): string {
+  if (!resolvedAt) return "This finding is resolved.";
+  const date = new Intl.DateTimeFormat("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  }).format(new Date(resolvedAt));
+  return `This finding was resolved on ${date}.`;
+}
+
 function MetricList({ finding }: { finding: Finding }): React.JSX.Element {
   const entries = Object.entries(finding.metrics);
   const n = metaNumber(
@@ -94,7 +104,9 @@ function FindingDetailContent({
   const [busy, setBusy] = useState(false);
   const inFlightRef = useRef(false);
   const activeRef = useRef(true);
-  const pendingFocusRef = useRef<"acknowledged" | "retry" | null>(null);
+  const pendingFocusRef = useRef<"acknowledged" | "resolved" | "retry" | null>(
+    null,
+  );
   const headingRef = useRef<HTMLHeadingElement>(null);
   const retryButtonRef = useRef<HTMLButtonElement>(null);
   const notFoundRef = useRef<HTMLParagraphElement>(null);
@@ -115,6 +127,12 @@ function FindingDetailContent({
     if (pending === "acknowledged" && activeData?.status === "acknowledged") {
       pendingFocusRef.current = null;
       headingRef.current?.focus();
+      return;
+    }
+    if (pending === "resolved" && activeData?.status === "resolved") {
+      pendingFocusRef.current = null;
+      // The button is gone; move focus only if nothing else has taken it.
+      if (document.activeElement === document.body) headingRef.current?.focus();
       return;
     }
     if (pending === "retry" && !loading) {
@@ -139,7 +157,7 @@ function FindingDetailContent({
       inFlightRef.current ||
       busy ||
       !canAcknowledge ||
-      activeData?.status === "acknowledged"
+      activeData?.status !== "open"
     ) {
       return;
     }
@@ -169,6 +187,12 @@ function FindingDetailContent({
           ? reason.message
           : "Could not acknowledge finding.",
       );
+      if (reason instanceof ApiError && reason.status === 409) {
+        // Keep the finding on screen while it reloads.
+        setAckOverride(activeData);
+        pendingFocusRef.current = "resolved";
+        reload();
+      }
     } finally {
       inFlightRef.current = false;
       if (activeRef.current) setBusy(false);
@@ -229,7 +253,12 @@ function FindingDetailContent({
           {activeData.description}
         </p>
         <MetricList finding={activeData} />
-        {activeData.status !== "acknowledged" && canAcknowledge ? (
+        {activeData.status === "resolved" ? (
+          <p className="mt-4 text-sm">
+            {resolvedSentence(activeData.resolved_at)}
+          </p>
+        ) : null}
+        {activeData.status === "open" && canAcknowledge ? (
           <button
             type="button"
             aria-disabled={busy}
