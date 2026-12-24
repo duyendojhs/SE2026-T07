@@ -29,6 +29,28 @@ function state(granted: Record<string, boolean>) {
   };
 }
 
+const result = (scope: string) => screen.getByTestId(`result-${scope}`);
+
+/** Grants `scope`, answers its withdrawal with `reply`, then withdraws it. */
+async function withdrawWith(
+  scope: string,
+  reply: { status?: number; body: unknown },
+) {
+  stubApi({
+    "GET /api/v1/me": () => ({ body: ME_READY }),
+    "GET /api/v1/tenants/acme/me/consents": () => ({
+      body: state({ [scope]: true }),
+    }),
+    [`POST /api/v1/tenants/acme/me/consents/${scope}/withdraw`]: () => reply,
+  });
+  const user = userEvent.setup();
+  render(<ConsentsPage />);
+  await user.click(await screen.findByRole("button", { name: /^Withdraw/ }));
+  const confirm = screen.queryByRole("button", { name: "Confirm withdrawal" });
+  if (confirm) await user.click(confirm);
+  await waitFor(() => expect(result(scope)).not.toBeEmptyDOMElement());
+}
+
 describe("consents page", () => {
   it("starts with every scope unchecked and grants via POST", async () => {
     const granted: Record<string, boolean> = {};
@@ -100,8 +122,8 @@ describe("consents page", () => {
       screen.getByRole("button", { name: "Confirm withdrawal" }),
     );
     await waitFor(() => expect(withdrawCalls).toEqual(["ingestion"]));
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      /within 24 hours/,
+    await waitFor(() =>
+      expect(result("ingestion")).toHaveTextContent(/within 24 hours/),
     );
     await waitFor(() =>
       expect(
@@ -154,8 +176,10 @@ describe("consents page", () => {
       screen.getByRole("button", { name: "Confirm withdrawal" }),
     );
     await waitFor(() => expect(calls).toEqual(["withdraw-pulse"]));
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      /pulse responses are deleted immediately/i,
+    await waitFor(() =>
+      expect(result("pulse")).toHaveTextContent(
+        /pulse responses are deleted immediately/i,
+      ),
     );
     await waitFor(() =>
       expect(
@@ -207,4 +231,26 @@ describe("consents page", () => {
       await waitFor(() => expect(calls).toEqual([scope]));
     },
   );
+
+  it.each([
+    ["scheduled", /queued.*not guaranteed/],
+    ["completed", /has been deleted or anonymized/],
+    ["already_purged", /was already deleted or anonymized/],
+    ["pending_unavailable", /has not been deleted yet/],
+    ["skipped_regranted", /nothing was deleted/],
+    ["skipped_stale", /could not confirm/],
+  ])("words the ingestion result for purge=%s", async (purge, text) => {
+    await withdrawWith("ingestion", { body: { purge } });
+    expect(result("ingestion")).toHaveTextContent(text);
+    expect(screen.getByRole("checkbox", { name: /Ingestion/ })).toHaveFocus();
+  });
+
+  it.each([
+    [{ body: { rules_error: "boom" } }, /Rules could not be rerun/],
+    [{ status: 403, body: { detail: "nope" } }, /Nothing changed: nope/],
+    [{ status: 500, body: { detail: "boom" } }, /could not tell.*boom/],
+  ])("does not overstate the outcome of %o", async (reply, text) => {
+    await withdrawWith("ai_signal", reply);
+    expect(result("ai_signal")).toHaveTextContent(text);
+  });
 });

@@ -9,14 +9,12 @@ import { Panel } from "@/shared/components/ui/Panel";
 
 const SCOPE_INFO: Record<
   string,
-  { title: string; description: string; withdrawal: string }
+  { title: string; description: string; withdrawal?: string }
 > = {
   ingestion: {
     title: "Ingestion (a) — process my metadata",
     description:
       "Allows the coach to process your GitHub logins on issues, pull requests, reviews, comments, and commits.",
-    withdrawal:
-      "Personal data purge requested. Deletion/anonymization completes within 24 hours (worker job, with the daily retention sweep as a backstop).",
   },
   contribution_map: {
     title: "Contribution map (b) — show my raw activity counts",
@@ -71,6 +69,89 @@ const CONFIRMATIONS: Record<
     ],
   },
 };
+
+type Result = { text: string; failed?: boolean };
+
+const INGESTION_PURGE: Record<string, Result> = {
+  scheduled: {
+    text: "Ingestion consent withdrawn. Deletion of your personal data is queued. The target is within 24 hours; it is not guaranteed.",
+  },
+  completed: {
+    text: "Ingestion consent withdrawn. Your personal data has been deleted or anonymized. Some copies can remain for a while.",
+  },
+  already_purged: {
+    text: "Ingestion consent withdrawn. Your personal data was already deleted or anonymized. Some copies can remain for a while.",
+  },
+  pending_unavailable: {
+    text: "Ingestion consent withdrawn, but your data has not been deleted yet: the deletion could not run. It is recorded as pending. Ask your workspace owner to check it.",
+    failed: true,
+  },
+  skipped_regranted: {
+    text: "Ingestion consent was granted again before the deletion ran, so nothing was deleted.",
+  },
+};
+
+/** What the withdrawal answer actually says happened. */
+function withdrawalResult(
+  scope: string,
+  body: Record<string, unknown>,
+): Result {
+  if (body.changed === false) {
+    return { text: "This consent was already withdrawn." };
+  }
+  if (scope === "ingestion") {
+    return (
+      INGESTION_PURGE[String(body.purge)] ?? {
+        text: "Ingestion consent withdrawn. We could not confirm whether your personal data has been deleted. Ask your workspace owner to check.",
+        failed: true,
+      }
+    );
+  }
+  if (scope === "ai_signal" && body.rules_error) {
+    return {
+      text: "The workspace AI flag is off and stored AI signals are cleared. Rules could not be rerun, so existing findings may still show an AI annotation.",
+      failed: true,
+    };
+  }
+  return { text: SCOPE_INFO[scope]?.withdrawal ?? "Consent withdrawn." };
+}
+
+/** Only a 4xx answer is certain to have changed nothing. */
+function failureResult(reason: unknown): Result {
+  const status = reason instanceof ApiError ? reason.status : 0;
+  const message =
+    reason instanceof ApiError ? reason.message : "Unknown error.";
+  return {
+    text:
+      status >= 400 && status < 500
+        ? `Nothing changed: ${message}`
+        : `We could not tell whether the change was saved; check this scope before trying again. ${message}`,
+    failed: true,
+  };
+}
+
+function ResultLine({
+  scope,
+  result,
+}: {
+  scope: string;
+  result: Result | undefined;
+}): React.JSX.Element {
+  const ref = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (result) ref.current?.scrollIntoView?.({ block: "nearest" });
+  }, [result]);
+  return (
+    <p
+      ref={ref}
+      role="status"
+      data-testid={`result-${scope}`}
+      className={`pl-7 text-sm ${result ? "mt-2" : ""} ${result?.failed ? "text-red-700" : ""}`}
+    >
+      {result?.text}
+    </p>
+  );
+}
 
 function ConfirmWithdrawal({
   scope,
@@ -134,7 +215,7 @@ function ConsentsContent({
 }): React.JSX.Element {
   const [scopes, setScopes] = useState<ConsentScopeState[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [results, setResults] = useState<Record<string, Result>>({});
   const [busyScope, setBusyScope] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -167,23 +248,29 @@ function ConsentsContent({
     setNonce((value) => value + 1);
   }
 
+  function report(scope: string, result: Result | undefined): void {
+    setResults((all) => {
+      const next = { ...all };
+      if (result) next[scope] = result;
+      else delete next[scope];
+      return next;
+    });
+  }
+
   async function grant(scope: string): Promise<void> {
     setBusyScope(scope);
-    setNotice(null);
+    report(scope, undefined);
     try {
       await apiPost<ConsentScopeState>(`/api/v1/tenants/${slug}/me/consents`, {
         scope,
       });
-      setNotice(
-        "Consent granted. You can withdraw it at any time; every change is audited.",
-      );
+      report(scope, {
+        text: "Consent granted. You can withdraw it at any time; every change is audited.",
+      });
       reload();
     } catch (reason) {
-      setError(
-        reason instanceof ApiError
-          ? reason.message
-          : "Could not grant consent.",
-      );
+      report(scope, failureResult(reason));
+      reload();
     } finally {
       setBusyScope(null);
     }
@@ -191,22 +278,18 @@ function ConsentsContent({
 
   async function withdraw(scope: string): Promise<void> {
     setBusyScope(scope);
-    setNotice(null);
+    report(scope, undefined);
+    // The Withdraw button goes away, so keep focus on the row's checkbox.
+    toggleRefs.current[scope]?.focus();
     try {
-      await apiPost<Record<string, unknown>>(
+      const body = await apiPost<Record<string, unknown>>(
         `/api/v1/tenants/${slug}/me/consents/${scope}/withdraw`,
       );
-      setNotice(
-        SCOPE_INFO[scope]?.withdrawal ??
-          "Consent withdrawn. Changes complete within 24 hours.",
-      );
+      report(scope, withdrawalResult(scope, body));
       reload();
     } catch (reason) {
-      setError(
-        reason instanceof ApiError
-          ? reason.message
-          : "Could not withdraw consent.",
-      );
+      report(scope, failureResult(reason));
+      reload();
     } finally {
       setBusyScope(null);
     }
@@ -244,17 +327,12 @@ function ConsentsContent({
           <p role="alert">{error}</p>
         </Panel>
       ) : null}
-      {notice ? (
-        <Panel>
-          <p role="status">{notice}</p>
-        </Panel>
-      ) : null}
       <Panel>
         <h2 className="text-xl font-semibold">My consent scopes</h2>
         <p className="muted mt-2 text-sm">
           Nothing is consented by default. Withdrawal is immediate for the
-          contribution map and pulse responses; the ingestion purge completes
-          within 24 hours at most.
+          contribution map and pulse responses. Deleting ingestion data has a
+          target of 24 hours, which is not guaranteed.
         </p>
         <ul className="mt-5 space-y-5">
           {scopes.map((state) => {
@@ -270,12 +348,14 @@ function ConsentsContent({
                     type="checkbox"
                     className="mt-1"
                     checked={state.granted}
-                    disabled={readOnly || busy}
+                    disabled={readOnly}
+                    aria-disabled={busy || undefined}
                     aria-label={info?.title ?? state.scope}
                     ref={(node) => {
                       toggleRefs.current[state.scope] = node;
                     }}
                     onChange={(event) => {
+                      if (busy) return;
                       if (event.target.checked) void grant(state.scope);
                       else askOrWithdraw(state.scope, event.target);
                     }}
@@ -300,10 +380,13 @@ function ConsentsContent({
                   {state.granted ? (
                     <button
                       type="button"
-                      disabled={readOnly || busy}
-                      onClick={(event) =>
-                        askOrWithdraw(state.scope, event.currentTarget)
-                      }
+                      disabled={readOnly}
+                      aria-disabled={busy || undefined}
+                      onClick={(event) => {
+                        if (!busy) {
+                          askOrWithdraw(state.scope, event.currentTarget);
+                        }
+                      }}
                       className="rounded border border-[var(--border)] px-3 py-1 text-sm"
                     >
                       Withdraw {state.scope}
@@ -315,7 +398,6 @@ function ConsentsContent({
                     scope={state.scope}
                     onConfirm={() => {
                       setConfirming(null);
-                      toggleRefs.current[state.scope]?.focus();
                       void withdraw(state.scope);
                     }}
                     onCancel={() => {
@@ -324,6 +406,7 @@ function ConsentsContent({
                     }}
                   />
                 ) : null}
+                <ResultLine scope={state.scope} result={results[state.scope]} />
               </li>
             );
           })}
