@@ -22,6 +22,8 @@ import { Panel } from "@/shared/components/ui/Panel";
 const COMPARATORS = ["<=", ">=", "<", ">", "=="] as const;
 const CUSTOM_METRIC_VALUE = "__custom__";
 const METRICS_LOADING_ERROR = "The metric list is still loading.";
+const UUID_PATTERN =
+  /^([0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
 
 // The browser's local calendar date; toISOString() would give the UTC one.
 function localIsoDate(date: Date = new Date()): string {
@@ -57,9 +59,11 @@ function formatHours(value: number | null | undefined): string {
 }
 
 function errorMessage(reason: unknown): string {
-  return reason instanceof ApiError
-    ? reason.message
-    : "Request failed unexpectedly.";
+  if (!(reason instanceof ApiError)) return "Request failed unexpectedly.";
+  // A validation answer lists fields, so there is no sentence to show from it.
+  return reason.status === 422
+    ? "Some details were not accepted. Check the fields and try again."
+    : reason.message;
 }
 
 function localTimestamp(value: string): string {
@@ -593,6 +597,8 @@ function InterventionsSection({
 
   const [action, setAction] = useState("");
   const [findingId, setFindingId] = useState("");
+  const [findingIdInvalid, setFindingIdInvalid] = useState(false);
+  const findingIdRef = useRef<HTMLInputElement>(null);
   const [expectedEffect, setExpectedEffect] = useState("");
   const [plannedAt, setPlannedAt] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -615,6 +621,12 @@ function InterventionsSection({
     setSaved("");
     if (!action.trim()) {
       setSubmitError("Describe the team intervention action.");
+      return;
+    }
+    if (findingId.trim() && !UUID_PATTERN.test(findingId.trim())) {
+      setSubmitError(null);
+      setFindingIdInvalid(true);
+      findingIdRef.current?.focus();
       return;
     }
     inFlightRef.current = true;
@@ -696,16 +708,38 @@ function InterventionsSection({
             />
           </label>
           <div className="grid gap-3 md:grid-cols-3">
-            <label className="block min-w-0 text-sm">
-              <span className="font-medium">Linked finding ID (optional)</span>
-              <input
-                type="text"
-                value={findingId}
-                onChange={(e) => setFindingId(e.target.value)}
-                placeholder="UUID"
-                className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
-              />
-            </label>
+            <div className="min-w-0 text-sm">
+              <label className="block">
+                <span className="font-medium">
+                  Linked finding ID (optional)
+                </span>
+                <input
+                  ref={findingIdRef}
+                  type="text"
+                  value={findingId}
+                  onChange={(e) => {
+                    setFindingId(e.target.value);
+                    setFindingIdInvalid(false);
+                  }}
+                  aria-invalid={findingIdInvalid || undefined}
+                  aria-describedby={
+                    findingIdInvalid ? "finding-id-error" : undefined
+                  }
+                  placeholder="UUID"
+                  className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm aria-[invalid=true]:border-red-700"
+                />
+              </label>
+              {findingIdInvalid ? (
+                <p
+                  id="finding-id-error"
+                  role="alert"
+                  className="mt-1 text-red-700 break-words [overflow-wrap:anywhere]"
+                >
+                  Enter the finding ID as a UUID, like
+                  123e4567-e89b-12d3-a456-426614174000, or leave it empty.
+                </p>
+              ) : null}
+            </div>
             <label className="block min-w-0 text-sm">
               <span className="font-medium">Planned at (optional)</span>
               <input

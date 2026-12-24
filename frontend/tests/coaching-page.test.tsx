@@ -753,3 +753,64 @@ describe("replacing an agreement", () => {
     screen.getByText(/Pick a later start date/);
   });
 });
+
+describe("linked finding ID", () => {
+  const label = "Linked finding ID (optional)";
+  const id = "123e4567-e89b-12d3-a456-426614174000";
+
+  it("marks a value that is not a UUID and sends nothing", async () => {
+    stubCoaching([]);
+    const posts = holdRequests("POST", "/interventions");
+    const user = userEvent.setup();
+    render(<CoachingPage />);
+
+    await user.type(await screen.findByLabelText("Action"), "Review daily");
+    const field = screen.getByLabelText(label);
+    await user.type(field, "finding-123");
+    await user.click(
+      screen.getByRole("button", { name: "Record intervention" }),
+    );
+    expect(posts.held).toHaveLength(0);
+    expect(field).toHaveFocus();
+    expect(field).toHaveValue("finding-123");
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(field).toHaveAccessibleDescription(
+      `Enter the finding ID as a UUID, like ${id}, or leave it empty.`,
+    );
+    expect(screen.getByLabelText("Action")).toHaveValue("Review daily");
+
+    await user.clear(field);
+    await user.type(field, ` ${id.toUpperCase()} `);
+    expect(field).not.toHaveAttribute("aria-invalid");
+    await user.click(
+      screen.getByRole("button", { name: "Record intervention" }),
+    );
+    expect(posts.held).toHaveLength(1);
+  });
+
+  it("gives a readable message for another 422 answer", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/agreements/metrics": () => ({
+        body: METRICS_CATALOG,
+      }),
+      "GET /api/v1/tenants/acme/agreements": () => ({ body: [] }),
+      "GET /api/v1/tenants/acme/interventions": () => ({ body: [] }),
+      "POST /api/v1/tenants/acme/interventions": () => ({
+        status: 422,
+        body: { detail: [{ loc: ["body", "planned_at"] }] },
+      }),
+    });
+    const user = userEvent.setup();
+    render(<CoachingPage />);
+
+    await user.type(await screen.findByLabelText("Action"), "Review daily");
+    await user.click(
+      screen.getByRole("button", { name: "Record intervention" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Some details were not accepted. Check the fields and try again.",
+    );
+    expect(screen.getByLabelText("Action")).toHaveValue("Review daily");
+  });
+});
