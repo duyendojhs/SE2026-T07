@@ -150,6 +150,8 @@ def _self_test() -> int:
     sha = "abc123"
     send_headers = True
     privacy_status = 200
+    valid_privacy_body = '<article aria-label="Privacy statement">ok</article>'
+    privacy_body = valid_privacy_body
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: object) -> None:
@@ -161,7 +163,7 @@ def _self_test() -> int:
                 "/ready": (200, "application/json", json.dumps({"status": "ok", "database": "ok", "redis": redis_status})),
                 "/api/v1/me": (me_status, "application/json", "{}"),
                 "/": (200, "text/html", "<!doctype html><html><body>ok</body></html>"),
-                "/privacy": (privacy_status, "text/html", '<article aria-label="Privacy statement">ok</article>'),
+                "/privacy": (privacy_status, "text/html", privacy_body),
             }
             code, ctype, body = routes.get(self.path, (404, "text/plain", "not found"))
             self.send_response(code)
@@ -189,6 +191,9 @@ def _self_test() -> int:
         privacy_status = 500
         assert any("/privacy returned HTTP 500" in e for e in check_once(base, base))
         privacy_status = 200
+        privacy_body = "<!doctype html><html><body>ok</body></html>"
+        assert any("missing the privacy statement" in e for e in check_once(base, base))
+        privacy_body = valid_privacy_body
         assert any("git_sha" in e for e in check_once(base, base, expect_sha="deadbeef"))
         send_headers = False
         assert any("X-Content-Type-Options" in e for e in check_once(base, base, check_security_headers=True))
