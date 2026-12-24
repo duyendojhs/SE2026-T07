@@ -374,6 +374,28 @@ def test_backfill_rule_failure_is_isolated_from_synced_data(
     assert repo.sync_error is not None and "rules: RuntimeError" in repo.sync_error
 
 
+def test_backfill_timeout_records_partial_result_instead_of_stuck_sync(
+    session: Session,
+) -> None:
+    tenant, repo = _seed(session)
+
+    class TimeoutIssues(FakeGitHubClient):
+        def paginate(
+            self, path: str, *, params: dict[str, Any] | None = None
+        ) -> Iterator[list[dict[str, Any]]]:
+            if path.endswith("/issues"):
+                raise TimeoutError("synthetic request timeout")
+            yield from super().paginate(path, params=params)
+
+    result = BackfillService(session, TimeoutIssues(), tenant_id=tenant.id, repo=repo).run()
+
+    assert result.status == "partial"
+    assert "issues: TimeoutError" in result.errors
+    session.refresh(repo)
+    assert repo.sync_status == "partial"
+    assert repo.sync_error == "issues: TimeoutError"
+
+
 class IssuePages(FakeGitHubClient):
     def __init__(self, *pages: list[dict[str, Any]]) -> None:
         super().__init__()
