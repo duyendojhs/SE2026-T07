@@ -298,6 +298,44 @@ function SyncFeedback({
   );
 }
 
+// The alert is removed while a retry runs, so the same failure is announced
+// again when it comes back.
+function LoadFailure({
+  message,
+  retrying,
+  label,
+  buttonRef,
+  onRetry,
+}: {
+  message: string;
+  retrying: boolean;
+  label: string;
+  buttonRef: React.RefObject<HTMLButtonElement>;
+  onRetry: () => void;
+}): React.JSX.Element {
+  return (
+    <>
+      <p role="status" className="muted">
+        {retrying ? "Retrying…" : ""}
+      </p>
+      {retrying ? null : (
+        <p role="alert" className="break-words [overflow-wrap:anywhere]">
+          {message}
+        </p>
+      )}
+      <button
+        ref={buttonRef}
+        type="button"
+        aria-disabled={retrying}
+        onClick={retrying ? undefined : onRetry}
+        className="mt-3 rounded border border-[#7c8aa0] px-4 py-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+      >
+        {label}
+      </button>
+    </>
+  );
+}
+
 function RepositorySyncStatus({
   slug,
   role,
@@ -394,17 +432,15 @@ function RepositorySyncStatus({
 
   const failure = error ? (
     <div className="mt-3">
-      <p role="alert" className="break-words [overflow-wrap:anywhere]">
-        {data ? `Repository status could not be refreshed. ${error}` : error}
-      </p>
-      <button
-        ref={retryButtonRef}
-        type="button"
-        onClick={handleRetry}
-        className="mt-3 rounded border border-[#7c8aa0] px-4 py-2"
-      >
-        Retry repository sync
-      </button>
+      <LoadFailure
+        message={
+          data ? `Repository status could not be refreshed. ${error}` : error
+        }
+        retrying={reloading}
+        label="Retry repository sync"
+        buttonRef={retryButtonRef}
+        onRetry={handleRetry}
+      />
     </div>
   ) : null;
 
@@ -542,17 +578,15 @@ function DashboardContent({
   if (loading) return <p role="status">Loading dashboard…</p>;
   const failure = error ? (
     <Panel>
-      <p role="alert" className="break-words [overflow-wrap:anywhere]">
-        {data ? `The numbers below could not be refreshed. ${error}` : error}
-      </p>
-      <button
-        ref={retryButtonRef}
-        type="button"
-        onClick={handleRetry}
-        className="mt-4 rounded border border-[#7c8aa0] px-4 py-2"
-      >
-        Retry
-      </button>
+      <LoadFailure
+        message={
+          data ? `The numbers below could not be refreshed. ${error}` : error
+        }
+        retrying={reloading}
+        label="Retry"
+        buttonRef={retryButtonRef}
+        onRetry={handleRetry}
+      />
     </Panel>
   ) : null;
   if (!data) {

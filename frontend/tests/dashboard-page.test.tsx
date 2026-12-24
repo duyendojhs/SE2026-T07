@@ -913,3 +913,65 @@ describe("overview sync button", () => {
     await screen.findByText(/^Synced/);
   });
 });
+
+describe("overview retry with kept data", () => {
+  it.each([
+    ["dashboard", "Retry", /The numbers below could not be refreshed\. Down/],
+    [
+      "repos",
+      "Retry repository sync",
+      /Repository status could not be refreshed\. Down/,
+    ],
+  ])(
+    "shows that a %s retry is running and announces the same failure again",
+    async (failing, label, message) => {
+      let calls = 0;
+      let release: () => void = () => {};
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL) => {
+          const path = new URL(String(input)).pathname;
+          if (path === "/api/v1/me") return Response.json(ME_READY);
+          if (path.endsWith("/sync"))
+            return Response.json({
+              status: "ready",
+              counts: {},
+              errors: [],
+              backfill_days: 90,
+            });
+          if (path.endsWith(`/${failing}`) && ++calls > 1) {
+            if (calls > 2)
+              await new Promise<void>((resolve) => {
+                release = resolve;
+              });
+            return Response.json({ detail: "Down" }, { status: 500 });
+          }
+          return Response.json(
+            path.endsWith("/repos") ? [repositories[0]] : dashboardPayload(),
+          );
+        }),
+      );
+      const user = userEvent.setup();
+      render(<HomePage />);
+      await user.click(await screen.findByRole("button", { name: "Sync now" }));
+      const first = await screen.findByRole("alert");
+      expect(first).toHaveTextContent(message);
+
+      const retry = screen.getByRole("button", { name: label });
+      await user.click(retry);
+      expect(screen.getByText("Retrying…")).toHaveAttribute("role", "status");
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(retry).toHaveAttribute("aria-disabled", "true");
+      expect(retry).toHaveFocus();
+      await user.click(retry);
+      expect(calls).toBe(3);
+
+      await act(async () => release());
+      const again = await screen.findByRole("alert");
+      expect(again).toHaveTextContent(message);
+      expect(again).not.toBe(first);
+      expect(screen.queryByText("Retrying…")).not.toBeInTheDocument();
+      expect(retry).toHaveFocus();
+    },
+  );
+});
