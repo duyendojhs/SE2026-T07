@@ -6,6 +6,7 @@ import { apiGet, apiPost, ApiError } from "@/shared/api/http";
 import type { ConsentsPayload, ConsentScopeState } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
+import { formatTimestamp } from "@/shared/lib/format";
 
 const SCOPE_INFO: Record<
   string,
@@ -95,6 +96,13 @@ const INGESTION_PURGE: Record<string, Result> = {
     text: "Ingestion consent was granted again before the deletion ran, so nothing was deleted.",
   },
 };
+
+function ConsentTime({ value }: { value: string }): React.ReactNode {
+  // The server stores UTC; a value without a zone must not be read as local.
+  const zoned = /(Z|[+-]\d\d:?\d\d)$/.test(value) ? value : `${value}Z`;
+  if (Number.isNaN(Date.parse(zoned))) return value;
+  return <time dateTime={value}>{formatTimestamp(zoned)}</time>;
+}
 
 /** What the withdrawal answer actually says happened. */
 function withdrawalResult(
@@ -478,11 +486,24 @@ function ConsentsContent({
                 </label>
                 <div className="mt-3 flex flex-wrap items-center gap-3 pl-7">
                   <span className="muted text-xs" data-testid="consent-state">
-                    {state.granted
-                      ? `Granted${state.granted_at ? ` at ${state.granted_at}` : ""}`
-                      : state.withdrawn_at
-                        ? `Withdrawn at ${state.withdrawn_at}`
-                        : "Not granted"}
+                    {state.granted ? (
+                      <>
+                        Granted
+                        {state.granted_at ? (
+                          <>
+                            {" at "}
+                            <ConsentTime value={state.granted_at} />
+                          </>
+                        ) : null}
+                      </>
+                    ) : state.withdrawn_at ? (
+                      <>
+                        {"Withdrawn at "}
+                        <ConsentTime value={state.withdrawn_at} />
+                      </>
+                    ) : (
+                      "Not granted"
+                    )}
                   </span>
                   {state.granted ? (
                     <button
