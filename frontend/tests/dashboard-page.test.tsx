@@ -874,3 +874,42 @@ describe("overview explanations", () => {
     expect(link).not.toHaveTextContent("someone");
   });
 });
+
+describe("overview sync button", () => {
+  it("sends one request when pressed again while the sync is running", async () => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let posts = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input)).pathname;
+        if (path === "/api/v1/me") return Response.json(ME_READY);
+        if (path.endsWith("/repos")) return Response.json([repositories[0]]);
+        if (path.endsWith("/dashboard"))
+          return Response.json(dashboardPayload());
+        posts += 1;
+        await held;
+        return Response.json({
+          status: "ready",
+          counts: {},
+          errors: [],
+          backfill_days: 90,
+        });
+      }),
+    );
+    const user = userEvent.setup();
+    render(<HomePage />);
+    const button = await screen.findByRole("button", { name: "Sync now" });
+
+    await user.click(button);
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    await user.click(button);
+    expect(posts).toBe(1);
+
+    await act(async () => release());
+    await screen.findByText(/^Synced/);
+  });
+});
