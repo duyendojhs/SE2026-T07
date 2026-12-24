@@ -39,9 +39,7 @@ def _issue_payload(**overrides: Any) -> dict[str, Any]:
 
 
 def test_normalize_issue_extracts_milestone_fields() -> None:
-    data = normalize_issue(
-        _issue_payload(), tenant_id=uuid.uuid4(), repo_id=uuid.uuid4()
-    )
+    data = normalize_issue(_issue_payload(), tenant_id=uuid.uuid4(), repo_id=uuid.uuid4())
     assert data["milestone_number"] == 3
     assert data["milestone_title"] == "Sprint 3"
     assert data["milestone_due_on"] == date(2026, 12, 31)
@@ -59,9 +57,7 @@ def _seed(session: Session) -> tuple[Tenant, Repository]:
     tenant = Tenant(slug="milestone-test", name="Milestone Test")
     session.add(tenant)
     session.commit()
-    installation = Installation(
-        tenant_id=tenant.id, installation_id=9911, account_login="acme"
-    )
+    installation = Installation(tenant_id=tenant.id, installation_id=9911, account_login="acme")
     session.add(installation)
     session.commit()
     repo = Repository(
@@ -110,9 +106,7 @@ def test_webhook_milestoned_and_demilestoned_update_issue(session: Session) -> N
     assert issue.milestone_due_on == date(2026, 12, 31)
     assert issue.milestone_assigned_at is not None
 
-    demilestoned = _event(
-        tenant, repo, "d3", "demilestoned", _issue_payload(milestone=None)
-    )
+    demilestoned = _event(tenant, repo, "d3", "demilestoned", _issue_payload(milestone=None))
     session.add(demilestoned)
     session.commit()
     assert process_raw_event(session, demilestoned) == "issue_upserted"

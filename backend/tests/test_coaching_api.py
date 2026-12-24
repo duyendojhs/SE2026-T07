@@ -71,9 +71,7 @@ def _seed_merged_pr(
     session.commit()
 
 
-def test_agreement_versioning_role_gate_and_audit(
-    client: TestClient, session: Session
-) -> None:
+def test_agreement_versioning_role_gate_and_audit(client: TestClient, session: Session) -> None:
     _seed_tenant(session)
     payload_v1 = {
         "name": "Review SLA",
@@ -84,8 +82,7 @@ def test_agreement_versioning_role_gate_and_audit(
     }
     _login(client, "coaching-test", 9002, "member1", "member")
     assert (
-        client.post("/api/v1/tenants/coaching-test/agreements", json=payload_v1).status_code
-        == 403
+        client.post("/api/v1/tenants/coaching-test/agreements", json=payload_v1).status_code == 403
     )
 
     _login(client, "coaching-test", 9001, "owner1", "owner")
@@ -106,9 +103,7 @@ def test_agreement_versioning_role_gate_and_audit(
     assert rows[0]["target"] == 12
     assert rows[1]["active_to"] == "2026-10-31"
 
-    audits = session.exec(
-        select(AuditLog).where(AuditLog.action == "agreement.created")
-    ).all()
+    audits = session.exec(select(AuditLog).where(AuditLog.action == "agreement.created")).all()
     assert len(audits) == 2
 
 
@@ -153,9 +148,7 @@ def test_intervention_effect_insufficient_then_measured(
         _seed_merged_pr(session, tenant, repo, 7001 + i, start - timedelta(days=12), 48)
         _seed_merged_pr(session, tenant, repo, 7101 + i, start + timedelta(days=5), 24)
 
-    measured = client.get(
-        f"/api/v1/tenants/coaching-effect/interventions/{intervention_id}/effect"
-    )
+    measured = client.get(f"/api/v1/tenants/coaching-effect/interventions/{intervention_id}/effect")
     body = measured.json()
     assert body["status"] == "measured"
     assert body["baseline"]["median_cycle_hours"] == 48.0

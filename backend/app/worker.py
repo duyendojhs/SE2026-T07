@@ -51,17 +51,15 @@ logger = logging.getLogger(__name__)
 # Per-engine keyset cursor so blocked actionable rows (cooldown, queued,
 # in-progress, or repeating errors) cannot starve newer eligible obligations
 # across consecutive sweeps while keeping each sweep strictly bounded.
-_purge_recovery_cursors: weakref.WeakKeyDictionary[
-    Any, tuple[datetime, uuid.UUID]
-] = weakref.WeakKeyDictionary()
+_purge_recovery_cursors: weakref.WeakKeyDictionary[Any, tuple[datetime, uuid.UUID]] = (
+    weakref.WeakKeyDictionary()
+)
 
 
 async def process_webhook_event(ctx: dict[str, Any], delivery_id: str) -> str:
     """Process one delivery by id. Missing/already-processed events are no-ops."""
     with Session(engine) as session:
-        event = session.exec(
-            select(RawEvent).where(RawEvent.delivery_id == delivery_id)
-        ).first()
+        event = session.exec(select(RawEvent).where(RawEvent.delivery_id == delivery_id)).first()
         if event is None:
             return "not_found"
         if event.processed_at is not None:
@@ -288,9 +286,7 @@ def _actionable_pending_purge_filters() -> tuple[Any, ...]:
     )
 
 
-def _count_pending_purge_deadlines(
-    session: Session, *, current: datetime
-) -> tuple[int, int, int]:
+def _count_pending_purge_deadlines(session: Session, *, current: datetime) -> tuple[int, int, int]:
     """Return zero-PII ``(total_pending, approaching_deadline, overdue)`` counts."""
     base_filters = _actionable_pending_purge_filters()
     warn_cutoff = current - timedelta(hours=PURGE_SLA_WARNING_HOURS)

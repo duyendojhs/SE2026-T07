@@ -108,9 +108,7 @@ def lock_members_in_order(
     return list(
         session.exec(
             select(Member)
-            .where(
-                tuple_(cast(Any, Member.tenant_id), cast(Any, Member.id)).in_(ordered)
-            )
+            .where(tuple_(cast(Any, Member.tenant_id), cast(Any, Member.id)).in_(ordered))
             .order_by(cast(Any, Member.tenant_id).asc(), cast(Any, Member.id).asc())
             .with_for_update()
             .execution_options(populate_existing=True)
@@ -118,9 +116,7 @@ def lock_members_in_order(
     )
 
 
-def lock_member(
-    session: Session, tenant_id: uuid.UUID, member_id: uuid.UUID
-) -> Member | None:
+def lock_member(session: Session, tenant_id: uuid.UUID, member_id: uuid.UUID) -> Member | None:
     """Lock a member row within its tenant to serialize consent and purge writes."""
     return session.exec(
         select(Member)
@@ -147,9 +143,7 @@ def active_consent(
     if tenant_id is not None:
         conditions.append(Consent.tenant_id == tenant_id)
     return session.exec(
-        select(Consent)
-        .where(*conditions)
-        .execution_options(populate_existing=True)
+        select(Consent).where(*conditions).execution_options(populate_existing=True)
     ).first()
 
 
@@ -182,9 +176,7 @@ def _load_ingestion_history(
             raise InvalidConsentStateError(
                 "invalid consent state: purged_at set without withdrawn_at"
             )
-        if row.legacy_unreconciled and (
-            row.withdrawn_at is None or row.purged_at is not None
-        ):
+        if row.legacy_unreconciled and (row.withdrawn_at is None or row.purged_at is not None):
             raise InvalidConsentStateError(
                 "invalid consent state: legacy_unreconciled requires "
                 "withdrawn_at IS NOT NULL and purged_at IS NULL"
@@ -245,13 +237,9 @@ def ingestion_purge_eligibility(
     if not withdrawn:
         return "stale"
     purged = [row for row in withdrawn if row.purged_at is not None]
-    legacy_pending = [
-        row for row in withdrawn if row.purged_at is None and row.legacy_unreconciled
-    ]
+    legacy_pending = [row for row in withdrawn if row.purged_at is None and row.legacy_unreconciled]
     ordinary_pending = [
-        row
-        for row in withdrawn
-        if row.purged_at is None and not row.legacy_unreconciled
+        row for row in withdrawn if row.purged_at is None and not row.legacy_unreconciled
     ]
     if expected_withdrawn_consent_id is not None:
         if any(row.id == expected_withdrawn_consent_id for row in purged):
@@ -317,9 +305,7 @@ def consent_state(session: Session, member: Member, scope: str) -> dict[str, Any
         "granted": active is not None,
         "granted_at": _iso(active.granted_at) if active is not None else None,
         "withdrawn_at": (
-            _iso(latest.withdrawn_at)
-            if active is None and latest is not None
-            else None
+            _iso(latest.withdrawn_at) if active is None and latest is not None else None
         ),
     }
 
@@ -376,9 +362,7 @@ def withdraw_consent(
 
 def clear_tenant_ai_signals(session: Session, tenant_id: uuid.UUID) -> dict[str, int]:
     """Clear stored self-declared AI signals for a tenant (scope c exit)."""
-    prs = session.exec(
-        select(PullRequest).where(PullRequest.tenant_id == tenant_id)
-    ).all()
+    prs = session.exec(select(PullRequest).where(PullRequest.tenant_id == tenant_id)).all()
     prs_cleared = 0
     for pr in prs:
         if pr.ai_signal or pr.ai_signal_reason is not None:

@@ -46,15 +46,15 @@ def reviews_for(counts: dict[str, int]) -> list[ReviewFact]:
     return reviews
 
 
-def latency_facts(
-    pr_count: int, delay_hours: int
-) -> tuple[list[PrFact], list[ReviewFact]]:
+def latency_facts(pr_count: int, delay_hours: int) -> tuple[list[PrFact], list[ReviewFact]]:
     prs: list[PrFact] = []
     reviews: list[ReviewFact] = []
     for number in range(1, pr_count + 1):
         created = AS_OF - timedelta(days=3)
         prs.append(PrFact(number=number, state="open", is_draft=False, created_at=created))
-        reviews.append(ReviewFact(number, "synthetic-reviewer", created + timedelta(hours=delay_hours)))
+        reviews.append(
+            ReviewFact(number, "synthetic-reviewer", created + timedelta(hours=delay_hours))
+        )
     return prs, reviews
 
 

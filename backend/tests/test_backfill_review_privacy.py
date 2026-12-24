@@ -72,9 +72,7 @@ def _seed(
     tenant = Tenant(slug=slug, name=slug)
     session.add(tenant)
     session.flush()
-    install = Installation(
-        tenant_id=tenant.id, installation_id=install_id, account_login="acme"
-    )
+    install = Installation(tenant_id=tenant.id, installation_id=install_id, account_login="acme")
     session.add(install)
     session.flush()
     repo = Repository(
@@ -138,9 +136,9 @@ def _review_item(
 
 def _assert_payload_hash_matches(ev: RawEvent) -> None:
     expected = hashlib.sha256(
-        json.dumps(
-            ev.payload_json, sort_keys=True, separators=(",", ":"), default=str
-        ).encode("utf-8")
+        json.dumps(ev.payload_json, sort_keys=True, separators=(",", ":"), default=str).encode(
+            "utf-8"
+        )
     ).hexdigest()
     assert ev.payload_hash == expected
 
@@ -254,16 +252,22 @@ def test_review_backfill_id_precedence_regrant_and_tenant_isolation(
     assert (
         BackfillService(
             session, _ReviewFakeClient([_pr_item(2101, 1)], [reviews_t1]), tenant_id=t1.id, repo=r1
-        ).run().status
+        )
+        .run()
+        .status
         == "ready"
     )
     assert (
         BackfillService(
             session,
-            _ReviewFakeClient([_pr_item(2102, 1)], [[_review_item(3104, user={"id": 9001, "login": "alice"})]]),
+            _ReviewFakeClient(
+                [_pr_item(2102, 1)], [[_review_item(3104, user={"id": 9001, "login": "alice"})]]
+            ),
             tenant_id=t2.id,
             repo=r2,
-        ).run().status
+        )
+        .run()
+        .status
         == "ready"
     )
     session.expire_all()
@@ -286,13 +290,14 @@ def test_review_backfill_id_precedence_regrant_and_tenant_isolation(
             _ReviewFakeClient([_pr_item(2101, 1)], [[_review_item(3105, user={"login": "alice"})]]),
             tenant_id=t1.id,
             repo=r1,
-        ).run().status
+        )
+        .run()
+        .status
         == "ready"
     )
     session.expire_all()
     assert (
-        session.exec(select(Review).where(Review.github_id == 3105)).one().reviewer_login
-        == "alice"
+        session.exec(select(Review).where(Review.github_id == 3105)).one().reviewer_login == "alice"
     )
 
 
@@ -344,7 +349,9 @@ def test_review_backfill_key_rotation_fail_closed_and_pagination_retry(
     assert retry_res.status == "ready"
     session.expire_all()
     assert session.exec(select(Review).where(Review.github_id == 3201)).one().reviewer_login is None
-    assert session.exec(select(Review).where(Review.github_id == 3202)).one().reviewer_login == "bob"
+    assert (
+        session.exec(select(Review).where(Review.github_id == 3202)).one().reviewer_login == "bob"
+    )
 
     monkeypatch.setattr(settings, "withdrawal_marker_previous_secrets", None)
     fail_res = BackfillService(
@@ -391,7 +398,9 @@ def test_pg_review_backfill_withdrawal_race_releases_locks_between_pages(
         command.upgrade(cfg, "head")
         eng = create_engine(isolated_url, poolclass=NullPool)
         with Session(eng) as s:
-            tenant, repo, alice, _bob = _seed(s, slug="rev-pg-race", install_id=6701, repo_gh_id=6801)
+            tenant, repo, alice, _bob = _seed(
+                s, slug="rev-pg-race", install_id=6701, repo_gh_id=6801
+            )
             tenant_id, repo_id, alice_id = tenant.id, repo.id, alice.id
 
         withdrawn_now = threading.Event()
@@ -411,7 +420,9 @@ def test_pg_review_backfill_withdrawal_race_releases_locks_between_pages(
             assert repo_row is not None
             res = BackfillService(
                 s_bf,
-                _ReviewFakeClient([_pr_item(2301, 1)], [p0, p1], on_review_page=_withdraw_between_pages),
+                _ReviewFakeClient(
+                    [_pr_item(2301, 1)], [p0, p1], on_review_page=_withdraw_between_pages
+                ),
                 tenant_id=tenant_id,
                 repo=repo_row,
             ).run()

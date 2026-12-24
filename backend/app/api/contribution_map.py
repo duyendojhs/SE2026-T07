@@ -64,13 +64,9 @@ def _consented_member_logins(session: DbSession, tenant_id: uuid.UUID) -> list[s
     return logins
 
 
-def _commit_reliability(
-    session: DbSession, tenant_id: uuid.UUID
-) -> tuple[bool, list[str]]:
+def _commit_reliability(session: DbSession, tenant_id: uuid.UUID) -> tuple[bool, list[str]]:
     reasons: list[str] = []
-    commits = session.exec(
-        select(Commit).where(Commit.tenant_id == tenant_id)
-    ).all()
+    commits = session.exec(select(Commit).where(Commit.tenant_id == tenant_id)).all()
     if any(commit.author_login is None for commit in commits):
         reasons.append("commits_without_author_login")
     stored_shas = {commit.sha for commit in commits}
@@ -98,12 +94,8 @@ def contribution_map(session: DbSession, request: Request, slug: str) -> dict[st
     logins = _consented_member_logins(session, tenant_id)
     allowed = set(logins)
 
-    prs = session.exec(
-        select(PullRequest).where(PullRequest.tenant_id == tenant_id)
-    ).all()
-    prs_opened = count_by_login(
-        [pr.author_login for pr in prs if pr.author_login in allowed]
-    )
+    prs = session.exec(select(PullRequest).where(PullRequest.tenant_id == tenant_id)).all()
+    prs_opened = count_by_login([pr.author_login for pr in prs if pr.author_login in allowed])
 
     reviews = session.exec(select(Review).where(Review.tenant_id == tenant_id)).all()
     review_counts = count_by_login(
@@ -128,9 +120,7 @@ def contribution_map(session: DbSession, request: Request, slug: str) -> dict[st
     issue_counts = attributed_closed_counts(attributed_rows)
 
     commits = session.exec(select(Commit).where(Commit.tenant_id == tenant_id)).all()
-    commit_counts = count_by_login(
-        [c.author_login for c in commits if c.author_login in allowed]
-    )
+    commit_counts = count_by_login([c.author_login for c in commits if c.author_login in allowed])
 
     reliable, reasons = _commit_reliability(session, tenant_id)
     activities = activities_for_members(

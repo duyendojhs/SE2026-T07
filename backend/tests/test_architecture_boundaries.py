@@ -84,10 +84,7 @@ def _iter_imported_modules(tree: ast.AST, rel_path: str) -> list[str]:
 
 
 def _is_sqlmodel_table(node: ast.ClassDef) -> bool:
-    bases = {
-        base.id if isinstance(base, ast.Name) else ""
-        for base in node.bases
-    }
+    bases = {base.id if isinstance(base, ast.Name) else "" for base in node.bases}
     if "SQLModel" not in bases:
         return False
     return any(
@@ -165,9 +162,7 @@ def test_backend_source_respects_architecture_boundaries() -> None:
     violations: list[str] = []
     for path in sorted(APP_ROOT.rglob("*.py")):
         rel = path.relative_to(APP_ROOT.parent).as_posix()
-        violations.extend(
-            find_boundary_violations(path.read_text(encoding="utf-8"), rel)
-        )
+        violations.extend(find_boundary_violations(path.read_text(encoding="utf-8"), rel))
     assert violations == [], "\n".join(violations)
 
 
@@ -239,7 +234,10 @@ def test_boundary_checker_catches_synthetic_violations(
         ("app/ai/providers.py", "import httpx\n"),
         ("app/auth/oauth.py", "import httpx\n"),
         ("app/github/client.py", "import httpx\n"),
-        ("app/models.py", "from sqlmodel import SQLModel\nclass PrFile(SQLModel, table=True):\n    path: str\n"),
+        (
+            "app/models.py",
+            "from sqlmodel import SQLModel\nclass PrFile(SQLModel, table=True):\n    path: str\n",
+        ),
     ],
 )
 def test_boundary_checker_allows_verified_orchestrators_and_clients(

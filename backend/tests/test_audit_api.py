@@ -6,9 +6,7 @@ from app.auth.session import SessionData, create_session_token
 from app.models import Tenant
 
 
-def test_audit_api_returns_hash_not_login(
-    client: TestClient, session: Session
-) -> None:
+def test_audit_api_returns_hash_not_login(client: TestClient, session: Session) -> None:
     tenant = Tenant(slug="audit-api", name="Audit API")
     session.add(tenant)
     session.commit()

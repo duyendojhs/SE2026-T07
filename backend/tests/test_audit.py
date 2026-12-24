@@ -209,9 +209,7 @@ def test_sequential_same_timestamp_appends_stay_ordered_by_seq(
     session.commit()
     assert late.seq == 4
     rows = session.exec(
-        select(AuditLog)
-        .where(AuditLog.tenant_id == tenant.id)
-        .order_by(AuditLog.seq)
+        select(AuditLog).where(AuditLog.tenant_id == tenant.id).order_by(AuditLog.seq)
     ).all()
     assert [row.seq for row in rows] == [1, 2, 3, 4]
     assert service.verify(session, tenant_id=tenant.id)["valid"] is True
@@ -231,7 +229,9 @@ def test_verify_orders_forced_descending_uuids_and_checkpoint_ties_by_seq(
     prev_hash = GENESIS
     rows: list[dict[str, object]] = []
     for index, (entry_id, action) in enumerate(
-        zip(ids, ("member.personal_data_purged", "consent.granted", "pulse.submitted"), strict=True),
+        zip(
+            ids, ("member.personal_data_purged", "consent.granted", "pulse.submitted"), strict=True
+        ),
         start=1,
     ):
         digest = entry_digest(
@@ -356,9 +356,7 @@ def test_append_conflict_uses_savepoint_and_preserves_caller_work(
         )
 
     # The failed append did not roll back the caller's transaction.
-    still_there = session.exec(
-        select(Tenant).where(Tenant.slug == "caller-work")
-    ).first()
+    still_there = session.exec(select(Tenant).where(Tenant.slug == "caller-work")).first()
     assert still_there is not None
     session.commit()
     assert service.verify(session, tenant_id=tenant.id)["valid"] is True
@@ -486,9 +484,7 @@ def test_checkpoint_at_row_1000_anchors_true_tip_with_tied_timestamps(
     by_seq = {entry.id: entry.seq for entry in session.exec(select(AuditLog)).all()}
     assert sorted(by_seq[cp.upto_entry_id] for cp in checkpoints) == [1, CHECKPOINT_EVERY]
     anchor = json.loads(anchor_file.read_text(encoding="utf-8"))
-    tip_checkpoint = next(
-        cp for cp in checkpoints if cp.upto_entry_id == last.id
-    )
+    tip_checkpoint = next(cp for cp in checkpoints if cp.upto_entry_id == last.id)
     assert anchor["checkpoint_id"] == str(tip_checkpoint.id)
     result = service.verify(session, tenant_id=tenant.id)
     assert result["valid"] is True
@@ -528,9 +524,7 @@ def test_purge_regrant_and_pulse_flow_keeps_chain_valid(
     )
     client.cookies.set("gpc_session", token)
     for scope in (SCOPE_INGESTION, SCOPE_PULSE):
-        response = client.post(
-            f"/api/v1/tenants/{slug}/me/consents", json={"scope": scope}
-        )
+        response = client.post(f"/api/v1/tenants/{slug}/me/consents", json={"scope": scope})
         assert response.status_code == 200
         assert response.json()["granted"] is True
         session.rollback()
@@ -545,9 +539,7 @@ def test_purge_regrant_and_pulse_flow_keeps_chain_valid(
     result = service.verify(session, tenant_id=tenant_id)
     assert result["valid"] is True
     rows = session.exec(
-        select(AuditLog)
-        .where(AuditLog.tenant_id == tenant_id)
-        .order_by(AuditLog.seq)
+        select(AuditLog).where(AuditLog.tenant_id == tenant_id).order_by(AuditLog.seq)
     ).all()
     assert [row.action for row in rows] == [
         "member.personal_data_purged",
@@ -556,4 +548,3 @@ def test_purge_regrant_and_pulse_flow_keeps_chain_valid(
         "pulse.submitted",
     ]
     assert [row.seq for row in rows] == [1, 2, 3, 4]
-

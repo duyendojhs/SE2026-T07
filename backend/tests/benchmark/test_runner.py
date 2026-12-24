@@ -36,9 +36,7 @@ def test_runner_scores_all_rules_and_renders_reproducible_report(
         "wip_limit",
     }
     assert all(score["n"] > 0 for score in first["rules"])
-    latency = next(
-        score for score in first["rules"] if score["rule_id"] == "review_latency"
-    )
+    latency = next(score for score in first["rules"] if score["rule_id"] == "review_latency")
     assert "edge-057" in latency["false_positives"]
 
     report = render_report(first)

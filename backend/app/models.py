@@ -88,9 +88,7 @@ class Repository(SQLModel, table=True):
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
     sync_status: str = Field(default="pending", max_length=20)
-    sync_error: str | None = Field(
-        default=None, sa_column=Column(String(1000), nullable=True)
-    )
+    sync_error: str | None = Field(default=None, sa_column=Column(String(1000), nullable=True))
 
 
 class Member(SQLModel, table=True):
@@ -183,9 +181,7 @@ class RawEvent(SQLModel, table=True):
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     tenant_id: uuid.UUID = Field(foreign_key="tenants.id", index=True)
-    repo_id: uuid.UUID | None = Field(
-        default=None, foreign_key="repositories.id", index=True
-    )
+    repo_id: uuid.UUID | None = Field(default=None, foreign_key="repositories.id", index=True)
     delivery_id: str | None = Field(default=None, max_length=200)
     event_type: str = Field(max_length=100)
     payload_json: dict[str, Any] = Field(sa_column=Column(JSON_TYPE, nullable=False))
@@ -216,9 +212,7 @@ class Issue(SQLModel, table=True):
     assignee_logins: list[str] = Field(
         default_factory=list, sa_column=Column(JSON_TYPE, nullable=False)
     )
-    labels: list[str] = Field(
-        default_factory=list, sa_column=Column(JSON_TYPE, nullable=False)
-    )
+    labels: list[str] = Field(default_factory=list, sa_column=Column(JSON_TYPE, nullable=False))
     created_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
     updated_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
     closed_at: datetime | None = Field(
@@ -347,9 +341,7 @@ class Commit(SQLModel, table=True):
     committed_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
     message_subject: str = Field(default="", max_length=200)
     ai_coauthored: bool = Field(default=False)
-    pr_id: uuid.UUID | None = Field(
-        default=None, foreign_key="pull_requests.id", index=True
-    )
+    pr_id: uuid.UUID | None = Field(default=None, foreign_key="pull_requests.id", index=True)
 
 
 class SyncCursor(SQLModel, table=True):
@@ -429,9 +421,7 @@ class Finding(SQLModel, table=True):
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     tenant_id: uuid.UUID = Field(foreign_key="tenants.id", index=True)
-    repo_id: uuid.UUID | None = Field(
-        default=None, foreign_key="repositories.id", index=True
-    )
+    repo_id: uuid.UUID | None = Field(default=None, foreign_key="repositories.id", index=True)
     rule_id: str = Field(max_length=100)
     rule_version: int = Field(default=1)
     severity: str = Field(max_length=20)
@@ -629,5 +619,3 @@ class WithdrawalLoginMarker(SQLModel, table=True):
     retired_at: datetime | None = Field(
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
-
-

@@ -208,13 +208,9 @@ async def enqueue_member_purge_status(
                 ) = await _inspect_job_state(pool, job_id)
                 if raw_result is not None:
                     try:
-                        info = deserialize_result(
-                            raw_result, deserializer=pool.job_deserializer
-                        )
+                        info = deserialize_result(raw_result, deserializer=pool.job_deserializer)
                     except (DeserializationError, Exception):  # noqa: BLE001
-                        logger.error(
-                            "purge job terminal result could not be deserialized"
-                        )
+                        logger.error("purge job terminal result could not be deserialized")
                         return "terminal_failed"
                     if not _matches_purge_job_target(
                         info,
@@ -222,9 +218,7 @@ async def enqueue_member_purge_status(
                         member_id=member_id,
                         withdrawn_consent_id=withdrawn_consent_id,
                     ):
-                        logger.error(
-                            "purge job terminal result does not match target obligation"
-                        )
+                        logger.error("purge job terminal result does not match target obligation")
                         return "terminal_failed"
                     if info.success:
                         return "terminal_complete"
@@ -233,13 +227,9 @@ async def enqueue_member_purge_status(
                             finish_time = info.finish_time
                             if finish_time.tzinfo is None:
                                 finish_time = finish_time.replace(tzinfo=UTC)
-                            age_seconds = (
-                                datetime.now(UTC) - finish_time
-                            ).total_seconds()
+                            age_seconds = (datetime.now(UTC) - finish_time).total_seconds()
                             if age_seconds < min_failed_age_seconds:
-                                logger.info(
-                                    "skipping purge job recovery during failure cooldown"
-                                )
+                                logger.info("skipping purge job recovery during failure cooldown")
                                 return "terminal_failed"
                         recovered = await _recover_failed_job(
                             pool,
@@ -250,9 +240,7 @@ async def enqueue_member_purge_status(
                             withdrawn_consent_id=withdrawn_consent_id,
                         )
                         if recovered:
-                            logger.warning(
-                                "recovered terminal failed purge job via atomic CAS"
-                            )
+                            logger.warning("recovered terminal failed purge job via atomic CAS")
                             return "enqueued"
                         # Another caller or worker transitioned the key; re-inspect once.
                         (
@@ -267,9 +255,7 @@ async def enqueue_member_purge_status(
                             return "already_queued"
                         if raw2 is not None:
                             try:
-                                info2 = deserialize_result(
-                                    raw2, deserializer=pool.job_deserializer
-                                )
+                                info2 = deserialize_result(raw2, deserializer=pool.job_deserializer)
                             except (DeserializationError, Exception):  # noqa: BLE001
                                 return "terminal_failed"
                             if not _matches_purge_job_target(
@@ -279,11 +265,7 @@ async def enqueue_member_purge_status(
                                 withdrawn_consent_id=withdrawn_consent_id,
                             ):
                                 return "terminal_failed"
-                            return (
-                                "terminal_complete"
-                                if info2.success
-                                else "terminal_failed"
-                            )
+                            return "terminal_complete" if info2.success else "terminal_failed"
                         continue
                     return "terminal_failed"
                 if in_progress:
@@ -300,9 +282,7 @@ async def enqueue_member_purge_status(
         return "unavailable"
 
 
-async def enqueue_member_purge(
-    tenant_id: str, member_id: str, withdrawn_consent_id: str
-) -> bool:
+async def enqueue_member_purge(tenant_id: str, member_id: str, withdrawn_consent_id: str) -> bool:
     """Queue the withdrawal purge for one consent withdrawal (scope a).
 
     Returns ``True`` only when a job was newly enqueued or is confirmed queued

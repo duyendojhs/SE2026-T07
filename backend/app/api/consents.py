@@ -62,9 +62,7 @@ def _tenant_id(session: Session, slug: str) -> uuid.UUID:
 
 def _member(session: Session, tenant_id: uuid.UUID, github_id: int) -> Member:
     member = session.exec(
-        select(Member).where(
-            Member.tenant_id == tenant_id, Member.github_id == github_id
-        )
+        select(Member).where(Member.tenant_id == tenant_id, Member.github_id == github_id)
     ).first()
     if member is None:
         raise HTTPException(status_code=404, detail="member not found")
@@ -158,9 +156,7 @@ async def withdraw_my_consent(
         # Scope (d): remove this member's pulse rows inline by recomputed
         # keys. Aggregates recompute and may drop below the floor; re-grant
         # does not backfill answers.
-        deleted = purge_member_pulse_responses(
-            session, tenant_id=tenant_id, member_id=member_id
-        )
+        deleted = purge_member_pulse_responses(session, tenant_id=tenant_id, member_id=member_id)
         session.commit()
         response["pulse_rows_deleted"] = deleted
     elif changed and consent is not None and canonical == SCOPE_INGESTION:
@@ -168,9 +164,7 @@ async def withdraw_my_consent(
         # the 24h backstop. Without Redis, purge inline so nothing waits.
         # Preserves HTTP 200 contract and never uses repeated POST withdraw as retry.
         try:
-            scheduled = await enqueue_member_purge(
-                str(tenant_id), str(member_id), str(consent.id)
-            )
+            scheduled = await enqueue_member_purge(str(tenant_id), str(member_id), str(consent.id))
         except PurgeJobTerminalError as exc:
             if exc.status == "terminal_failed":
                 response["purge"] = "pending_unavailable"

@@ -75,22 +75,14 @@ def _empty_milestone_kpi(as_of: datetime) -> dict[str, Any]:
     }
 
 
-def _build_dashboard(
-    session: DbSession, tenant_id: uuid.UUID, as_of: datetime
-) -> dict[str, Any]:
+def _build_dashboard(session: DbSession, tenant_id: uuid.UUID, as_of: datetime) -> dict[str, Any]:
     facts = build_tenant_facts(session, tenant_id, as_of)
     results = {
         result.key: result
-        for result in team_snapshot(
-            facts.pr_facts, facts.issue_facts, facts.review_facts, as_of
-        )
+        for result in team_snapshot(facts.pr_facts, facts.issue_facts, facts.review_facts, as_of)
     }
     milestones = all_milestones(facts.issue_facts, as_of)
-    milestone_kpi = (
-        milestones[0].to_dict()
-        if milestones
-        else _empty_milestone_kpi(as_of)
-    )
+    milestone_kpi = milestones[0].to_dict() if milestones else _empty_milestone_kpi(as_of)
     has_milestones = bool(milestones)
     fallback: dict[str, Any] | None = None
     if not has_milestones:
@@ -119,9 +111,7 @@ def _build_dashboard(
         .limit(3)
     )
     top_rows = session.exec(query).all()
-    top_findings = [
-        _finding_dict(row, _repo_full_name(session, row.repo_id)) for row in top_rows
-    ]
+    top_findings = [_finding_dict(row, _repo_full_name(session, row.repo_id)) for row in top_rows]
     return {
         "as_of": as_of.isoformat(),
         "kpis": kpis,
@@ -131,9 +121,7 @@ def _build_dashboard(
     }
 
 
-def _build_progress(
-    session: DbSession, tenant_id: uuid.UUID, as_of: datetime
-) -> dict[str, Any]:
+def _build_progress(session: DbSession, tenant_id: uuid.UUID, as_of: datetime) -> dict[str, Any]:
     facts = build_tenant_facts(session, tenant_id, as_of)
     opened = issues_opened_per_week(facts.issue_facts, as_of, PROGRESS_WEEKS)
     closed = issues_closed_per_week(facts.issue_facts, as_of, PROGRESS_WEEKS)

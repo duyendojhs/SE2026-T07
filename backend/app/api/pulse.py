@@ -97,9 +97,7 @@ def submit_pulse(
         session.flush()
     except IntegrityError as exc:
         session.rollback()
-        raise HTTPException(
-            status_code=409, detail="already submitted for this week"
-        ) from exc
+        raise HTTPException(status_code=409, detail="already submitted for this week") from exc
     AuditService().append(
         session,
         tenant_id=tenant.id,
@@ -173,9 +171,7 @@ def _median_cycle_hours(
 
 
 @router.get("/pulse/perception-gap")
-def perception_gap(
-    session: DbSession, request: Request, slug: str
-) -> dict[str, Any]:
+def perception_gap(session: DbSession, request: Request, slug: str) -> dict[str, Any]:
     current = require_tenant(slug, require_session(request))
     require_role(current, "owner", "member", "viewer")
     tenant = _tenant(session, slug)
@@ -216,11 +212,7 @@ def perception_gap(
             continue
         reviewer_counts[login] = reviewer_counts.get(login, 0) + 1
     review_n = sum(reviewer_counts.values())
-    hhi = (
-        sum((count / review_n) ** 2 for count in reviewer_counts.values())
-        if review_n
-        else None
-    )
+    hhi = sum((count / review_n) ** 2 for count in reviewer_counts.values()) if review_n else None
 
     base: dict[str, Any] = {
         "window_start": window_start.isoformat(),
@@ -231,8 +223,13 @@ def perception_gap(
         "target_source": target_source,
     }
     if pr_n < GAP_MIN_N or review_n < GAP_MIN_N or median_cycle is None or target_cycle is None:
-        return {**base, "status": "insufficient_data", "flow_score": None,
-                "collab_score": None, "composite": None}
+        return {
+            **base,
+            "status": "insufficient_data",
+            "flow_score": None,
+            "collab_score": None,
+            "composite": None,
+        }
 
     flow_score = 1.0 - min(median_cycle / target_cycle, 1.0)
     collab_score = 1.0 - (hhi or 0.0)

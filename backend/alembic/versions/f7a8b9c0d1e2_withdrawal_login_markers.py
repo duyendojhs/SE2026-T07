@@ -20,9 +20,7 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
-def _has_unique_object(
-    inspector: sa.Inspector, table_name: str, name: str
-) -> bool:
+def _has_unique_object(inspector: sa.Inspector, table_name: str, name: str) -> bool:
     """Return True if a unique constraint or index with ``name`` exists."""
     constraints = inspector.get_unique_constraints(table_name)
     if any(item.get("name") == name for item in constraints):
@@ -65,9 +63,7 @@ def _assert_compatible_schema(bind: sa.Connection) -> None:
             "Incompatible schema detected before creating withdrawal_login_markers: "
             "uq_members_tenant_id already exists on members."
         )
-    if _has_unique_object(
-        inspector, "consents", "uq_consents_tenant_id_member_scope"
-    ):
+    if _has_unique_object(inspector, "consents", "uq_consents_tenant_id_member_scope"):
         raise RuntimeError(
             "Incompatible schema detected before creating withdrawal_login_markers: "
             "uq_consents_tenant_id_member_scope already exists on consents."
@@ -117,8 +113,7 @@ def upgrade() -> None:
         check_constraints.extend(
             [
                 sa.CheckConstraint(
-                    "length(key_id) BETWEEN 1 AND 32 "
-                    "AND key_id NOT GLOB '*[^A-Za-z0-9._-]*'",
+                    "length(key_id) BETWEEN 1 AND 32 AND key_id NOT GLOB '*[^A-Za-z0-9._-]*'",
                     name="ck_wlm_key_id_format",
                 ),
                 sa.CheckConstraint(
@@ -126,8 +121,7 @@ def upgrade() -> None:
                     name="ck_wlm_login_hmac_hex",
                 ),
                 sa.CheckConstraint(
-                    "length(key_fingerprint) = 64 "
-                    "AND key_fingerprint NOT GLOB '*[^0-9a-f]*'",
+                    "length(key_fingerprint) = 64 AND key_fingerprint NOT GLOB '*[^0-9a-f]*'",
                     name="ck_wlm_key_fingerprint_hex",
                 ),
             ]
@@ -240,9 +234,7 @@ def downgrade() -> None:
             "Run downgrade online against the target database; if the table is "
             "non-empty, back up its rows and set ALLOW_LOSSY_MARKER_DOWNGRADE=1."
         )
-    count = op.get_bind().execute(
-        sa.text("SELECT count(*) FROM withdrawal_login_markers")
-    ).scalar()
+    count = op.get_bind().execute(sa.text("SELECT count(*) FROM withdrawal_login_markers")).scalar()
     if count and os.getenv("ALLOW_LOSSY_MARKER_DOWNGRADE") != "1":
         raise RuntimeError(
             "Refusing lossy downgrade of withdrawal_login_markers with "
@@ -270,7 +262,5 @@ def downgrade() -> None:
         op.drop_index("uq_consents_tenant_id_member_scope", table_name="consents")
         op.drop_index("uq_members_tenant_id", table_name="members")
     else:
-        op.drop_constraint(
-            "uq_consents_tenant_id_member_scope", "consents", type_="unique"
-        )
+        op.drop_constraint("uq_consents_tenant_id_member_scope", "consents", type_="unique")
         op.drop_constraint("uq_members_tenant_id", "members", type_="unique")

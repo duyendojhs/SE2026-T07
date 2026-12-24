@@ -46,9 +46,7 @@ def export_progress(
     effective_as_of = as_of or datetime.now(UTC)
 
     facts = build_tenant_facts(session, tenant_id, effective_as_of)
-    metrics = team_snapshot(
-        facts.pr_facts, facts.issue_facts, facts.review_facts, effective_as_of
-    )
+    metrics = team_snapshot(facts.pr_facts, facts.issue_facts, facts.review_facts, effective_as_of)
     finding_rows = session.exec(
         select(Finding)
         .where(

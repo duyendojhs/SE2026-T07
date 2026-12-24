@@ -107,9 +107,7 @@ def _result(
     unit: str = "count",
     meta: dict[str, Any] | None = None,
 ) -> MetricResult:
-    return MetricResult(
-        key=key, value=value, as_of=_utc(as_of), n=n, unit=unit, meta=meta or {}
-    )
+    return MetricResult(key=key, value=value, as_of=_utc(as_of), n=n, unit=unit, meta=meta or {})
 
 
 def _week_buckets(as_of: datetime, weeks: int) -> list[tuple[datetime, datetime]]:
@@ -169,9 +167,7 @@ def review_latency_hours(
         first_submitted = first_review.get((pr.repo_id, pr.number))
         if first_submitted is not None and first_submitted >= created_at:
             hours.append((first_submitted - created_at).total_seconds() / 3600.0)
-    return _result(
-        "review_latency_hours", _median(hours), as_of, len(hours), unit="hours"
-    )
+    return _result("review_latency_hours", _median(hours), as_of, len(hours), unit="hours")
 
 
 def wip_count(prs: Sequence[PrFact], as_of: datetime) -> MetricResult:
@@ -202,9 +198,7 @@ def throughput_per_week(prs: Sequence[PrFact], as_of: datetime) -> MetricResult:
     as_of = _utc(as_of)
     start = as_of - timedelta(days=7)
     merged = sum(
-        1
-        for pr in prs
-        if pr.merged_at is not None and start < _utc(pr.merged_at) <= as_of
+        1 for pr in prs if pr.merged_at is not None and start < _utc(pr.merged_at) <= as_of
     )
     return _result("throughput_per_week", float(merged), as_of, merged, unit="prs/week")
 
@@ -309,9 +303,7 @@ def issues_closed_per_week(
     results: list[MetricResult] = []
     for start, end in _week_buckets(as_of, weeks):
         count = sum(
-            1
-            for i in issues
-            if i.closed_at is not None and start < _utc(i.closed_at) <= end
+            1 for i in issues if i.closed_at is not None and start < _utc(i.closed_at) <= end
         )
         results.append(
             _result(
@@ -332,9 +324,7 @@ def prs_merged_per_week(
     results: list[MetricResult] = []
     for start, end in _week_buckets(as_of, weeks):
         count = sum(
-            1
-            for pr in prs
-            if pr.merged_at is not None and start < _utc(pr.merged_at) <= end
+            1 for pr in prs if pr.merged_at is not None and start < _utc(pr.merged_at) <= end
         )
         results.append(
             _result(
@@ -412,9 +402,7 @@ def milestone_completion(
     )
 
 
-def all_milestones(
-    issues: Sequence[IssueFact], as_of: datetime
-) -> list[MetricResult]:
+def all_milestones(issues: Sequence[IssueFact], as_of: datetime) -> list[MetricResult]:
     """Milestone completion for every non-empty milestone, sorted by title.
 
     Empty milestones are hidden. Callers with no milestones should fall

@@ -38,9 +38,7 @@ def collaboration_graph(session: DbSession, request: Request, slug: str) -> dict
     logins = _consented_member_logins(session, tenant_id)
     allowed = set(logins)
 
-    prs = session.exec(
-        select(PullRequest).where(PullRequest.tenant_id == tenant_id)
-    ).all()
+    prs = session.exec(select(PullRequest).where(PullRequest.tenant_id == tenant_id)).all()
     pr_by_id = {pr.id: pr for pr in prs}
 
     reviews = session.exec(select(Review).where(Review.tenant_id == tenant_id)).all()

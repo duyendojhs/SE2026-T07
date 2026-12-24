@@ -249,9 +249,7 @@ def test_forged_installation_id_is_rejected_and_audited(harness: Harness) -> Non
     assert unknown.status_code == 403
     harness.session.expire_all()
     assert harness.session.exec(select(func.count()).select_from(Tenant)).one() == 1
-    assert harness.session.exec(
-        select(func.count()).select_from(Installation)
-    ).one() == 1
+    assert harness.session.exec(select(func.count()).select_from(Installation)).one() == 1
     assert harness.session.exec(select(func.count()).select_from(AuditLog)).one() == before_unknown
     assert before_unknown == audit_before + 1  # installation.denied on the existing tenant
 
@@ -394,9 +392,7 @@ def test_profile_refresh_preserves_withdrawn_identity_and_scopes_to_tenant(
     assert alice_alpha.display_name == "Alice Kept"
 
     # Now purge in tenant alpha only (WITHDRAWN_PURGED).
-    purge_member_personal_data(
-        harness.session, tenant_id=alpha.id, member_id=alice_alpha.id
-    )
+    purge_member_personal_data(harness.session, tenant_id=alpha.id, member_id=alice_alpha.id)
     harness.session.expire_all()
     purged_alpha = harness.session.get(Member, alice_alpha.id)
     assert purged_alpha is not None
@@ -522,9 +518,7 @@ def test_oauth_callback_with_installation_id_provisions_empty_db(
     tenant = _tenant(harness.session, "newteam-8101")
     owner = _member(harness.session, tenant, "alice")
     assert owner is not None and owner.role == "owner"
-    repos = harness.session.exec(
-        select(Repository).where(Repository.tenant_id == tenant.id)
-    ).all()
+    repos = harness.session.exec(select(Repository).where(Repository.tenant_id == tenant.id)).all()
     assert [repo.full_name for repo in repos] == ["newteam/repo-8101"]
     audit = harness.session.exec(
         select(AuditLog).where(
@@ -605,9 +599,7 @@ def test_oauth_callback_with_installation_id_respects_withdrawal_and_regrant(
 
     for phase in ("pending", "purged", "granted"):
         if phase == "purged":
-            purge_member_personal_data(
-                session, tenant_id=alpha.id, member_id=alpha_member_id
-            )
+            purge_member_personal_data(session, tenant_id=alpha.id, member_id=alpha_member_id)
             session.commit()
         elif phase == "granted":
             grant_consent(session, alpha.id, alpha_member_id, SCOPE_INGESTION)

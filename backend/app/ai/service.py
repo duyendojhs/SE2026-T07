@@ -90,9 +90,7 @@ def generate_weekly_summary(
     # The week label is trusted, server-provided context echoed in the
     # prompt (for example a tenant slug or "2026-W50"). Numbers that come
     # from it are not invented by the model, so allow them through.
-    validation = validate_summary(
-        raw, facts, allowed_numbers=label_numbers(week_label)
-    )
+    validation = validate_summary(raw, facts, allowed_numbers=label_numbers(week_label))
     if not validation.ok:
         return SummaryResult(
             status="template",

@@ -325,9 +325,7 @@ def test_backfill_with_fixture_mock_reaches_ready_and_counts_comments(
 
 def test_backfill_runs_rules_and_audits_findings(session: Session) -> None:
     tenant, repo = _seed(session)
-    result = BackfillService(
-        session, FakeGitHubClient(), tenant_id=tenant.id, repo=repo
-    ).run()
+    result = BackfillService(session, FakeGitHubClient(), tenant_id=tenant.id, repo=repo).run()
 
     assert result.status == "ready", result.errors
     audits = session.exec(
@@ -351,9 +349,7 @@ def test_backfill_rule_failure_is_isolated_from_synced_data(
         raise RuntimeError("rules boom")
 
     monkeypatch.setattr("app.rules.runner.run_rules_for_tenant", explode)
-    result = BackfillService(
-        session, FakeGitHubClient(), tenant_id=tenant.id, repo=repo
-    ).run()
+    result = BackfillService(session, FakeGitHubClient(), tenant_id=tenant.id, repo=repo).run()
 
     assert result.status == "partial"
     assert any("rules: RuntimeError" in error for error in result.errors)
@@ -434,6 +430,8 @@ def test_webhook_invalidates_undo_only_on_real_title_change(session: Session) ->
         session.commit()
         if value != "Latest":
             assert (issue.title, issue.previous_title, issue.title_change_sync_id) == (
-                "New", "Old", token
+                "New",
+                "Old",
+                token,
             )
     assert (issue.title, issue.previous_title, issue.title_change_sync_id) == ("Latest", None, None)

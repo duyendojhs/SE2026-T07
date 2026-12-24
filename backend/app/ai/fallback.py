@@ -18,7 +18,5 @@ def render_template_summary(facts: Sequence[CitedFact]) -> str:
     """Deterministic template built only from cited facts."""
     if not facts:
         return refusal_summary()
-    items = [
-        f"{fact.text} [{fact.fact_id}]" for fact in facts[:TEMPLATE_MAX_ITEMS]
-    ]
+    items = [f"{fact.text} [{fact.fact_id}]" for fact in facts[:TEMPLATE_MAX_ITEMS]]
     return "Weekly summary (template): " + " ".join(items)

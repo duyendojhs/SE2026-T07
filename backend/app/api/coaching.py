@@ -54,9 +54,7 @@ def _tenant_id(session: DbSession, slug: str) -> uuid.UUID:
 
 def _member_id(session: DbSession, tenant_id: uuid.UUID, github_id: int) -> uuid.UUID | None:
     member = session.exec(
-        select(Member).where(
-            Member.tenant_id == tenant_id, Member.github_id == github_id
-        )
+        select(Member).where(Member.tenant_id == tenant_id, Member.github_id == github_id)
     ).first()
     return member.id if member else None
 
@@ -202,9 +200,7 @@ def create_intervention(
 
 
 @router.get("/interventions")
-def list_interventions(
-    session: DbSession, request: Request, slug: str
-) -> list[dict[str, Any]]:
+def list_interventions(session: DbSession, request: Request, slug: str) -> list[dict[str, Any]]:
     current = require_tenant(slug, require_session(request))
     require_role(current, "owner", "member", "viewer")
     tenant_id = _tenant_id(session, slug)
@@ -216,7 +212,9 @@ def list_interventions(
     return [_intervention_dict(row) for row in rows]
 
 
-def _median_cycle_hours(session: DbSession, tenant_id: uuid.UUID, lo: datetime, hi: datetime) -> tuple[int, float | None]:
+def _median_cycle_hours(
+    session: DbSession, tenant_id: uuid.UUID, lo: datetime, hi: datetime
+) -> tuple[int, float | None]:
     rows = session.exec(
         select(PullRequest).where(
             PullRequest.tenant_id == tenant_id,
