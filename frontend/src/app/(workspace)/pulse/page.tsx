@@ -1,5 +1,8 @@
+import type { Metadata } from "next";
 import { PulseView } from "@/features/pulse/PulseView";
 import { PageHeader } from "@/shared/components/layout/PageHeader";
+
+export const metadata: Metadata = { title: "Weekly pulse" };
 
 export default function PulsePage(): React.JSX.Element {
   return (

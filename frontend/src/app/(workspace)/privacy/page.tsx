@@ -1,7 +1,10 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { PrivacyDocument } from "@/features/privacy/PrivacyDocument";
 import { PageHeader } from "@/shared/components/layout/PageHeader";
 import { Panel } from "@/shared/components/ui/Panel";
+
+export const metadata: Metadata = { title: "Privacy" };
 
 export const dynamic = "force-static";
 
