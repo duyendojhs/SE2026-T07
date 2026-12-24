@@ -116,18 +116,25 @@ const INITIAL_INTERVENTIONS = [
 ];
 
 describe("coaching page", () => {
-  it("sends one request when a save is pressed twice", async () => {
-    stubCoaching([]);
-    const posts = holdRequests("POST", "/interventions");
-    const user = userEvent.setup();
-    render(<CoachingPage />);
+  it.each([
+    ["Create agreement", "Agreement name", "/agreements"],
+    ["Record intervention", "Action", "/interventions"],
+  ])(
+    "sends one request when %s is pressed twice",
+    async (submit, field, path) => {
+      stubCoaching([]);
+      const posts = holdRequests("POST", path);
+      const user = userEvent.setup();
+      render(<CoachingPage />);
 
-    await user.type(await screen.findByLabelText("Action"), "Review daily");
-    const button = screen.getByRole("button", { name: "Record intervention" });
-    await user.click(button);
-    await user.click(button);
-    expect(posts.held).toHaveLength(1);
-  });
+      await screen.findByLabelText("Metric");
+      await user.type(screen.getByLabelText(field), "Review daily");
+      const button = screen.getByRole("button", { name: submit });
+      await user.click(button);
+      await user.click(button);
+      expect(posts.held).toHaveLength(1);
+    },
+  );
 
   it("sends one request when the effect check is pressed twice", async () => {
     stubCoaching([], INITIAL_INTERVENTIONS.slice(0, 1));
