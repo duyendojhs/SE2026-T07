@@ -4,7 +4,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FindingDetailView } from "@/features/finding-detail/FindingDetailView";
 import { ME_READY, stubApi } from "./mockApi";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -163,6 +166,7 @@ describe("finding detail page", () => {
   });
 
   it("says when a finding was resolved instead of offering acknowledge", async () => {
+    vi.stubEnv("TZ", "Asia/Ho_Chi_Minh");
     stubApi({
       "GET /api/v1/me": () => ({ body: ME_READY }),
       "GET /api/v1/tenants/acme/findings/f-1": () => ({
