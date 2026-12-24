@@ -45,16 +45,15 @@ test("Retry from the keyboard recovers a failed session check", async ({
   page,
 }) => {
   const fixture = await installApiFixture(page);
-  let checks = 0;
+  let retried = false;
   await page.route(`${API_ORIGIN}/api/v1/me`, (route) => {
-    checks += 1;
     return route.fulfill({
-      status: checks === 1 ? 500 : 200,
+      status: retried ? 200 : 500,
       headers: {
         "access-control-allow-credentials": "true",
         "access-control-allow-origin": APP_ORIGIN,
       },
-      json: checks === 1 ? { detail: "Database unavailable" } : ME_READY,
+      json: retried ? ME_READY : { detail: "Database unavailable" },
     });
   });
   await page.goto("/settings/consents");
@@ -63,6 +62,7 @@ test("Retry from the keyboard recovers a failed session check", async ({
   ).toBeVisible();
 
   await page.getByRole("button", { name: "Retry" }).focus();
+  retried = true;
   await page.keyboard.press("Enter");
 
   await expect(page.getByRole("checkbox")).toHaveCount(4);
