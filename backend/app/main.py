@@ -1,9 +1,11 @@
 """FastAPI application entrypoint."""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from sqlmodel import Session
 
 from app.api import (
     auth,
@@ -23,12 +25,24 @@ from app.api import (
     webhooks,
 )
 from app.core.config import Settings, settings
+from app.db import engine
+from app.demo.seed import seed_demo_workspace
 
 _CORS_ALLOW_HEADERS = ["Content-Type", "Authorization", "X-Requested-With", "Accept"]
 
 
 def create_app(app_settings: Settings = settings) -> FastAPI:
     is_prod = app_settings.is_production
+    if is_prod and app_settings.demo_mode:
+        raise RuntimeError("DEMO_MODE cannot be enabled when APP_ENV=production")
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        if app_settings.demo_mode:
+            with Session(engine) as session:
+                seed_demo_workspace(session)
+        yield
+
     application = FastAPI(
         title=app_settings.app_name,
         version="0.2.0",
@@ -36,6 +50,7 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
         docs_url=None if is_prod else "/docs",
         redoc_url=None if is_prod else "/redoc",
         openapi_url=None if is_prod else "/openapi.json",
+        lifespan=lifespan,
     )
 
     application.add_middleware(

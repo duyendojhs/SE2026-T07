@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { apiOrigin } from "@/shared/api/http";
 import { useMe } from "@/shared/api/session";
 import type { MePayload } from "@/shared/api/types";
+import { DemoLoginButton } from "@/shared/components/layout/DemoLoginButton";
 import { Panel } from "@/shared/components/ui/Panel";
 
 export interface TenantContext {
@@ -53,6 +54,7 @@ export function RequireTenant({
         >
           Sign in with GitHub
         </a>
+        <DemoLoginButton onSuccess={reload} />
       </Panel>
     );
   }
@@ -103,5 +105,17 @@ export function RequireTenant({
       </Panel>
     );
   }
-  return <>{children({ slug: state.me.tenant_slug, me: state.me })}</>;
+  return (
+    <>
+      {state.me.demo_mode ? (
+        <div
+          role="status"
+          className="mb-6 rounded border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-sm font-medium"
+        >
+          Demo Workspace · Synthetic Data · Consent Pre-Seeded
+        </div>
+      ) : null}
+      {children({ slug: state.me.tenant_slug, me: state.me })}
+    </>
+  );
 }

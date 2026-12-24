@@ -9,7 +9,7 @@ Evergreen state summary for new agent and contributor sessions. Contains no secr
 - **ADR status:** See `docs/adr/README.md`. `ADR-015` (frontend module boundaries) remains `Proposed` pending team acceptance vote.
 
 ## Delivery Surfaces
-- **Online production:** Coolify runs `compose.coolify.yml`, pulling prebuilt GHCR images (`ghcr.io/duyendojhs/se2026-t07-backend`, `ghcr.io/duyendojhs/se2026-t07-web`, tagged `sha-<7>`) with runtime `API_ORIGIN` (v2.1 immutable CD chain: `CI Gate` → `Release & Multi-Arch Images` → `Deploy Production`).
+- **Online production:** Coolify runs `compose.coolify.yml`, pulling prebuilt GHCR images (`ghcr.io/duyendojhs/se2026-t07-backend`, `ghcr.io/duyendojhs/se2026-t07-web`, tagged `sha-<7>`) with runtime `API_ORIGIN`, `BACKFILL_DAYS=150` (full semester history), and `SYNC_COOLDOWN_SECONDS=300` (v2.1 immutable CD chain: `CI Gate` → `Release & Multi-Arch Images` → `Deploy Production`).
   - Web: `https://ghcoach.duyendo.id.vn`
   - API: `https://ghcoach-api.duyendo.id.vn`
   - Edge & ops: Cloudflare WAF rate-limiting active; `se2026-backup.timer` (`systemd`) runs automated Postgres backups on VPS.
@@ -28,7 +28,7 @@ Required checks on `main`: **`CI Gate`** (`.github/workflows/ci.yml`) and **`Sec
 
 ## Known Deferred Items & Next Steps
 - Optional offsite backup destination: wire Cloudflare R2 remote for `se2026-backup.timer` (3-2-1 backup).
-- Nightly quality gates (`.github/workflows/nightly.yml`): enforced `mutmut` kill-rate floor (`84.2%` measured on `app/ai/validator.py`, floor `70%`) and 60-team benchmark F1 regression floor (`min_F1=0.933`, floor `0.90`).
+- Nightly quality gates (`.github/workflows/nightly.yml`): enforced `mutmut` kill-rate floor (`84.2%` measured on `app/ai/validator.py`, floor `70%`) and 65-team synthetic regression & boundary suite F1 floor (`min_F1=0.941`, floor `0.90`; real-world accuracy tracked separately via `scripts/eval/cohens_kappa.py` and `docs/04-quality/human-eval-results.md`).
 - Dependabot (`.github/dependabot.yml`): weekly grouped `minor-and-patch` PRs with `7d` cooldown (`14d` major / `7d` minor / `3d` patch), `rebase-strategy: disabled`, `pip` security-CVE-alerts-only (`open-pull-requests-limit: 0`), and locked major pins per `ADR-014`/`ADR-015`.
 - Active teammate scopes (do not overlap): check open GitHub issues and PRs before modifying DES simulator (`#72`).
 

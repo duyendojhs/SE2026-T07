@@ -30,7 +30,7 @@ docker compose -f compose.coolify.yml exec backend id -g
 Mark these **Runtime-only** in Coolify so secret rotations do not invalidate Docker build cache:
 - Core & fail-closed prod (`APP_ENV=production`): `APP_ENV`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `SESSION_SECRET`, `AUDIT_HMAC_SECRET`, `COOKIE_SECURE` (`true`), `WITHDRAWAL_MARKER_HMAC_SECRET`, `WITHDRAWAL_MARKER_KEY_ID`, `WITHDRAWAL_MARKER_PREVIOUS_SECRETS`
 - GitHub App: `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_OAUTH_REDIRECT_URI`, `GITHUB_PRIVATE_KEY_PATH`
-- Origins & tenant: `FRONTEND_URL`, `CORS_ORIGINS`, `TENANT_SLUG`, `TENANT_NAME`, `BACKFILL_DAYS`
+- Origins, tenant & sync: `FRONTEND_URL`, `CORS_ORIGINS`, `TENANT_SLUG`, `TENANT_NAME`, `BACKFILL_DAYS` (`150` in production for a full ~21-week semester), `SYNC_COOLDOWN_SECONDS` (`300` default cooldown between manual repo syncs)
 - Optional LLM: `LLM_ENABLED`, `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_BASE_URL`, `LLM_TIMEOUT_SECONDS`, `LLM_MAX_TOKENS`, `LLM_REASONING_MAX_TOKENS`, `LLM_DAILY_BUDGET`
 
 Fail-closed startup (`app/consents/preflight.py`) aborts boot when `APP_ENV=production` if `SESSION_SECRET` or `AUDIT_HMAC_SECRET` is the dev default or shorter than 32 chars, or if `COOKIE_SECURE` is `false`.

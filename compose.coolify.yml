@@ -57,6 +57,7 @@ services:
       TENANT_SLUG: ${TENANT_SLUG:-se2026-t07}
       TENANT_NAME: ${TENANT_NAME:-SE2026-T07 Entropy}
       BACKFILL_DAYS: ${BACKFILL_DAYS:-90}
+      DEMO_MODE: "false"
       LLM_ENABLED: ${LLM_ENABLED:-false}
       LLM_PROVIDER: ${LLM_PROVIDER:-openai}
       LLM_API_KEY: ${LLM_API_KEY:-}

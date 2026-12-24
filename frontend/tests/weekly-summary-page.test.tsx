@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import WeeklySummaryPage from "@/app/(workspace)/weekly-summary/page";
@@ -621,5 +621,136 @@ describe("weekly summary page", () => {
       "Active findings",
       "Who is the slowest developer?",
     ]);
+  });
+});
+
+describe("Ask team facts", () => {
+  const field = () => screen.getByLabelText("Ask a question about team facts");
+  const chip = (name: string) => screen.getByRole("button", { name });
+
+  // Every ask stays pending until it is settled, and is counted.
+  function holdAsks() {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/weekly-summary": () => ({
+        body: {
+          status: "refusal",
+          text: "None.",
+          provider: "none",
+          citations: [],
+        },
+      }),
+    });
+    const other = globalThis.fetch;
+    const asked: Array<(status?: number) => Promise<void>> = [];
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith("/ask")) return other(input, init);
+      const { question } = jsonBody(init) as { question: string };
+      return new Promise<Response>((resolve) =>
+        asked.push((status = 200) =>
+          act(async () =>
+            resolve(
+              new Response(
+                JSON.stringify(
+                  status === 200
+                    ? {
+                        status: "template",
+                        text: `Facts for ${question}.`,
+                        provider: "mock",
+                        citations: [],
+                      }
+                    : { detail: "Ask outage" },
+                ),
+                { status },
+              ),
+            ),
+          ),
+        ),
+      );
+    });
+    return asked;
+  }
+
+  it("names the question that was sent, not the text now in the field", async () => {
+    const asked = holdAsks();
+    const user = userEvent.setup();
+    render(<WeeklySummaryPage />);
+
+    await screen.findByRole("heading", { name: "Ask team facts" });
+    await user.click(chip("Stale PRs"));
+    await user.clear(field());
+    await user.type(field(), "something else");
+    await asked[0]();
+
+    const answer = screen.getByTestId("qa-answer");
+    expect(answer).toHaveTextContent("Question: Stale PRs");
+    expect(answer).not.toHaveTextContent("something else");
+    expect(field()).toHaveValue("something else");
+  });
+
+  it("announces the running question and the answer, keeping focus", async () => {
+    const asked = holdAsks();
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    const user = userEvent.setup();
+    render(<WeeklySummaryPage />);
+
+    await screen.findByRole("heading", { name: "Ask team facts" });
+    chip("Stale PRs").focus();
+    await user.keyboard("{Enter}");
+    const live = screen.getByText("Asking: Stale PRs").closest("[role=status]");
+    expect(live).not.toBeNull();
+    expect(chip("Stale PRs")).toHaveFocus();
+    expect(scrolled).toHaveBeenCalled();
+
+    scrolled.mockClear();
+    await asked[0]();
+    expect(screen.getByTestId("qa-answer").closest("[role=status]")).toBe(live);
+    expect(chip("Stale PRs")).toHaveFocus();
+    expect(scrolled).toHaveBeenCalled();
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
+  });
+
+  it("sends nothing on a second press while a question runs", async () => {
+    const asked = holdAsks();
+    const user = userEvent.setup();
+    render(<WeeklySummaryPage />);
+
+    await screen.findByRole("heading", { name: "Ask team facts" });
+    await user.type(field(), "My question");
+    const ask = screen.getByRole("button", { name: "Ask" });
+    await user.click(ask);
+    await user.click(ask);
+    await user.click(chip("Stale PRs"));
+    await user.type(field(), "{Enter}");
+    expect(asked).toHaveLength(1);
+    expect(field()).toHaveValue("My question");
+
+    await user.clear(field());
+    ask.focus();
+    await asked[0]();
+    expect(ask).toHaveFocus();
+    await user.click(ask); // an empty field sends nothing
+    expect(asked).toHaveLength(1);
+  });
+
+  it("removes the old answer while a new question runs and says which one failed", async () => {
+    const asked = holdAsks();
+    const user = userEvent.setup();
+    render(<WeeklySummaryPage />);
+
+    await screen.findByRole("heading", { name: "Ask team facts" });
+    await user.click(chip("Active findings"));
+    await asked[0]();
+    await user.click(chip("Median cycle time"));
+    expect(screen.queryByText("Facts for Active findings.")).toBeNull();
+    screen.getByText("Asking: Median cycle time");
+
+    await asked[1](500);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "No answer for: Median cycle time. Ask outage",
+    );
+    expect(screen.queryByText("Asking: Median cycle time")).toBeNull();
+    expect(field()).toHaveValue("Median cycle time");
   });
 });

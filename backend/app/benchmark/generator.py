@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-GENERATOR_VERSION = "1.2.0-proposed"
+GENERATOR_VERSION = "1.3.0-proposed"
 SCHEMA_VERSION = "1.0"
 MASTER_SEED = 20261001
 WINDOW_START = datetime(2025, 1, 1, tzinfo=UTC)
@@ -43,7 +43,18 @@ ARCHETYPES = (
     ("superficial_review", "Large changes with fast approvals and little review discussion."),
     ("module_coverage_risk", "Modules with narrow authorship and missing review activity."),
 )
-EDGE_TYPES = ("noisy", "missing_data", "bot_heavy", "revert_heavy")
+EDGE_TYPES = (
+    "noisy",
+    "missing_data",
+    "bot_heavy",
+    "revert_heavy",
+    "near_threshold_jitter",
+    "bursty_deadline_week",
+    "partial_missing_review_ts",
+    "borderline_hhi_split",
+    "draft_heavy_wip_boundary",
+)
+EXPECTED_TEAM_COUNT = len(ARCHETYPES) * 8 + len(EDGE_TYPES)
 ARCHETYPE_RULES = {
     "healthy_collaboration": (),
     "stale_work": ("stale_pr", "stale_issue"),
@@ -57,6 +68,11 @@ ARCHETYPE_RULES = {
     # Bot activity is a contextual edge case; bots must not create human-risk labels.
     "bot_heavy": (),
     "revert_heavy": ("module_coverage_risk",),
+    "near_threshold_jitter": (),
+    "bursty_deadline_week": ("wip_limit",),
+    "partial_missing_review_ts": ("review_latency",),
+    "borderline_hhi_split": ("review_concentration",),
+    "draft_heavy_wip_boundary": (),
 }
 FORBIDDEN_KEYS = {
     "body",
@@ -238,9 +254,16 @@ def _generate_team(
         issue_day = rng.randint(0, 60) if edge == "noisy" else 5 * n + rng.randint(0, 2)
         created = WINDOW_START + timedelta(days=issue_day)
         stale = "stale_issue" in targeted and n == 1
-        closed = None if stale else created + timedelta(days=rng.randint(2, 20))
+        near_stale_issue = edge == "near_threshold_jitter" and n == 1
+        closed = (
+            None if (stale or near_stale_issue) else created + timedelta(days=rng.randint(2, 20))
+        )
         activity: datetime | None = (
-            created + timedelta(days=1) if closed else created + timedelta(days=21 if stale else 5)
+            AS_OF - timedelta(days=13, hours=23)
+            if near_stale_issue
+            else created + timedelta(days=1)
+            if closed
+            else created + timedelta(days=21 if stale else 5)
         )
         if stale and index == 7:
             activity = AS_OF - timedelta(days=14)
@@ -271,13 +294,36 @@ def _generate_team(
     comments: list[dict[str, Any]] = []
     commits: list[dict[str, Any]] = []
     pr_files: list[dict[str, Any]] = []
-    base_pr_count = 12 + rng.randint(0, 4) if edge == "noisy" else 8 + rng.randint(0, 3)
-    open_target = (5 if index == 7 else 6) if "wip_limit" in targeted else 1 + rng.randint(0, 2)
+    if edge in {"bursty_deadline_week", "partial_missing_review_ts", "draft_heavy_wip_boundary"}:
+        base_pr_count = 10
+    elif edge in {"near_threshold_jitter", "borderline_hhi_split"}:
+        base_pr_count = 8
+    elif edge == "noisy":
+        base_pr_count = 12 + rng.randint(0, 4)
+    else:
+        base_pr_count = 8 + rng.randint(0, 3)
+
+    if edge in {"bursty_deadline_week", "draft_heavy_wip_boundary"}:
+        open_target = 9
+    elif edge in {"near_threshold_jitter", "partial_missing_review_ts", "borderline_hhi_split"}:
+        open_target = 1
+    elif "wip_limit" in targeted:
+        open_target = 5 if index == 7 else 6
+    else:
+        open_target = 1 + rng.randint(0, 2)
     fast_target_used = False
     for n in range(1, base_pr_count + 1):
-        pr_day = rng.randint(0, 60) if edge == "noisy" else 6 * n + rng.randint(0, 3)
+        if edge == "bursty_deadline_week":
+            pr_day = 79 + (n % 5)
+        elif edge == "noisy":
+            pr_day = rng.randint(0, 60)
+        else:
+            pr_day = 6 * n + rng.randint(0, 3)
         created = WINDOW_START + timedelta(days=pr_day)
         is_open = n <= open_target
+        is_draft = (edge == "bursty_deadline_week" and n in {8, 9}) or (
+            edge == "draft_heavy_wip_boundary" and 6 <= n <= 9
+        )
         stale = "stale_pr" in targeted and n == 1
         # Variant 7 is a deliberately difficult scenario close to the rule boundary.
         large_fast = "review_too_fast" in targeted and not fast_target_used
@@ -289,10 +335,17 @@ def _generate_team(
         deletions = 120 + rng.randint(0, 40)
         if large_fast:
             additions, deletions = (300, 99) if index == 7 else (320, 100)
-        merged = None if is_open else created + timedelta(days=rng.randint(3, 14))
+        if is_open:
+            merged = None
+        elif edge == "bursty_deadline_week":
+            merged = created + timedelta(hours=12)
+        else:
+            merged = created + timedelta(days=rng.randint(3, 14))
         closed_at = None if merged or is_open else created + timedelta(days=8)
         last_activity = (
-            (AS_OF - timedelta(days=20 + rng.randint(0, 3)))
+            (AS_OF - timedelta(days=13, hours=23))
+            if edge == "near_threshold_jitter" and n == 1
+            else (AS_OF - timedelta(days=20 + rng.randint(0, 3)))
             if stale
             else (merged or (AS_OF - timedelta(days=1)))
         )
@@ -312,7 +365,7 @@ def _generate_team(
             "updated_at": _stamp(updated),
             "merged_at": _stamp(merged),
             "closed_at": _stamp(closed_at),
-            "is_draft": False,
+            "is_draft": is_draft,
             "additions": additions,
             "deletions": deletions,
             "changed_files": 1,
@@ -340,20 +393,29 @@ def _generate_team(
             )
         if not ("module_coverage_risk" in targeted and n == 1):
             # Human reviews exist on ordinary work; special archetypes alter their distribution/timing.
-            if "review_concentration" in targeted:
+            if edge == "borderline_hhi_split":
+                reviewers = [users[0] if n <= 4 else users[1]]
+            elif "review_concentration" in targeted:
                 reviewers = [users[0] if index != 7 or n <= 4 else users[1]]
             else:
                 reviewers = [users[(n + j) % len(users)] for j in range(1, 3)]
-            delay: float = (
-                72
-                if "review_latency" in targeted
-                else rng.randint(2, 96)
-                if edge == "noisy"
-                else 12 + rng.randint(0, 18)
-            )
+            if edge == "near_threshold_jitter":
+                delay: float = 46 if n % 2 == 1 else 50
+            elif edge == "bursty_deadline_week":
+                delay = 6 + (n % 8)
+            elif edge == "partial_missing_review_ts":
+                delay = 60
+            elif "review_latency" in targeted:
+                delay = 72
+            elif edge == "noisy":
+                delay = rng.randint(2, 96)
+            else:
+                delay = 12 + rng.randint(0, 18)
             if index == 7 and "review_latency" in targeted:
                 delay = 48
             if edge == "missing_data" and n <= 6:
+                reviewers = []
+            if edge == "partial_missing_review_ts" and n > 7:
                 reviewers = []
             if large_fast:
                 reviewers = [users[(n + 1) % len(users)]]
@@ -419,7 +481,7 @@ def _generate_team(
                     "submitted_at": _stamp(created + timedelta(hours=1)),
                 }
             )
-        if edge == "missing_data" and n == 1:
+        if (edge == "missing_data" and n == 1) or (edge == "partial_missing_review_ts" and n > 7):
             reviews.append(
                 {
                     "id": _uid(f"{team_id}:undated-review:{n}"),
@@ -585,7 +647,7 @@ def build_artifacts(seed: int = MASTER_SEED) -> dict[str, bytes]:
         "generator_version": GENERATOR_VERSION,
         "master_seed": seed,
         "observation_window": {"start": _stamp(WINDOW_START), "end": _stamp(AS_OF)},
-        "team_count": 60,
+        "team_count": EXPECTED_TEAM_COUNT,
         "archetype_distribution": {name: 8 for name, _ in ARCHETYPES},
         "edge_team_distribution": {edge: 1 for edge in EDGE_TYPES},
         "files": {
@@ -629,8 +691,10 @@ def validate_artifacts(artifacts: dict[str, bytes]) -> None:
         raise ValueError("dataset hash mismatch")
     teams = [json.loads(line) for line in artifacts["teams.jsonl"].splitlines()]
     truths = [json.loads(line) for line in artifacts["ground_truth.jsonl"].splitlines()]
-    if len(teams) != 60 or len({team["team_id"] for team in teams}) != 60:
-        raise ValueError("dataset must contain exactly 60 unique teams")
+    if len(teams) != EXPECTED_TEAM_COUNT or len({team["team_id"] for team in teams}) != (
+        EXPECTED_TEAM_COUNT
+    ):
+        raise ValueError(f"dataset must contain exactly {EXPECTED_TEAM_COUNT} unique teams")
     archetypes = Counter(
         entry["archetype"] for entry in manifest["team_entries"] if entry["edge_type"] is None
     )
@@ -641,7 +705,7 @@ def validate_artifacts(artifacts: dict[str, bytes]) -> None:
     )
     if edge_counts != Counter({key: 1 for key in EDGE_TYPES}):
         raise ValueError("edge composition must contain one of each required edge type")
-    if len(truths) != 60 or {row["team_id"] for row in truths} != {
+    if len(truths) != EXPECTED_TEAM_COUNT or {row["team_id"] for row in truths} != {
         team["team_id"] for team in teams
     }:
         raise ValueError("ground truth teams do not match dataset")

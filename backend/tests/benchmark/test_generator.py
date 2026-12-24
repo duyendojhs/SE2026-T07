@@ -14,6 +14,7 @@ import pytest
 from app.benchmark.generator import (
     ARCHETYPES,
     EDGE_TYPES,
+    EXPECTED_TEAM_COUNT,
     MASTER_SEED,
     _reject_forbidden,
     build_artifacts,
@@ -28,14 +29,14 @@ def test_composition_and_scenario_labels() -> None:
     manifest = json.loads(artifacts["manifest.json"])
     teams = [json.loads(line) for line in artifacts["teams.jsonl"].splitlines()]
     truths = [json.loads(line) for line in artifacts["ground_truth.jsonl"].splitlines()]
-    assert len(teams) == 60
+    assert len(teams) == EXPECTED_TEAM_COUNT
     assert Counter(
         row["archetype"] for row in manifest["team_entries"] if row["edge_type"] is None
     ) == Counter({name: 8 for name, _ in ARCHETYPES})
     assert Counter(
         row["edge_type"] for row in manifest["team_entries"] if row["edge_type"]
     ) == Counter({name: 1 for name in EDGE_TYPES})
-    assert len({team["team_id"] for team in teams}) == 60
+    assert len({team["team_id"] for team in teams}) == EXPECTED_TEAM_COUNT
     labels = [label for truth in truths for label in truth["labels"]]
     for rule in (
         "stale_pr",
@@ -97,6 +98,12 @@ def test_composition_and_scenario_labels() -> None:
     assert team_label("edge-057", "review_latency") == "negative"
     assert team_label("edge-058", "review_latency") == "unobservable"
     assert team_label("edge-058", "review_concentration") == "unobservable"
+    assert team_label("edge-061", "review_latency") == "negative"
+    assert team_label("edge-061", "stale_pr") == "negative"
+    assert team_label("edge-062", "wip_limit") == "positive"
+    assert team_label("edge-063", "review_latency") == "positive"
+    assert team_label("edge-064", "review_concentration") == "positive"
+    assert team_label("edge-065", "wip_limit") == "negative"
 
 
 def test_same_seed_bytes_and_different_seed_variation(tmp_path: Path) -> None:
@@ -189,7 +196,7 @@ def test_ground_truth_independent_of_rule_engine() -> None:
 @pytest.mark.parametrize(
     "mutation,expected",
     [
-        ("team_count", "exactly 60"),
+        ("team_count", f"exactly {EXPECTED_TEAM_COUNT}"),
         ("duplicate_id", "duplicate entity id"),
         ("foreign_tenant", "tenant mismatch"),
         ("corrupt_file", "file integrity mismatch"),

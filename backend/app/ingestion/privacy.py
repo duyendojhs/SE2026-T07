@@ -20,6 +20,7 @@ from sqlalchemy import text
 from sqlmodel import Session, select
 
 from app.consents.service import (
+    CONSENT_VERSION,
     SCOPE_INGESTION,
     ingestion_authorization_state,
     lock_members_in_order,
@@ -369,6 +370,17 @@ def verify_runtime_marker_key_readiness(session: Session) -> dict[str, Any]:
     return report
 
 
+def is_bot_or_org_actor(actor: Any) -> bool:
+    """Return True for bot or organization accounts (out of scope for personal consent)."""
+    if not isinstance(actor, dict):
+        return False
+    actor_type = str(actor.get("type") or "").casefold()
+    if actor_type in ("bot", "organization"):
+        return True
+    login = actor.get("login")
+    return isinstance(login, str) and login.strip().lower().endswith("[bot]")
+
+
 def extract_github_user_id(user: Any) -> int | None:
     """Return a trustworthy positive integer GitHub user ID, or None."""
     if not isinstance(user, dict):
@@ -384,10 +396,12 @@ def withdrawn_github_ids(
     tenant_id: uuid.UUID,
     github_ids: set[int],
 ) -> set[int]:
-    """Lock tenant and matching members in order and return withdrawn IDs.
+    """Lock tenant and matching members in order and return unconsented IDs.
 
-    Must only be called outside network I/O. Preserves the global lock order:
-    ``Tenant (FOR NO KEY UPDATE) -> Member (FOR UPDATE, ascending id)``.
+    Returns every ID in ``github_ids`` that does not belong to a tenant member
+    holding an active ``ingestion`` consent grant (``withdrawn``, ``none``, or
+    non-member). Must only be called outside network I/O. Preserves the global
+    lock order: ``Tenant (FOR NO KEY UPDATE) -> Member (FOR UPDATE, ascending id)``.
     """
     if not github_ids:
         return set()
@@ -401,15 +415,15 @@ def withdrawn_github_ids(
         ).all()
     )
     if not matched:
-        return set()
+        return set(github_ids)
     locked_members = lock_members_in_order(
         session, [(tenant_id, member_id) for member_id, _gh_id in matched]
     )
-    withdrawn: set[int] = set()
+    allowed: set[int] = set()
     for member in locked_members:
-        if ingestion_authorization_state(session, tenant_id, member.id) == "withdrawn":
-            withdrawn.add(member.github_id)
-    return withdrawn
+        if ingestion_authorization_state(session, tenant_id, member.id) == "active":
+            allowed.add(member.github_id)
+    return set(github_ids) - allowed
 
 
 def _strip_nested_git_identity(commit: dict[str, Any], role: str) -> dict[str, Any]:
@@ -483,12 +497,15 @@ def redact_commit_author(payload: dict[str, Any]) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class WithdrawalActorFilter:
-    """Tenant-scoped snapshot of withdrawn identities for prospective filtering.
+    """Tenant-scoped snapshot of ingestion-consent authorization for filtering.
 
-    Valid positive integer GitHub IDs always take precedence over login strings
-    so external nonmembers or legitimately re-granted members reusing a login
-    are never redacted. Missing-ID login fallback uses only active tenant-scoped
-    HMAC markers and unpurged pending-withdrawal logins, never ``display_name``.
+    Requires an active ``ingestion`` consent grant (ADR-013 Option A) to retain
+    a human actor's GitHub login. Bots and organizations are out of scope and
+    never redacted. Valid positive integer GitHub IDs take precedence over login
+    strings. Missing-ID login fallback checks withdrawn markers/pending logins
+    first and allows only active-consent member logins (or active re-grant
+    markers when ``member.login`` is still an anonymized placeholder), never
+    ``display_name``.
     """
 
     tenant_id: uuid.UUID
@@ -496,22 +513,14 @@ class WithdrawalActorFilter:
     blocked_login_hmacs: frozenset[tuple[str, str]]
     key_ring: dict[str, bytes]
     pending_normalized_logins: frozenset[str]
+    allowed_github_ids: frozenset[int] = frozenset()
+    allowed_normalized_logins: frozenset[str] = frozenset()
+    allowed_login_hmacs: frozenset[tuple[str, str]] = frozenset()
 
-    def is_actor_withdrawn(self, actor: Any) -> bool:
-        """Return True if ``actor`` matches a withdrawn member prospectively."""
-        if not isinstance(actor, dict):
+    def _matches_hmac_set(self, norm_login: str, hmac_set: frozenset[tuple[str, str]]) -> bool:
+        if not hmac_set:
             return False
-        gh_id = extract_github_user_id(actor)
-        if gh_id is not None:
-            return gh_id in self.blocked_github_ids
-        norm_login = normalize_login_for_marker(actor.get("login"))
-        if norm_login is None:
-            return False
-        if norm_login in self.pending_normalized_logins:
-            return True
-        if not self.blocked_login_hmacs:
-            return False
-        active_key_ids = {key_id for key_id, _digest in self.blocked_login_hmacs}
+        active_key_ids = {key_id for key_id, _digest in hmac_set}
         computed_by_key: dict[str, str] = {}
         for key_id in active_key_ids:
             key_bytes = self.key_ring.get(key_id)
@@ -519,11 +528,29 @@ class WithdrawalActorFilter:
                 computed_by_key[key_id] = compute_login_marker_hmac(
                     key_bytes, self.tenant_id, norm_login
                 )
-        for key_id, stored_digest in self.blocked_login_hmacs:
+        for key_id, stored_digest in hmac_set:
             candidate = computed_by_key.get(key_id)
             if candidate is not None and hmac.compare_digest(candidate, stored_digest):
                 return True
         return False
+
+    def is_actor_withdrawn(self, actor: Any) -> bool:
+        """Return True if ``actor`` lacks active ingestion consent and must be redacted."""
+        if not isinstance(actor, dict) or is_bot_or_org_actor(actor):
+            return False
+        gh_id = extract_github_user_id(actor)
+        if gh_id is not None:
+            return gh_id not in self.allowed_github_ids
+        norm_login = normalize_login_for_marker(actor.get("login"))
+        if norm_login is None:
+            return False
+        if norm_login in self.pending_normalized_logins:
+            return True
+        if self._matches_hmac_set(norm_login, self.blocked_login_hmacs):
+            return True
+        if norm_login in self.allowed_normalized_logins:
+            return False
+        return not self._matches_hmac_set(norm_login, self.allowed_login_hmacs)
 
 
 def load_withdrawal_actor_filter(
@@ -586,9 +613,26 @@ def load_withdrawal_actor_filter(
             .distinct()
         ).all()
         member_ids.update(pending_ids)
+        active_consent_ids = session.exec(
+            select(Consent.member_id)
+            .where(
+                Consent.tenant_id == tenant_id,
+                Consent.scope_item == SCOPE_INGESTION,
+                Consent.consent_version == CONSENT_VERSION,
+                Consent.withdrawn_at == None,
+            )
+            .distinct()
+        ).all()
+        member_ids.update(active_consent_ids)
 
     if not member_ids:
-        return empty
+        return WithdrawalActorFilter(
+            tenant_id=tenant_id,
+            blocked_github_ids=frozenset(github_ids),
+            blocked_login_hmacs=frozenset(),
+            key_ring={},
+            pending_normalized_logins=frozenset(),
+        )
 
     locked_members = lock_members_in_order(
         session, [(tenant_id, member_id) for member_id in member_ids]
@@ -597,41 +641,60 @@ def load_withdrawal_actor_filter(
         member.id: ingestion_authorization_state(session, tenant_id, member.id)
         for member in locked_members
     }
-    blocked_gh_ids = frozenset(
+    allowed_gh_ids = frozenset(
         member.github_id
         for member in locked_members
-        if member.github_id in github_ids and states[member.id] == "withdrawn"
+        if member.github_id in github_ids and states[member.id] == "active"
     )
+    blocked_gh_ids = frozenset(gh_id for gh_id in github_ids if gh_id not in allowed_gh_ids)
     pending_logins: set[str] = set()
+    allowed_logins: set[str] = set()
     blocked_hmacs: set[tuple[str, str]] = set()
+    allowed_hmacs: set[tuple[str, str]] = set()
     ring: dict[str, bytes] = {}
     if include_login_fallback:
         for member in locked_members:
-            if states[member.id] == "withdrawn":
-                norm = normalize_login_for_marker(member.login)
-                if norm is not None:
-                    pending_logins.add(norm)
+            state = states[member.id]
+            norm = normalize_login_for_marker(member.login)
+            if norm is None:
+                continue
+            if state == "withdrawn":
+                pending_logins.add(norm)
+            elif state == "active":
+                allowed_logins.add(norm)
         withdrawn_markers = [
             row for row in active_markers if states.get(row.member_id) == "withdrawn"
         ]
-        if withdrawn_markers:
+        regranted_markers = [row for row in active_markers if states.get(row.member_id) == "active"]
+        if withdrawn_markers or regranted_markers:
             parsed_ring, fps, errors = _parse_marker_key_ring()
-            if errors:
-                raise WithdrawalMarkerKeyError(
-                    "withdrawal marker key ring configuration is invalid"
-                )
-            for row in withdrawn_markers:
-                if (
-                    row.key_id not in parsed_ring
-                    or row.key_id not in fps
-                    or row.key_fingerprint is None
-                    or not hmac.compare_digest(fps[row.key_id], row.key_fingerprint)
-                ):
+            if withdrawn_markers:
+                if errors:
                     raise WithdrawalMarkerKeyError(
-                        "withdrawal marker key unavailable or mismatched for active marker"
+                        "withdrawal marker key ring configuration is invalid"
                     )
-                blocked_hmacs.add((row.key_id, row.login_hmac))
-            ring = parsed_ring
+                for row in withdrawn_markers:
+                    if (
+                        row.key_id not in parsed_ring
+                        or row.key_id not in fps
+                        or row.key_fingerprint is None
+                        or not hmac.compare_digest(fps[row.key_id], row.key_fingerprint)
+                    ):
+                        raise WithdrawalMarkerKeyError(
+                            "withdrawal marker key unavailable or mismatched for active marker"
+                        )
+                    blocked_hmacs.add((row.key_id, row.login_hmac))
+                ring = parsed_ring
+            if regranted_markers and not errors:
+                for row in regranted_markers:
+                    if (
+                        row.key_id in parsed_ring
+                        and row.key_id in fps
+                        and row.key_fingerprint is not None
+                        and hmac.compare_digest(fps[row.key_id], row.key_fingerprint)
+                    ):
+                        allowed_hmacs.add((row.key_id, row.login_hmac))
+                        ring = parsed_ring
 
     return WithdrawalActorFilter(
         tenant_id=tenant_id,
@@ -639,6 +702,9 @@ def load_withdrawal_actor_filter(
         blocked_login_hmacs=frozenset(blocked_hmacs),
         key_ring=ring,
         pending_normalized_logins=frozenset(pending_logins),
+        allowed_github_ids=allowed_gh_ids,
+        allowed_normalized_logins=frozenset(allowed_logins),
+        allowed_login_hmacs=frozenset(allowed_hmacs),
     )
 
 
@@ -782,7 +848,7 @@ def collect_webhook_actors(payload: dict[str, Any]) -> tuple[set[int], bool]:
 
     def _visit(actor: Any) -> None:
         nonlocal has_missing_id
-        if not isinstance(actor, dict):
+        if not isinstance(actor, dict) or is_bot_or_org_actor(actor):
             return
         gh_id = extract_github_user_id(actor)
         if gh_id is not None:
