@@ -555,6 +555,12 @@ def test_webhook_intake_id_precedence_and_tenant_isolation(
 ) -> None:
     t1, _r1, alice1, _bob1 = _seed(session, slug="wh-iso-t1", install_id=8701, repo_gh_id=8801)
     _t2, _r2, _alice2, _bob2 = _seed(session, slug="wh-iso-t2", install_id=8702, repo_gh_id=8802)
+    other_alice = Member(
+        tenant_id=t1.id, github_id=9100, login="alice-alt", role="member", active=True
+    )
+    session.add(other_alice)
+    session.flush()
+    grant_consent(session, t1.id, other_alice.id, "ingestion")
     withdraw_consent(session, t1.id, alice1.id, "ingestion")
     session.commit()
     assert (
