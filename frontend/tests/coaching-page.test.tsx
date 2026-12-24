@@ -124,6 +124,45 @@ describe("coaching page", () => {
     expect(within(historical).getAllByRole("listitem")).toHaveLength(1);
   });
 
+  it.each([
+    ["2026-12-24T03:00:00Z", true],
+    ["2027-01-05T03:00:00Z", false],
+  ])("labels a measured effect at %s as provisional: %s", async (now, open) => {
+    vi.setSystemTime(new Date(now));
+    const planned_at = "2026-12-14T03:00:00+00:00";
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/agreements/metrics": () => ({ body: [] }),
+      "GET /api/v1/tenants/acme/agreements": () => ({ body: [] }),
+      "GET /api/v1/tenants/acme/interventions": () => ({
+        body: [{ ...INITIAL_INTERVENTIONS[0], planned_at }],
+      }),
+      "GET /api/v1/tenants/acme/interventions/int-1/effect": () => ({
+        body: {
+          intervention_id: "int-1",
+          planned_at,
+          window_days: 21,
+          min_n: 5,
+          status: "measured",
+          baseline: { n: 6, median_cycle_hours: 41.2 },
+          post: { n: 5, median_cycle_hours: 12 },
+          delta_median_hours: -29.2,
+        },
+      }),
+    });
+    const user = userEvent.setup();
+    render(<CoachingPage />);
+
+    await user.click(
+      await screen.findByRole("button", { name: "Check 21-day effect" }),
+    );
+    expect(await screen.findByText(/-29\.2 h/)).toBeVisible();
+    expect(
+      screen.queryByText("Provisional: the 21-day window ends 2027-01-04.") !==
+        null,
+    ).toBe(open);
+  });
+
   it("uses the local calendar date shortly after midnight", async () => {
     // 02:00 on 25 December in Vietnam, still 24 December in UTC.
     vi.setSystemTime(new Date("2026-12-24T19:00:00Z"));

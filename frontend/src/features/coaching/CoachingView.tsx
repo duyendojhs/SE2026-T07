@@ -75,8 +75,8 @@ function EffectSummary({
   if (effect.status === "not_scheduled") {
     return (
       <p className="muted mt-2 text-sm" data-testid="effect-result">
-        Not scheduled: add a planned date to compare the {effect.window_days}
-        -day before/after cycle-time windows.
+        Not scheduled. Record a new intervention with a planned date to compare
+        the {effect.window_days}-day before/after windows.
       </p>
     );
   }
@@ -90,6 +90,10 @@ function EffectSummary({
   }
   const delta = effect.delta_median_hours ?? 0;
   const signedDelta = `${delta > 0 ? "+" : ""}${delta.toFixed(1)} h`;
+  // The backend reports "measured" as soon as both sides have enough PRs.
+  const windowEnd = effect.planned_at
+    ? new Date(Date.parse(effect.planned_at) + effect.window_days * 86_400_000)
+    : null;
   return (
     <div
       className="mt-2 rounded bg-slate-50 px-3 py-2 text-sm"
@@ -105,6 +109,12 @@ function EffectSummary({
         Delta:{" "}
         <span className="font-semibold text-slate-900">{signedDelta}</span>
       </p>
+      {windowEnd && Date.now() < windowEnd.getTime() ? (
+        <p className="mt-1 text-amber-900">
+          Provisional: the {effect.window_days}-day window ends{" "}
+          {localIsoDate(windowEnd)}.
+        </p>
+      ) : null}
     </div>
   );
 }
