@@ -1,9 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type RefObject,
+} from "react";
 import { apiGet, apiPost, ApiError } from "@/shared/api/http";
-import { useApi } from "@/shared/api/useApi";
+import { useApi, type ApiState } from "@/shared/api/useApi";
 import type {
   AgreementItem,
   AgreementMetricOption,
@@ -58,6 +64,52 @@ function localTimestamp(value: string): string {
     minute: "2-digit",
     timeZoneName: "short",
   }).format(new Date(value));
+}
+
+// Retry unmounts its own button; put focus somewhere sensible when it settles.
+function useRetry(
+  { loading, error, reload }: ApiState<unknown>,
+  successRef: RefObject<HTMLElement>,
+): { retryRef: RefObject<HTMLButtonElement>; retry: () => void } {
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const pendingRef = useRef(false);
+  useEffect(() => {
+    if (!pendingRef.current || loading) return;
+    pendingRef.current = false;
+    if (document.activeElement !== document.body) return;
+    (error ? retryRef.current : successRef.current)?.focus();
+  }, [loading, error, successRef]);
+  function retry(): void {
+    pendingRef.current = true;
+    reload();
+  }
+  return { retryRef, retry };
+}
+
+function LoadError({
+  message,
+  buttonRef,
+  onRetry,
+}: {
+  message: string;
+  buttonRef: RefObject<HTMLButtonElement>;
+  onRetry: () => void;
+}): React.JSX.Element {
+  return (
+    <div className="mt-4">
+      <p role="alert" className="text-sm text-red-700">
+        {message}
+      </p>
+      <button
+        ref={buttonRef}
+        type="button"
+        onClick={onRetry}
+        className="mt-2 rounded border border-[#7c8aa0] px-3 py-1.5 text-sm font-medium"
+      >
+        Retry
+      </button>
+    </div>
+  );
 }
 
 function EnforcedBadge({
@@ -187,6 +239,17 @@ function AgreementsSection({
     `/api/v1/tenants/${slug}/agreements/metrics`,
   );
 
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const metricRef = useRef<HTMLSelectElement>(null);
+  const { retryRef: listRetryRef, retry: retryList } = useRetry(
+    agreementsApi,
+    headingRef,
+  );
+  const { retryRef: metricsRetryRef, retry: retryMetrics } = useRetry(
+    metricsApi,
+    metricRef,
+  );
+
   const [name, setName] = useState("");
   const [selectedMetric, setSelectedMetric] = useState("");
   const [customMetricKey, setCustomMetricKey] = useState("");
@@ -204,6 +267,8 @@ function AgreementsSection({
     (item) => item.metric_key === effectiveSelection,
   );
   const isCustom = effectiveSelection === CUSTOM_METRIC_VALUE;
+  // Until the catalog answers, only a metric the user already chose is shown.
+  const showCustomKey = isCustom && !(metricsApi.loading && !selectedMetric);
 
   function handleMetricChange(nextKey: string): void {
     setSelectedMetric(nextKey);
@@ -216,6 +281,10 @@ function AgreementsSection({
 
   async function handleSubmit(event: FormEvent): Promise<void> {
     event.preventDefault();
+    if (metricsApi.loading && !selectedMetric) {
+      setSubmitError("The metric list is still loading.");
+      return;
+    }
     const metricKey = isCustom ? customMetricKey.trim() : effectiveSelection;
     const parsedTarget = Number(target);
     if (!name.trim() || !metricKey || Number.isNaN(parsedTarget)) {
@@ -253,7 +322,9 @@ function AgreementsSection({
 
   return (
     <Panel>
-      <h2 className="text-xl font-semibold">Working agreements</h2>
+      <h2 ref={headingRef} tabIndex={-1} className="text-xl font-semibold">
+        Working agreements
+      </h2>
       <p className="muted mt-1 text-sm">
         Team-level metric targets, versioned by active date window.
       </p>
@@ -261,6 +332,10 @@ function AgreementsSection({
       {isOwner ? (
         <form
           onSubmit={handleSubmit}
+          onChange={() => {
+            // A later successful retry must not switch what is being filled in.
+            if (metricsApi.error) setSelectedMetric(CUSTOM_METRIC_VALUE);
+          }}
           className="mt-4 space-y-3 rounded border border-[var(--border)] bg-slate-50 p-4"
           aria-label="Create working agreement"
         >
@@ -277,26 +352,39 @@ function AgreementsSection({
                 className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
               />
             </label>
-            <label className="block text-sm">
-              <span className="font-medium">Metric</span>
-              <select
-                value={effectiveSelection}
-                onChange={(e) => handleMetricChange(e.target.value)}
-                className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
-              >
-                {catalog.map((item) => (
-                  <option key={item.metric_key} value={item.metric_key}>
-                    {item.label} ({item.unit})
+            {metricsApi.loading ? (
+              <p role="status" className="muted self-end py-2 text-sm">
+                Loading metrics…
+              </p>
+            ) : metricsApi.error ? (
+              <LoadError
+                message="Could not load the metric list."
+                buttonRef={metricsRetryRef}
+                onRetry={retryMetrics}
+              />
+            ) : (
+              <label className="block text-sm">
+                <span className="font-medium">Metric</span>
+                <select
+                  ref={metricRef}
+                  value={effectiveSelection}
+                  onChange={(e) => handleMetricChange(e.target.value)}
+                  className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
+                >
+                  {catalog.map((item) => (
+                    <option key={item.metric_key} value={item.metric_key}>
+                      {item.label} ({item.unit})
+                    </option>
+                  ))}
+                  <option value={CUSTOM_METRIC_VALUE}>
+                    Custom metric key (recorded only)
                   </option>
-                ))}
-                <option value={CUSTOM_METRIC_VALUE}>
-                  Custom metric key (recorded only)
-                </option>
-              </select>
-            </label>
+                </select>
+              </label>
+            )}
           </div>
 
-          {isCustom ? (
+          {showCustomKey ? (
             <label className="block text-sm">
               <span className="font-medium">Custom metric key</span>
               <input
@@ -385,9 +473,11 @@ function AgreementsSection({
           Loading agreements…
         </p>
       ) : agreementsApi.error ? (
-        <p role="alert" className="mt-4 text-sm text-red-700">
-          {agreementsApi.error}
-        </p>
+        <LoadError
+          message="Could not load working agreements."
+          buttonRef={listRetryRef}
+          onRetry={retryList}
+        />
       ) : agreements.length === 0 ? (
         <p className="muted mt-4 text-sm">
           No working agreements recorded yet.
@@ -439,6 +529,9 @@ function InterventionsSection({
   const interventionsApi = useApi<InterventionItem[]>(
     `/api/v1/tenants/${slug}/interventions`,
   );
+
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const { retryRef, retry } = useRetry(interventionsApi, headingRef);
 
   const [action, setAction] = useState("");
   const [findingId, setFindingId] = useState("");
@@ -507,7 +600,9 @@ function InterventionsSection({
 
   return (
     <Panel>
-      <h2 className="text-xl font-semibold">Intervention ledger</h2>
+      <h2 ref={headingRef} tabIndex={-1} className="text-xl font-semibold">
+        Intervention ledger
+      </h2>
       <p className="muted mt-1 text-sm">
         Record team experiments and check 21-day before/after median cycle time.
       </p>
@@ -587,9 +682,11 @@ function InterventionsSection({
           Loading interventions…
         </p>
       ) : interventionsApi.error ? (
-        <p role="alert" className="mt-4 text-sm text-red-700">
-          {interventionsApi.error}
-        </p>
+        <LoadError
+          message="Could not load interventions."
+          buttonRef={retryRef}
+          onRetry={retry}
+        />
       ) : interventions.length === 0 ? (
         <p className="muted mt-4 text-sm">No interventions recorded yet.</p>
       ) : (

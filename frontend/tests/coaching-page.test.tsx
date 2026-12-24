@@ -102,6 +102,89 @@ const INITIAL_INTERVENTIONS = [
 ];
 
 describe("coaching page", () => {
+  it("offers Retry when a list fails and keeps focus", async () => {
+    let attempts = 0;
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/agreements/metrics": () => ({
+        body: METRICS_CATALOG,
+      }),
+      "GET /api/v1/tenants/acme/agreements": () =>
+        ++attempts < 3 ? { status: 500, body: {} } : { body: [] },
+      "GET /api/v1/tenants/acme/interventions": () => ({
+        status: 500,
+        body: {},
+      }),
+    });
+    const user = userEvent.setup();
+    render(<CoachingPage />);
+
+    await screen.findByText("Could not load interventions.");
+    const retry = () =>
+      within(
+        screen.getByText("Could not load working agreements.").parentElement!,
+      ).getByRole("button", { name: "Retry" });
+    await screen.findByText("Could not load working agreements.");
+    retry().focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(attempts).toBe(2));
+    await waitFor(() => expect(retry()).toHaveFocus());
+
+    await user.keyboard("{Enter}");
+    await screen.findByText("No working agreements recorded yet.");
+    expect(
+      screen.getByRole("heading", { name: "Working agreements" }),
+    ).toHaveFocus();
+  });
+
+  it("keeps a typed custom metric when the metric list is retried", async () => {
+    let attempts = 0;
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/agreements/metrics": () =>
+        ++attempts === 1
+          ? { status: 500, body: {} }
+          : { body: METRICS_CATALOG },
+      "GET /api/v1/tenants/acme/agreements": () => ({ body: [] }),
+      "GET /api/v1/tenants/acme/interventions": () => ({ body: [] }),
+    });
+    const user = userEvent.setup();
+    render(<CoachingPage />);
+
+    await screen.findByText("Could not load the metric list.");
+    expect(
+      screen.getByText("Recorded only, not auto-evaluated."),
+    ).toBeVisible();
+    await user.type(screen.getByLabelText(/^Custom metric key/), "docs_days");
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    const select = await screen.findByLabelText("Metric");
+    expect(select).toHaveValue("__custom__");
+    expect(select).toHaveFocus();
+    expect(screen.getByLabelText(/^Custom metric key/)).toHaveValue(
+      "docs_days",
+    );
+  });
+
+  it("shows no metric field while the metric list loads", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/agreements": () => ({ body: [] }),
+      "GET /api/v1/tenants/acme/interventions": () => ({ body: [] }),
+    });
+    const fetch = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith("/agreements/metrics")
+        ? new Promise<Response>(() => {})
+        : fetch(input, init),
+    );
+    render(<CoachingPage />);
+
+    expect(await screen.findByText("Loading metrics…")).toBeVisible();
+    expect(screen.queryByLabelText("Metric")).toBeNull();
+    expect(screen.queryByLabelText(/^Custom metric key/)).toBeNull();
+  });
+
   it("groups agreements by today's date, not by having an end date", async () => {
     const rule = INITIAL_AGREEMENTS[0];
     stubCoaching([
