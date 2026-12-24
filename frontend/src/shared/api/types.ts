@@ -88,9 +88,7 @@ export interface CollaborationNode {
 }
 
 export type CollaborationEdgeKind =
-  | "review"
-  | "authored_in_module"
-  | "co_change";
+  "review" | "authored_in_module" | "co_change";
 
 export interface CollaborationEdge {
   source: string;
