@@ -147,6 +147,11 @@ describe("transparency page", () => {
     const note = screen.getByText(/SHA-256 hashes/);
     expect(note).toHaveTextContent("The application only adds audit entries");
     expect(note).not.toHaveTextContent("append-only");
+    // The page description must not promise it either.
+    expect(screen.getByText(/inspect recent audit actions/)).toHaveTextContent(
+      "Check the audit hash chain and inspect recent audit actions.",
+    );
+    expect(document.body).not.toHaveTextContent("append-only");
   });
 
   it.each([
