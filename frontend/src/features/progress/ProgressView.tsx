@@ -137,6 +137,19 @@ function ForecastCard({
   );
 }
 
+function describeScopeChange(scope: MetricKpi): string {
+  const count = scope.value ?? 0;
+  const days = metaNumber(scope, "window_days");
+  const subject =
+    count === 0
+      ? "No issues were"
+      : count === 1
+        ? "1 issue was"
+        : `${formatNumber(count)} issues were`;
+  const period = days === null ? "" : ` in the last ${days} days`;
+  return `${subject} assigned to a milestone${period}.`;
+}
+
 function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
   const { data, error, loading, reload } = useApi<ProgressPayload>(
     `/api/v1/tenants/${slug}/progress`,
@@ -371,11 +384,13 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
             scope change cannot be computed.
           </p>
         ) : (
-          <p className="mt-3">
-            <strong>{formatNumber(scope.value)}</strong>{" "}
-            {scope.unit ? <span className="muted">({scope.unit})</span> : null}{" "}
-            <span className="muted">n = {scope.n}</span>
-          </p>
+          <>
+            <p className="mt-3">{describeScopeChange(scope)}</p>
+            <p className="muted mt-1 text-sm">
+              n = {scope.n} {scope.n === 1 ? "issue" : "issues"} with a recorded
+              assignment time
+            </p>
+          </>
         )}
       </Panel>
     </div>

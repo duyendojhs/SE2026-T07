@@ -426,7 +426,12 @@ describe("progress page", () => {
     const scopeSection = screen
       .getByRole("heading", { name: "Scope change" })
       .closest("section")!;
-    expect(scopeSection).toHaveTextContent("8 (issues) n = 8");
+    expect(scopeSection).toHaveTextContent(
+      "8 issues were assigned to a milestone in the last 7 days.",
+    );
+    expect(scopeSection).toHaveTextContent(
+      "n = 8 issues with a recorded assignment time",
+    );
     const table = screen.getByTestId("weekly-progress-table");
     expect(table).toHaveAccessibleDescription(TABLE_NOTE);
     expect(
@@ -744,5 +749,32 @@ describe("progress forecasts without a finish estimate", () => {
 
     expect(item).toHaveTextContent("All issues in this milestone are closed.");
     expect(item).not.toHaveTextContent(/weeks|probability|%|Weak signal/);
+  });
+});
+
+describe("progress scope change wording", () => {
+  it.each([
+    [
+      0,
+      { window_days: 7 },
+      "No issues were assigned to a milestone in the last 7 days.",
+    ],
+    [
+      1,
+      { window_days: 14 },
+      "1 issue was assigned to a milestone in the last 14 days.",
+    ],
+    [2, {}, "2 issues were assigned to a milestone."],
+  ])("describes %i with %o", async (value, meta, sentence) => {
+    renderProgress({
+      ...backendPopulatedPayload,
+      scope_change: {
+        ...backendPopulatedPayload.scope_change,
+        value,
+        meta: { ...meta, status: "known" },
+      },
+    });
+
+    expect(await screen.findByText(sentence)).toBeVisible();
   });
 });
