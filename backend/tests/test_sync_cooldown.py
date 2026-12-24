@@ -34,10 +34,20 @@ def _sync(client: TestClient, repo: Repository):
     return client.post(f"/api/v1/tenants/{SLUG}/repos/{repo.id}/sync")
 
 
-def test_sync_rejects_concurrent_run_with_409(client: TestClient, session: Session) -> None:
-    repo = _repo(session, sync_status="syncing")
+def test_sync_rejects_persisted_syncing_state_with_409(
+    client: TestClient, session: Session
+) -> None:
+    # A stale last-sync timestamp cannot prove the in-flight sync is stale:
+    # this schema does not persist when the current run started.
+    repo = _repo(
+        session,
+        sync_status="syncing",
+        last_synced_at=datetime.now(UTC) - timedelta(days=30),
+    )
     _login(client)
-    assert _sync(client, repo).status_code == 409
+    response = _sync(client, repo)
+    assert response.status_code == 409
+    assert response.json() == {"detail": "sync already in progress"}
 
 
 @pytest.mark.parametrize("aware", [True, False])
