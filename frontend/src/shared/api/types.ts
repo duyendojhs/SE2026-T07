@@ -203,3 +203,87 @@ export interface PulseAggregatePayload {
   suppressed: boolean;
   questions: Record<PulseQuestionKey, PulseQuestionAggregate>;
 }
+
+export interface SimulatorMetricDistribution {
+  median: number | null;
+  p025: number | null;
+  p975: number | null;
+  n: number;
+}
+
+export interface SimulatorMetricSummary {
+  baseline: SimulatorMetricDistribution;
+  scenario: SimulatorMetricDistribution;
+  paired_delta: SimulatorMetricDistribution;
+  interval_kind: "conditional_simulation";
+  calibrated_prediction_interval: false;
+}
+
+export interface SimulatorScenarioAvailable {
+  status: "available";
+  simulator_version: string;
+  scenario_definition: string;
+  calibration: {
+    mode: "synthetic";
+    source: string;
+    fit_n: number;
+    future_data_excluded: boolean;
+  };
+  seed: number;
+  replications: number;
+  pairing: string;
+  metrics: Record<string, SimulatorMetricSummary>;
+  counts: Record<string, number>;
+  limitations: string[];
+  disclosures: {
+    hypothetical_not_prediction: boolean;
+    reviewer_capacity_not_modelled: boolean;
+    causal_effect_not_established: boolean;
+    conditional_interval_not_calibrated: boolean;
+    method_c_v3_empirical_coverage: number;
+    predictive_coverage_research_gate_passed: boolean;
+  };
+}
+
+export interface SimulatorScenarioUnavailable {
+  status: "unavailable";
+  reason: string;
+  message: string;
+  synthetic_backtest_available: boolean;
+  limitations: string[];
+  disclosures: {
+    hypothetical_not_prediction: boolean;
+    method_c_v3_empirical_coverage: number;
+    predictive_coverage_research_gate_passed: boolean;
+  };
+}
+
+export type SimulatorScenarioResult =
+  | SimulatorScenarioAvailable
+  | SimulatorScenarioUnavailable;
+
+export interface SimulatorBacktestResult {
+  status: "available";
+  fixture_id: string;
+  holdout: {
+    evaluation_unit: string;
+    sample_n: number;
+    metric_results: Record<
+      string,
+      {
+        errors: {
+          mae: number | null;
+          mape_pct: number | null;
+          zero_actual_n: number;
+        } | null;
+        actual: number[];
+        predicted_median: number | null;
+        evaluation_sample_n: number;
+      }
+    >;
+    future_data_excluded: boolean;
+    zero_actuals_excluded_from_mape: boolean;
+  };
+  conditional_interval: string;
+  limitations: string[];
+}

@@ -2,6 +2,11 @@
 
 import { useRef, useState } from "react";
 import { apiPost } from "@/shared/api/http";
+import type {
+  SimulatorBacktestResult,
+  SimulatorMetricSummary,
+  SimulatorScenarioResult,
+} from "@/shared/api/types";
 import { useApi } from "@/shared/api/useApi";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
@@ -10,53 +15,6 @@ interface Repository {
   id: string;
   full_name: string;
 }
-interface MetricSummary {
-  baseline: {
-    median: number | null;
-    p025: number | null;
-    p975: number | null;
-    n: number;
-  };
-  scenario: {
-    median: number | null;
-    p025: number | null;
-    p975: number | null;
-    n: number;
-  };
-  paired_delta: {
-    median: number | null;
-    p025: number | null;
-    p975: number | null;
-    n: number;
-  };
-  interval_kind: string;
-  calibrated_prediction_interval: boolean;
-}
-interface ScenarioResult {
-  status: "available" | "unavailable";
-  reason?: string;
-  message?: string;
-  metrics?: Record<string, MetricSummary>;
-  counts?: Record<string, number>;
-  limitations?: string[];
-}
-interface BacktestResult {
-  status: string;
-  holdout?: {
-    metric_results?: Record<
-      string,
-      {
-        errors: {
-          mae: number | null;
-          mape_pct: number | null;
-          zero_actual_n: number;
-        } | null;
-        evaluation_sample_n: number;
-      }
-    >;
-  };
-}
-
 const METRIC_LABELS: Record<string, string> = {
   weekly_pr_throughput_mean: "Weekly merged PR throughput",
   work_in_progress_mean: "Weekly work in progress",
@@ -70,7 +28,7 @@ function ComparisonChart({
   metric,
 }: {
   label: string;
-  metric: MetricSummary;
+  metric: SimulatorMetricSummary;
 }): React.JSX.Element {
   const values = [
     metric.baseline.p025,
@@ -144,10 +102,12 @@ function SimulatorWorkspace({ slug }: { slug: string }): React.JSX.Element {
   const [calibrationMode, setCalibrationMode] = useState<
     "synthetic" | "historical"
   >("synthetic");
-  const [result, setResult] = useState<ScenarioResult | null>(null);
+  const [result, setResult] = useState<SimulatorScenarioResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [backtest, setBacktest] = useState<BacktestResult | null>(null);
+  const [backtest, setBacktest] = useState<SimulatorBacktestResult | null>(
+    null,
+  );
   const [backtestError, setBacktestError] = useState<string | null>(null);
   const [backtestLoading, setBacktestLoading] = useState(false);
   const requestSequence = useRef(0);
@@ -184,7 +144,7 @@ function SimulatorWorkspace({ slug }: { slug: string }): React.JSX.Element {
     setError(null);
     setResult(null);
     try {
-      const value = await apiPost<ScenarioResult>(
+      const value = await apiPost<SimulatorScenarioResult>(
         `/api/v1/tenants/${slug}/simulator/scenario-runs`,
         {
           repository_id: repositoryId,
@@ -223,7 +183,7 @@ function SimulatorWorkspace({ slug }: { slug: string }): React.JSX.Element {
     setBacktestError(null);
     setBacktest(null);
     try {
-      const value = await apiPost<BacktestResult>(
+      const value = await apiPost<SimulatorBacktestResult>(
         `/api/v1/tenants/${slug}/simulator/backtests`,
         {
           fixture_id: "synthetic-known-outcomes-v1",

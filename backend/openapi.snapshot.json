@@ -41,6 +41,35 @@
         "title": "AgreementCreate",
         "type": "object"
       },
+      "BacktestRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "fixture_id": {
+            "const": "synthetic-known-outcomes-v1",
+            "title": "Fixture Id",
+            "type": "string"
+          },
+          "replications": {
+            "default": 100,
+            "maximum": 500.0,
+            "minimum": 10.0,
+            "title": "Replications",
+            "type": "integer"
+          },
+          "seed": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Seed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fixture_id",
+          "seed"
+        ],
+        "title": "BacktestRequest",
+        "type": "object"
+      },
       "ConsentRequest": {
         "properties": {
           "scope": {
@@ -172,6 +201,51 @@
           "question"
         ],
         "title": "QARequest",
+        "type": "object"
+      },
+      "ScenarioRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "calibration_mode": {
+            "default": "synthetic",
+            "enum": [
+              "synthetic",
+              "historical"
+            ],
+            "title": "Calibration Mode",
+            "type": "string"
+          },
+          "replications": {
+            "default": 100,
+            "maximum": 500.0,
+            "minimum": 10.0,
+            "title": "Replications",
+            "type": "integer"
+          },
+          "repository_id": {
+            "format": "uuid",
+            "title": "Repository Id",
+            "type": "string"
+          },
+          "seed": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Seed",
+            "type": "integer"
+          },
+          "weeks": {
+            "default": 8,
+            "maximum": 12.0,
+            "minimum": 2.0,
+            "title": "Weeks",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "repository_id",
+          "seed"
+        ],
+        "title": "ScenarioRequest",
         "type": "object"
       },
       "ValidationError": {
@@ -1863,6 +1937,114 @@
         "summary": "Sync Repo",
         "tags": [
           "tenants"
+        ]
+      }
+    },
+    "/api/v1/tenants/{slug}/simulator/backtests": {
+      "post": {
+        "operationId": "synthetic_backtest_api_v1_tenants__slug__simulator_backtests_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BacktestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Synthetic Backtest Api V1 Tenants  Slug  Simulator Backtests Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Synthetic Backtest",
+        "tags": [
+          "simulator"
+        ]
+      }
+    },
+    "/api/v1/tenants/{slug}/simulator/scenario-runs": {
+      "post": {
+        "operationId": "scenario_run_api_v1_tenants__slug__simulator_scenario_runs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScenarioRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Scenario Run Api V1 Tenants  Slug  Simulator Scenario Runs Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Scenario Run",
+        "tags": [
+          "simulator"
         ]
       }
     },
