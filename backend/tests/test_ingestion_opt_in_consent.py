@@ -6,12 +6,14 @@ import hashlib
 import hmac
 import json
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
+from app.auth.session import SessionData, create_session_token
 from app.consents.service import grant_consent, withdraw_consent
 from app.contributions.service import build_contribution_map, count_by_login
 from app.core.config import settings
@@ -19,6 +21,13 @@ from app.graph.service import build_graph
 from app.ingestion.backfill import BackfillService
 from app.ingestion.privacy import withdrawn_github_ids
 from app.ingestion.processor import process_raw_event
+from app.metrics.service import (
+    PrFact,
+    ReviewFact,
+    prs_awaiting_review,
+    review_concentration_hhi,
+    review_latency_hours,
+)
 from app.models import (
     Comment,
     Commit,
@@ -566,3 +575,105 @@ def test_webhook_intake_and_replay_enforce_active_ingestion_consent(
             .payload_json
         ).lower()
     )
+
+
+def test_unattributed_reviews_omitted_from_hhi_and_perception_gap_but_count_for_flow(
+    client: TestClient, session: Session
+) -> None:
+    now = datetime.now(UTC)
+    created = now - timedelta(hours=10)
+    reviewed_at = now - timedelta(hours=6)
+
+    # Metric-level: empty/blank reviewer_login (from Review.reviewer_login=None)
+    # must be omitted from review_concentration_hhi while still counting toward
+    # review_latency_hours and prs_awaiting_review.
+    pr_facts = [
+        PrFact(
+            number=1,
+            state="open",
+            is_draft=False,
+            created_at=created,
+            last_activity_at=reviewed_at,
+        )
+    ]
+    unattributed_reviews = [
+        ReviewFact(pr_number=1, reviewer_login="", submitted_at=reviewed_at),
+        ReviewFact(pr_number=1, reviewer_login="   ", submitted_at=reviewed_at),
+    ]
+    hhi_only_unattributed = review_concentration_hhi(unattributed_reviews, now)
+    assert hhi_only_unattributed.value is None
+    assert hhi_only_unattributed.n == 0
+    assert review_latency_hours(pr_facts, unattributed_reviews, now).value == pytest.approx(4.0)
+    assert prs_awaiting_review(pr_facts, unattributed_reviews, now).value == 0.0
+
+    mixed_reviews = [
+        *unattributed_reviews,
+        ReviewFact(pr_number=1, reviewer_login="alice", submitted_at=reviewed_at),
+        ReviewFact(pr_number=1, reviewer_login="bob", submitted_at=reviewed_at),
+    ]
+    hhi_mixed = review_concentration_hhi(mixed_reviews, now)
+    assert hhi_mixed.n == 2
+    assert hhi_mixed.value == pytest.approx(0.5)
+
+    # API-level: /pulse/perception-gap omits Review(reviewer_login=None) rows.
+    tenant, repo, consented, _never, _withdrawn = _seed_workspace(
+        session, slug="optin-gap", install_id=9601, repo_gh_id=9602
+    )
+    pr = PullRequest(
+        tenant_id=tenant.id,
+        repo_id=repo.id,
+        github_id=7001,
+        number=1,
+        title="PR 1",
+        state="merged",
+        author_login="consented-user",
+        created_at=created,
+        updated_at=reviewed_at,
+        merged_at=reviewed_at,
+    )
+    session.add(pr)
+    session.flush()
+    session.add_all(
+        [
+            Review(
+                tenant_id=tenant.id,
+                pr_id=pr.id,
+                github_id=8001,
+                reviewer_login=None,
+                state="APPROVED",
+                submitted_at=reviewed_at,
+            ),
+            Review(
+                tenant_id=tenant.id,
+                pr_id=pr.id,
+                github_id=8002,
+                reviewer_login=None,
+                state="COMMENTED",
+                submitted_at=reviewed_at,
+            ),
+            Review(
+                tenant_id=tenant.id,
+                pr_id=pr.id,
+                github_id=8003,
+                reviewer_login="consented-user",
+                state="APPROVED",
+                submitted_at=reviewed_at,
+            ),
+        ]
+    )
+    session.commit()
+
+    token = create_session_token(
+        SessionData(
+            github_id=consented.github_id,
+            login=consented.login,
+            tenant_slug=tenant.slug,
+            role="owner",
+        )
+    )
+    client.cookies.set(settings.session_cookie_name, token)
+    resp = client.get(f"/api/v1/tenants/{tenant.slug}/pulse/perception-gap")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["reviews_counted"] == 1
+    assert body["status"] == "insufficient_data"
