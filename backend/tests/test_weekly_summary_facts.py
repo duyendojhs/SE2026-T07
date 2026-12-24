@@ -2,7 +2,16 @@
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from app.ai import build_facts, build_prompt, validate_summary
+from app.ai.facts import CitedFact
+from app.ai.validator import (
+    NEGATIVE_PERSON_PHRASES,
+    extract_numbers,
+    is_refusal,
+    label_numbers,
+)
 from app.metrics import PrFact, team_snapshot
 
 AS_OF = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
@@ -100,4 +109,53 @@ def test_validator_rejects_negative_person_language() -> None:
 
 
 def test_validator_rejects_empty_summary() -> None:
-    assert validate_summary("", sample_facts()).ok is False
+    empty = validate_summary("", sample_facts())
+    whitespace = validate_summary("   \t\n  ", sample_facts())
+    assert empty.ok is False
+    assert empty.errors == ("empty summary",)
+    assert whitespace.ok is False
+    assert whitespace.errors == ("empty summary",)
+
+
+@pytest.mark.parametrize("phrase", NEGATIVE_PERSON_PHRASES)
+def test_validator_rejects_every_negative_person_phrase(phrase: str) -> None:
+    facts = sample_facts()
+    result = validate_summary(f"Team issue: {phrase.upper()} [{facts[0].fact_id}].", facts)
+    assert result.ok is False
+    assert result.errors == (f"negative person language: {phrase}",)
+
+
+def test_validator_refusal_and_empty_facts_allow_no_citation() -> None:
+    facts = sample_facts()
+    assert is_refusal("Not enough data for a summary.") is True
+    assert is_refusal("All clear.") is False
+    refusal = validate_summary("NOT ENOUGH DATA to summarize.", facts)
+    assert refusal.ok is True
+    assert refusal.errors == ()
+    assert refusal.cited_fact_ids == ()
+    no_facts = validate_summary("No activity recorded.", [])
+    assert no_facts.ok is True
+    assert no_facts.errors == ()
+
+
+def test_validator_citation_sorting_and_rounding() -> None:
+    fact = CitedFact(fact_id="F1", text="Metric is 1.23.", source="metric:m", numbers=(1.234,))
+    unknown = validate_summary("Bad [F9] and [F2].", [fact])
+    assert unknown.ok is False
+    assert unknown.errors == ("unknown citations: F2, F9",)
+    assert unknown.cited_fact_ids == ("F9", "F2")
+
+    grounded = validate_summary("Value 1.23 and extra 4.56 [F1].", [fact], allowed_numbers=[4.564])
+    assert grounded.ok is True
+    assert grounded.errors == ()
+    assert grounded.cited_fact_ids == ("F1",)
+
+    unsourced = validate_summary("Values 9.99 and 8.88 [F1].", [fact])
+    assert unsourced.ok is False
+    assert unsourced.errors == ("unsourced number: 9.99",)
+
+
+def test_validator_extract_and_label_numbers() -> None:
+    assert extract_numbers("Delta -3.456 and count 12") == {-3.46, 12.0}
+    assert label_numbers("Drop -5.5 units") == {-5.5, 5.5}
+    assert label_numbers("No digits here") == set()
