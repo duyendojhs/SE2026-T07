@@ -54,9 +54,7 @@ def _jsonl(content: bytes) -> list[dict[str, Any]]:
     return [json.loads(line) for line in content.splitlines()]
 
 
-def validate_rule_compatibility(
-    manifest: dict[str, Any], registry: RuleRegistry
-) -> None:
+def validate_rule_compatibility(manifest: dict[str, Any], registry: RuleRegistry) -> None:
     expected = manifest.get("rule_compatibility")
     current = {rule.id: rule.version for rule in registry.list()}
     if expected != current:
@@ -129,9 +127,7 @@ def _team_predictions(
         review_concentration_hhi(reviews, as_of),
     ]
     team_rules = [
-        rule
-        for rule in registry.list()
-        if rule.scope == "team" and rule.id not in _SPECIAL_RULES
+        rule for rule in registry.list() if rule.scope == "team" and rule.id not in _SPECIAL_RULES
     ]
     predictions: dict[tuple[str, str, str], int] = {}
     for team_finding in evaluate_rules(team_rules, build_facts(metrics)):
@@ -206,9 +202,7 @@ def _team_predictions(
     ):
         scope = str(review_payload["dedupe_key"]).rsplit(":pr-", 1)
         if len(scope) != 2 or not scope[1].isdigit():
-            raise ValueError(
-                f"review-depth finding has invalid PR scope: {review_payload}"
-            )
+            raise ValueError(f"review-depth finding has invalid PR scope: {review_payload}")
         pr = pr_by_number[int(scope[1])]
         _record_prediction(
             predictions,
@@ -260,7 +254,9 @@ def _score_rule(
     f1 = (
         2 * precision * recall / (precision + recall)
         if precision is not None and recall is not None and precision + recall
-        else 0.0 if precision is not None and recall is not None else None
+        else 0.0
+        if precision is not None and recall is not None
+        else None
     )
     false_positive_rate = fp / (fp + tn) if fp + tn else None
     return {
@@ -289,15 +285,12 @@ def evaluate_benchmark(
     registry: RuleRegistry | None = None,
     expected_seed: int | None = None,
 ) -> dict[str, Any]:
-    artifacts = {
-        name: (dataset_dir / name).read_bytes() for name in _ARTIFACT_NAMES
-    }
+    artifacts = {name: (dataset_dir / name).read_bytes() for name in _ARTIFACT_NAMES}
     validate_artifacts(artifacts)
     manifest = json.loads(artifacts["manifest.json"])
     if expected_seed is not None and manifest["master_seed"] != expected_seed:
         raise ValueError(
-            f"dataset seed mismatch: expected {expected_seed}, "
-            f"found {manifest['master_seed']}"
+            f"dataset seed mismatch: expected {expected_seed}, found {manifest['master_seed']}"
         )
     active_registry = registry or RuleRegistry.from_directory(_RULES_DIR)
     validate_rule_compatibility(manifest, active_registry)
@@ -312,8 +305,7 @@ def evaluate_benchmark(
 
     labels = [label for truth in ground_truth for label in truth["labels"]]
     label_keys = {
-        (label["rule_id"], label["evaluation_unit"], label["unit_id"])
-        for label in labels
+        (label["rule_id"], label["evaluation_unit"], label["unit_id"]) for label in labels
     }
     unknown_predictions = set(predictions) - label_keys
     if unknown_predictions:
@@ -382,9 +374,7 @@ def render_report(result: dict[str, Any]) -> str:
         ]
     )
     false_positives = [
-        (score, unit_id)
-        for score in result["rules"]
-        for unit_id in score["false_positives"]
+        (score, unit_id) for score in result["rules"] for unit_id in score["false_positives"]
     ]
     if false_positives:
         lines.extend(
@@ -395,9 +385,7 @@ def render_report(result: dict[str, Any]) -> str:
         lines.append("None.")
     lines.extend(["", "## False negatives", ""])
     false_negatives = [
-        (score, unit_id)
-        for score in result["rules"]
-        for unit_id in score["false_negatives"]
+        (score, unit_id) for score in result["rules"] for unit_id in score["false_negatives"]
     ]
     if false_negatives:
         lines.extend(

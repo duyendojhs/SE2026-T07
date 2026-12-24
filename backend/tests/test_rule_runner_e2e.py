@@ -10,6 +10,7 @@ from sqlmodel import Session, select
 import app.rules.runner as rule_runner
 from app.audit.service import AuditService
 from app.models import (
+    Agreement,
     AuditLog,
     Consent,
     Finding,
@@ -767,3 +768,55 @@ def test_legacy_deleted_destination_conflict_does_not_block_other_findings(
     assert ambiguous.dedupe_key == "review_too_fast@v1:team:pr-12"
     assert ambiguous.repo_id == repo_a.id
     assert ambiguous.status == "acknowledged"
+
+
+def test_active_agreement_overrides_rule_threshold_in_runner(session: Session) -> None:
+    tenant, _repo = _seed(session)
+    # _seed creates 3 open non-draft PRs (10, 12, 13): default wip_limit (>5) does not fire.
+    run_rules_for_tenant(session, tenant.id, as_of=AS_OF)
+    session.commit()
+    assert "wip_limit" not in _by_rule(session, tenant)
+
+    # Active agreement lowers wip_count target to 2 -> wip_limit fires with agreement source.
+    session.add(
+        Agreement(
+            tenant_id=tenant.id,
+            name="Low WIP limit",
+            metric_key="wip_count",
+            comparator="<=",
+            target=2.0,
+            active_from=AS_OF.date() - timedelta(days=5),
+            active_to=AS_OF.date() + timedelta(days=5),
+        )
+    )
+    # Expired agreement with lower target must be ignored.
+    session.add(
+        Agreement(
+            tenant_id=tenant.id,
+            name="Expired WIP limit",
+            metric_key="wip_count",
+            comparator="<=",
+            target=0.0,
+            active_from=AS_OF.date() - timedelta(days=30),
+            active_to=AS_OF.date() - timedelta(days=1),
+        )
+    )
+    # Non-rule-backed key must not affect rule evaluation.
+    session.add(
+        Agreement(
+            tenant_id=tenant.id,
+            name="Cycle target",
+            metric_key="target_cycle_hours",
+            comparator="<=",
+            target=12.0,
+            active_from=AS_OF.date() - timedelta(days=5),
+        )
+    )
+    session.commit()
+
+    run_rules_for_tenant(session, tenant.id, as_of=AS_OF)
+    session.commit()
+    wip_finding = _by_rule(session, tenant)["wip_limit"]
+    assert wip_finding.evidence_json["threshold_value"] == 2.0
+    assert wip_finding.evidence_json["threshold_source"] == "agreement"
+    assert wip_finding.priority_score == 90.0  # 85 base + (3/2 - 1)*10 = 90.0

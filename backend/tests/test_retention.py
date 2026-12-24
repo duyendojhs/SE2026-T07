@@ -57,7 +57,13 @@ def _seed(session: Session, slug: str) -> tuple[Tenant, Repository, Member]:
     return tenant, repo, member
 
 
-def _finding(tenant_id: uuid.UUID, repo_id: uuid.UUID, key: str, detected: datetime, deleted: datetime | None = None) -> Finding:
+def _finding(
+    tenant_id: uuid.UUID,
+    repo_id: uuid.UUID,
+    key: str,
+    detected: datetime,
+    deleted: datetime | None = None,
+) -> Finding:
     return Finding(
         tenant_id=tenant_id,
         repo_id=repo_id,
@@ -71,7 +77,9 @@ def _finding(tenant_id: uuid.UUID, repo_id: uuid.UUID, key: str, detected: datet
     )
 
 
-def _issue(tenant_id: uuid.UUID, repo_id: uuid.UUID, github_id: int, created: datetime, author: str | None) -> Issue:
+def _issue(
+    tenant_id: uuid.UUID, repo_id: uuid.UUID, github_id: int, created: datetime, author: str | None
+) -> Issue:
     return Issue(
         tenant_id=tenant_id,
         repo_id=repo_id,
@@ -88,32 +96,86 @@ def _issue(tenant_id: uuid.UUID, repo_id: uuid.UUID, github_id: int, created: da
 def test_run_retention_applies_every_rule_once(session: Session) -> None:
     tenant, repo, _member = _seed(session, "retention-test")
     old = NOW - timedelta(days=400)
-    session.add_all([
-        RawEvent(tenant_id=tenant.id, repo_id=repo.id, event_type="issues",
-                 payload_json={}, payload_hash="a" * 64, received_at=NOW - timedelta(days=31)),
-        RawEvent(tenant_id=tenant.id, repo_id=repo.id, event_type="issues",
-                 payload_json={}, payload_hash="b" * 64, received_at=NOW - timedelta(days=1)),
-        PulseResponse(tenant_id=tenant.id, week_start=date(2026, 8, 3),
-                      respondent_key="old-key", satisfaction=3, learning=3, support=3,
-                      created_at=NOW - timedelta(days=100)),
-        PulseResponse(tenant_id=tenant.id, week_start=date(2026, 12, 7),
-                      respondent_key="fresh-key", satisfaction=4, learning=4, support=4,
-                      created_at=NOW - timedelta(days=1)),
-        MetricDaily(tenant_id=tenant.id, date=(NOW - timedelta(days=400)).date(),
-                    metric_key="cycle_time_p50", value=1.0),
-        MetricDaily(tenant_id=tenant.id, date=(NOW - timedelta(days=10)).date(),
-                    metric_key="cycle_time_p50", value=2.0),
-        Summary(tenant_id=tenant.id, period_start=old.date(), period_end=old.date(),
-                model="test", prompt_version="1", facts_hash="c" * 64, content="old"),
-        Summary(tenant_id=tenant.id, period_start=NOW.date(), period_end=NOW.date(),
-                model="test", prompt_version="1", facts_hash="d" * 64, content="fresh"),
-        _finding(tenant.id, repo.id, "old", NOW - timedelta(days=400)),
-        _finding(tenant.id, repo.id, "fresh", NOW - timedelta(days=10)),
-        _finding(tenant.id, repo.id, "gone", NOW - timedelta(days=400), deleted=NOW - timedelta(days=30)),
-        _issue(tenant.id, repo.id, 8101, NOW - timedelta(days=400), "alice-member"),
-        _issue(tenant.id, repo.id, 8102, NOW - timedelta(days=2), "alice-member"),
-        _issue(tenant.id, repo.id, 8103, NOW - timedelta(days=400), None),
-    ])
+    session.add_all(
+        [
+            RawEvent(
+                tenant_id=tenant.id,
+                repo_id=repo.id,
+                event_type="issues",
+                payload_json={},
+                payload_hash="a" * 64,
+                received_at=NOW - timedelta(days=31),
+            ),
+            RawEvent(
+                tenant_id=tenant.id,
+                repo_id=repo.id,
+                event_type="issues",
+                payload_json={},
+                payload_hash="b" * 64,
+                received_at=NOW - timedelta(days=1),
+            ),
+            PulseResponse(
+                tenant_id=tenant.id,
+                week_start=date(2026, 8, 3),
+                respondent_key="old-key",
+                satisfaction=3,
+                learning=3,
+                support=3,
+                created_at=NOW - timedelta(days=100),
+            ),
+            PulseResponse(
+                tenant_id=tenant.id,
+                week_start=date(2026, 12, 7),
+                respondent_key="fresh-key",
+                satisfaction=4,
+                learning=4,
+                support=4,
+                created_at=NOW - timedelta(days=1),
+            ),
+            MetricDaily(
+                tenant_id=tenant.id,
+                date=(NOW - timedelta(days=400)).date(),
+                metric_key="cycle_time_p50",
+                value=1.0,
+            ),
+            MetricDaily(
+                tenant_id=tenant.id,
+                date=(NOW - timedelta(days=10)).date(),
+                metric_key="cycle_time_p50",
+                value=2.0,
+            ),
+            Summary(
+                tenant_id=tenant.id,
+                period_start=old.date(),
+                period_end=old.date(),
+                model="test",
+                prompt_version="1",
+                facts_hash="c" * 64,
+                content="old",
+            ),
+            Summary(
+                tenant_id=tenant.id,
+                period_start=NOW.date(),
+                period_end=NOW.date(),
+                model="test",
+                prompt_version="1",
+                facts_hash="d" * 64,
+                content="fresh",
+            ),
+            _finding(tenant.id, repo.id, "old", NOW - timedelta(days=400)),
+            _finding(tenant.id, repo.id, "fresh", NOW - timedelta(days=10)),
+            _finding(
+                tenant.id,
+                repo.id,
+                "gone",
+                NOW - timedelta(days=400),
+                deleted=NOW - timedelta(days=30),
+            ),
+            _issue(tenant.id, repo.id, 8101, NOW - timedelta(days=400), "alice-member"),
+            _issue(tenant.id, repo.id, 8102, NOW - timedelta(days=2), "alice-member"),
+            _issue(tenant.id, repo.id, 8103, NOW - timedelta(days=400), None),
+        ]
+    )
     session.commit()
 
     counts = run_retention(session, now=NOW)
@@ -146,11 +208,16 @@ def test_run_retention_applies_every_rule_once(session: Session) -> None:
 
 def test_audit_rows_are_never_purged(session: Session) -> None:
     tenant, repo, _member = _seed(session, "retention-audit-keep")
-    session.add(RawEvent(
-        tenant_id=tenant.id, repo_id=repo.id, event_type="issues",
-        payload_json={}, payload_hash="e" * 64,
-        received_at=NOW - timedelta(days=40),
-    ))
+    session.add(
+        RawEvent(
+            tenant_id=tenant.id,
+            repo_id=repo.id,
+            event_type="issues",
+            payload_json={},
+            payload_hash="e" * 64,
+            received_at=NOW - timedelta(days=40),
+        )
+    )
     session.commit()
 
     run_retention(session, now=NOW)
@@ -173,23 +240,37 @@ def test_purge_member_personal_data(session: Session) -> None:
     ).one()
     weeks = [date(2026, 11, 30), date(2026, 12, 7)]
     for week in weeks:
-        session.add(PulseResponse(
-            tenant_id=tenant.id, week_start=week,
-            respondent_key=respondent_key_for(member.id, week),
-            satisfaction=5, learning=5, support=5,
-        ))
-        session.add(PulseResponse(
-            tenant_id=tenant.id, week_start=week,
-            respondent_key=respondent_key_for(other.id, week),
-            satisfaction=1, learning=1, support=1,
-        ))
+        session.add(
+            PulseResponse(
+                tenant_id=tenant.id,
+                week_start=week,
+                respondent_key=respondent_key_for(member.id, week),
+                satisfaction=5,
+                learning=5,
+                support=5,
+            )
+        )
+        session.add(
+            PulseResponse(
+                tenant_id=tenant.id,
+                week_start=week,
+                respondent_key=respondent_key_for(other.id, week),
+                satisfaction=1,
+                learning=1,
+                support=1,
+            )
+        )
     issue = _issue(tenant.id, repo.id, 8201, NOW - timedelta(days=3), "alice-member")
     session.add(issue)
     session.flush()
-    session.add(Consent(
-        tenant_id=tenant.id, member_id=member.id, scope_item="ai_signal",
-        consent_version=1,
-    ))
+    session.add(
+        Consent(
+            tenant_id=tenant.id,
+            member_id=member.id,
+            scope_item="ai_signal",
+            consent_version=1,
+        )
+    )
     session.commit()
 
     counts = purge_member_personal_data(session, tenant_id=tenant.id, member_id=member.id)
@@ -234,20 +315,24 @@ def test_purge_member_is_scoped_to_tenant_and_scrubs_assignees(session: Session)
     issue_b = _issue(tenant_b.id, repo_b.id, 8302, NOW - timedelta(days=3), "alice-member")
     issue_b.assignee_logins = ["alice-member"]
     session.add_all([issue_a, issue_b])
-    session.add(Consent(
-        tenant_id=tenant_a.id, member_id=member_a.id, scope_item="ingestion",
-        consent_version=1,
-    ))
+    session.add(
+        Consent(
+            tenant_id=tenant_a.id,
+            member_id=member_a.id,
+            scope_item="ingestion",
+            consent_version=1,
+        )
+    )
     consent_b = Consent(
-        tenant_id=tenant_b.id, member_id=member_b.id, scope_item="ingestion",
+        tenant_id=tenant_b.id,
+        member_id=member_b.id,
+        scope_item="ingestion",
         consent_version=1,
     )
     session.add(consent_b)
     session.commit()
 
-    counts = purge_member_personal_data(
-        session, tenant_id=tenant_a.id, member_id=member_a.id
-    )
+    counts = purge_member_personal_data(session, tenant_id=tenant_a.id, member_id=member_a.id)
 
     assert counts["logins_anonymized"] == 1
     refreshed_a = session.get(Issue, issue_a.id)
@@ -283,9 +368,7 @@ def test_purge_member_is_scoped_to_tenant_and_scrubs_assignees(session: Session)
 
     # A member id from another tenant cannot be purged through this tenant.
     try:
-        purge_member_personal_data(
-            session, tenant_id=tenant_a.id, member_id=member_b.id
-        )
+        purge_member_personal_data(session, tenant_id=tenant_a.id, member_id=member_b.id)
     except ValueError as exc:
         assert "member not found in tenant" in str(exc)
     else:  # pragma: no cover - defensive
@@ -314,9 +397,7 @@ def test_execute_member_purge_rejects_deferred_audits_with_commit(
 
     sentinel_anchor = (tenant.id, {"checkpoint_id": "keep-me"})
     session.info[PENDING_ANCHORS_KEY] = [sentinel_anchor]
-    pending_row = _issue(
-        tenant.id, repo.id, 8402, NOW - timedelta(days=1), "bob-member"
-    )
+    pending_row = _issue(tenant.id, repo.id, 8402, NOW - timedelta(days=1), "bob-member")
     session.add(pending_row)
     session.flush()
 

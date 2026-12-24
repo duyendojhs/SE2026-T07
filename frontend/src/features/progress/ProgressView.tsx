@@ -1,7 +1,13 @@
 "use client";
 
+import { useState } from "react";
+import { apiUrl } from "@/shared/api/http";
 import { useApi } from "@/shared/api/useApi";
-import type { MetricKpi, ProgressPayload } from "@/shared/api/types";
+import type {
+  MetricKpi,
+  MilestoneForecast,
+  ProgressPayload,
+} from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
 import { RepoReplay } from "./RepoReplay";
@@ -50,10 +56,114 @@ function MilestoneCard({
   );
 }
 
+function ForecastCard({
+  forecast,
+}: {
+  forecast: MilestoneForecast;
+}): React.JSX.Element {
+  const isWeak =
+    forecast.status === "weak_signal" || forecast.weeks_of_data < 6;
+  const statusLabel = forecast.status.replace(/_/g, " ");
+  const badgeClass =
+    forecast.status === "ok"
+      ? "bg-emerald-100 text-emerald-900"
+      : forecast.status === "complete"
+        ? "bg-sky-100 text-sky-900"
+        : forecast.status === "weak_signal"
+          ? "bg-amber-100 text-amber-900"
+          : "bg-slate-200 text-slate-900";
+  const hasRange = forecast.p50_weeks !== null && forecast.p80_weeks !== null;
+
+  return (
+    <li className="surface shell-border rounded-lg border p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="font-semibold">{forecast.milestone ?? "Milestone"}</p>
+        <span
+          className={`rounded px-2 py-0.5 text-xs font-semibold capitalize ${badgeClass}`}
+        >
+          {statusLabel}
+        </span>
+      </div>
+      <p className="muted mt-2 text-sm">
+        Remaining issues: <strong>{forecast.remaining}</strong>
+      </p>
+      {hasRange ? (
+        <p className="mt-1 text-sm">
+          Estimated finish:{" "}
+          <strong>
+            {forecast.p50_weeks}–{forecast.p80_weeks} weeks
+          </strong>{" "}
+          <span className="muted">(P50–P80)</span>
+        </p>
+      ) : null}
+      {forecast.prob_finish_by_deadline !== null ? (
+        <p className="mt-1 text-sm">
+          Finish-by-deadline probability:{" "}
+          <strong>
+            {(forecast.prob_finish_by_deadline * 100).toFixed(0)}%
+          </strong>
+        </p>
+      ) : null}
+      <p className="muted mt-1 text-xs">
+        Data window: {forecast.weeks_of_data}{" "}
+        {forecast.weeks_of_data === 1 ? "week" : "weeks"}
+      </p>
+      {isWeak ? (
+        <p className="mt-2 text-xs text-amber-900 dark:text-amber-200">
+          Weak signal: fewer than 6 weeks of historical data (
+          {forecast.weeks_of_data}/6 weeks). Treat this forecast as directional
+          only.
+        </p>
+      ) : null}
+    </li>
+  );
+}
+
 function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
   const { data, error, loading, reload } = useApi<ProgressPayload>(
     `/api/v1/tenants/${slug}/progress`,
   );
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+
+  async function handleExportMarkdown(): Promise<void> {
+    if (exporting) return;
+    setExporting(true);
+    setExportError(null);
+    try {
+      const response = await fetch(
+        apiUrl(`/api/v1/tenants/${slug}/exports/progress.md`),
+        { credentials: "include" },
+      );
+      if (!response.ok) {
+        let detail = "";
+        try {
+          const body = (await response.json()) as { detail?: unknown };
+          if (typeof body.detail === "string") detail = body.detail;
+        } catch {
+          detail = "";
+        }
+        setExportError(
+          detail || `Export failed with status ${response.status}.`,
+        );
+        return;
+      }
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = objectUrl;
+      anchor.download = "progress-report.md";
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(objectUrl);
+    } catch {
+      setExportError("Network error: the backend could not be reached.");
+    } finally {
+      setExporting(false);
+    }
+  }
+
   if (loading) return <p role="status">Loading progress…</p>;
   if (error) {
     return (
@@ -102,6 +212,21 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
 
   return (
     <div className="space-y-8">
+      <div className="flex flex-wrap items-center justify-end gap-3">
+        {exportError ? (
+          <p role="alert" className="text-sm text-red-700 dark:text-red-400">
+            {exportError}
+          </p>
+        ) : null}
+        <button
+          type="button"
+          disabled={exporting}
+          onClick={() => void handleExportMarkdown()}
+          className="rounded border border-[#7c8aa0] px-4 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {exporting ? "Exporting…" : "Export Markdown"}
+        </button>
+      </div>
       <RepoReplay key={`${slug}:${data.as_of}`} slug={slug} current={data} />
       <Panel>
         <h2 className="text-xl font-semibold">
@@ -177,6 +302,20 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
               <MilestoneCard
                 key={`${metric.key}-${metaString(metric, "milestone") ?? metric.n}`}
                 metric={metric}
+              />
+            ))}
+          </ul>
+        </Panel>
+      ) : null}
+
+      {data.milestone_forecasts && data.milestone_forecasts.length > 0 ? (
+        <Panel>
+          <h2 className="text-xl font-semibold">Milestone forecasts</h2>
+          <ul className="mt-4 grid gap-4 sm:grid-cols-2">
+            {data.milestone_forecasts.map((forecast, index) => (
+              <ForecastCard
+                key={`${forecast.milestone ?? "milestone"}-${index}`}
+                forecast={forecast}
               />
             ))}
           </ul>

@@ -70,7 +70,9 @@ def _seed(session: Session) -> tuple[Tenant, Repository]:
     return tenant, repo
 
 
-def _pr(session: Session, tenant: Tenant, repo: Repository, github_id: int, author: str) -> PullRequest:
+def _pr(
+    session: Session, tenant: Tenant, repo: Repository, github_id: int, author: str
+) -> PullRequest:
     pr = PullRequest(
         tenant_id=tenant.id,
         repo_id=repo.id,
@@ -119,9 +121,7 @@ def _file(session: Session, tenant: Tenant, repo: Repository, pr: PullRequest, p
 
 
 def _edge_tuples(body: dict) -> set[tuple[str, str, str, int]]:
-    return {
-        (edge["source"], edge["target"], edge["kind"], edge["count"]) for edge in body["edges"]
-    }
+    return {(edge["source"], edge["target"], edge["kind"], edge["count"]) for edge in body["edges"]}
 
 
 def test_graph_matches_fixture_counts_exactly(client: TestClient, session: Session) -> None:
@@ -186,9 +186,7 @@ def test_graph_has_no_score_or_centrality_fields(client: TestClient, session: Se
         assert set(edge.keys()) == {"source", "target", "kind", "count"}
 
 
-def test_graph_without_pr_files_has_member_nodes_only(
-    client: TestClient, session: Session
-) -> None:
+def test_graph_without_pr_files_has_member_nodes_only(client: TestClient, session: Session) -> None:
     tenant, repo = _seed(session)
     pr1 = _pr(session, tenant, repo, 3001, "alice")
     _review(session, tenant, pr1, 8001, "bob")

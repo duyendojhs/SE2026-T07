@@ -1,0 +1,182 @@
+name: Nightly Quality
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  mutation-testing:
+    name: Mutation Testing (mutmut)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      SESSION_SECRET: ci-only-session-secret-32-bytes-min
+      AUDIT_HMAC_SECRET: ci-only-audit-secret-32-bytes-min
+      WITHDRAWAL_MARKER_HMAC_SECRET: ci-only-withdrawal-marker-32-bytes
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.lock
+
+      - name: Install Dependencies & mutmut
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          pip install -r requirements-dev.lock "mutmut>=2.4,<3.0"
+          pip install --no-deps --no-build-isolation -e .
+
+      - name: Run Targeted Mutation Testing
+        run: |
+          set +e
+          mutmut run \
+            --paths-to-mutate=app/ai/validator.py \
+            --tests-dir=tests \
+            --runner="pytest tests/test_weekly_summary_facts.py -x -q --no-cov -o addopts='' --noconftest"
+          mut_rc=$?
+          set -eo pipefail
+          mutmut results > /tmp/mutmut-report.txt 2>&1 || true
+          cat /tmp/mutmut-report.txt
+          echo "mutmut exit code: $mut_rc" >> /tmp/mutmut-report.txt
+          python3 - <<'PY'
+          import pathlib, sqlite3, sys
+
+          MIN_KILL_RATE = 70.0
+          report = pathlib.Path("/tmp/mutmut-report.txt")
+
+          def emit(msg: str) -> None:
+              print(msg)
+              with report.open("a", encoding="utf-8") as fh:
+                  fh.write(msg + "\n")
+
+          cache = pathlib.Path(".mutmut-cache")
+          if not cache.exists():
+              emit("ERROR: .mutmut-cache not found; mutmut did not execute.")
+              sys.exit(1)
+
+          with sqlite3.connect(cache) as conn:
+              rows = conn.execute("SELECT status, COUNT(*) FROM Mutant GROUP BY status").fetchall()
+          counts = dict(rows)
+          # mutmut v2.4 marks slow-running kills as ok_suspicious (>2x baseline runtime).
+          killed = counts.get("ok_killed", 0) + counts.get("ok_suspicious", 0)
+          survived = counts.get("bad_survived", 0) + counts.get("bad_timeout", 0)
+          scored = killed + survived
+          emit(f"Mutation counts: {counts}")
+          if scored == 0:
+              emit("ERROR: 0 scored mutants executed.")
+              sys.exit(1)
+          kill_rate = (killed / scored) * 100.0
+          emit(f"Mutation kill rate: {kill_rate:.1f}% ({killed}/{scored}), floor={MIN_KILL_RATE:.1f}%")
+          if kill_rate < MIN_KILL_RATE:
+              emit(f"ERROR: kill rate {kill_rate:.1f}% is below floor {MIN_KILL_RATE:.1f}%.")
+              sys.exit(1)
+          PY
+
+      - name: Upload Mutation Report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mutmut-report
+          path: /tmp/mutmut-report.txt
+          if-no-files-found: warn
+
+  benchmark-regression:
+    name: 60-Team Benchmark Regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.lock
+
+      - name: Install Dependencies
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          pip install -r requirements-dev.lock
+          pip install --no-deps --no-build-isolation -e .
+
+      - name: Run 60-Team Synthetic Benchmark
+        run: |
+          python -m app.benchmark.runner \
+            --dataset-dir ../benchmark \
+            --report /tmp/benchmark-results.md
+          cat /tmp/benchmark-results.md
+
+      - name: Assert Benchmark Regression Floor
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+
+          MIN_RULES = 7
+          MIN_F1 = 0.90
+          report = pathlib.Path("/tmp/benchmark-results.md")
+          if not report.exists():
+              print("ERROR: benchmark report missing.")
+              sys.exit(1)
+
+          rows = []
+          for line in report.read_text(encoding="utf-8").splitlines():
+              if not re.match(r"^\|\s*`[^`]+`\s*\|", line):
+                  continue
+              cols = [c.strip() for c in line.strip().strip("|").split("|")]
+              if len(cols) != 14:
+                  print(f"ERROR: unexpected benchmark table row ({len(cols)} cols): {line}")
+                  sys.exit(1)
+              rule = cols[0].strip("`")
+              scored_n = int(cols[1])
+              f1_raw = cols[12]
+              if scored_n <= 0:
+                  print(f"ERROR: {rule} has scored_n={scored_n}.")
+                  sys.exit(1)
+              if f1_raw == "N/A":
+                  print(f"ERROR: {rule} has F1=N/A.")
+                  sys.exit(1)
+              f1 = float(f1_raw)
+              rows.append((rule, scored_n, f1))
+              print(f"Benchmark {rule}: scored_n={scored_n}, F1={f1:.3f}")
+
+          if len(rows) < MIN_RULES:
+              print(f"ERROR: expected >= {MIN_RULES} evaluated rules, got {len(rows)}.")
+              sys.exit(1)
+          min_f1 = min(r[2] for r in rows)
+          print(f"Benchmark summary: {len(rows)} rules, min_F1={min_f1:.3f}, floor={MIN_F1:.2f}")
+          if min_f1 < MIN_F1:
+              print(f"ERROR: min_F1 {min_f1:.3f} is below floor {MIN_F1:.2f}.")
+              sys.exit(1)
+          PY
+
+      - name: Upload Benchmark Report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: benchmark-results
+          path: /tmp/benchmark-results.md
+          if-no-files-found: error

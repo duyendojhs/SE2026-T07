@@ -51,7 +51,9 @@ class FailingProvider:
         raise ProviderError("provider unavailable")
 
 
-def _login(client: TestClient, github_id: int = 6101, role: str = "owner", slug: str = SLUG) -> None:
+def _login(
+    client: TestClient, github_id: int = 6101, role: str = "owner", slug: str = SLUG
+) -> None:
     token = create_session_token(
         SessionData(github_id=github_id, login="session-user", tenant_slug=slug, role=role)
     )
@@ -78,9 +80,7 @@ def _seed_tenant(session: Session, slug: str = SLUG) -> tuple[Tenant, Repository
     return tenant, repo
 
 
-def _seed_activity(
-    session: Session, tenant: Tenant, repo: Repository, now: datetime
-) -> None:
+def _seed_activity(session: Session, tenant: Tenant, repo: Repository, now: datetime) -> None:
     merged = PullRequest(
         tenant_id=tenant.id,
         repo_id=repo.id,
@@ -197,7 +197,7 @@ def test_provider_error_falls_back_to_template_with_citations(
     _login(client)
 
     response = client.get(
-        f"/api/v1/tenants/{SLUG}/weekly-summary?as_of={now.strftime("%Y-%m-%dT%H:%M:%SZ")}"
+        f"/api/v1/tenants/{SLUG}/weekly-summary?as_of={now.strftime('%Y-%m-%dT%H:%M:%SZ')}"
     )
     assert response.status_code == 200
     body = response.json()
@@ -230,7 +230,7 @@ def test_llm_summary_prompt_has_only_facts_no_bodies_or_logins(
     _login(client)
 
     response = client.get(
-        f"/api/v1/tenants/{SLUG}/weekly-summary?as_of={now.strftime("%Y-%m-%dT%H:%M:%SZ")}"
+        f"/api/v1/tenants/{SLUG}/weekly-summary?as_of={now.strftime('%Y-%m-%dT%H:%M:%SZ')}"
     )
     assert response.status_code == 200
     body = response.json()
@@ -260,9 +260,7 @@ def test_llm_summary_prompt_has_only_facts_no_bodies_or_logins(
         assert forbidden not in prompt
     # Citations map to the facts built from the same metrics/findings.
     citations = body["citations"]
-    assert citations == [
-        {"fact_id": "F1", "text": citations[0]["text"]}
-    ]
+    assert citations == [{"fact_id": "F1", "text": citations[0]["text"]}]
     assert body["text"] == f"Weekly summary: {citations[0]['text']} [F1]."
 
 
@@ -270,9 +268,7 @@ def test_cross_tenant_and_viewer_access(client: TestClient, session: Session) ->
     _seed_tenant(session)
     _seed_tenant(session, slug="summary-other")
     _login(client)
-    assert (
-        client.get("/api/v1/tenants/summary-other/weekly-summary").status_code == 403
-    )
+    assert client.get("/api/v1/tenants/summary-other/weekly-summary").status_code == 403
     # Viewer may read the summary of their own tenant.
     _login(client, role="viewer")
     assert client.get(f"/api/v1/tenants/{SLUG}/weekly-summary").status_code == 200

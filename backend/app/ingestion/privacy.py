@@ -71,9 +71,7 @@ def _lp(part: bytes) -> bytes:
     return len(part).to_bytes(4, "big") + part
 
 
-def compute_login_marker_hmac(
-    key_bytes: bytes, tenant_id: uuid.UUID, normalized_login: str
-) -> str:
+def compute_login_marker_hmac(key_bytes: bytes, tenant_id: uuid.UUID, normalized_login: str) -> str:
     """Length-prefixed tenant-scoped HMAC-SHA256 hex digest (64 lowercase chars)."""
     message = (
         _lp(b"withdrawal-login-marker:v1")
@@ -85,9 +83,7 @@ def compute_login_marker_hmac(
 
 def compute_marker_key_fingerprint(key_bytes: bytes) -> str:
     """Non-secret domain-separated HMAC-SHA256 fingerprint for a marker key."""
-    return hmac.new(
-        key_bytes, b"withdrawal-marker-key-fp:v1", hashlib.sha256
-    ).hexdigest()
+    return hmac.new(key_bytes, b"withdrawal-marker-key-fp:v1", hashlib.sha256).hexdigest()
 
 
 def _parse_json_object_pairs(raw_prev: str) -> tuple[list[tuple[Any, Any]] | None, bool]:
@@ -141,9 +137,7 @@ def _parse_marker_key_ring() -> tuple[dict[str, bytes], dict[str, str], list[str
                     errors.append("current_secret_reuses_shared_secret")
                 else:
                     ring[current_key_id] = secret_bytes
-                    fingerprints[current_key_id] = compute_marker_key_fingerprint(
-                        secret_bytes
-                    )
+                    fingerprints[current_key_id] = compute_marker_key_fingerprint(secret_bytes)
 
     raw_prev = settings.withdrawal_marker_previous_secrets
     if raw_prev is not None and raw_prev != "":
@@ -208,9 +202,7 @@ def active_withdrawal_marker_key() -> tuple[str, bytes]:
     secret = settings.withdrawal_marker_hmac_secret
     key_id = settings.withdrawal_marker_key_id
     if secret is None or not secret:
-        raise WithdrawalMarkerKeyError(
-            "withdrawal_marker_hmac_secret is not configured"
-        )
+        raise WithdrawalMarkerKeyError("withdrawal_marker_hmac_secret is not configured")
     if secret != secret.strip():
         raise WithdrawalMarkerKeyError(
             "withdrawal_marker_hmac_secret must not have leading or trailing whitespace"
@@ -229,9 +221,7 @@ def active_withdrawal_marker_key() -> tuple[str, bytes]:
         raise WithdrawalMarkerKeyError("withdrawal_marker_key_id is invalid")
     ring, _fps, errors = _parse_marker_key_ring()
     if errors or key_id not in ring:
-        raise WithdrawalMarkerKeyError(
-            "withdrawal marker key ring configuration is invalid"
-        )
+        raise WithdrawalMarkerKeyError("withdrawal marker key ring configuration is invalid")
     return key_id, secret_bytes
 
 
@@ -278,9 +268,7 @@ def verify_marker_key_fingerprint_compatibility(
     ).all()
     for stored_fp in rows:
         if stored_fp is None or not hmac.compare_digest(stored_fp, key_fingerprint):
-            logger.error(
-                "withdrawal marker key_fingerprint mismatch for configured key_id"
-            )
+            logger.error("withdrawal marker key_fingerprint mismatch for configured key_id")
             raise WithdrawalMarkerKeyError(
                 "withdrawal marker key_fingerprint mismatch for configured key_id"
             )
@@ -321,8 +309,10 @@ def check_withdrawal_marker_key_integrity(
         .distinct()
     ).all()
     for row_key_id, row_fp in retired_rows:
-        if row_key_id in ring and row_key_id in fps and (
-            row_fp is None or not hmac.compare_digest(fps[row_key_id], row_fp)
+        if (
+            row_key_id in ring
+            and row_key_id in fps
+            and (row_fp is None or not hmac.compare_digest(fps[row_key_id], row_fp))
         ):
             mismatched_key_ids.add(row_key_id)
 
@@ -367,8 +357,7 @@ def verify_runtime_marker_key_readiness(session: Session) -> dict[str, Any]:
             ",".join(sorted(set(reasons))),
         )
         raise WithdrawalMarkerKeyError(
-            "withdrawal marker key readiness failed: "
-            + ",".join(sorted(set(reasons)))
+            "withdrawal marker key readiness failed: " + ",".join(sorted(set(reasons)))
         )
     logger.info(
         "withdrawal marker key readiness passed (key_id=%s, fingerprint=%s, active_keys=%d, retired_keys=%d)",
@@ -418,32 +407,23 @@ def withdrawn_github_ids(
     )
     withdrawn: set[int] = set()
     for member in locked_members:
-        if (
-            ingestion_authorization_state(session, tenant_id, member.id)
-            == "withdrawn"
-        ):
+        if ingestion_authorization_state(session, tenant_id, member.id) == "withdrawn":
             withdrawn.add(member.github_id)
     return withdrawn
 
 
-def _strip_nested_git_identity(
-    commit: dict[str, Any], role: str
-) -> dict[str, Any]:
+def _strip_nested_git_identity(commit: dict[str, Any], role: str) -> dict[str, Any]:
     nested = commit.get(role)
     if not isinstance(nested, dict):
         return commit
     commit_copy = dict(commit)
     commit_copy[role] = {
-        key: value
-        for key, value in nested.items()
-        if key not in ("name", "email")
+        key: value for key, value in nested.items() if key not in ("name", "email")
     }
     return commit_copy
 
 
-def commit_blocked_roles(
-    payload: dict[str, Any], blocked_github_ids: set[int]
-) -> set[str]:
+def commit_blocked_roles(payload: dict[str, Any], blocked_github_ids: set[int]) -> set[str]:
     """Return commit actor roles (``author``/``committer``) matching blocked IDs."""
     if not blocked_github_ids:
         return set()
@@ -481,9 +461,7 @@ def redact_commit_roles(payload: dict[str, Any], roles: set[str]) -> dict[str, A
     return redacted
 
 
-def redact_commit_actors(
-    payload: dict[str, Any], blocked_github_ids: set[int]
-) -> dict[str, Any]:
+def redact_commit_actors(payload: dict[str, Any], blocked_github_ids: set[int]) -> dict[str, Any]:
     """Return a copy of a commit payload with withdrawn author/committer removed.
 
     Evaluates ``author`` and ``committer`` independently using trusted positive
@@ -634,9 +612,7 @@ def load_withdrawal_actor_filter(
                 if norm is not None:
                     pending_logins.add(norm)
         withdrawn_markers = [
-            row
-            for row in active_markers
-            if states.get(row.member_id) == "withdrawn"
+            row for row in active_markers if states.get(row.member_id) == "withdrawn"
         ]
         if withdrawn_markers:
             parsed_ring, fps, errors = _parse_marker_key_ring()
@@ -769,9 +745,7 @@ def redact_pull_request_actors(
         ("head", "user"),
         ("base", "user"),
     ):
-        updated_parent = _redact_nested_actor(
-            payload.get(parent_key), actor_key, actor_filter
-        )
+        updated_parent = _redact_nested_actor(payload.get(parent_key), actor_key, actor_filter)
         if updated_parent is not None:
             if out is payload:
                 out = dict(payload)
@@ -779,9 +753,7 @@ def redact_pull_request_actors(
     for branch_key in ("head", "base"):
         branch = out.get(branch_key)
         if isinstance(branch, dict):
-            updated_repo = _redact_nested_actor(
-                branch.get("repo"), "owner", actor_filter
-            )
+            updated_repo = _redact_nested_actor(branch.get("repo"), "owner", actor_filter)
             if updated_repo is not None:
                 if out is payload:
                     out = dict(payload)
@@ -929,18 +901,14 @@ def redact_webhook_actors(
         if isinstance(nested, dict):
             safe_nested = redact_user_actor(nested, actor_filter)
             if nested_key == "review":
-                updated_review = _redact_nested_actor(
-                    safe_nested, "dismissed_by", actor_filter
-                )
+                updated_review = _redact_nested_actor(safe_nested, "dismissed_by", actor_filter)
                 if updated_review is not None:
                     safe_nested = updated_review
             if safe_nested is not nested:
                 if out is payload:
                     out = dict(payload)
                 out[nested_key] = safe_nested
-    updated_repo = _redact_nested_actor(
-        payload.get("repository"), "owner", actor_filter
-    )
+    updated_repo = _redact_nested_actor(payload.get("repository"), "owner", actor_filter)
     if updated_repo is not None:
         if out is payload:
             out = dict(payload)

@@ -17,14 +17,14 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from sqlmodel import Session, select
+from sqlmodel import Session, col, or_, select
 
 import app.rules as rules_package
 from app.audit.service import AuditService
@@ -32,7 +32,7 @@ from app.ingestion.ai_signal import ai_flag_enabled
 from app.metrics.cache import invalidate_dashboard_cache
 from app.metrics.service import WEAK_SIGNAL_MIN_N, team_snapshot
 from app.metrics.snapshot import build_tenant_facts
-from app.models import Finding, Member, PrFile, PullRequest, Repository
+from app.models import Agreement, Finding, Member, PrFile, PullRequest, Repository
 from app.readiness.service import (
     PrFileFact,
     PrReviewFact,
@@ -40,6 +40,7 @@ from app.readiness.service import (
     evaluate_coverage_risks,
     files_from_rows,
 )
+from app.rules.agreement_catalog import ENFORCED_BY
 from app.rules.engine import build_facts, evaluate_rules
 from app.rules.models import RuleDefinition, RuleFinding
 from app.rules.registry import RuleRegistry
@@ -120,11 +121,44 @@ def _enrich_metrics(payload: dict[str, Any]) -> dict[str, Any]:
     return metrics
 
 
-def _team_payloads(registry: RuleRegistry, facts: dict[str, Any]) -> list[RuleFinding]:
+_RULE_AGREEMENT_KEYS = frozenset(
+    key for key, target in ENFORCED_BY.items() if target.startswith("rule:")
+)
+
+
+def _load_agreement_overrides(
+    session: Session,
+    tenant_id: uuid.UUID,
+    as_of_date: date,
+) -> dict[str, float]:
+    """Load active rule-backed tenant Agreement thresholds for ``as_of_date``."""
+
+    rows = session.exec(
+        select(Agreement)
+        .where(
+            Agreement.tenant_id == tenant_id,
+            col(Agreement.metric_key).in_(_RULE_AGREEMENT_KEYS),
+            Agreement.active_from <= as_of_date,
+            or_(col(Agreement.active_to).is_(None), col(Agreement.active_to) >= as_of_date),
+        )
+        .order_by(col(Agreement.active_from).desc(), col(Agreement.id).asc())
+    ).all()
+    overrides: dict[str, float] = {}
+    for row in rows:
+        overrides.setdefault(row.metric_key, float(row.target))
+    return overrides
+
+
+def _team_payloads(
+    registry: RuleRegistry,
+    facts: dict[str, Any],
+    *,
+    threshold_overrides: Mapping[str, float] | None = None,
+) -> list[RuleFinding]:
     rules = [
         rule for rule in registry.list() if rule.scope == "team" and rule.id != TEAM_RULES_PER_PR
     ]
-    return evaluate_rules(rules, facts)
+    return evaluate_rules(rules, facts, threshold_overrides=threshold_overrides)
 
 
 def _review_depth_payloads(
@@ -359,8 +393,12 @@ def run_rules_for_tenant(
     repos = session.exec(select(Repository).where(Repository.tenant_id == tenant_id)).all()
     single_repo_name = repos[0].full_name if len(repos) == 1 else None
 
+    threshold_overrides = _load_agreement_overrides(session, tenant_id, effective_as_of.date())
+
     payloads: list[tuple[dict[str, Any], uuid.UUID | None, str | None]] = []
-    for finding in _team_payloads(registry, build_facts(metrics)):
+    for finding in _team_payloads(
+        registry, build_facts(metrics), threshold_overrides=threshold_overrides
+    ):
         payload = finding.to_dict()
         payloads.append((payload, None, single_repo_name))
     for payload in _review_depth_payloads(registry, facts, ai_flag=ai_flag):

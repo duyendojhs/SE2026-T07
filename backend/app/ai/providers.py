@@ -78,9 +78,7 @@ class OpenAIProvider:
             payload["reasoning"] = {"max_tokens": self.reasoning_max_tokens}
         headers = {"Authorization": f"Bearer {self.api_key}"}
         try:
-            with httpx.Client(
-                timeout=timeout_seconds, transport=self.transport
-            ) as client:
+            with httpx.Client(timeout=timeout_seconds, transport=self.transport) as client:
                 response = client.post(
                     f"{self.base_url}/chat/completions",
                     json=payload,
@@ -136,9 +134,7 @@ class GeminiProvider:
         headers = {"x-goog-api-key": self.api_key}
         url = f"{self.base_url}/models/{self.model}:generateContent"
         try:
-            with httpx.Client(
-                timeout=timeout_seconds, transport=self.transport
-            ) as client:
+            with httpx.Client(timeout=timeout_seconds, transport=self.transport) as client:
                 response = client.post(url, json=payload, headers=headers)
         except httpx.HTTPError as exc:
             raise ProviderError(f"gemini request failed: {type(exc).__name__}") from exc
@@ -147,9 +143,7 @@ class GeminiProvider:
         try:
             data = response.json()
             parts: Any = data["candidates"][0]["content"]["parts"]
-            content = "".join(
-                str(part.get("text", "")) for part in parts if isinstance(part, dict)
-            )
+            content = "".join(str(part.get("text", "")) for part in parts if isinstance(part, dict))
         except (ValueError, KeyError, IndexError, TypeError) as exc:
             raise ProviderError("gemini malformed response") from exc
         if not content.strip():

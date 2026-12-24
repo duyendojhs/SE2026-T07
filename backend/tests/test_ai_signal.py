@@ -37,7 +37,9 @@ def test_derive_pr_ai_signal_bot_and_branch_prefix() -> None:
     assert derive_pr_ai_signal(plain_payload) == (False, None)
 
 
-def _tenant_with_members(session: Session, slug: str, logins: list[str]) -> tuple[Tenant, list[Member]]:
+def _tenant_with_members(
+    session: Session, slug: str, logins: list[str]
+) -> tuple[Tenant, list[Member]]:
     tenant = Tenant(slug=slug, name=slug)
     session.add(tenant)
     session.commit()
@@ -126,7 +128,9 @@ class _SignalClient:
 
 def _seed_repo(session: Session, slug: str) -> tuple[Tenant, Repository, Member]:
     tenant, members = _tenant_with_members(session, slug, ["alice"])
-    installation = Installation(tenant_id=tenant.id, installation_id=9001, account_login="duyendojhs")
+    installation = Installation(
+        tenant_id=tenant.id, installation_id=9001, account_login="duyendojhs"
+    )
     session.add(installation)
     session.commit()
     repo = Repository(

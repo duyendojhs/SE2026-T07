@@ -100,10 +100,28 @@ def _assert_clean(value: Any, *, allowed: tuple[str, ...] = ()) -> None:
 
 def _assert_logs_clean(records: list[logging.LogRecord]) -> None:
     standard = {
-        "name", "msg", "args", "levelname", "levelno", "pathname", "filename",
-        "module", "exc_info", "exc_text", "stack_info", "lineno", "funcName",
-        "created", "msecs", "relativeCreated", "thread", "threadName",
-        "processName", "process", "taskName", "message",
+        "name",
+        "msg",
+        "args",
+        "levelname",
+        "levelno",
+        "pathname",
+        "filename",
+        "module",
+        "exc_info",
+        "exc_text",
+        "stack_info",
+        "lineno",
+        "funcName",
+        "created",
+        "msecs",
+        "relativeCreated",
+        "thread",
+        "threadName",
+        "processName",
+        "process",
+        "taskName",
+        "message",
     }
     for record in records:
         rendered = record.getMessage()
@@ -141,9 +159,7 @@ def _seed(session: Session) -> tuple[Tenant, Repository]:
     member = Member(tenant_id=tenant.id, github_id=1999, login="synthetic-author")
     session.add(member)
     session.commit()
-    session.add(
-        Consent(tenant_id=tenant.id, member_id=member.id, scope_item="ai_signal")
-    )
+    session.add(Consent(tenant_id=tenant.id, member_id=member.id, scope_item="ai_signal"))
     session.commit()
     return tenant, repo
 
@@ -158,54 +174,110 @@ def test_real_backfill_persists_metadata_only_and_emits_no_payload_logs(
         "Co-authored-by: Synthetic Agent <COMMIT_TRAILER_SENTINEL_B9C8>"
     )
     responses: dict[str, Any] = {
-        "/issues": [{
-            "id": 1001, "number": 7, "title": "Kept issue title", "state": "open",
-            "body": FORBIDDEN_VALUES[0], "patch": FORBIDDEN_VALUES[1],
-            "diff": FORBIDDEN_VALUES[2], "diff_hunk": FORBIDDEN_VALUES[3],
-            "Authorization": "Bearer NESTED_SECRET_SENTINEL_D1E0",
-            "nested": [{"BoDy": FORBIDDEN_VALUES[4]}], "user": {"login": "alice"},
-            "assignees": [{"login": "bob"}], "labels": [{"name": "bug"}],
-            "created_at": "2026-10-01T00:00:00Z", "updated_at": "2026-10-02T00:00:00Z",
-        }],
-        "/pulls": [{
-            "id": 2001, "number": 12, "title": "Kept PR title", "state": "open",
-            "body": FORBIDDEN_VALUES[4], "diff": FORBIDDEN_VALUES[2],
-            "draft": False, "additions": 8, "deletions": 2,
-            "changed_files": 1, "user": {"login": "alice"}, "base": {"ref": "main"},
-            "head": {"sha": "c" * 40, "ref": "feature/test"},
-            "created_at": "2026-10-01T00:00:00Z", "updated_at": "2026-10-02T00:00:00Z",
-        }],
-        "/pulls/12/reviews": [{
-            "id": 3001, "state": "APPROVED", "body": FORBIDDEN_VALUES[5],
-            "user": {"login": "reviewer"}, "submitted_at": "2026-10-02T00:00:00Z",
-            "diff_hunk": FORBIDDEN_VALUES[3],
-        }],
-        "/issues/7/comments": [{
-            "id": 4001, "body": "ordinary " + FORBIDDEN_VALUES[6],
-            "user": {"login": "commenter"}, "created_at": "2026-10-02T00:00:00Z",
-            "updated_at": "2026-10-02T00:00:00Z",
-        }],
-        "/issues/12/comments": [{
-            "id": 4002, "body": "```py\n" + FORBIDDEN_VALUES[6] + "\n```",
-            "user": {"login": "commenter"}, "created_at": "2026-10-02T00:00:00Z",
-            "updated_at": "2026-10-02T00:00:00Z",
-        }],
-        "/commits": [{
-            "sha": "c" * 40, "author": {"login": "alice"},
-            "commit": {"message": commit_message,
-                       "author": {"name": "Alice", "date": "2026-10-02T00:00:00Z"}},
-        }],
+        "/issues": [
+            {
+                "id": 1001,
+                "number": 7,
+                "title": "Kept issue title",
+                "state": "open",
+                "body": FORBIDDEN_VALUES[0],
+                "patch": FORBIDDEN_VALUES[1],
+                "diff": FORBIDDEN_VALUES[2],
+                "diff_hunk": FORBIDDEN_VALUES[3],
+                "Authorization": "Bearer NESTED_SECRET_SENTINEL_D1E0",
+                "nested": [{"BoDy": FORBIDDEN_VALUES[4]}],
+                "user": {"login": "alice"},
+                "assignees": [{"login": "bob"}],
+                "labels": [{"name": "bug"}],
+                "created_at": "2026-10-01T00:00:00Z",
+                "updated_at": "2026-10-02T00:00:00Z",
+            }
+        ],
+        "/pulls": [
+            {
+                "id": 2001,
+                "number": 12,
+                "title": "Kept PR title",
+                "state": "open",
+                "body": FORBIDDEN_VALUES[4],
+                "diff": FORBIDDEN_VALUES[2],
+                "draft": False,
+                "additions": 8,
+                "deletions": 2,
+                "changed_files": 1,
+                "user": {"login": "alice"},
+                "base": {"ref": "main"},
+                "head": {"sha": "c" * 40, "ref": "feature/test"},
+                "created_at": "2026-10-01T00:00:00Z",
+                "updated_at": "2026-10-02T00:00:00Z",
+            }
+        ],
+        "/pulls/12/reviews": [
+            {
+                "id": 3001,
+                "state": "APPROVED",
+                "body": FORBIDDEN_VALUES[5],
+                "user": {"login": "reviewer"},
+                "submitted_at": "2026-10-02T00:00:00Z",
+                "diff_hunk": FORBIDDEN_VALUES[3],
+            }
+        ],
+        "/issues/7/comments": [
+            {
+                "id": 4001,
+                "body": "ordinary " + FORBIDDEN_VALUES[6],
+                "user": {"login": "commenter"},
+                "created_at": "2026-10-02T00:00:00Z",
+                "updated_at": "2026-10-02T00:00:00Z",
+            }
+        ],
+        "/issues/12/comments": [
+            {
+                "id": 4002,
+                "body": "```py\n" + FORBIDDEN_VALUES[6] + "\n```",
+                "user": {"login": "commenter"},
+                "created_at": "2026-10-02T00:00:00Z",
+                "updated_at": "2026-10-02T00:00:00Z",
+            }
+        ],
+        "/commits": [
+            {
+                "sha": "c" * 40,
+                "author": {"login": "alice"},
+                "commit": {
+                    "message": commit_message,
+                    "author": {"name": "Alice", "date": "2026-10-02T00:00:00Z"},
+                },
+            }
+        ],
     }
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/graphql":
-            return httpx.Response(200, json={"data": {"repository": {"pullRequest": {
-                "files": {"nodes": [{"path": "src/synthetic.py", "additions": 8,
-                                          "deletions": 2, "patch": "FILE_PATCH_SENTINEL_C0D9",
-                                      "DIFF": FORBIDDEN_VALUES[2],
-                                      "nested": [{"comment_body": FORBIDDEN_VALUES[6]}]}],
-                         "pageInfo": {"hasNextPage": False, "endCursor": None}}
-            }}}})
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "repository": {
+                            "pullRequest": {
+                                "files": {
+                                    "nodes": [
+                                        {
+                                            "path": "src/synthetic.py",
+                                            "additions": 8,
+                                            "deletions": 2,
+                                            "patch": "FILE_PATCH_SENTINEL_C0D9",
+                                            "DIFF": FORBIDDEN_VALUES[2],
+                                            "nested": [{"comment_body": FORBIDDEN_VALUES[6]}],
+                                        }
+                                    ],
+                                    "pageInfo": {"hasNextPage": False, "endCursor": None},
+                                }
+                            }
+                        }
+                    }
+                },
+            )
         for suffix, payload in responses.items():
             if request.url.path.endswith(suffix):
                 return httpx.Response(200, json=payload)
@@ -223,8 +295,13 @@ def test_real_backfill_persists_metadata_only_and_emits_no_payload_logs(
 
     assert result.status == "ready"
     assert result.counts == {
-        "issues": 1, "pull_requests": 1, "pr_files": 1,
-        "reviews": 1, "comments": 2, "commits": 1, "pr_commits_linked": 1,
+        "issues": 1,
+        "pull_requests": 1,
+        "pr_files": 1,
+        "reviews": 1,
+        "comments": 2,
+        "commits": 1,
+        "pr_commits_linked": 1,
     }
     issue = session.exec(select(Issue)).one()
     pr = session.exec(select(PullRequest)).one()
@@ -237,29 +314,31 @@ def test_real_backfill_persists_metadata_only_and_emits_no_payload_logs(
     rows = [issue, pr, review, *comments, commit, *files, *events, *audits]
     _assert_clean([row.model_dump(mode="json") for row in rows], allowed=(subject[:200],))
     assert (issue.title, issue.state, issue.author_login, issue.labels) == (
-        "Kept issue title", "open", "alice", ["bug"]
+        "Kept issue title",
+        "open",
+        "alice",
+        ["bug"],
     )
-    assert (pr.title, pr.additions, pr.deletions, pr.changed_files) == (
-        "Kept PR title", 8, 2, 1
-    )
+    assert (pr.title, pr.additions, pr.deletions, pr.changed_files) == ("Kept PR title", 8, 2, 1)
     assert (review.state, review.reviewer_login) == ("APPROVED", "reviewer")
     ordinary = next(row for row in comments if row.github_id == 4001)
     code = next(row for row in comments if row.github_id == 4002)
     assert (ordinary.body_length, ordinary.has_code_block) == (
-        len("ordinary " + FORBIDDEN_VALUES[6]), False
+        len("ordinary " + FORBIDDEN_VALUES[6]),
+        False,
     )
     assert (code.body_length, code.has_code_block) == (
-        len("```py\n" + FORBIDDEN_VALUES[6] + "\n```"), True
+        len("```py\n" + FORBIDDEN_VALUES[6] + "\n```"),
+        True,
     )
     assert commit.message_subject == subject[:200]
     assert commit.ai_coauthored is True
-    assert (files[0].path, files[0].additions, files[0].deletions) == (
-        "src/synthetic.py", 8, 2
-    )
+    assert (files[0].path, files[0].additions, files[0].deletions) == ("src/synthetic.py", 8, 2)
     assert len(events) >= 7 and len(audits) >= 3
     assert "commit_body" not in json.dumps([event.payload_json for event in events]).lower()
-    assert any(record.name == "httpx" and record.levelno == logging.INFO
-               for record in caplog.records)
+    assert any(
+        record.name == "httpx" and record.levelno == logging.INFO for record in caplog.records
+    )
     _assert_logs_clean(caplog.records)
 
 
@@ -276,51 +355,82 @@ def test_signed_adversarial_webhook_persists_sanitized_event_and_issue(
     session.add(installation)
     session.commit()
     repo = Repository(
-        tenant_id=tenant.id, installation_id=installation.id, github_id=888,
+        tenant_id=tenant.id,
+        installation_id=installation.id,
+        github_id=888,
         full_name="duyendojhs/SE2026-T07",
     )
     session.add(repo)
     session.commit()
-    fixture = json.loads((Path(__file__).parent / "fixtures/adversarial/webhook_content.json")
-                         .read_text(encoding="utf-8"))
+    fixture = json.loads(
+        (Path(__file__).parent / "fixtures/adversarial/webhook_content.json").read_text(
+            encoding="utf-8"
+        )
+    )
     secret = "synthetic-webhook-secret"
     raw = json.dumps(fixture["payload"]).encode()
     signature = "sha256=" + hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
     monkeypatch.setattr(settings, "github_webhook_secret", secret)
+
     async def inline(_delivery: str) -> bool:
         return False
+
     monkeypatch.setattr("app.api.webhooks.enqueue_webhook_event", inline)
     caplog.set_level(logging.DEBUG)
-    response = client.post("/api/v1/webhooks/github", content=raw, headers={
-        "X-GitHub-Event": fixture["event"], "X-GitHub-Delivery": fixture["delivery"],
-        "X-Hub-Signature-256": signature,
-    })
+    response = client.post(
+        "/api/v1/webhooks/github",
+        content=raw,
+        headers={
+            "X-GitHub-Event": fixture["event"],
+            "X-GitHub-Delivery": fixture["delivery"],
+            "X-Hub-Signature-256": signature,
+        },
+    )
 
     assert response.status_code == 202
     event = session.exec(select(RawEvent)).one()
     issue = session.exec(select(Issue).where(Issue.github_id == 4999)).one()
     audits = session.exec(select(AuditLog)).all()
     assert (event.event_type, event.repo_id, issue.number, issue.title) == (
-        "issues", repo.id, 99, "Synthetic privacy test"
+        "issues",
+        repo.id,
+        99,
+        "Synthetic privacy test",
     )
-    assert any(record.name == "httpx" and record.levelno == logging.INFO
-               for record in caplog.records)
-    _assert_clean([event.model_dump(mode="json"), issue.model_dump(mode="json"),
-                   *(row.model_dump(mode="json") for row in audits)])
+    assert any(
+        record.name == "httpx" and record.levelno == logging.INFO for record in caplog.records
+    )
+    _assert_clean(
+        [
+            event.model_dump(mode="json"),
+            issue.model_dump(mode="json"),
+            *(row.model_dump(mode="json") for row in audits),
+        ]
+    )
     _assert_logs_clean(caplog.records)
-    bad_signature = client.post("/api/v1/webhooks/github", content=raw, headers={
-        "X-GitHub-Event": fixture["event"], "X-GitHub-Delivery": "invalid-signature",
-        "X-Hub-Signature-256": "sha256=invalid",
-    })
+    bad_signature = client.post(
+        "/api/v1/webhooks/github",
+        content=raw,
+        headers={
+            "X-GitHub-Event": fixture["event"],
+            "X-GitHub-Delivery": "invalid-signature",
+            "X-Hub-Signature-256": "sha256=invalid",
+        },
+    )
     assert bad_signature.status_code == 401
     malformed = b"{ synthetic malformed json"
-    malformed_signature = "sha256=" + hmac.new(
-        secret.encode(), malformed, hashlib.sha256
-    ).hexdigest()
-    malformed_response = client.post("/api/v1/webhooks/github", content=malformed, headers={
-        "X-GitHub-Event": fixture["event"], "X-GitHub-Delivery": "malformed-json",
-        "X-Hub-Signature-256": malformed_signature,
-    })
+    malformed_signature = (
+        "sha256=" + hmac.new(secret.encode(), malformed, hashlib.sha256).hexdigest()
+    )
+    malformed_response = client.post(
+        "/api/v1/webhooks/github",
+        content=malformed,
+        headers={
+            "X-GitHub-Event": fixture["event"],
+            "X-GitHub-Delivery": "malformed-json",
+            "X-Hub-Signature-256": malformed_signature,
+        },
+    )
     assert malformed_response.status_code == 400
     _assert_logs_clean(caplog.records)
 
@@ -328,9 +438,12 @@ def test_signed_adversarial_webhook_persists_sanitized_event_and_issue(
 def test_log_privacy_detector_negative_control(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.WARNING)
     marker = "LOG_NEGATIVE_CONTROL_SENTINEL_F3A2"
-    logging.getLogger("privacy.negative-control").warning("synthetic payload=%s", {
-        "body": marker,
-    })
+    logging.getLogger("privacy.negative-control").warning(
+        "synthetic payload=%s",
+        {
+            "body": marker,
+        },
+    )
     assert any(marker in record.getMessage() for record in caplog.records)
     with pytest.raises(AssertionError):
         _assert_logs_clean(caplog.records)
@@ -340,14 +453,23 @@ def test_empty_and_missing_comment_and_commit_content_derives_empty_metadata(
     session: Session,
 ) -> None:
     tenant, repo = _seed(session)
-    comment = normalize_comment({"id": 1}, tenant_id=tenant.id, repo_id=repo.id,
-                                parent_type="issue", parent_id=7)
-    empty = normalize_comment({"id": 2, "body": ""}, tenant_id=tenant.id,
-                              repo_id=repo.id, parent_type="issue", parent_id=7)
+    comment = normalize_comment(
+        {"id": 1}, tenant_id=tenant.id, repo_id=repo.id, parent_type="issue", parent_id=7
+    )
+    empty = normalize_comment(
+        {"id": 2, "body": ""},
+        tenant_id=tenant.id,
+        repo_id=repo.id,
+        parent_type="issue",
+        parent_id=7,
+    )
     assert (comment["body_length"], comment["has_code_block"]) == (0, False)
     assert (empty["body_length"], empty["has_code_block"]) == (0, False)
-    for payload in ({"sha": "1", "commit": {}}, {"sha": "2"},
-                    {"sha": "3", "commit": {"message": ""}}):
+    for payload in (
+        {"sha": "1", "commit": {}},
+        {"sha": "2"},
+        {"sha": "3", "commit": {"message": ""}},
+    ):
         row = normalize_commit(payload, tenant_id=tenant.id, repo_id=repo.id)
         assert row["message_subject"] == ""
         assert row["ai_coauthored"] is False
@@ -357,12 +479,15 @@ def test_api_error_body_is_not_formatted_or_logged(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     marker = "ERROR_BODY_SENTINEL_E2F1"
+
     def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(422, json={"message": marker, "body": marker,
-                                        "patch": marker})
+        return httpx.Response(422, json={"message": marker, "body": marker, "patch": marker})
+
     client = GitHubClient(
-        token_provider=lambda: "synthetic-token", base_url="https://api.synthetic.invalid",
-        transport=httpx.MockTransport(handler), sleep=lambda _delay: None,
+        token_provider=lambda: "synthetic-token",
+        base_url="https://api.synthetic.invalid",
+        transport=httpx.MockTransport(handler),
+        sleep=lambda _delay: None,
     )
     caplog.set_level(logging.DEBUG)
     with pytest.raises(GitHubAPIError) as raised:

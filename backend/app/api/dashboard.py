@@ -14,6 +14,7 @@ findings are included with their explainability fields and links.
 
 from __future__ import annotations
 
+import math
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Any, cast
@@ -30,7 +31,9 @@ from app.metrics.cache import (
     progress_key,
     set_cached_json,
 )
+from app.metrics.forecast import forecast_milestone
 from app.metrics.service import (
+    IssueFact,
     all_milestones,
     issues_closed_per_week,
     issues_opened_per_week,
@@ -47,6 +50,7 @@ router = APIRouter(prefix="/api/v1/tenants/{slug}", tags=["dashboard"])
 
 NO_MILESTONE_REASON = "No milestones found; showing weekly throughput instead."
 PROGRESS_WEEKS = 4
+FORECAST_WEEKS = 8
 
 
 def _tenant_id(session: DbSession, slug: str) -> uuid.UUID:
@@ -75,22 +79,14 @@ def _empty_milestone_kpi(as_of: datetime) -> dict[str, Any]:
     }
 
 
-def _build_dashboard(
-    session: DbSession, tenant_id: uuid.UUID, as_of: datetime
-) -> dict[str, Any]:
+def _build_dashboard(session: DbSession, tenant_id: uuid.UUID, as_of: datetime) -> dict[str, Any]:
     facts = build_tenant_facts(session, tenant_id, as_of)
     results = {
         result.key: result
-        for result in team_snapshot(
-            facts.pr_facts, facts.issue_facts, facts.review_facts, as_of
-        )
+        for result in team_snapshot(facts.pr_facts, facts.issue_facts, facts.review_facts, as_of)
     }
     milestones = all_milestones(facts.issue_facts, as_of)
-    milestone_kpi = (
-        milestones[0].to_dict()
-        if milestones
-        else _empty_milestone_kpi(as_of)
-    )
+    milestone_kpi = milestones[0].to_dict() if milestones else _empty_milestone_kpi(as_of)
     has_milestones = bool(milestones)
     fallback: dict[str, Any] | None = None
     if not has_milestones:
@@ -119,9 +115,7 @@ def _build_dashboard(
         .limit(3)
     )
     top_rows = session.exec(query).all()
-    top_findings = [
-        _finding_dict(row, _repo_full_name(session, row.repo_id)) for row in top_rows
-    ]
+    top_findings = [_finding_dict(row, _repo_full_name(session, row.repo_id)) for row in top_rows]
     return {
         "as_of": as_of.isoformat(),
         "kpis": kpis,
@@ -131,9 +125,34 @@ def _build_dashboard(
     }
 
 
-def _build_progress(
-    session: DbSession, tenant_id: uuid.UUID, as_of: datetime
-) -> dict[str, Any]:
+def _milestone_forecasts(
+    issues: list[IssueFact], milestones: list[dict[str, Any]], as_of: datetime
+) -> list[dict[str, Any]]:
+    forecasts: list[dict[str, Any]] = []
+    for item in milestones:
+        meta = item["meta"]
+        scoped = [i for i in issues if i.milestone_title == meta["milestone"]]
+        first = min(i.created_at.replace(tzinfo=i.created_at.tzinfo or UTC) for i in scoped)
+        available = max(1, math.ceil((as_of - first).total_seconds() / (7 * 86400)))
+        closes = issues_closed_per_week(scoped, as_of, FORECAST_WEEKS)
+        history = [int(m.value or 0) for m in closes][-min(FORECAST_WEEKS, available) :]
+        result = forecast_milestone(history, meta["total"] - meta["done"], as_of)
+        forecasts.append(
+            {
+                "milestone": meta["milestone"],
+                "status": result.status,
+                "remaining": result.remaining,
+                "weeks_of_data": result.weeks_of_data,
+                "p50_weeks": result.p50_weeks,
+                "p80_weeks": result.p80_weeks,
+                "prob_finish_by_deadline": result.prob_finish_by_deadline,
+                "median_weekly_closes": result.median_weekly_closes,
+            }
+        )
+    return forecasts
+
+
+def _build_progress(session: DbSession, tenant_id: uuid.UUID, as_of: datetime) -> dict[str, Any]:
     facts = build_tenant_facts(session, tenant_id, as_of)
     opened = issues_opened_per_week(facts.issue_facts, as_of, PROGRESS_WEEKS)
     closed = issues_closed_per_week(facts.issue_facts, as_of, PROGRESS_WEEKS)
@@ -162,6 +181,7 @@ def _build_progress(
         "weeks": PROGRESS_WEEKS,
         "series": series,
         "milestones": milestones,
+        "milestone_forecasts": _milestone_forecasts(facts.issue_facts, milestones, as_of),
         "has_milestones": has_milestones,
         "scope_change": scope,
         "throughput_fallback": fallback,

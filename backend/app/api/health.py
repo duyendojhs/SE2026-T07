@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated
 
 import redis
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import text
 from sqlmodel import Session
 
@@ -24,11 +24,13 @@ def ping_redis() -> None:
 
 
 @router.get("/health")
-def health() -> dict[str, str]:
+def health(request: Request) -> dict[str, str]:
     return {
         "status": "ok",
         "service": "github-project-coach",
         "environment": settings.app_env,
+        "version": str(request.app.version),
+        "git_sha": settings.app_git_sha,
     }
 
 

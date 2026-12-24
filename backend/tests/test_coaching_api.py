@@ -71,9 +71,7 @@ def _seed_merged_pr(
     session.commit()
 
 
-def test_agreement_versioning_role_gate_and_audit(
-    client: TestClient, session: Session
-) -> None:
+def test_agreement_versioning_role_gate_and_audit(client: TestClient, session: Session) -> None:
     _seed_tenant(session)
     payload_v1 = {
         "name": "Review SLA",
@@ -84,8 +82,7 @@ def test_agreement_versioning_role_gate_and_audit(
     }
     _login(client, "coaching-test", 9002, "member1", "member")
     assert (
-        client.post("/api/v1/tenants/coaching-test/agreements", json=payload_v1).status_code
-        == 403
+        client.post("/api/v1/tenants/coaching-test/agreements", json=payload_v1).status_code == 403
     )
 
     _login(client, "coaching-test", 9001, "owner1", "owner")
@@ -106,9 +103,7 @@ def test_agreement_versioning_role_gate_and_audit(
     assert rows[0]["target"] == 12
     assert rows[1]["active_to"] == "2026-10-31"
 
-    audits = session.exec(
-        select(AuditLog).where(AuditLog.action == "agreement.created")
-    ).all()
+    audits = session.exec(select(AuditLog).where(AuditLog.action == "agreement.created")).all()
     assert len(audits) == 2
 
 
@@ -153,11 +148,56 @@ def test_intervention_effect_insufficient_then_measured(
         _seed_merged_pr(session, tenant, repo, 7001 + i, start - timedelta(days=12), 48)
         _seed_merged_pr(session, tenant, repo, 7101 + i, start + timedelta(days=5), 24)
 
-    measured = client.get(
-        f"/api/v1/tenants/coaching-effect/interventions/{intervention_id}/effect"
-    )
+    measured = client.get(f"/api/v1/tenants/coaching-effect/interventions/{intervention_id}/effect")
     body = measured.json()
     assert body["status"] == "measured"
     assert body["baseline"]["median_cycle_hours"] == 48.0
     assert body["post"]["median_cycle_hours"] == 24.0
     assert body["delta_median_hours"] == -24.0
+
+
+def test_agreement_metric_catalog_is_readable_by_every_role(
+    client: TestClient, session: Session
+) -> None:
+    _seed_tenant(session)
+    for github_id, login, role in [(9001, "owner1", "owner"), (9002, "member1", "member")]:
+        _login(client, "coaching-test", github_id, login, role)
+        response = client.get("/api/v1/tenants/coaching-test/agreements/metrics")
+        assert response.status_code == 200
+        catalog = {item["metric_key"]: item for item in response.json()}
+        assert set(catalog) == {
+            "target_cycle_hours",
+            "review_latency_hours",
+            "wip_count",
+            "review_concentration_hhi",
+        }
+        assert catalog["wip_count"]["enforced_by"] == "rule:wip_limit"
+        assert catalog["target_cycle_hours"]["enforced_by"] == "pulse:perception_gap"
+    _login(client, "coaching-test", 9003, "viewer1", "viewer")
+    assert client.get("/api/v1/tenants/coaching-test/agreements/metrics").status_code == 200
+    client.cookies.clear()
+    assert client.get("/api/v1/tenants/coaching-test/agreements/metrics").status_code == 401
+
+
+def test_agreement_reports_enforced_by_and_none_for_custom_keys(
+    client: TestClient, session: Session
+) -> None:
+    _seed_tenant(session)
+    _login(client, "coaching-test", 9001, "owner1", "owner")
+    for key in ("wip_count", "cycle_time_p50"):
+        created = client.post(
+            "/api/v1/tenants/coaching-test/agreements",
+            json={
+                "name": key,
+                "metric_key": key,
+                "comparator": "<=",
+                "target": 5,
+                "active_from": "2026-01-01T00:00:00Z",
+            },
+        )
+        assert created.status_code == 201, created.text
+    listed = {
+        a["metric_key"]: a for a in client.get("/api/v1/tenants/coaching-test/agreements").json()
+    }
+    assert listed["wip_count"]["enforced_by"] == "rule:wip_limit"
+    assert listed["cycle_time_p50"]["enforced_by"] is None

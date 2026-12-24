@@ -42,9 +42,7 @@ def readiness_map(session: DbSession, request: Request, slug: str) -> dict[str, 
     tenant_id = _tenant_id(session, slug)
     logins = _consented_member_logins(session, tenant_id)
 
-    prs = session.exec(
-        select(PullRequest).where(PullRequest.tenant_id == tenant_id)
-    ).all()
+    prs = session.exec(select(PullRequest).where(PullRequest.tenant_id == tenant_id)).all()
     pr_by_id = {pr.id: pr for pr in prs}
 
     pr_files = session.exec(select(PrFile).where(PrFile.tenant_id == tenant_id)).all()

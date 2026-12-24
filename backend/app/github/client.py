@@ -316,7 +316,9 @@ class GitHubClient:
             raise GitHubAPIError(502, "GitHub GraphQL request failed")
         pr = ((payload.get("data") or {}).get("repository") or {}).get("pullRequest") or {}
         clean, _ = strip_payload(pr)
-        if not any(isinstance(clean.get(k), int) for k in ("additions", "deletions", "changedFiles")):
+        if not any(
+            isinstance(clean.get(k), int) for k in ("additions", "deletions", "changedFiles")
+        ):
             return None
         return clean
 

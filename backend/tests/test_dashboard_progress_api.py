@@ -447,9 +447,7 @@ def test_dashboard_cache_hit_and_invalidation(
     assert stale["kpis"]["prs_awaiting_review"]["value"] == 1.0
 
     # Acknowledging a finding invalidates the cache; next call is fresh.
-    ack = client.post(
-        f"/api/v1/tenants/{SLUG}/findings/{findings['top'].id}/acknowledge"
-    )
+    ack = client.post(f"/api/v1/tenants/{SLUG}/findings/{findings['top'].id}/acknowledge")
     assert ack.status_code == 200
     assert dkey not in fake.store and pkey not in fake.store
     fresh = client.get(f"/api/v1/tenants/{SLUG}/dashboard").json()
@@ -502,7 +500,10 @@ def test_other_tenant_gets_403(
     _login(client, SLUG)
     assert client.get("/api/v1/tenants/dash-other/dashboard").status_code == 403
     assert client.get("/api/v1/tenants/dash-other/progress").status_code == 403
-    assert client.get("/api/v1/tenants/dash-other/dashboard?as_of=2026-12-10T12:00:00Z").status_code == 403
+    assert (
+        client.get("/api/v1/tenants/dash-other/dashboard?as_of=2026-12-10T12:00:00Z").status_code
+        == 403
+    )
 
 
 def test_warm_dashboard_latency_p95_under_1_5s_on_seeded_dataset(
@@ -630,3 +631,107 @@ def test_progress_historical_closure_counts_characterize_current_row_projection(
             assert row.closed_at == datetime(2026, 11, 24, 10, 0, 0)
             assert historical_counts == [0, 0, 0, 0]
             assert later_counts == [0, 1, 0, 0]
+
+
+def _seed_milestone(
+    session: Session,
+    tenant: Tenant,
+    repo: Repository,
+    now: datetime,
+    *,
+    title: str,
+    created_days_ago: int,
+    closed_weeks_ago: list[int],
+    open_count: int,
+    base_id: int,
+) -> None:
+    index = 0
+    for weeks_ago in closed_weeks_ago:
+        index += 1
+        session.add(
+            Issue(
+                tenant_id=tenant.id,
+                repo_id=repo.id,
+                github_id=base_id + index,
+                number=base_id + index,
+                title=f"closed {index}",
+                state="closed",
+                created_at=now - timedelta(days=created_days_ago),
+                updated_at=now - timedelta(days=weeks_ago * 7 + 1),
+                closed_at=now - timedelta(days=weeks_ago * 7 + 1),
+                milestone_title=title,
+            )
+        )
+    for _ in range(open_count):
+        index += 1
+        session.add(
+            Issue(
+                tenant_id=tenant.id,
+                repo_id=repo.id,
+                github_id=base_id + index,
+                number=base_id + index,
+                title=f"open {index}",
+                state="open",
+                created_at=now - timedelta(days=created_days_ago),
+                updated_at=now - timedelta(days=1),
+                milestone_title=title,
+            )
+        )
+    session.commit()
+
+
+def test_progress_milestone_forecasts_cover_ok_weak_signal_and_complete(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_fake_redis(monkeypatch)
+    now = datetime.now(UTC)
+    tenant, repo = _seed_tenant(session, "dash-fc", 8201, "acme/fc")
+    # 8 weeks of history: 2 closes in each of the last 7 weeks, 3 still open.
+    _seed_milestone(
+        session, tenant, repo, now, title="Sprint Ok", created_days_ago=70,
+        closed_weeks_ago=[w for w in range(7) for _ in range(2)], open_count=3, base_id=100,
+    )  # fmt: skip
+    _seed_milestone(
+        session, tenant, repo, now, title="Sprint Weak", created_days_ago=10,
+        closed_weeks_ago=[0, 0], open_count=4, base_id=200,
+    )  # fmt: skip
+    _seed_milestone(
+        session, tenant, repo, now, title="Sprint Done", created_days_ago=70,
+        closed_weeks_ago=[0, 1, 2], open_count=0, base_id=300,
+    )  # fmt: skip
+    _login(client, "dash-fc")
+
+    body = client.get("/api/v1/tenants/dash-fc/progress").json()
+
+    by_title = {item["milestone"]: item for item in body["milestone_forecasts"]}
+    assert set(by_title) == {"Sprint Ok", "Sprint Weak", "Sprint Done"}
+    ok = by_title["Sprint Ok"]
+    assert ok["status"] == "ok"
+    assert ok["remaining"] == 3
+    assert ok["weeks_of_data"] == 8
+    assert ok["median_weekly_closes"] == 2.0
+    assert ok["p50_weeks"] == 2.0
+    assert ok["p80_weeks"] is not None and ok["p80_weeks"] >= ok["p50_weeks"]
+    assert ok["prob_finish_by_deadline"] is None
+    weak = by_title["Sprint Weak"]
+    assert weak["status"] == "weak_signal"
+    assert weak["remaining"] == 4
+    assert weak["weeks_of_data"] == 2
+    assert weak["p50_weeks"] is None
+    done = by_title["Sprint Done"]
+    assert done["status"] == "complete"
+    assert done["remaining"] == 0
+    assert done["p50_weeks"] == 0.0
+    assert "milestones" in body and "series" in body
+
+
+def test_progress_milestone_forecasts_empty_without_milestones(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_fake_redis(monkeypatch)
+    _seed_tenant(session, "dash-fc0", 8301, "acme/fc0")
+    _login(client, "dash-fc0")
+
+    body = client.get("/api/v1/tenants/dash-fc0/progress").json()
+
+    assert body["milestone_forecasts"] == []

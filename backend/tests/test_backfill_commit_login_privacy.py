@@ -126,10 +126,7 @@ def test_commit_login_only_github_actors_filtered_prospectively(
     assert res.status == "ready"
     session.expire_all()
 
-    by_sha = {
-        c.sha: c
-        for c in session.exec(select(Commit).where(Commit.repo_id == repo.id)).all()
-    }
+    by_sha = {c.sha: c for c in session.exec(select(Commit).where(Commit.repo_id == repo.id)).all()}
     assert by_sha[sha_auth_no_id].author_login is None
     assert by_sha[sha_auth_null_id].author_login is None
     assert by_sha[sha_committer_only].author_login == "bob"
@@ -180,7 +177,9 @@ def test_commit_login_fallback_does_not_clear_historical_attribution_and_respect
             _CommitFakeClient([other_item], pr_commits=[other_item]),
             tenant_id=tenant.id,
             repo=repo,
-        ).run().status
+        )
+        .run()
+        .status
         == "ready"
     )
     session.expire_all()
@@ -207,7 +206,9 @@ def test_commit_login_fallback_does_not_clear_historical_attribution_and_respect
             _CommitFakeClient([login_only], pr_commits=[login_only]),
             tenant_id=tenant.id,
             repo=repo,
-        ).run().status
+        )
+        .run()
+        .status
         == "ready"
     )
     session.expire_all()
@@ -237,7 +238,9 @@ def test_commit_login_fallback_does_not_clear_historical_attribution_and_respect
             _CommitFakeClient([regrant_item], pr_commits=[regrant_item]),
             tenant_id=tenant.id,
             repo=repo,
-        ).run().status
+        )
+        .run()
+        .status
         == "ready"
     )
     session.expire_all()
@@ -279,7 +282,9 @@ def test_commit_login_only_fails_closed_when_marker_key_missing_and_supports_rot
     assert (
         BackfillService(
             session, _CommitFakeClient([item1], pr_commits=[item1]), tenant_id=tenant.id, repo=repo
-        ).run().status
+        )
+        .run()
+        .status
         == "ready"
     )
     session.expire_all()

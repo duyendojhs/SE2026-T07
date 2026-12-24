@@ -1,0 +1,181 @@
+name: Release & Multi-Arch Images
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_run:
+    workflows: ["Continuous Integration"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-push:
+    name: Build, Scan & Push GHCR (${{ matrix.name }})
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: backend
+            context: ./backend
+            image: se2026-t07-backend
+          - name: web
+            context: ./frontend
+            image: se2026-t07-web
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout Verified Commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+
+      - name: Resolve Image Metadata Inputs
+        id: vars
+        env:
+          TARGET_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          COMPONENT: ${{ matrix.name }}
+        run: |
+          echo "sha=${TARGET_SHA}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${TARGET_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "owner=${REPO_OWNER,,}" >> "$GITHUB_OUTPUT"
+          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "platforms=linux/amd64,linux/arm64" >> "$GITHUB_OUTPUT"
+            echo "multi_arch=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "platforms=linux/amd64" >> "$GITHUB_OUTPUT"
+            echo "multi_arch=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "${COMPONENT}" = "backend" ]; then
+            echo "build_arg=APP_GIT_SHA=${TARGET_SHA}" >> "$GITHUB_OUTPUT"
+          else
+            # Runtime API_ORIGIN overrides this in Coolify; localhost default serves offline compose.release.yml.
+            echo "build_arg=NEXT_PUBLIC_API_ORIGIN=http://localhost:8000" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up QEMU (Release Tags Only)
+        if: steps.vars.outputs.multi_arch == 'true'
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image Metadata
+        id: meta
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        with:
+          images: ghcr.io/${{ steps.vars.outputs.owner }}/${{ matrix.image }}
+          tags: |
+            type=raw,value=sha-${{ steps.vars.outputs.short_sha }}
+            type=raw,value=latest,enable=${{ github.event_name == 'workflow_run' || github.ref == 'refs/heads/main' }}
+            type=ref,event=tag
+            type=semver,pattern={{version}}
+
+      # Build single-arch locally first so Trivy gates publishing before registry push.
+      - name: Build (amd64) for Pre-Publish Scan
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ${{ matrix.context }}
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: ${{ matrix.image }}:release-scan
+          build-args: ${{ steps.vars.outputs.build_arg }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+      - name: Trivy Scan Image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ matrix.image }}:release-scan
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Build & Push (${{ steps.vars.outputs.platforms }} + SBOM/provenance)
+        id: push
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ${{ matrix.context }}
+          platforms: ${{ steps.vars.outputs.platforms }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: ${{ steps.vars.outputs.build_arg }}
+          sbom: true
+          provenance: mode=max
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+      - name: Attest Image Provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-name: ghcr.io/${{ steps.vars.outputs.owner }}/${{ matrix.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+  github-release:
+    name: Publish Offline Release Assets
+    needs: build-and-push
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout Tag
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          generate_release_notes: true
+          files: |
+            compose.release.yml
+            .env.example
+          body: |
+            ## Offline / Self-Hosted Quick Start (Windows / macOS / Linux)
+
+            Requires Docker Desktop (Windows/macOS) or Docker Engine + Compose v2 (Linux). No local Python or Node.js required.
+
+            ```bash
+            cp default.env.example .env
+            IMAGE_TAG=${{ github.ref_name }} docker compose -f compose.release.yml up -d
+            ```
+
+            Open `http://localhost:3000` (API health at `http://localhost:8000/health`).
+            On PowerShell: `$env:IMAGE_TAG="${{ github.ref_name }}"; docker compose -f compose.release.yml up -d`
+
+            Multi-arch images (`linux/amd64`, `linux/arm64`) are published to GHCR with SBOM and build provenance attestations.

@@ -30,9 +30,7 @@ class TenantFacts:
     pr_facts: list[PrFact] = field(default_factory=list)
     issue_facts: list[IssueFact] = field(default_factory=list)
     review_facts: list[ReviewFact] = field(default_factory=list)
-    comment_times: dict[tuple[uuid.UUID, str, int], list[datetime]] = field(
-        default_factory=dict
-    )
+    comment_times: dict[tuple[uuid.UUID, str, int], list[datetime]] = field(default_factory=dict)
 
 
 def _last_activity(
@@ -52,30 +50,18 @@ def _utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
-def build_tenant_facts(
-    session: Session, tenant_id: uuid.UUID, as_of: datetime
-) -> TenantFacts:
+def build_tenant_facts(session: Session, tenant_id: uuid.UUID, as_of: datetime) -> TenantFacts:
     """Load one tenant's metadata rows and derive deterministic metric facts."""
 
     effective_as_of = _utc(as_of)
     facts = TenantFacts(tenant_id=tenant_id, as_of=effective_as_of)
     facts.prs = list(
-        session.exec(
-            select(PullRequest).where(PullRequest.tenant_id == tenant_id)
-        ).all()
+        session.exec(select(PullRequest).where(PullRequest.tenant_id == tenant_id)).all()
     )
-    facts.issues = list(
-        session.exec(select(Issue).where(Issue.tenant_id == tenant_id)).all()
-    )
-    facts.reviews = list(
-        session.exec(select(Review).where(Review.tenant_id == tenant_id)).all()
-    )
-    facts.comments = list(
-        session.exec(select(Comment).where(Comment.tenant_id == tenant_id)).all()
-    )
-    facts.commits = list(
-        session.exec(select(Commit).where(Commit.tenant_id == tenant_id)).all()
-    )
+    facts.issues = list(session.exec(select(Issue).where(Issue.tenant_id == tenant_id)).all())
+    facts.reviews = list(session.exec(select(Review).where(Review.tenant_id == tenant_id)).all())
+    facts.comments = list(session.exec(select(Comment).where(Comment.tenant_id == tenant_id)).all())
+    facts.commits = list(session.exec(select(Commit).where(Commit.tenant_id == tenant_id)).all())
 
     pr_by_id = {pr.id: pr for pr in facts.prs}
     review_times_by_pr: dict[tuple[str, int], list[datetime]] = {}

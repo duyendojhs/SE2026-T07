@@ -104,23 +104,16 @@ def _drop_disposable_db(parent_url: URL, db_name: str) -> None:
 def _require_isolated_redis_url() -> str:
     """Require explicit opt-in and dedicated loopback ``TEST_REDIS_URL``."""
     if os.environ.get(_OPT_IN_ENV) != "1":
-        pytest.skip(
-            f"Real Redis integration tests require {_OPT_IN_ENV}=1"
-        )
+        pytest.skip(f"Real Redis integration tests require {_OPT_IN_ENV}=1")
     redis_url = os.environ.get(_TEST_REDIS_URL_ENV, "").strip()
     if not redis_url:
         pytest.skip(
-            f"Dedicated loopback {_TEST_REDIS_URL_ENV} is required "
-            "(never falls back to REDIS_URL)"
+            f"Dedicated loopback {_TEST_REDIS_URL_ENV} is required (never falls back to REDIS_URL)"
         )
     parsed = urlparse(redis_url)
     if parsed.scheme not in {"redis", "rediss"} or parsed.hostname not in _LOOPBACK_HOSTS:
-        pytest.skip(
-            f"{_TEST_REDIS_URL_ENV} must point to a loopback Redis instance"
-        )
-    client = redis.Redis.from_url(
-        redis_url, socket_connect_timeout=0.5, socket_timeout=1.0
-    )
+        pytest.skip(f"{_TEST_REDIS_URL_ENV} must point to a loopback Redis instance")
+    client = redis.Redis.from_url(redis_url, socket_connect_timeout=0.5, socket_timeout=1.0)
     try:
         client.ping()
     except (redis.RedisError, OSError):
@@ -130,15 +123,11 @@ def _require_isolated_redis_url() -> str:
     return redis_url
 
 
-def _cleanup_redis_namespace(
-    redis_url: str, *, job_ids: list[str], queues: list[str]
-) -> None:
+def _cleanup_redis_namespace(redis_url: str, *, job_ids: list[str], queues: list[str]) -> None:
     """Delete ONLY keys and queue entries created inside test-owned namespaces."""
     if not job_ids and not queues:
         return
-    client = redis.Redis.from_url(
-        redis_url, socket_connect_timeout=0.5, socket_timeout=1.0
-    )
+    client = redis.Redis.from_url(redis_url, socket_connect_timeout=0.5, socket_timeout=1.0)
     try:
         keys: list[str] = []
         for job_id in job_ids:
@@ -202,9 +191,7 @@ def redis_pg_env(
         requested = kwargs.pop("default_queue_name", queue_name)
         if requested == "arq:queue":
             raise AssertionError("Integration test attempted to use default arq:queue")
-        return await arq_create_pool(
-            settings_, default_queue_name=requested, **kwargs
-        )
+        return await arq_create_pool(settings_, default_queue_name=requested, **kwargs)
 
     try:
         monkeypatch.setattr(settings, "database_url", isolated_url)
@@ -217,9 +204,7 @@ def redis_pg_env(
         monkeypatch.setattr(queue_module, "create_pool", _namespaced_create_pool)
 
         cfg = Config()
-        cfg.set_main_option(
-            "script_location", str(Path(__file__).resolve().parents[1] / "alembic")
-        )
+        cfg.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
         command.upgrade(cfg, "head")
         eng = create_engine(isolated_url, pool_size=6, max_overflow=0, pool_pre_ping=True)
         with eng.connect() as chk:
@@ -336,9 +321,7 @@ def test_redis_pg_worker_leaves_unrelated_jobs_and_results_untouched(
             assert await job.status() == JobStatus.queued
 
             # Run the test worker on its dedicated isolated queue.
-            await _run_arq_worker_burst(
-                redis_pg_env.redis_url, queue_name=redis_pg_env.queue_name
-            )
+            await _run_arq_worker_burst(redis_pg_env.redis_url, queue_name=redis_pg_env.queue_name)
 
             # Unrelated job stays queued; unrelated result bytes stay identical.
             assert await job.status() == JobStatus.queued
@@ -402,10 +385,11 @@ def test_redis_pg_concurrent_namespaces_cannot_consume_each_others_jobs(
             )
 
             # Worker A consumes ONLY queue A; job B remains queued and bob stays unpurged.
-            await _run_arq_worker_burst(
-                redis_pg_env.redis_url, queue_name=redis_pg_env.queue_name
+            await _run_arq_worker_burst(redis_pg_env.redis_url, queue_name=redis_pg_env.queue_name)
+            assert (
+                await Job(job_a_id, pool_a, _queue_name=redis_pg_env.queue_name).status()
+                == JobStatus.complete
             )
-            assert await Job(job_a_id, pool_a, _queue_name=redis_pg_env.queue_name).status() == JobStatus.complete
             assert await Job(job_b_id, pool_b, _queue_name=other_queue).status() == JobStatus.queued
 
             with Session(redis_pg_env.engine) as chk:
@@ -415,10 +399,10 @@ def test_redis_pg_concurrent_namespaces_cannot_consume_each_others_jobs(
                 assert m2_mid is not None and m2_mid.login == "bob"
 
             # Worker B then consumes queue B cleanly.
-            await _run_arq_worker_burst(
-                redis_pg_env.redis_url, queue_name=other_queue
+            await _run_arq_worker_burst(redis_pg_env.redis_url, queue_name=other_queue)
+            assert (
+                await Job(job_b_id, pool_b, _queue_name=other_queue).status() == JobStatus.complete
             )
-            assert await Job(job_b_id, pool_b, _queue_name=other_queue).status() == JobStatus.complete
         finally:
             await pool_a.aclose()
             await pool_b.aclose()
@@ -432,9 +416,7 @@ def test_redis_pg_terminal_failure_recovery_and_concurrent_requests(
 ) -> None:
     """Real Redis CAS + real ARQ purge worker + isolated PG16 end-to-end."""
     eng = redis_pg_env.engine
-    t_id, m_id, c_id = _seed_withdrawn_member(
-        eng, slug="rpg-cas", github_id=9501, login="alice"
-    )
+    t_id, m_id, c_id = _seed_withdrawn_member(eng, slug="rpg-cas", github_id=9501, login="alice")
     args = (str(t_id), str(m_id), str(c_id))
     redis_pg_env.tracked_job_ids.append(f"purge:{':'.join(args)}")
 
@@ -445,9 +427,7 @@ def test_redis_pg_terminal_failure_recovery_and_concurrent_requests(
         assert dup == "already_queued"
 
         monkeypatch.setattr(settings, "withdrawal_marker_hmac_secret", None)
-        await _run_arq_worker_burst(
-            redis_pg_env.redis_url, queue_name=redis_pg_env.queue_name
-        )
+        await _run_arq_worker_burst(redis_pg_env.redis_url, queue_name=redis_pg_env.queue_name)
 
         after_fail = await enqueue_member_purge_status(*args)
         assert after_fail == "terminal_failed"
@@ -459,9 +439,7 @@ def test_redis_pg_terminal_failure_recovery_and_concurrent_requests(
             assert c_mid is not None and c_mid.purged_at is None
             assert chk.exec(select(WithdrawalLoginMarker)).all() == []
 
-        paused = await worker_module.run_pending_purge_recovery_sweep(
-            {}, min_failed_age_seconds=0
-        )
+        paused = await worker_module.run_pending_purge_recovery_sweep({}, min_failed_age_seconds=0)
         assert paused["marker_key_ready"] is False
         assert paused["pending_unavailable"] == 1
         assert await enqueue_member_purge_status(*args) == "terminal_failed"
@@ -473,9 +451,7 @@ def test_redis_pg_terminal_failure_recovery_and_concurrent_requests(
         )
         assert sorted(results) == ["already_queued", "enqueued"]
 
-        await _run_arq_worker_burst(
-            redis_pg_env.redis_url, queue_name=redis_pg_env.queue_name
-        )
+        await _run_arq_worker_burst(redis_pg_env.redis_url, queue_name=redis_pg_env.queue_name)
         assert await enqueue_member_purge_status(*args) == "terminal_complete"
 
         with Session(eng) as s:
@@ -490,9 +466,7 @@ def test_redis_pg_terminal_failure_recovery_and_concurrent_requests(
     asyncio.run(scenario())
 
     expected_fp = compute_marker_key_fingerprint(MARKER_SECRET.encode("utf-8"))
-    expected_hmac = compute_login_marker_hmac(
-        MARKER_SECRET.encode("utf-8"), t_id, "alice"
-    )
+    expected_hmac = compute_login_marker_hmac(MARKER_SECRET.encode("utf-8"), t_id, "alice")
     with Session(eng) as chk:
         m_fin = chk.get(Member, m_id)
         c_fin = chk.get(Consent, c_id)
@@ -525,18 +499,14 @@ def test_redis_pg_recovery_sweep_after_worker_failure_end_to_end(
 ) -> None:
     """Periodic recovery sweep heals a real terminal Redis failure end-to-end."""
     eng = redis_pg_env.engine
-    t_id, m_id, c_id = _seed_withdrawn_member(
-        eng, slug="rpg-sweep", github_id=9502, login="bob"
-    )
+    t_id, m_id, c_id = _seed_withdrawn_member(eng, slug="rpg-sweep", github_id=9502, login="bob")
     args = (str(t_id), str(m_id), str(c_id))
     redis_pg_env.tracked_job_ids.append(f"purge:{':'.join(args)}")
 
     async def scenario() -> None:
         assert await enqueue_member_purge_status(*args) == "enqueued"
         monkeypatch.setattr(settings, "withdrawal_marker_hmac_secret", None)
-        await _run_arq_worker_burst(
-            redis_pg_env.redis_url, queue_name=redis_pg_env.queue_name
-        )
+        await _run_arq_worker_burst(redis_pg_env.redis_url, queue_name=redis_pg_env.queue_name)
         assert await enqueue_member_purge_status(*args) == "terminal_failed"
 
         monkeypatch.setattr(settings, "withdrawal_marker_hmac_secret", MARKER_SECRET)
@@ -546,22 +516,14 @@ def test_redis_pg_recovery_sweep_after_worker_failure_end_to_end(
         assert cooling["enqueued"] == 0
         assert cooling["pending_unavailable"] == 1
 
-        res1 = await worker_module.run_pending_purge_recovery_sweep(
-            {}, min_failed_age_seconds=0
-        )
+        res1 = await worker_module.run_pending_purge_recovery_sweep({}, min_failed_age_seconds=0)
         assert res1["enqueued"] == 1
-        res2 = await worker_module.run_pending_purge_recovery_sweep(
-            {}, min_failed_age_seconds=0
-        )
+        res2 = await worker_module.run_pending_purge_recovery_sweep({}, min_failed_age_seconds=0)
         assert res2["already_queued"] == 1
         assert res2["enqueued"] == 0
 
-        await _run_arq_worker_burst(
-            redis_pg_env.redis_url, queue_name=redis_pg_env.queue_name
-        )
-        res3 = await worker_module.run_pending_purge_recovery_sweep(
-            {}, min_failed_age_seconds=0
-        )
+        await _run_arq_worker_burst(redis_pg_env.redis_url, queue_name=redis_pg_env.queue_name)
+        res3 = await worker_module.run_pending_purge_recovery_sweep({}, min_failed_age_seconds=0)
         assert res3["total_pending"] == 0
         assert res3["scanned"] == 0
 
@@ -596,9 +558,7 @@ def test_redis_pg_concurrent_regrant_prevents_recovery_purge(
     async def scenario() -> None:
         assert await enqueue_member_purge_status(*args) == "enqueued"
         monkeypatch.setattr(settings, "withdrawal_marker_hmac_secret", None)
-        await _run_arq_worker_burst(
-            redis_pg_env.redis_url, queue_name=redis_pg_env.queue_name
-        )
+        await _run_arq_worker_burst(redis_pg_env.redis_url, queue_name=redis_pg_env.queue_name)
         assert await enqueue_member_purge_status(*args) == "terminal_failed"
 
         with Session(eng) as s:
@@ -606,9 +566,7 @@ def test_redis_pg_concurrent_regrant_prevents_recovery_purge(
             s.commit()
 
         monkeypatch.setattr(settings, "withdrawal_marker_hmac_secret", MARKER_SECRET)
-        res = await worker_module.run_pending_purge_recovery_sweep(
-            {}, min_failed_age_seconds=0
-        )
+        res = await worker_module.run_pending_purge_recovery_sweep({}, min_failed_age_seconds=0)
         assert res["total_pending"] == 0
         assert res["scanned"] == 0
         assert res["skipped_regranted"] == 0
@@ -702,9 +660,7 @@ def test_redis_pg_50_superseded_rows_do_not_starve_newer_pending_obligation(
     redis_pg_env.tracked_job_ids.append(target_job_id)
 
     async def scenario() -> None:
-        r0 = await worker_module.run_pending_purge_recovery_sweep(
-            {}, batch_size=50, now=now
-        )
+        r0 = await worker_module.run_pending_purge_recovery_sweep({}, batch_size=50, now=now)
         assert r0["total_pending"] == 1
         assert r0["overdue"] == 0
         assert r0["approaching_deadline"] == 0
@@ -712,16 +668,12 @@ def test_redis_pg_50_superseded_rows_do_not_starve_newer_pending_obligation(
         assert r0["skipped_regranted"] == 0
         assert r0["enqueued"] == 1
 
-        r1 = await worker_module.run_pending_purge_recovery_sweep(
-            {}, batch_size=50, now=now
-        )
+        r1 = await worker_module.run_pending_purge_recovery_sweep({}, batch_size=50, now=now)
         assert r1["total_pending"] == 1
         assert r1["already_queued"] == 1
         assert r1["enqueued"] == 0
 
-        await _run_arq_worker_burst(
-            redis_pg_env.redis_url, queue_name=redis_pg_env.queue_name
-        )
+        await _run_arq_worker_burst(redis_pg_env.redis_url, queue_name=redis_pg_env.queue_name)
 
     asyncio.run(scenario())
 

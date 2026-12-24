@@ -22,10 +22,7 @@ CONSENT_VERSION = 1
 def derive_commit_ai_coauthored(payload: dict[str, Any]) -> bool:
     """True when the commit message carries a Co-authored-by trailer."""
     message = str((payload.get("commit") or {}).get("message") or "")
-    return any(
-        line.strip().lower().startswith("co-authored-by:")
-        for line in message.splitlines()
-    )
+    return any(line.strip().lower().startswith("co-authored-by:") for line in message.splitlines())
 
 
 def derive_pr_ai_signal(payload: dict[str, Any]) -> tuple[bool, str | None]:

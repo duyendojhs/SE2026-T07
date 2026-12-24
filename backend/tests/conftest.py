@@ -28,6 +28,12 @@ def configure_test_withdrawal_marker_keys(monkeypatch: pytest.MonkeyPatch) -> No
 
 
 @pytest.fixture(autouse=True)
+def disable_sync_cooldown(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cooldown is opt-in per test so back-to-back sync tests stay deterministic."""
+    monkeypatch.setattr(settings, "sync_cooldown_seconds", 0)
+
+
+@pytest.fixture(autouse=True)
 def block_network_sockets(monkeypatch: pytest.MonkeyPatch) -> None:
     """Fail tests that try to open a real network connection."""
 
@@ -70,4 +76,3 @@ def client(engine: Engine) -> Generator[TestClient, None, None]:
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
-

@@ -124,9 +124,7 @@ def test_pg_forced_2_1_3_order_and_later_append(
         assert verified["valid"] is True
         assert verified["checked_entries"] == 3
 
-        monkeypatch.setattr(
-            "app.audit.service.utcnow", lambda: fixed + timedelta(seconds=10)
-        )
+        monkeypatch.setattr("app.audit.service.utcnow", lambda: fixed + timedelta(seconds=10))
         late = service.append(
             session,
             tenant_id=tenant_id,
@@ -171,9 +169,7 @@ def test_pg_concurrent_same_tenant_appends_serialize(
             except BaseException as exc:  # noqa: BLE001 - surfaced below
                 errors.append(exc)
 
-        threads = [
-            threading.Thread(target=worker, args=(slot,)) for slot in range(2)
-        ]
+        threads = [threading.Thread(target=worker, args=(slot,)) for slot in range(2)]
         for thread in threads:
             thread.start()
         for thread in threads:
@@ -183,9 +179,7 @@ def test_pg_concurrent_same_tenant_appends_serialize(
 
     with Session(pg_engine) as session:
         entries = session.exec(
-            select(AuditLog)
-            .where(AuditLog.tenant_id == tenant_id)
-            .order_by(AuditLog.seq)
+            select(AuditLog).where(AuditLog.tenant_id == tenant_id).order_by(AuditLog.seq)
         ).all()
         assert [entry.seq for entry in entries] == list(range(1, 21))
         result = service.verify(session, tenant_id=tenant_id)
@@ -228,9 +222,7 @@ def test_pg_concurrent_different_tenants_do_not_conflict(
             except BaseException as exc:  # noqa: BLE001 - surfaced below
                 errors.append(exc)
 
-        threads = [
-            threading.Thread(target=worker, args=(slot,)) for slot in range(2)
-        ]
+        threads = [threading.Thread(target=worker, args=(slot,)) for slot in range(2)]
         for thread in threads:
             thread.start()
         for thread in threads:
@@ -241,9 +233,7 @@ def test_pg_concurrent_different_tenants_do_not_conflict(
     with Session(pg_engine) as session:
         for tenant_id in tenant_ids:
             entries = session.exec(
-                select(AuditLog)
-                .where(AuditLog.tenant_id == tenant_id)
-                .order_by(AuditLog.seq)
+                select(AuditLog).where(AuditLog.tenant_id == tenant_id).order_by(AuditLog.seq)
             ).all()
             assert [entry.seq for entry in entries] == list(range(1, rounds + 1))
             assert service.verify(session, tenant_id=tenant_id)["valid"] is True
@@ -279,9 +269,7 @@ def test_pg_checkpoint_at_row_1000_anchors_true_tip(
         ).all()
         seq_by_id = {
             entry.id: entry.seq
-            for entry in session.exec(
-                select(AuditLog).where(AuditLog.tenant_id == tenant_id)
-            ).all()
+            for entry in session.exec(select(AuditLog).where(AuditLog.tenant_id == tenant_id)).all()
         }
         assert sorted(seq_by_id[cp.upto_entry_id] for cp in checkpoints) == [
             1,
@@ -315,12 +303,7 @@ def test_pg_rollback_anchor_and_savepoint_retry(
         assert not anchor_file.exists()
         session.rollback()
         assert not anchor_file.exists()
-        assert (
-            session.exec(
-                select(AuditLog).where(AuditLog.tenant_id == tenant_id)
-            ).all()
-            == []
-        )
+        assert session.exec(select(AuditLog).where(AuditLog.tenant_id == tenant_id)).all() == []
 
         service.append(
             session,
@@ -357,9 +340,7 @@ def test_pg_purge_regrant_pulse_flow_keeps_chain_valid(
     tenant_id, slug = _new_tenant(pg_engine, "pg-flow")
     github_id = 7771
     with Session(pg_engine) as session:
-        member = Member(
-            tenant_id=tenant_id, github_id=github_id, login="alice", role="member"
-        )
+        member = Member(tenant_id=tenant_id, github_id=github_id, login="alice", role="member")
         session.add(member)
         session.flush()
         for scope in (SCOPE_INGESTION, SCOPE_PULSE):
@@ -382,9 +363,7 @@ def test_pg_purge_regrant_pulse_flow_keeps_chain_valid(
             yield session
 
     with Session(pg_engine) as session:
-        purge_member_personal_data(
-            session, tenant_id=tenant_id, member_id=member_id
-        )
+        purge_member_personal_data(session, tenant_id=tenant_id, member_id=member_id)
         assert service.verify(session, tenant_id=tenant_id)["valid"] is True
 
     app.dependency_overrides[get_session] = override_session
@@ -418,9 +397,7 @@ def test_pg_purge_regrant_pulse_flow_keeps_chain_valid(
                 result = service.verify(session, tenant_id=tenant_id)
                 assert result["valid"] is True
                 rows = session.exec(
-                    select(AuditLog)
-                    .where(AuditLog.tenant_id == tenant_id)
-                    .order_by(AuditLog.seq)
+                    select(AuditLog).where(AuditLog.tenant_id == tenant_id).order_by(AuditLog.seq)
                 ).all()
                 assert [row.action for row in rows] == [
                     "member.personal_data_purged",

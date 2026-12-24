@@ -55,14 +55,47 @@ export interface ProgressWeek {
   prs_merged: number;
 }
 
+export interface MilestoneForecast {
+  milestone: string | null;
+  status: "ok" | "weak_signal" | "complete" | "not_applicable";
+  remaining: number;
+  weeks_of_data: number;
+  p50_weeks: number | null;
+  p80_weeks: number | null;
+  prob_finish_by_deadline: number | null;
+  median_weekly_closes: number | null;
+}
+
 export interface ProgressPayload {
   as_of: string;
   weeks: number;
   series: ProgressWeek[];
   milestones: MetricKpi[];
+  milestone_forecasts?: MilestoneForecast[];
   has_milestones: boolean;
   scope_change: MetricKpi;
   throughput_fallback: FallbackMetric | null;
+}
+
+export interface SyncRepoResult {
+  status: string;
+  counts: Record<string, number>;
+  errors: string[];
+  backfill_days: number;
+  issue_title_undo_handles?: Array<{
+    issue_id: string;
+    issue_number: number;
+    sync_id: string;
+  }>;
+}
+
+export interface AgreementMetricOption {
+  metric_key: string;
+  label: string;
+  unit: string;
+  default_comparator: string;
+  default_target: number;
+  enforced_by: string;
 }
 
 export interface ContributionMember {
@@ -88,9 +121,7 @@ export interface CollaborationNode {
 }
 
 export type CollaborationEdgeKind =
-  | "review"
-  | "authored_in_module"
-  | "co_change";
+  "review" | "authored_in_module" | "co_change";
 
 export interface CollaborationEdge {
   source: string;
@@ -202,4 +233,77 @@ export interface PulseAggregatePayload {
   respondents: number | null;
   suppressed: boolean;
   questions: Record<PulseQuestionKey, PulseQuestionAggregate>;
+}
+
+export interface AgreementItem {
+  id: string;
+  tenant_id: string;
+  name: string;
+  metric_key: string;
+  comparator: string;
+  target: number;
+  active_from: string;
+  active_to: string | null;
+  created_by: string | null;
+  enforced_by: string | null;
+}
+
+export interface InterventionItem {
+  id: string;
+  tenant_id: string;
+  finding_id: string | null;
+  action: string;
+  owner_member_id: string | null;
+  planned_at: string | null;
+  expected_effect: string | null;
+  measured_at: string | null;
+  actual_effect: string | null;
+  notes: string | null;
+}
+
+export interface EffectWindowSummary {
+  n: number;
+  median_cycle_hours: number | null;
+}
+
+export interface InterventionEffectPayload {
+  intervention_id: string;
+  planned_at: string | null;
+  window_days: number;
+  min_n: number;
+  status: "measured" | "insufficient_data" | "not_scheduled";
+  baseline?: EffectWindowSummary;
+  post?: EffectWindowSummary;
+  delta_median_hours?: number | null;
+}
+
+export interface QACitation {
+  fact_id: string;
+  text: string;
+  source: string;
+}
+
+export interface QAResponse {
+  status: "llm" | "template" | "refusal";
+  text: string;
+  provider: string;
+  tool: string | null;
+  as_of: string;
+  citations: QACitation[];
+}
+
+export interface PerceptionGapPayload {
+  window_start: string;
+  window_end: string;
+  min_n: number;
+  merged_prs: number;
+  reviews_counted: number;
+  target_source: string;
+  status: "measured" | "insufficient_data";
+  flow_score: number | null;
+  collab_score: number | null;
+  composite: number | null;
+  median_cycle_hours?: number;
+  target_cycle_hours?: number;
+  hhi?: number;
 }

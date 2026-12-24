@@ -5,21 +5,31 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Install dependencies from pyproject.toml before copying source so code edits
-# reuse the cached dependency layer.
-COPY pyproject.toml ./
+# Install pinned runtime dependencies before copying source to keep cache hits
+# and guarantee parity between CI and container images.
+COPY requirements.lock ./
 RUN pip install --no-cache-dir --upgrade pip setuptools wheel \
-    && mkdir -p app && touch app/__init__.py \
-    && pip install --no-cache-dir --no-build-isolation . \
-    && rm -rf app
+    && pip install --no-cache-dir -r requirements.lock
 
+COPY pyproject.toml ./
 COPY alembic.ini ./
 COPY app ./app
 COPY alembic ./alembic
 COPY entrypoint.sh ./entrypoint.sh
 
 RUN pip install --no-cache-dir --no-deps --no-build-isolation . \
-    && chmod +x /app/entrypoint.sh
+    && python -m pip uninstall -y pip setuptools wheel \
+    && rm -rf /usr/local/lib/python3.12/ensurepip \
+    && chmod +x /app/entrypoint.sh \
+    && groupadd --system appuser \
+    && useradd --system --gid appuser --home-dir /app --no-create-home appuser \
+    && chown -R appuser:appuser /app
+
+# Set after dependency install so per-commit SHA updates keep layer cache warm.
+ARG APP_GIT_SHA=dev
+ENV APP_GIT_SHA=${APP_GIT_SHA}
+
+USER appuser
 
 EXPOSE 8000
 

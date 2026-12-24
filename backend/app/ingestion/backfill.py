@@ -208,9 +208,7 @@ class BackfillService:
             page_count = 0
             for item in issue_items:
                 safe_item, redacted_fields = redact_issue_actors(item, actor_filter)
-                data = normalize_issue(
-                    safe_item, tenant_id=self.tenant_id, repo_id=self.repo.id
-                )
+                data = normalize_issue(safe_item, tenant_id=self.tenant_id, repo_id=self.repo.id)
                 if "title" not in data:
                     self.errors.append(f"issue {data['number']}: invalid title")
                 issue = self._upsert_issue(
@@ -313,9 +311,7 @@ class BackfillService:
                 data=data,
             )
             self.counts["pr_files"] += 1
-        self._store_raw_event(
-            "backfill.pull_request_file", {"number": number, "files": files}
-        )
+        self._store_raw_event("backfill.pull_request_file", {"number": number, "files": files})
 
     def _ingest_reviews(self, number: int) -> None:
         for page in self.client.paginate(
@@ -334,9 +330,7 @@ class BackfillService:
             )
             for item in page:
                 safe_item = redact_user_actor(item, actor_filter)
-                data = normalize_review(
-                    safe_item, tenant_id=self.tenant_id, pr_id=pr.id
-                )
+                data = normalize_review(safe_item, tenant_id=self.tenant_id, pr_id=pr.id)
                 self._upsert_review(data)
                 self.counts["reviews"] += 1
                 self._store_raw_event("backfill.review", safe_item)
@@ -402,10 +396,7 @@ class BackfillService:
             prior_withdrawn = self._withdrawn_commit_roles.get(sha, set())
             prior_allowed = self._allowed_commit_roles.get(sha, set())
             for role in prior_withdrawn:
-                if (
-                    extract_github_user_id(item.get(role)) is None
-                    and role not in prior_allowed
-                ):
+                if extract_github_user_id(item.get(role)) is None and role not in prior_allowed:
                     effective.add(role)
             contradictions = proven_withdrawn & prior_allowed
             if contradictions:
@@ -459,9 +450,7 @@ class BackfillService:
                             ev_sha[:12],
                             role,
                         )
-                redacted = strip_raw_commit_metadata(
-                    redact_commit_roles(payload, redact_for_row)
-                )
+                redacted = strip_raw_commit_metadata(redact_commit_roles(payload, redact_for_row))
                 if redacted != payload:
                     raw_ev.payload_json = redacted
                     raw_ev.payload_hash = _payload_hash(redacted)
@@ -473,8 +462,7 @@ class BackfillService:
         author_shas = sorted(
             sha
             for sha, roles in sha_roles.items()
-            if "author" in roles
-            and "author" not in self._allowed_commit_roles.get(sha, set())
+            if "author" in roles and "author" not in self._allowed_commit_roles.get(sha, set())
         )
         commit_changed = False
         for offset in range(0, len(author_shas), _RECONCILE_SHA_CHUNK_SIZE):
@@ -537,15 +525,9 @@ class BackfillService:
         self._reconcile_withdrawn_commit_records(newly_proven, blocked_ids)
         for page in pages:
             for item in page:
-                has_trusted_author = (
-                    extract_github_user_id(item.get("author")) is not None
-                )
-                safe_item, sha, proven_roles = self._apply_commit_redaction(
-                    item, actor_filter
-                )
-                data = normalize_commit(
-                    safe_item, tenant_id=self.tenant_id, repo_id=self.repo.id
-                )
+                has_trusted_author = extract_github_user_id(item.get("author")) is not None
+                safe_item, sha, proven_roles = self._apply_commit_redaction(item, actor_filter)
+                data = normalize_commit(safe_item, tenant_id=self.tenant_id, repo_id=self.repo.id)
                 if not self._ai_enabled():
                     data["ai_coauthored"] = False
                 self._upsert_commit(
@@ -604,15 +586,9 @@ class BackfillService:
         any_trailer = False
         for page in pages:
             for item in page:
-                has_trusted_author = (
-                    extract_github_user_id(item.get("author")) is not None
-                )
-                safe_item, sha, proven_roles = self._apply_commit_redaction(
-                    item, actor_filter
-                )
-                data = normalize_commit(
-                    safe_item, tenant_id=self.tenant_id, repo_id=self.repo.id
-                )
+                has_trusted_author = extract_github_user_id(item.get("author")) is not None
+                safe_item, sha, proven_roles = self._apply_commit_redaction(item, actor_filter)
+                data = normalize_commit(safe_item, tenant_id=self.tenant_id, repo_id=self.repo.id)
                 data["pr_id"] = pr.id
                 if data.get("ai_coauthored"):
                     any_trailer = True
@@ -730,10 +706,9 @@ class BackfillService:
             self.session.add(existing)
             self.session.flush()
             return existing
-        if (
-            author_redacted
-            and "author" in self._allowed_commit_roles.get(target_sha, set())
-        ) or (not has_trusted_author_id and not author_redacted):
+        if (author_redacted and "author" in self._allowed_commit_roles.get(target_sha, set())) or (
+            not has_trusted_author_id and not author_redacted
+        ):
             # Missing author ID alone must never replace or clear an existing
             # author_login (including PR-only trusted IDs, absent Git names,
             # or expired raw history); keep updating all other commit fields.
@@ -753,11 +728,7 @@ class BackfillService:
         ).first()
 
     def _store_raw_event(self, event_type: str, payload: dict[str, Any]) -> None:
-        source = (
-            strip_raw_commit_metadata(payload)
-            if event_type == "backfill.commit"
-            else payload
-        )
+        source = strip_raw_commit_metadata(payload) if event_type == "backfill.commit" else payload
         clean, _ = strip_payload(source)
         event = RawEvent(
             tenant_id=self.tenant_id,
@@ -923,5 +894,3 @@ def _upsert(session: Session, model: Any, *conditions: Any, data: dict[str, Any]
     session.add(existing)
     session.flush()
     return existing
-
-

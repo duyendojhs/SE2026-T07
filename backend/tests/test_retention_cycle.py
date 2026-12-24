@@ -56,10 +56,7 @@ _CONSENTS_URL = "/api/v1/tenants/consent-test/me/consents"
 
 
 def _sign(body: bytes, secret: str = _WEBHOOK_SECRET) -> str:
-    return (
-        "sha256="
-        + hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
-    )
+    return "sha256=" + hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
 
 
 def _post_webhook(
@@ -262,11 +259,7 @@ def test_repeat_withdrawal_without_relogin_purges_signed_issue_activity(
 
     # Stale worker job targeting cycle-2 consent must be skipped with no duplicate audit.
     monkeypatch.setattr(worker, "engine", engine)
-    asyncio.run(
-        worker.purge_member_job(
-            {}, str(tenant.id), str(member.id), str(consents[1].id)
-        )
-    )
+    asyncio.run(worker.purge_member_job({}, str(tenant.id), str(member.id), str(consents[1].id)))
     session.expire_all()
     assert (
         len(
@@ -299,9 +292,7 @@ def test_repeat_withdrawal_purges_pr_review_comment_commit_and_keeps_bob(
     assert client.post(f"{_CONSENTS_URL}/a/withdraw").json()["purge"] == "completed"
     assert client.post(_CONSENTS_URL, json={"scope": "a"}).json()["changed"] is True
 
-    service = BackfillService(
-        session, _CycleBackfillClient(), tenant_id=tenant.id, repo=repo
-    )
+    service = BackfillService(session, _CycleBackfillClient(), tenant_id=tenant.id, repo=repo)
     assert service.run().status == "ready"
     session.expire_all()
 
@@ -473,9 +464,7 @@ def test_repeat_withdrawal_preserves_distinct_id_sharing_login(
     session: Session,
     monkeypatch,  # type: ignore[no-untyped-def]
 ) -> None:
-    tenant, repo, _member = _seed_cycle2_member(
-        client, session, monkeypatch, display_name="bob"
-    )
+    tenant, repo, _member = _seed_cycle2_member(client, session, monkeypatch, display_name="bob")
     alice = {"id": 9001, "login": "alice"}
     external_alice = {"id": 9100, "login": "alice"}
     bob = {"id": 9002, "login": "bob"}
@@ -1139,9 +1128,7 @@ def test_repeat_withdrawal_without_trusted_raw_evidence_never_guesses(
         assert recorded_payloads[0].get("attribution_evidence") == "unavailable"
         assert "no trusted raw evidence" in caplog.text
     consents = session.exec(
-        select(Consent).where(
-            Consent.tenant_id == tenant.id, Consent.member_id == member.id
-        )
+        select(Consent).where(Consent.tenant_id == tenant.id, Consent.member_id == member.id)
     ).all()
     assert all(c.purged_at is not None for c in consents)
 
@@ -1269,7 +1256,9 @@ def test_repeat_withdrawal_unlinked_commit_not_cleared(
 
     assert client.post(f"{_CONSENTS_URL}/a/withdraw").json()["purge"] == "completed"
     session.expire_all()
-    assert session.exec(select(Commit).where(Commit.sha == sha)).one().author_login == "Alice FreeText"
+    assert (
+        session.exec(select(Commit).where(Commit.sha == sha)).one().author_login == "Alice FreeText"
+    )
 
 
 def test_repeat_withdrawal_tenant_isolation(
@@ -1291,9 +1280,7 @@ def test_repeat_withdrawal_tenant_isolation(
     tenant_b = Tenant(slug="tenant-b", name="Tenant B")
     session.add(tenant_b)
     session.commit()
-    inst_b = Installation(
-        tenant_id=tenant_b.id, installation_id=9601, account_login="org-b"
-    )
+    inst_b = Installation(tenant_id=tenant_b.id, installation_id=9601, account_login="org-b")
     member_b = Member(tenant_id=tenant_b.id, github_id=9001, login="alice")
     session.add_all([inst_b, member_b])
     session.commit()
@@ -1438,16 +1425,10 @@ def test_repeat_withdrawal_retries_are_idempotent(
     monkeypatch.setattr(worker, "engine", engine)
     session.expire_all()
     consents = session.exec(
-        select(Consent).where(
-            Consent.tenant_id == tenant.id, Consent.member_id == member.id
-        )
+        select(Consent).where(Consent.tenant_id == tenant.id, Consent.member_id == member.id)
     ).all()
     for consent in consents:
-        asyncio.run(
-            worker.purge_member_job(
-                {}, str(tenant.id), str(member.id), str(consent.id)
-            )
-        )
+        asyncio.run(worker.purge_member_job({}, str(tenant.id), str(member.id), str(consent.id)))
     session.expire_all()
     assert (
         len(
@@ -1711,9 +1692,9 @@ def test_incomplete_backfill_issue_closer_preserves_prior_owner(
         def paginate(self, *_args: object, **_kwargs: object):  # type: ignore[no-untyped-def]
             yield page
 
-    BackfillService(
-        session, _FakeClient(), tenant_id=tenant.id, repo=repo
-    )._ingest_issues(datetime.now(UTC))
+    BackfillService(session, _FakeClient(), tenant_id=tenant.id, repo=repo)._ingest_issues(
+        datetime.now(UTC)
+    )
 
     # 1807: webhook explicit redaction (closed_by={}) still invalidates prior owner.
     _post_webhook(
@@ -1762,9 +1743,7 @@ def test_incomplete_backfill_issue_closer_preserves_prior_owner(
         return [
             row.closed_by_login
             for row in session.exec(
-                select(Issue)
-                .where(Issue.repo_id == repo.id)
-                .order_by(Issue.github_id)  # type: ignore[arg-type]
+                select(Issue).where(Issue.repo_id == repo.id).order_by(Issue.github_id)  # type: ignore[arg-type]
             ).all()
         ]
 
@@ -1812,9 +1791,9 @@ def test_backfill_issue_explicit_redaction_clears_closer(
             yield [dict(issue, closed_by=alice)]
 
     # Re-ingesting after withdrawal must redact Alice's closer and clear closed_by_login.
-    BackfillService(
-        session, _FakeClient(), tenant_id=tenant.id, repo=repo
-    )._ingest_issues(datetime.now(UTC))
+    BackfillService(session, _FakeClient(), tenant_id=tenant.id, repo=repo)._ingest_issues(
+        datetime.now(UTC)
+    )
     session.expire_all()
     row = session.exec(select(Issue).where(Issue.github_id == 1810)).one()
     assert row.closed_by_login is None

@@ -24,6 +24,9 @@ NEGATIVE_PERSON_PHRASES = (
     "blame",
     "dead weight",
     "freeloader",
+    "worst performer",
+    "lowest performer",
+    "slacker",
 )
 
 REFUSAL_PHRASE = "not enough data"

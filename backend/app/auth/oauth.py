@@ -70,9 +70,7 @@ class GitHubOAuth:
                     headers={"Accept": "application/json"},
                 )
         except httpx.HTTPError as exc:
-            raise GitHubOAuthError(
-                f"OAuth exchange failed: {type(exc).__name__}"
-            ) from exc
+            raise GitHubOAuthError(f"OAuth exchange failed: {type(exc).__name__}") from exc
         if response.status_code >= 400:
             raise GitHubOAuthError(f"OAuth exchange failed with {response.status_code}")
         payload: dict[str, Any] = response.json()
@@ -96,9 +94,7 @@ class GitHubOAuth:
                     headers=self._user_headers(token),
                 )
         except httpx.HTTPError as exc:
-            raise GitHubOAuthError(
-                f"GitHub user lookup failed: {type(exc).__name__}"
-            ) from exc
+            raise GitHubOAuthError(f"GitHub user lookup failed: {type(exc).__name__}") from exc
         if response.status_code >= 400:
             raise GitHubOAuthError(f"GitHub user lookup failed with {response.status_code}")
         payload: dict[str, Any] = response.json()
@@ -123,9 +119,7 @@ class GitHubOAuth:
                         )
                     payload: dict[str, Any] = response.json()
                     items = payload.get("installations") or []
-                    installations.extend(
-                        item for item in items if isinstance(item, dict)
-                    )
+                    installations.extend(item for item in items if isinstance(item, dict))
                     url = response.links.get("next", {}).get("url")
         except httpx.HTTPError as exc:
             raise GitHubOAuthError(

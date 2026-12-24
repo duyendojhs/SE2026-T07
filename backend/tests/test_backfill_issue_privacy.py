@@ -61,9 +61,7 @@ def _seed(
     tenant = Tenant(slug=slug, name=slug)
     session.add(tenant)
     session.flush()
-    install = Installation(
-        tenant_id=tenant.id, installation_id=install_id, account_login="acme"
-    )
+    install = Installation(tenant_id=tenant.id, installation_id=install_id, account_login="acme")
     session.add(install)
     session.flush()
     repo = Repository(
@@ -131,9 +129,9 @@ def _issue_item(
 
 def _assert_payload_hash_matches(ev: RawEvent) -> None:
     expected = hashlib.sha256(
-        json.dumps(
-            ev.payload_json, sort_keys=True, separators=(",", ":"), default=str
-        ).encode("utf-8")
+        json.dumps(ev.payload_json, sort_keys=True, separators=(",", ":"), default=str).encode(
+            "utf-8"
+        )
     ).hexdigest()
     assert ev.payload_hash == expected
 
@@ -162,7 +160,9 @@ def test_issue_backfill_filters_login_only_and_mixed_roles_without_restoring(
     assert (
         BackfillService(
             session, _IssueFakeClient([[login_only_item]]), tenant_id=tenant.id, repo=repo
-        ).run().status
+        )
+        .run()
+        .status
         == "ready"
     )
     session.expire_all()
@@ -242,9 +242,19 @@ def test_issue_backfill_id_precedence_regrant_tenant_isolation_and_explicit_clea
         # Explicit clears on non-withdrawn issue -> preserved.
         _issue_item(2003, 3, user=None, assignees=[]),
     ]
-    assert BackfillService(session, _IssueFakeClient([items]), tenant_id=t1.id, repo=r1).run().status == "ready"
-    t2_item = _issue_item(2004, 1, user={"id": 9001, "login": "alice"}, assignees=[{"login": "alice"}])
-    assert BackfillService(session, _IssueFakeClient([[t2_item]]), tenant_id=t2.id, repo=r2).run().status == "ready"
+    assert (
+        BackfillService(session, _IssueFakeClient([items]), tenant_id=t1.id, repo=r1).run().status
+        == "ready"
+    )
+    t2_item = _issue_item(
+        2004, 1, user={"id": 9001, "login": "alice"}, assignees=[{"login": "alice"}]
+    )
+    assert (
+        BackfillService(session, _IssueFakeClient([[t2_item]]), tenant_id=t2.id, repo=r2)
+        .run()
+        .status
+        == "ready"
+    )
     session.expire_all()
 
     ext = session.exec(select(Issue).where(Issue.github_id == 2001)).one()
@@ -270,9 +280,9 @@ def test_issue_backfill_id_precedence_regrant_tenant_isolation_and_explicit_clea
     session.commit()
     regrant_item = _issue_item(2005, 5, user={"login": "alice"}, assignees=[{"login": "alice"}])
     assert (
-        BackfillService(
-            session, _IssueFakeClient([[regrant_item]]), tenant_id=t1.id, repo=r1
-        ).run().status
+        BackfillService(session, _IssueFakeClient([[regrant_item]]), tenant_id=t1.id, repo=r1)
+        .run()
+        .status
         == "ready"
     )
     session.expire_all()
@@ -284,7 +294,9 @@ def test_issue_backfill_id_precedence_regrant_tenant_isolation_and_explicit_clea
 def test_issue_backfill_marker_key_rotation_and_unavailable_key_fail_closed(
     session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    tenant, repo, alice, _bob = _seed(session, slug="iss-key-rot", install_id=9301, repo_gh_id=10301)
+    tenant, repo, alice, _bob = _seed(
+        session, slug="iss-key-rot", install_id=9301, repo_gh_id=10301
+    )
     v1_secret = "synthetic-issue-marker-v1-secret-32b"
     v2_secret = "synthetic-issue-marker-v2-secret-32b"
     monkeypatch.setattr(settings, "withdrawal_marker_key_id", "v1")
@@ -306,8 +318,12 @@ def test_issue_backfill_marker_key_rotation_and_unavailable_key_fail_closed(
     monkeypatch.setattr(
         settings, "withdrawal_marker_previous_secrets", json.dumps({"v1": v1_secret})
     )
-    login_only = _issue_item(3001, 1, user={"login": "alice"}, assignees=[{"login": "alice"}, {"login": "bob"}])
-    res = BackfillService(session, _IssueFakeClient([[login_only]]), tenant_id=tenant.id, repo=repo).run()
+    login_only = _issue_item(
+        3001, 1, user={"login": "alice"}, assignees=[{"login": "alice"}, {"login": "bob"}]
+    )
+    res = BackfillService(
+        session, _IssueFakeClient([[login_only]]), tenant_id=tenant.id, repo=repo
+    ).run()
     assert res.status == "ready"
     session.expire_all()
     iss = session.exec(select(Issue).where(Issue.github_id == 3001)).one()
@@ -358,7 +374,9 @@ def test_pg_issue_backfill_withdrawal_race_and_bounded_page_commits(
         command.upgrade(cfg, "head")
         eng = create_engine(isolated_url, poolclass=NullPool)
         with Session(eng) as s:
-            tenant, repo, alice, _bob = _seed(s, slug="iss-pg-race", install_id=9401, repo_gh_id=10401)
+            tenant, repo, alice, _bob = _seed(
+                s, slug="iss-pg-race", install_id=9401, repo_gh_id=10401
+            )
             tenant_id, repo_id, alice_id = tenant.id, repo.id, alice.id
 
         withdrawn_now = threading.Event()
@@ -373,8 +391,18 @@ def test_pg_issue_backfill_withdrawal_race_and_bounded_page_commits(
                     s2.commit()
                     withdrawn_now.set()
 
-        page0 = [_issue_item(4001, 1, user={"id": 9001, "login": "alice"}, assignees=[{"login": "bob"}])]
-        page1 = [_issue_item(4002, 2, user={"login": "alice"}, closed_by={"login": "alice"}, assignees=[{"login": "alice"}, {"login": "bob"}])]
+        page0 = [
+            _issue_item(4001, 1, user={"id": 9001, "login": "alice"}, assignees=[{"login": "bob"}])
+        ]
+        page1 = [
+            _issue_item(
+                4002,
+                2,
+                user={"login": "alice"},
+                closed_by={"login": "alice"},
+                assignees=[{"login": "alice"}, {"login": "bob"}],
+            )
+        ]
         with Session(eng) as s_bf:
             repo_row = s_bf.get(Repository, repo_id)
             assert repo_row is not None
@@ -397,7 +425,9 @@ def test_pg_issue_backfill_withdrawal_race_and_bounded_page_commits(
             raw2 = [
                 ev
                 for ev in s_check.exec(
-                    select(RawEvent).where(RawEvent.repo_id == repo_id, RawEvent.event_type == "backfill.issue")
+                    select(RawEvent).where(
+                        RawEvent.repo_id == repo_id, RawEvent.event_type == "backfill.issue"
+                    )
                 ).all()
                 if ev.payload_json.get("id") == 4002
             ]

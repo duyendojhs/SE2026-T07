@@ -236,9 +236,7 @@ def test_manual_purge_uses_null_consent_tuple_and_is_idempotent(
     assert len(markers) == 1
     assert markers[0].source_consent_id is None
     assert markers[0].source_consent_scope is None
-    assert markers[0].login_hmac == compute_login_marker_hmac(
-        KEY_V1.encode(), tenant.id, "carol"
-    )
+    assert markers[0].login_hmac == compute_login_marker_hmac(KEY_V1.encode(), tenant.id, "carol")
 
 
 def test_missing_or_mismatched_key_fails_before_any_mutation(
@@ -521,9 +519,7 @@ def test_pg_sweep_persists_marker_atomically_and_respects_regrant(
         _set_marker_key(monkeypatch, secret=KEY_V1, key_id="v1")
 
         cfg = Config()
-        cfg.set_main_option(
-            "script_location", str(Path(__file__).resolve().parents[1] / "alembic")
-        )
+        cfg.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
         command.upgrade(cfg, "head")
         eng = create_engine(isolated_url, pool_size=4, max_overflow=0, pool_pre_ping=True)
 
@@ -637,17 +633,11 @@ def _create_isolated_pg_db(
         monkeypatch.setenv("DATABASE_URL", isolated_url)
         monkeypatch.setattr(settings, "audit_checkpoint_path", str(tmp_path))
         cfg = Config()
-        cfg.set_main_option(
-            "script_location", str(Path(__file__).resolve().parents[1] / "alembic")
-        )
+        cfg.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
         command.upgrade(cfg, "head")
-        eng = create_engine(
-            isolated_url, pool_size=6, max_overflow=0, pool_pre_ping=True
-        )
+        eng = create_engine(isolated_url, pool_size=6, max_overflow=0, pool_pre_ping=True)
         with eng.connect() as check_conn:
-            active_db = str(
-                check_conn.execute(text("SELECT current_database()")).scalar_one()
-            )
+            active_db = str(check_conn.execute(text("SELECT current_database()")).scalar_one())
         if active_db != db_name:
             eng.dispose()
             raise RuntimeError(f"expected isolated DB {db_name!r}, got {active_db!r}")
@@ -723,9 +713,7 @@ def test_pg_marker_key_registration_serializes_conflicting_first_writes(
         secret0 = "0" * 32
         secret1 = "1" * 32
         fp0 = compute_marker_key_fingerprint(secret0.encode("utf-8"))
-        monkeypatch.setattr(
-            retention_module, "active_withdrawal_marker_key", _per_thread_key
-        )
+        monkeypatch.setattr(retention_module, "active_withdrawal_marker_key", _per_thread_key)
 
         with Session(eng) as s0, ThreadPoolExecutor(max_workers=1) as pool:
             tls.pair = ("v1", secret0.encode("utf-8"))
@@ -762,9 +750,7 @@ def test_pg_marker_key_registration_serializes_conflicting_first_writes(
                 f1.result(timeout=10)
 
         assert blocked is True
-        monkeypatch.setattr(
-            retention_module, "active_withdrawal_marker_key", orig_active_key
-        )
+        monkeypatch.setattr(retention_module, "active_withdrawal_marker_key", orig_active_key)
 
         with Session(eng) as chk:
             markers = chk.exec(select(WithdrawalLoginMarker)).all()
@@ -882,9 +868,7 @@ def test_pg_marker_key_registration_first_writer_rollback_unblocks_second(
         secret0 = "a" * 32
         secret1 = "b" * 32
         fp1 = compute_marker_key_fingerprint(secret1.encode("utf-8"))
-        monkeypatch.setattr(
-            retention_module, "active_withdrawal_marker_key", _per_thread_key
-        )
+        monkeypatch.setattr(retention_module, "active_withdrawal_marker_key", _per_thread_key)
 
         with Session(eng) as s0, ThreadPoolExecutor(max_workers=1) as pool:
             tls.pair = ("v1", secret0.encode("utf-8"))
@@ -999,12 +983,8 @@ def test_pg_marker_key_lock_does_not_deadlock_sweep_and_regrant(
         (t0, m0, c0), (t1, m1, c1) = _seed_two_tenants_withdrawn(eng)
         with Session(eng) as grant_session, ThreadPoolExecutor(max_workers=1) as pool:
             grant_session.execute(text("SET LOCAL lock_timeout = '6s'"))
-            grant_pid = int(
-                grant_session.execute(text("SELECT pg_backend_pid()")).scalar_one()
-            )
-            _consent, created = grant_consent(
-                grant_session, t0, m0, SCOPE_INGESTION
-            )
+            grant_pid = int(grant_session.execute(text("SELECT pg_backend_pid()")).scalar_one())
+            _consent, created = grant_consent(grant_session, t0, m0, SCOPE_INGESTION)
             assert created is True
 
             def do_sweep() -> dict[str, int]:

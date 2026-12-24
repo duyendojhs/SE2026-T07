@@ -75,9 +75,7 @@ def test_invalid_provider_output_falls_back_to_template() -> None:
 
 
 def test_week_label_numbers_are_trusted_context_not_invented() -> None:
-    provider = RecordingProvider(
-        output="Week grounded-01: cycle time is 15 hours [F1]."
-    )
+    provider = RecordingProvider(output="Week grounded-01: cycle time is 15 hours [F1].")
     result = generate_weekly_summary(
         sample_metrics(), [], provider=provider, week_label="grounded-01"
     )
@@ -86,9 +84,7 @@ def test_week_label_numbers_are_trusted_context_not_invented() -> None:
 
 
 def test_invented_number_still_rejected_when_week_label_has_numbers() -> None:
-    provider = RecordingProvider(
-        output="Week grounded-01: cycle time improved 42 percent [F1]."
-    )
+    provider = RecordingProvider(output="Week grounded-01: cycle time improved 42 percent [F1].")
     result = generate_weekly_summary(
         sample_metrics(), [], provider=provider, week_label="grounded-01"
     )

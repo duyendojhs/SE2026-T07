@@ -86,9 +86,7 @@ def _seed(
     tenant = Tenant(slug=slug, name=slug)
     session.add(tenant)
     session.flush()
-    install = Installation(
-        tenant_id=tenant.id, installation_id=install_id, account_login="acme"
-    )
+    install = Installation(tenant_id=tenant.id, installation_id=install_id, account_login="acme")
     session.add(install)
     session.flush()
     repo = Repository(
@@ -168,9 +166,9 @@ def _comment_item(
 
 def _assert_payload_hash_matches(ev: RawEvent) -> None:
     expected = hashlib.sha256(
-        json.dumps(
-            ev.payload_json, sort_keys=True, separators=(",", ":"), default=str
-        ).encode("utf-8")
+        json.dumps(ev.payload_json, sort_keys=True, separators=(",", ":"), default=str).encode(
+            "utf-8"
+        )
     ).hexdigest()
     assert ev.payload_hash == expected
 
@@ -234,9 +232,7 @@ def test_comment_backfill_redacts_issue_and_pr_comments_preserving_metadata(
         },
     )
     for _ in range(2):
-        res = BackfillService(
-            session, client, tenant_id=tenant.id, repo=repo
-        ).run()
+        res = BackfillService(session, client, tenant_id=tenant.id, repo=repo).run()
         assert res.status == "ready"
         session.expire_all()
 
@@ -248,9 +244,7 @@ def test_comment_backfill_redacts_issue_and_pr_comments_preserving_metadata(
     assert (by_id[4001].parent_type, by_id[4001].parent_id) == ("issue", 7)
     assert by_id[4001].body_length == len("issue comment")
     assert by_id[4001].has_code_block is False
-    assert by_id[4001].created_at.replace(tzinfo=UTC) == datetime(
-        2026, 10, 2, 8, 0, 0, tzinfo=UTC
-    )
+    assert by_id[4001].created_at.replace(tzinfo=UTC) == datetime(2026, 10, 2, 8, 0, 0, tzinfo=UTC)
     assert by_id[4002].author_login is None
     assert (by_id[4002].parent_type, by_id[4002].parent_id) == ("issue", 7)
     assert by_id[4003].author_login is None
@@ -329,8 +323,7 @@ def test_comment_backfill_id_precedence_regrant_and_tenant_isolation(
     assert BackfillService(session, c_rg, tenant_id=t1.id, repo=r1).run().status == "ready"
     session.expire_all()
     assert (
-        session.exec(select(Comment).where(Comment.github_id == 4105)).one().author_login
-        == "alice"
+        session.exec(select(Comment).where(Comment.github_id == 4105)).one().author_login == "alice"
     )
 
 
@@ -389,7 +382,9 @@ def test_comment_backfill_key_rotation_fail_closed_and_pagination_retry(
     assert retry_res.status == "ready"
     session.expire_all()
     assert session.exec(select(Comment).where(Comment.github_id == 4201)).one().author_login is None
-    assert session.exec(select(Comment).where(Comment.github_id == 4202)).one().author_login == "bob"
+    assert (
+        session.exec(select(Comment).where(Comment.github_id == 4202)).one().author_login == "bob"
+    )
 
     monkeypatch.setattr(settings, "withdrawal_marker_previous_secrets", None)
     fail_res = BackfillService(
@@ -439,7 +434,9 @@ def test_pg_withdrawal_race_between_reviews_and_comments_fetches(
         command.upgrade(cfg, "head")
         eng = create_engine(isolated_url, poolclass=NullPool)
         with Session(eng) as s:
-            tenant, repo, alice, _bob = _seed(s, slug="cmt-pg-race", install_id=5701, repo_gh_id=5801)
+            tenant, repo, alice, _bob = _seed(
+                s, slug="cmt-pg-race", install_id=5701, repo_gh_id=5801
+            )
             tenant_id, repo_id, alice_id = tenant.id, repo.id, alice.id
 
         withdrawn_now = threading.Event()
@@ -474,9 +471,7 @@ def test_pg_withdrawal_race_between_reviews_and_comments_fetches(
         with Session(eng) as s_bf:
             repo_row = s_bf.get(Repository, repo_id)
             assert repo_row is not None
-            res = BackfillService(
-                s_bf, client, tenant_id=tenant_id, repo=repo_row
-            ).run()
+            res = BackfillService(s_bf, client, tenant_id=tenant_id, repo=repo_row).run()
             assert res.status == "ready"
 
         assert withdrawn_now.is_set()

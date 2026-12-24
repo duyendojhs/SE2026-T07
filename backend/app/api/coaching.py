@@ -21,6 +21,7 @@ from app.api.deps import DbSession
 from app.audit.service import AuditService
 from app.auth.dependencies import require_role, require_session, require_tenant
 from app.models import Agreement, Finding, Intervention, Member, PullRequest, Tenant
+from app.rules.agreement_catalog import ENFORCED_BY, SUPPORTED_AGREEMENT_METRICS
 
 router = APIRouter(prefix="/api/v1/tenants/{slug}", tags=["coaching"])
 
@@ -54,9 +55,7 @@ def _tenant_id(session: DbSession, slug: str) -> uuid.UUID:
 
 def _member_id(session: DbSession, tenant_id: uuid.UUID, github_id: int) -> uuid.UUID | None:
     member = session.exec(
-        select(Member).where(
-            Member.tenant_id == tenant_id, Member.github_id == github_id
-        )
+        select(Member).where(Member.tenant_id == tenant_id, Member.github_id == github_id)
     ).first()
     return member.id if member else None
 
@@ -72,6 +71,7 @@ def _agreement_dict(agreement: Agreement) -> dict[str, Any]:
         "active_from": agreement.active_from.isoformat(),
         "active_to": agreement.active_to.isoformat() if agreement.active_to else None,
         "created_by": str(agreement.created_by) if agreement.created_by else None,
+        "enforced_by": ENFORCED_BY.get(agreement.metric_key),
     }
 
 
@@ -145,6 +145,13 @@ def create_agreement(
     return _agreement_dict(agreement)
 
 
+@router.get("/agreements/metrics")
+def list_agreement_metrics(request: Request, slug: str) -> list[dict[str, Any]]:
+    current = require_tenant(slug, require_session(request))
+    require_role(current, "owner", "member", "viewer")
+    return [dict(item) for item in SUPPORTED_AGREEMENT_METRICS]
+
+
 @router.get("/agreements")
 def list_agreements(
     session: DbSession,
@@ -202,9 +209,7 @@ def create_intervention(
 
 
 @router.get("/interventions")
-def list_interventions(
-    session: DbSession, request: Request, slug: str
-) -> list[dict[str, Any]]:
+def list_interventions(session: DbSession, request: Request, slug: str) -> list[dict[str, Any]]:
     current = require_tenant(slug, require_session(request))
     require_role(current, "owner", "member", "viewer")
     tenant_id = _tenant_id(session, slug)
@@ -216,7 +221,9 @@ def list_interventions(
     return [_intervention_dict(row) for row in rows]
 
 
-def _median_cycle_hours(session: DbSession, tenant_id: uuid.UUID, lo: datetime, hi: datetime) -> tuple[int, float | None]:
+def _median_cycle_hours(
+    session: DbSession, tenant_id: uuid.UUID, lo: datetime, hi: datetime
+) -> tuple[int, float | None]:
     rows = session.exec(
         select(PullRequest).where(
             PullRequest.tenant_id == tenant_id,

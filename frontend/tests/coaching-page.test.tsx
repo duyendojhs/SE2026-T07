@@ -1,0 +1,297 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import CoachingPage from "@/app/(workspace)/coaching/page";
+import { jsonBody, ME_READY, stubApi } from "./mockApi";
+
+afterEach(() => vi.unstubAllGlobals());
+
+const METRICS_CATALOG = [
+  {
+    metric_key: "target_cycle_hours",
+    label: "Target PR cycle time",
+    unit: "hours",
+    default_comparator: "<=",
+    default_target: 48,
+    enforced_by: "pulse:perception_gap",
+  },
+  {
+    metric_key: "review_latency_hours",
+    label: "Median review latency",
+    unit: "hours",
+    default_comparator: "<=",
+    default_target: 24,
+    enforced_by: "rule:review_latency",
+  },
+];
+
+const INITIAL_AGREEMENTS = [
+  {
+    id: "ag-1",
+    tenant_id: "t-1",
+    name: "Fast review SLA",
+    metric_key: "review_latency_hours",
+    comparator: "<=",
+    target: 48,
+    active_from: "2026-11-01",
+    active_to: null,
+    created_by: "m-1",
+    enforced_by: "rule:review_latency",
+  },
+  {
+    id: "ag-0",
+    tenant_id: "t-1",
+    name: "Legacy docs freshness",
+    metric_key: "docs_freshness_days",
+    comparator: "<=",
+    target: 14,
+    active_from: "2026-09-01",
+    active_to: "2026-10-31",
+    created_by: "m-1",
+    enforced_by: null,
+  },
+];
+
+const INITIAL_INTERVENTIONS = [
+  {
+    id: "int-1",
+    tenant_id: "t-1",
+    finding_id: "finding-123",
+    action: "Rotate daily PR review duty",
+    owner_member_id: null,
+    planned_at: "2026-11-10T10:00:00+00:00",
+    expected_effect: "Cut median cycle time by 20%",
+    measured_at: null,
+    actual_effect: null,
+    notes: null,
+  },
+  {
+    id: "int-2",
+    tenant_id: "t-1",
+    finding_id: null,
+    action: "Pair review large refactors",
+    owner_member_id: null,
+    planned_at: "2026-12-01T10:00:00+00:00",
+    expected_effect: null,
+    measured_at: null,
+    actual_effect: null,
+    notes: null,
+  },
+];
+
+describe("coaching page", () => {
+  it("renders active and historical agreements with enforced_by badges", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/agreements/metrics": () => ({
+        body: METRICS_CATALOG,
+      }),
+      "GET /api/v1/tenants/acme/agreements": () => ({
+        body: INITIAL_AGREEMENTS,
+      }),
+      "GET /api/v1/tenants/acme/interventions": () => ({
+        body: INITIAL_INTERVENTIONS,
+      }),
+    });
+    render(<CoachingPage />);
+
+    const active = await screen.findByTestId("active-agreements");
+    expect(within(active).getByText("Fast review SLA")).toBeVisible();
+    expect(
+      within(active).getByText("Auto-enforced by rule:review_latency"),
+    ).toBeVisible();
+
+    const historical = screen.getByTestId("historical-agreements");
+    expect(within(historical).getByText("Legacy docs freshness")).toBeVisible();
+    expect(within(historical).getByText("Recorded only")).toBeVisible();
+  });
+
+  it("binds metric dropdown defaults and creates an agreement for owners", async () => {
+    let createdPayload: unknown = null;
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/agreements/metrics": () => ({
+        body: METRICS_CATALOG,
+      }),
+      "GET /api/v1/tenants/acme/agreements": () => ({
+        body: INITIAL_AGREEMENTS,
+      }),
+      "POST /api/v1/tenants/acme/agreements": (init) => {
+        createdPayload = jsonBody(init);
+        return {
+          status: 201,
+          body: {
+            id: "ag-2",
+            tenant_id: "t-1",
+            ...(createdPayload as object),
+            active_to: null,
+            created_by: "m-1",
+            enforced_by: "rule:review_latency",
+          },
+        };
+      },
+      "GET /api/v1/tenants/acme/interventions": () => ({ body: [] }),
+    });
+    const user = userEvent.setup();
+    render(<CoachingPage />);
+
+    const form = await screen.findByRole("form", {
+      name: "Create working agreement",
+    });
+    const metricSelect = within(form).getByLabelText("Metric");
+    await within(metricSelect).findByRole("option", {
+      name: /Median review latency/,
+    });
+    await user.selectOptions(metricSelect, "review_latency_hours");
+    expect(within(form).getByLabelText("Target")).toHaveValue(24);
+    expect(within(form).getByLabelText("Comparator")).toHaveValue("<=");
+
+    await user.type(
+      within(form).getByLabelText("Agreement name"),
+      "Tight review SLA",
+    );
+    await user.click(
+      within(form).getByRole("button", { name: "Create agreement" }),
+    );
+
+    await waitFor(() => expect(createdPayload).not.toBeNull());
+    expect(createdPayload).toMatchObject({
+      name: "Tight review SLA",
+      metric_key: "review_latency_hours",
+      comparator: "<=",
+      target: 24,
+    });
+  });
+
+  it("supports custom metric key marked recorded only", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/agreements/metrics": () => ({
+        body: METRICS_CATALOG,
+      }),
+      "GET /api/v1/tenants/acme/agreements": () => ({ body: [] }),
+      "GET /api/v1/tenants/acme/interventions": () => ({ body: [] }),
+    });
+    const user = userEvent.setup();
+    render(<CoachingPage />);
+
+    const form = await screen.findByRole("form", {
+      name: "Create working agreement",
+    });
+    await user.selectOptions(
+      within(form).getByLabelText("Metric"),
+      "__custom__",
+    );
+    expect(
+      within(form).getByText("Recorded only, not auto-evaluated."),
+    ).toBeVisible();
+  });
+
+  it("enforces RBAC: member sees read-only agreements hint but can create interventions", async () => {
+    let createdIntervention: unknown = null;
+    stubApi({
+      "GET /api/v1/me": () => ({ body: { ...ME_READY, role: "member" } }),
+      "GET /api/v1/tenants/acme/agreements/metrics": () => ({
+        body: METRICS_CATALOG,
+      }),
+      "GET /api/v1/tenants/acme/agreements": () => ({
+        body: INITIAL_AGREEMENTS,
+      }),
+      "GET /api/v1/tenants/acme/interventions": () => ({ body: [] }),
+      "POST /api/v1/tenants/acme/interventions": (init) => {
+        createdIntervention = jsonBody(init);
+        return {
+          status: 201,
+          body: {
+            id: "int-new",
+            tenant_id: "t-1",
+            finding_id: null,
+            action: "Add PR template checklist",
+            owner_member_id: null,
+            planned_at: null,
+            expected_effect: null,
+            measured_at: null,
+            actual_effect: null,
+            notes: null,
+          },
+        };
+      },
+    });
+    const user = userEvent.setup();
+    render(<CoachingPage />);
+
+    expect(
+      await screen.findByText(/only workspace owners can create/i),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("form", { name: "Create working agreement" }),
+    ).toBeNull();
+
+    const intForm = screen.getByRole("form", { name: "Record intervention" });
+    await user.type(
+      within(intForm).getByLabelText("Action"),
+      "Add PR template checklist",
+    );
+    await user.click(
+      within(intForm).getByRole("button", { name: "Record intervention" }),
+    );
+
+    await waitFor(() => expect(createdIntervention).not.toBeNull());
+    expect(createdIntervention).toMatchObject({
+      action: "Add PR template checklist",
+    });
+  });
+
+  it("checks 21-day effect for measured and insufficient_data interventions", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/agreements/metrics": () => ({
+        body: METRICS_CATALOG,
+      }),
+      "GET /api/v1/tenants/acme/agreements": () => ({ body: [] }),
+      "GET /api/v1/tenants/acme/interventions": () => ({
+        body: INITIAL_INTERVENTIONS,
+      }),
+      "GET /api/v1/tenants/acme/interventions/int-1/effect": () => ({
+        body: {
+          intervention_id: "int-1",
+          planned_at: "2026-11-10T10:00:00+00:00",
+          window_days: 21,
+          min_n: 5,
+          status: "measured",
+          baseline: { n: 8, median_cycle_hours: 30.0 },
+          post: { n: 9, median_cycle_hours: 20.5 },
+          delta_median_hours: -9.5,
+        },
+      }),
+      "GET /api/v1/tenants/acme/interventions/int-2/effect": () => ({
+        body: {
+          intervention_id: "int-2",
+          planned_at: "2026-12-01T10:00:00+00:00",
+          window_days: 21,
+          min_n: 5,
+          status: "insufficient_data",
+          baseline: { n: 3, median_cycle_hours: null },
+          post: { n: 2, median_cycle_hours: null },
+          delta_median_hours: null,
+        },
+      }),
+    });
+    const user = userEvent.setup();
+    render(<CoachingPage />);
+
+    const list = await screen.findByTestId("interventions-list");
+    expect(within(list).getByText("Finding: finding-123")).toBeVisible();
+
+    const buttons = within(list).getAllByRole("button", {
+      name: "Check 21-day effect",
+    });
+    await user.click(buttons[0]);
+    expect(await screen.findByText(/-9\.5 h/)).toBeVisible();
+    expect(screen.getByText(/30\.0 h/)).toBeVisible();
+    expect(screen.getByText(/20\.5 h/)).toBeVisible();
+
+    await user.click(buttons[1]);
+    expect(await screen.findByText(/Insufficient data/)).toBeVisible();
+  });
+});

@@ -41,6 +41,19 @@ function deferredResponse<T>() {
   };
 }
 
+const INSUFFICIENT_GAP = {
+  window_start: "2026-12-01T00:00:00+00:00",
+  window_end: "2026-12-22T00:00:00+00:00",
+  min_n: 5,
+  merged_prs: 0,
+  reviews_counted: 0,
+  target_source: "baseline_6w",
+  status: "insufficient_data",
+  flow_score: null,
+  collab_score: null,
+  composite: null,
+};
+
 function consentsBody(pulseGranted = true) {
   return {
     version: 1,
@@ -112,6 +125,9 @@ describe("pulse survey page", () => {
       "GET /api/v1/me": () => ({ body: ME_READY }),
       "GET /api/v1/tenants/acme/me/consents": () => ({
         body: consentsBody(),
+      }),
+      "GET /api/v1/tenants/acme/pulse/perception-gap": () => ({
+        body: INSUFFICIENT_GAP,
       }),
       "GET /api/v1/tenants/acme/pulse/aggregate": () => {
         aggregateCalls += 1;
@@ -343,6 +359,14 @@ describe("pulse survey page", () => {
         ) {
           return Promise.resolve(
             new Response(JSON.stringify(consentsBody()), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }),
+          );
+        }
+        if (url.pathname === "/api/v1/tenants/acme/pulse/perception-gap") {
+          return Promise.resolve(
+            new Response(JSON.stringify(INSUFFICIENT_GAP), {
               status: 200,
               headers: { "Content-Type": "application/json" },
             }),
@@ -869,6 +893,9 @@ describe("pulse survey page", () => {
         "GET /api/v1/tenants/acme/pulse/aggregate": () => ({
           body: makeAggregate({ respondents: 4, suppressed: false }),
         }),
+        "GET /api/v1/tenants/acme/pulse/perception-gap": () => ({
+          body: INSUFFICIENT_GAP,
+        }),
         "POST /api/v1/tenants/acme/pulse/responses": () => {
           postCalls += 1;
           return { status: 201, body: receipt };
@@ -1003,5 +1030,81 @@ describe("pulse survey page", () => {
       await screen.findByRole("button", { name: "Submit weekly pulse" }),
     ).toBeInTheDocument();
     expect(screen.getAllByRole("radio")).toHaveLength(15);
+  });
+
+  it("renders measured Perception Gap metrics", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/me/consents": () => ({
+        body: consentsBody(),
+      }),
+      "GET /api/v1/tenants/acme/pulse/aggregate": () => ({
+        body: makeAggregate({ respondents: 4, suppressed: false }),
+      }),
+      "GET /api/v1/tenants/acme/pulse/perception-gap": () => ({
+        body: {
+          window_start: "2026-12-01T00:00:00+00:00",
+          window_end: "2026-12-22T00:00:00+00:00",
+          min_n: 5,
+          merged_prs: 8,
+          reviews_counted: 12,
+          target_source: "agreement",
+          status: "measured",
+          flow_score: 0.72,
+          collab_score: 0.64,
+          composite: 0.68,
+        },
+      }),
+    });
+    render(<PulsePage />);
+
+    const card = (
+      await screen.findByRole("heading", { name: "Perception Gap" })
+    ).closest("section")!;
+    expect(await within(card).findByText("0.72")).toBeVisible();
+    expect(within(card).getByText("0.64")).toBeVisible();
+    expect(within(card).getByText("0.68")).toBeVisible();
+    expect(
+      within(card).getByText(
+        /Target source: agreement · 8 merged PRs · 12 reviews counted/i,
+      ),
+    ).toBeVisible();
+  });
+
+  it("shows honest insufficient_data notice for Perception Gap when below min_n", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/me/consents": () => ({
+        body: consentsBody(),
+      }),
+      "GET /api/v1/tenants/acme/pulse/aggregate": () => ({
+        body: makeAggregate({ respondents: 4, suppressed: false }),
+      }),
+      "GET /api/v1/tenants/acme/pulse/perception-gap": () => ({
+        body: {
+          window_start: "2026-12-01T00:00:00+00:00",
+          window_end: "2026-12-22T00:00:00+00:00",
+          min_n: 5,
+          merged_prs: 2,
+          reviews_counted: 3,
+          target_source: "baseline_6w",
+          status: "insufficient_data",
+          flow_score: null,
+          collab_score: null,
+          composite: null,
+        },
+      }),
+    });
+    render(<PulsePage />);
+
+    const card = (
+      await screen.findByRole("heading", { name: "Perception Gap" })
+    ).closest("section")!;
+    expect(await within(card).findByText("Insufficient data")).toBeVisible();
+    expect(
+      within(card).getByText(
+        /2 merged PRs · 3 reviews · target source: baseline_6w/i,
+      ),
+    ).toBeVisible();
   });
 });

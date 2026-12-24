@@ -166,9 +166,7 @@ def strip_raw_commit_metadata(payload: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(nested, dict):
             continue
         minimized = {
-            key: child
-            for key, child in nested.items()
-            if str(key).lower() not in ("name", "email")
+            key: child for key, child in nested.items() if str(key).lower() not in ("name", "email")
         }
         if len(minimized) != len(nested):
             if commit_copy is None:

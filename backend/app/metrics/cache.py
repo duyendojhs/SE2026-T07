@@ -49,9 +49,7 @@ def get_cached_json(key: str) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-def set_cached_json(
-    key: str, value: dict[str, Any], *, ttl: int = CACHE_TTL_SECONDS
-) -> bool:
+def set_cached_json(key: str, value: dict[str, Any], *, ttl: int = CACHE_TTL_SECONDS) -> bool:
     try:
         get_client().set(key, json.dumps(value, default=str), ex=ttl)
     except Exception:  # noqa: BLE001 - cache failures are misses

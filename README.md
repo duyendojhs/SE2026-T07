@@ -15,13 +15,32 @@ An AI-augmented engineering analytics platform designed to detect student collab
 ## Repository Structure
 
 - `backend/` — FastAPI services, rate-limited GitHub client, rule engine, and audit logs.
-- `frontend/` — Next.js 16.4.5 application shell (App Router; pinned in `frontend/package.json`); dashboard features remain tracked in S3 issues.
-- `docs/` — build contract, requirements, architecture, ADRs, and traceability (see Documentation below).
-- `.ai/` — AI agent directives (`AGENTS.md`).
+- `frontend/` — Next.js 16.4.5 App Router workspace (pinned in `frontend/package.json`).
+- `docs/` — build contract, handoff summary, requirements, architecture, ADRs, and traceability (see Documentation below).
+- `AGENTS.md` — root AI agent guidelines (`.ai/AGENTS.md` redirects here).
 
 ## Quick Start
 
-### Frontend
+### 1. Live Online Production
+
+- Web: `https://ghcoach.duyendo.id.vn`
+- API: `https://ghcoach-api.duyendo.id.vn/health`
+- Deployed via Coolify using `compose.coolify.yml`.
+
+### 2. Offline / Self-Hosted (1 Command — Windows / macOS / Linux)
+
+Runs prebuilt multi-arch GHCR images (`linux/amd64`, `linux/arm64`) with no local Python or Node.js installation:
+
+```bash
+cp .env.example .env
+docker compose -f compose.release.yml up -d
+```
+
+Open `http://localhost:3000` (API at `http://localhost:8000/health`). Latest release: `v1.0.1` (`ghcr.io/duyendojhs/se2026-t07-*` published by `.github/workflows/release.yml`). Online production (`compose.coolify.yml`) pulls the same immutable GHCR images on Coolify with runtime `API_ORIGIN`.
+
+### 3. Contributor Local Dev
+
+#### Frontend
 
 Use Node.js 20, matching CI and Docker. Install from the lockfile:
 
@@ -50,12 +69,13 @@ After a successful production build, start the production server (persistent
 process) with `npm run start`. Both servers use http://localhost:3000 by default;
 run one at a time or pass `-- -p 3001` to use another port.
 
-The `/` route provides the application shell and an honest unconnected state.
-No environment variables, authentication or business API integration are needed.
-The workspace route group is a layout boundary, not access control. Source and
-module rules are documented in `docs/02-architecture/architecture.md`.
-Tests run offline. Vitest/Vite and jsdom/Testing Library test components; browser
-responsive layout and native modal focus require separate real-browser checks.
+Workspace routes (`/`, `/progress`, `/findings`, `/findings/[id]`,
+`/contribution-map`, `/weekly-summary`, `/settings/consents`, `/transparency`,
+`/privacy`) call the backend REST API with session cookies; the route group is a
+layout boundary, not access control. Source and module rules are documented in
+`docs/02-architecture/architecture.md`. Tests run offline with Vitest/jsdom;
+browser responsive layout and native modal focus require separate real-browser
+checks.
 
 The Chromium UI suite runs against a production standalone build with synthetic
 API fixtures only. Keep both API origins pointed at the fixture loopback origin
@@ -80,18 +100,17 @@ On failure, run `npx playwright show-report` to inspect
 traces are written only for failed tests. The CI job retains these fixture-only
 artifacts and the HTML report for seven days.
 
-For frontend-only Docker execution, run from the repository root:
+#### Full-stack local verification
+
+Run from the repository root (mirrors CI):
 
 ```bash
-docker compose config -q
-docker compose up -d --build --no-deps web
-docker compose ps web
-docker compose logs web
+./scripts/verify.sh          # Linux/macOS
 ```
 
-Bypassing backend dependencies is appropriate for the current Foundation because
-it does not consume backend APIs. This does not replace the full demo startup
-below when backend features are needed. The container serves http://localhost:3000.
+```powershell
+.\scripts\verify.ps1         # Windows
+```
 
 ### Backend + database (Docker Compose)
 
@@ -126,17 +145,11 @@ docker compose up -d --build
 docker compose ps   # backend/web should turn healthy
 ```
 
-The web image bakes the backend origin at build time. It defaults to
-`http://localhost:8000`; set `NEXT_PUBLIC_API_ORIGIN` in `.env` (or the
-shell) before building if the API is served from another origin:
-
-```bash
-NEXT_PUBLIC_API_ORIGIN=http://localhost:8000 docker compose up -d --build web
-```
-
-`compose.yml` passes that value as the `NEXT_PUBLIC_API_ORIGIN` build arg
-of `frontend/Dockerfile`, which also exports `NEXT_PUBLIC_FINDINGS_API_ORIGIN`
-from the same value. Keep `CORS_ORIGINS` in sync with the web origin.
+Online production (`compose.coolify.yml`) injects runtime `API_ORIGIN` into
+`<meta name="gpc-api-origin">`. Local `compose.yml` passes
+`NEXT_PUBLIC_API_ORIGIN` as a build arg (default `http://localhost:8000`). Set
+`NEXT_PUBLIC_API_ORIGIN` in `.env` before rebuilding locally if the API runs on
+another origin, and keep `CORS_ORIGINS` in sync with the web origin.
 
 | Service | URL |
 |---|---|
@@ -152,12 +165,9 @@ Login and install flow (requires the GitHub App values in `.env`, see
    on this repository only. GitHub redirects to the install callback, which
    stores the installation and repository.
 4. Confirm at `GET /api/v1/tenants/se2026-t07/repos` (`sync_status: pending`),
-   then trigger the first sync from the browser console on the backend origin:
-
-   ```js
-   fetch('/api/v1/tenants/se2026-t07/repos/<repo_id>/sync', {method: 'POST'})
-     .then(r => r.text()).then(console.log)
-   ```
+   then open `http://localhost:3000` (`/`), find the repository under
+   **Repository sync status**, and click **Sync now** (available to `owner`
+   and `member` roles).
 
 5. Re-check the repos endpoint: `sync_status` should be `ready` with
    `last_synced_at` set. Verify the audit chain at
@@ -256,6 +266,8 @@ POST /api/v1/webhooks/github
 
 ## Documentation
 
+- [`AGENTS.md`](AGENTS.md) — root AI agent guidelines (progressive disclosure map).
+- [`docs/HANDOFF.md`](docs/HANDOFF.md) — evergreen project baseline, endpoints, active CI gates, and open waves.
 - [`docs/01-requirements/product-brief.md`](docs/01-requirements/product-brief.md) — problem, positioning, MVP scope, ethics/consent boundaries.
 - [`docs/01-requirements/mvp-acceptance.md`](docs/01-requirements/mvp-acceptance.md) — acceptance criteria with verifiable evidence (plus open TBDs).
 - [`docs/01-requirements/use-cases.md`](docs/01-requirements/use-cases.md) — UC-01…09 with actor diagram (Mermaid).

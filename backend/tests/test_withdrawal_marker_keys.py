@@ -187,9 +187,7 @@ def test_invalid_key_configurations_fail_closed_without_secret_leaks(
     if expected_error == "duplicate_key_id":
         assert "v1" not in ring
 
-    combined_output = (
-        json.dumps(report) + "\n" + str(exc_info.value) + "\n" + caplog.text
-    )
+    combined_output = json.dumps(report) + "\n" + str(exc_info.value) + "\n" + caplog.text
     for sensitive in (
         KEY_V1,
         KEY_V2,
@@ -257,18 +255,12 @@ def test_preflight_checks_active_mismatched_and_historical_retired_keys(
     # Reusing active key_id v1 with wrong bytes fails compatibility and preflight.
     caplog.set_level(logging.ERROR)
     with pytest.raises(WithdrawalMarkerKeyError, match="mismatch"):
-        verify_marker_key_fingerprint_compatibility(
-            session, key_id="v1", key_fingerprint=fp_v2
-        )
+        verify_marker_key_fingerprint_compatibility(session, key_id="v1", key_fingerprint=fp_v2)
     # Reusing retired historical key_id v0 with different bytes is also rejected.
     with pytest.raises(WithdrawalMarkerKeyError, match="mismatch"):
-        verify_marker_key_fingerprint_compatibility(
-            session, key_id="v0", key_fingerprint=fp_v2
-        )
+        verify_marker_key_fingerprint_compatibility(session, key_id="v0", key_fingerprint=fp_v2)
     # Matching fingerprint passes compatibility check.
-    verify_marker_key_fingerprint_compatibility(
-        session, key_id="v1", key_fingerprint=fp_v1
-    )
+    verify_marker_key_fingerprint_compatibility(session, key_id="v1", key_fingerprint=fp_v1)
 
     _set_keys(monkeypatch, secret=KEY_V2, key_id="v1", previous=None)
     mismatch_report = check_withdrawal_marker_key_integrity(session)
@@ -378,9 +370,7 @@ def test_preflight_cli_preserves_empty_schema_without_marker_secret(
     assert out["withdrawal_markers"]["active_distinct_keys"] == 0
 
     with Session(engine) as s:
-        strict: dict[str, Any] = check_withdrawal_marker_key_integrity(
-            s, require_active_key=True
-        )
+        strict: dict[str, Any] = check_withdrawal_marker_key_integrity(s, require_active_key=True)
         assert strict["status"] == "blocked"
 
 
@@ -515,9 +505,7 @@ def test_withdraw_commits_independently_when_inline_purge_lacks_marker_key(
     session.expire_all()
     m_after = session.get(Member, member.id)
     assert m_after is not None and m_after.login == "alice"
-    consent_rows = session.exec(
-        select(Consent).where(Consent.member_id == member.id)
-    ).all()
+    consent_rows = session.exec(select(Consent).where(Consent.member_id == member.id)).all()
     assert len(consent_rows) == 1
     assert consent_rows[0].withdrawn_at is not None
     assert consent_rows[0].purged_at is None

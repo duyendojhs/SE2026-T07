@@ -242,17 +242,14 @@ def test_queue_distinguishes_all_job_states_and_never_fakes_scheduled(
     )
 
     # Verified terminal failed result: blocked without recovery, replaced via CAS with recovery.
-    failed_bytes = _make_result(
-        args=target, success=False, result=RuntimeError("transient")
-    )
+    failed_bytes = _make_result(args=target, success=False, result=RuntimeError("transient"))
     fake.kv[result_key_prefix + job_id] = failed_bytes
     assert (
         asyncio.run(enqueue_member_purge_status(*target, allow_failed_recovery=False))
         == "terminal_failed"
     )
     assert (
-        asyncio.run(enqueue_member_purge_status(*target, allow_failed_recovery=True))
-        == "enqueued"
+        asyncio.run(enqueue_member_purge_status(*target, allow_failed_recovery=True)) == "enqueued"
     )
     assert result_key_prefix + job_id not in fake.kv
     assert job_id in fake.queues["arq:queue"]
@@ -476,9 +473,7 @@ def test_worker_propagates_key_error_preserves_pulse_and_24h_cron_backstop(
     monkeypatch.setattr(settings, "withdrawal_marker_hmac_secret", None)
     with pytest.raises(WithdrawalMarkerKeyError):
         asyncio.run(
-            worker_module.purge_member_job(
-                {}, str(tenant.id), str(member.id), str(withdrawn.id)
-            )
+            worker_module.purge_member_job({}, str(tenant.id), str(member.id), str(withdrawn.id))
         )
 
     # Cron backstop is registered daily at 03:17 (<= 24h duty) and completes purge once key is restored.
@@ -503,10 +498,15 @@ def test_worker_propagates_key_error_preserves_pulse_and_24h_cron_backstop(
     grant_consent(session, tenant.id, bob.id, SCOPE_PULSE)
     session.commit()
     _login(client, 702, tenant.slug, role="member")
-    week_monday = (datetime.now(UTC).date() - timedelta(days=datetime.now(UTC).weekday()))
+    week_monday = datetime.now(UTC).date() - timedelta(days=datetime.now(UTC).weekday())
     submit = client.post(
         f"/api/v1/tenants/{tenant.slug}/pulse/responses",
-        json={"week_start": week_monday.isoformat(), "satisfaction": 4, "learning": 5, "support": 4},
+        json={
+            "week_start": week_monday.isoformat(),
+            "satisfaction": 4,
+            "learning": 5,
+            "support": 4,
+        },
     )
     assert submit.status_code == 201
     assert len(session.exec(select(PulseResponse)).all()) == 1
@@ -519,10 +519,7 @@ def test_worker_propagates_key_error_preserves_pulse_and_24h_cron_backstop(
 
 
 def test_recovery_cron_registered_every_15_minutes_unique() -> None:
-    assert (
-        worker_module.run_pending_purge_recovery_sweep
-        in worker_module.WorkerSettings.functions
-    )
+    assert worker_module.run_pending_purge_recovery_sweep in worker_module.WorkerSettings.functions
     matches = [
         job
         for job in worker_module.WorkerSettings.cron_jobs
@@ -557,9 +554,7 @@ def test_recovery_sweep_recovers_failed_job_with_cooldown_and_no_queue_growth(
     fake.kv[result_key_prefix + job_id] = recent_fail
 
     # Cooldown prevents immediate retry storms.
-    during_cooldown = asyncio.run(
-        worker_module.run_pending_purge_recovery_sweep({})
-    )
+    during_cooldown = asyncio.run(worker_module.run_pending_purge_recovery_sweep({}))
     assert during_cooldown["scanned"] == 1
     assert during_cooldown["enqueued"] == 0
     assert during_cooldown["pending_unavailable"] == 1
@@ -710,11 +705,7 @@ def test_recovery_sweep_before_daily_retention_and_deadline_observability(
     # Simulate failure right before the daily retention sweep: marker key missing.
     monkeypatch.setattr(settings, "withdrawal_marker_hmac_secret", None)
     with caplog.at_level("WARNING", logger="app.worker"):
-        obs = asyncio.run(
-            worker_module.run_pending_purge_recovery_sweep(
-                {}, batch_size=1, now=now
-            )
-        )
+        obs = asyncio.run(worker_module.run_pending_purge_recovery_sweep({}, batch_size=1, now=now))
     # Aggregate deadline counts cover ALL pending obligations even beyond batch_size.
     assert obs["total_pending"] == 2
     assert obs["scanned"] == 1
@@ -735,11 +726,7 @@ def test_recovery_sweep_before_daily_retention_and_deadline_observability(
 
     monkeypatch.setattr(queue_module, "create_pool", boom_pool)
     with caplog.at_level("ERROR", logger="app.worker"):
-        res = asyncio.run(
-            worker_module.run_pending_purge_recovery_sweep(
-                {}, batch_size=1, now=now
-            )
-        )
+        res = asyncio.run(worker_module.run_pending_purge_recovery_sweep({}, batch_size=1, now=now))
     # Oldest (overdue) obligation is picked first.
     assert res["completed_inline"] == 1
     assert res["overdue"] == 1
@@ -749,9 +736,7 @@ def test_recovery_sweep_before_daily_retention_and_deadline_observability(
     assert session.get(Consent, c1.id).purged_at is None  # type: ignore[union-attr]
 
     # Next tick completes the remaining approaching-deadline obligation.
-    res2 = asyncio.run(
-        worker_module.run_pending_purge_recovery_sweep({}, batch_size=1, now=now)
-    )
+    res2 = asyncio.run(worker_module.run_pending_purge_recovery_sweep({}, batch_size=1, now=now))
     assert res2["completed_inline"] == 1
     session.expire_all()
     assert session.get(Consent, c1.id).purged_at is not None  # type: ignore[union-attr]
@@ -920,14 +905,10 @@ def test_recovery_sweep_excludes_superseded_batch_and_avoids_false_overdue_alert
     assert res["skipped_regranted"] == 0
     assert res["enqueued"] == 1
     assert "exceeded 24h deadline" not in caplog.text
-    assert list(fake.queues["arq:queue"]) == [
-        f"purge:{target_t.id}:{target_m.id}:{target_c.id}"
-    ]
+    assert list(fake.queues["arq:queue"]) == [f"purge:{target_t.id}:{target_m.id}:{target_c.id}"]
 
     # Second sweep sees the already-queued target without duplicating queue entries.
-    res2 = asyncio.run(
-        worker_module.run_pending_purge_recovery_sweep({}, batch_size=50, now=now)
-    )
+    res2 = asyncio.run(worker_module.run_pending_purge_recovery_sweep({}, batch_size=50, now=now))
     assert res2["total_pending"] == 1
     assert res2["already_queued"] == 1
     assert res2["enqueued"] == 0
@@ -995,9 +976,7 @@ def test_recovery_sweep_advances_cursor_past_blocked_actionable_rows(
     assert tick2["scanned"] == 1
     assert tick2["enqueued"] == 1
     assert tick2["cursor_wrapped"] is True
-    assert list(fake.queues["arq:queue"]) == [
-        f"purge:{t_last.id}:{m_last.id}:{c_last.id}"
-    ]
+    assert list(fake.queues["arq:queue"]) == [f"purge:{t_last.id}:{m_last.id}:{c_last.id}"]
 
     # Tick 3 wraps back to the beginning and stays bounded.
     tick3 = asyncio.run(
@@ -1017,15 +996,9 @@ def test_recovery_sweep_advances_past_already_queued_and_in_progress_rows(
     now = datetime.now(UTC)
     fake = _FakeArqRedis()
 
-    t1, m1, c1 = _seed_withdrawn_member(
-        session, slug="q-head-1", github_id=13_001, login="qhead1"
-    )
-    t2, m2, c2 = _seed_withdrawn_member(
-        session, slug="q-head-2", github_id=13_002, login="qhead2"
-    )
-    t3, m3, c3 = _seed_withdrawn_member(
-        session, slug="q-tail-3", github_id=13_003, login="qtail3"
-    )
+    t1, m1, c1 = _seed_withdrawn_member(session, slug="q-head-1", github_id=13_001, login="qhead1")
+    t2, m2, c2 = _seed_withdrawn_member(session, slug="q-head-2", github_id=13_002, login="qhead2")
+    t3, m3, c3 = _seed_withdrawn_member(session, slug="q-tail-3", github_id=13_003, login="qtail3")
     for idx, cid in enumerate((c1.id, c2.id, c3.id)):
         row = session.get(Consent, cid)
         assert row is not None
@@ -1043,17 +1016,13 @@ def test_recovery_sweep_advances_past_already_queued_and_in_progress_rows(
 
     monkeypatch.setattr(queue_module, "create_pool", fake_pool)
 
-    tick1 = asyncio.run(
-        worker_module.run_pending_purge_recovery_sweep({}, batch_size=2, now=now)
-    )
+    tick1 = asyncio.run(worker_module.run_pending_purge_recovery_sweep({}, batch_size=2, now=now))
     assert tick1["scanned"] == 2
     assert tick1["already_queued"] == 1
     assert tick1["already_in_progress"] == 1
     assert tick1["enqueued"] == 0
 
-    tick2 = asyncio.run(
-        worker_module.run_pending_purge_recovery_sweep({}, batch_size=2, now=now)
-    )
+    tick2 = asyncio.run(worker_module.run_pending_purge_recovery_sweep({}, batch_size=2, now=now))
     assert tick2["scanned"] == 1
     assert tick2["enqueued"] == 1
     assert f"purge:{t3.id}:{m3.id}:{c3.id}" in fake.queues["arq:queue"]
@@ -1078,9 +1047,7 @@ def test_recovery_sweep_lock_recheck_handles_concurrent_regrant_after_scan(
     async def boom_pool(_settings: Any) -> Any:
         raise ConnectionError("redis down")
 
-    monkeypatch.setattr(
-        worker_module, "recover_pending_member_purge", regrant_then_recover
-    )
+    monkeypatch.setattr(worker_module, "recover_pending_member_purge", regrant_then_recover)
     monkeypatch.setattr(queue_module, "create_pool", boom_pool)
 
     summary = asyncio.run(worker_module.run_pending_purge_recovery_sweep({}))
@@ -1099,12 +1066,8 @@ def test_recovery_sweep_wraps_immediately_when_tail_disappears(
 ) -> None:
     """If obligations after cursor disappear before next sweep, wraps cleanly to head."""
     now = datetime.now(UTC)
-    t1, m1, c1 = _seed_withdrawn_member(
-        session, slug="wrap-1", github_id=15_001, login="wrap1"
-    )
-    t2, m2, c2 = _seed_withdrawn_member(
-        session, slug="wrap-2", github_id=15_002, login="wrap2"
-    )
+    t1, m1, c1 = _seed_withdrawn_member(session, slug="wrap-1", github_id=15_001, login="wrap1")
+    t2, m2, c2 = _seed_withdrawn_member(session, slug="wrap-2", github_id=15_002, login="wrap2")
     c1_row = session.get(Consent, c1.id)
     c2_row = session.get(Consent, c2.id)
     assert c1_row is not None and c2_row is not None
@@ -1122,18 +1085,14 @@ def test_recovery_sweep_wraps_immediately_when_tail_disappears(
     monkeypatch.setattr(queue_module, "create_pool", fake_pool)
 
     # Tick 1 scans c1 (sets cursor to c1).
-    tick1 = asyncio.run(
-        worker_module.run_pending_purge_recovery_sweep({}, batch_size=1, now=now)
-    )
+    tick1 = asyncio.run(worker_module.run_pending_purge_recovery_sweep({}, batch_size=1, now=now))
     assert tick1["enqueued"] == 1
     assert f"purge:{t1.id}:{m1.id}:{c1.id}" in fake.queues["arq:queue"]
 
     # c2 is superseded before tick 2 runs; tick 2 sees no rows after cursor and wraps to c1.
     grant_consent(session, t2.id, m2.id, SCOPE_INGESTION)
     session.commit()
-    tick2 = asyncio.run(
-        worker_module.run_pending_purge_recovery_sweep({}, batch_size=1, now=now)
-    )
+    tick2 = asyncio.run(worker_module.run_pending_purge_recovery_sweep({}, batch_size=1, now=now))
     assert tick2["total_pending"] == 1
     assert tick2["scanned"] == 1
     assert tick2["already_queued"] == 1

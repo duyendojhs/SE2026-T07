@@ -47,13 +47,16 @@ def test_more_than_one_author_or_any_review_prevents_finding() -> None:
         PrFileFact(2, "backend/app/api.py", "synthetic-author-2"),
     ]
     assert evaluate_coverage_risks(rule(), matrix(shared_module)) == []
-    assert evaluate_coverage_risks(
-        rule(),
-        matrix(
-            [PrFileFact(1, "backend/app/main.py", "synthetic-author")],
-            [PrReviewFact(1, "synthetic-reviewer")],
-        ),
-    ) == []
+    assert (
+        evaluate_coverage_risks(
+            rule(),
+            matrix(
+                [PrFileFact(1, "backend/app/main.py", "synthetic-author")],
+                [PrReviewFact(1, "synthetic-reviewer")],
+            ),
+        )
+        == []
+    )
 
 
 def test_missing_file_paths_disable_module_findings_and_ai_is_annotation_only() -> None:

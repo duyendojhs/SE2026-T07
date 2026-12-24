@@ -35,7 +35,9 @@ def _sender_login(payload: dict) -> str | None:
     return None
 
 
-def _upsert(session: Session, model: type[Issue | PullRequest], *conditions: Any, data: dict) -> None:
+def _upsert(
+    session: Session, model: type[Issue | PullRequest], *conditions: Any, data: dict
+) -> None:
     query = select(model).where(*conditions)
     if model is Issue:
         query = query.with_for_update().execution_options(populate_existing=True)
@@ -86,9 +88,7 @@ def process_raw_event(session: Session, event: RawEvent) -> str:
         raise
     safe_payload = redact_webhook_actors(payload, actor_filter)
     if safe_payload is not payload:
-        encoded = json.dumps(
-            safe_payload, sort_keys=True, separators=(",", ":"), default=str
-        )
+        encoded = json.dumps(safe_payload, sort_keys=True, separators=(",", ":"), default=str)
         event.payload_json = safe_payload
         event.payload_hash = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
         payload = safe_payload
@@ -98,9 +98,7 @@ def process_raw_event(session: Session, event: RawEvent) -> str:
             if is_pull_request_payload(issue_payload):
                 result = "pull_request_in_issues_skipped"
             else:
-                data = normalize_issue(
-                    issue_payload, tenant_id=event.tenant_id, repo_id=repo.id
-                )
+                data = normalize_issue(issue_payload, tenant_id=event.tenant_id, repo_id=repo.id)
                 # Distinguish absent actor fields (partial updates) from
                 # explicitly supplied empty lists or redacted null/empty objects.
                 if "user" not in issue_payload:
@@ -118,9 +116,8 @@ def process_raw_event(session: Session, event: RawEvent) -> str:
                         data.pop("closed_by_login", None)
                 elif action == "reopened":
                     data["closed_by_login"] = None
-                elif (
-                    data.get("closed_by_login") is None
-                    and not isinstance(issue_payload.get("closed_by"), dict)
+                elif data.get("closed_by_login") is None and not isinstance(
+                    issue_payload.get("closed_by"), dict
                 ):
                     # Later events (label, edit, assign) often omit `closed_by`
                     # or send JSON null; preserve existing closer attribution,

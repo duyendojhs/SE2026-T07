@@ -1,0 +1,132 @@
+name: Deploy Production
+
+on:
+  workflow_run:
+    workflows: ["Release & Multi-Arch Images"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: "Manual deployment reason"
+        required: false
+        default: "manual redeploy"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Pull GHCR on Coolify & Verify Live SHA
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'workflow_run' &&
+       github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      API_URL: https://ghcoach-api.duyendo.id.vn
+      WEB_URL: https://ghcoach.duyendo.id.vn
+    steps:
+      - name: Checkout Verified Commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+
+      - name: Resolve Deployed SHA
+        id: meta
+        env:
+          TARGET_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: echo "sha=${TARGET_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Sync IMAGE_TAG & Trigger Coolify Deploy
+        env:
+          COOLIFY_DEPLOY_WEBHOOK_URL: ${{ secrets.COOLIFY_DEPLOY_WEBHOOK_URL }}
+          COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
+          DEPLOYED_SHA: ${{ steps.meta.outputs.sha }}
+        run: |
+          if [ -z "$COOLIFY_DEPLOY_WEBHOOK_URL" ] || [ -z "$COOLIFY_API_TOKEN" ]; then
+            echo "ERROR: Set COOLIFY_DEPLOY_WEBHOOK_URL and COOLIFY_API_TOKEN in repo secrets (see deploy/coolify-runbook.md)."
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json, os, urllib.error, urllib.parse, urllib.request
+          parsed = urllib.parse.urlsplit(os.environ["COOLIFY_DEPLOY_WEBHOOK_URL"])
+          app_uuid = urllib.parse.parse_qs(parsed.query).get("uuid", [""])[0]
+          if parsed.scheme not in ("http", "https") or not parsed.netloc or not app_uuid:
+              raise SystemExit("ERROR: COOLIFY_DEPLOY_WEBHOOK_URL must include scheme, host, and uuid query param.")
+          url = f"{parsed.scheme}://{parsed.netloc}/api/v1/applications/{urllib.parse.quote(app_uuid, safe='')}/envs"
+          image_tag = f"sha-{os.environ['DEPLOYED_SHA'][:7]}"
+          body = json.dumps({"key": "IMAGE_TAG", "value": image_tag, "is_buildtime": False, "is_runtime": True, "is_preview": False}).encode()
+          headers = {"Authorization": f"Bearer {os.environ['COOLIFY_API_TOKEN']}", "Accept": "application/json", "Content-Type": "application/json"}
+          for method in ("PATCH", "POST"):
+              req = urllib.request.Request(url, data=body, method=method, headers=headers)
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      print(f"Coolify IMAGE_TAG={image_tag} {method} HTTP status: {resp.status}")
+                      break
+              except urllib.error.HTTPError as exc:
+                  if method == "PATCH" and exc.code == 404:
+                      continue
+                  raise SystemExit(f"ERROR: Coolify IMAGE_TAG {method} returned HTTP {exc.code}.") from None
+              except (urllib.error.URLError, OSError):
+                  raise SystemExit(f"ERROR: Coolify IMAGE_TAG {method} request failed.") from None
+          PY
+          http_code=$(curl -sS -o /dev/null -w "%{http_code}" -X POST \
+            -H "Authorization: Bearer ${COOLIFY_API_TOKEN}" \
+            -H "Accept: application/json" \
+            "${COOLIFY_DEPLOY_WEBHOOK_URL}")
+          echo "Coolify webhook HTTP status: ${http_code}"
+          case "$http_code" in
+            200|201|202) ;;
+            *)
+              echo "ERROR: Coolify webhook returned unexpected status ${http_code}."
+              exit 1
+              ;;
+          esac
+
+      - name: Wait for Rollout Start
+        run: sleep 20
+
+      - name: Post-Deploy Smoke Verification (SHA + 401 + Headers + Runtime API Origin)
+        env:
+          DEPLOYED_SHA: ${{ steps.meta.outputs.sha }}
+        run: |
+          python3 scripts/ci/docker_smoke.py \
+            --api-url "$API_URL" \
+            --web-url "$WEB_URL" \
+            --expect-sha "$DEPLOYED_SHA" \
+            --check-security-headers \
+            --timeout 180
+          python3 - <<'PY'
+          import os, re, urllib.request
+          web_url = os.environ["WEB_URL"].rstrip("/") + "/"
+          api_url = os.environ["API_URL"].rstrip("/")
+          with urllib.request.urlopen(web_url, timeout=20) as resp:
+              html = resp.read().decode("utf-8", errors="replace")
+          pattern = (
+              r'<meta\b(?=[^>]*\bname=["\']gpc-api-origin["\'])'
+              r'(?=[^>]*\bcontent=["\']' + re.escape(api_url) + r'["\'])[^>]*>'
+          )
+          if not re.search(pattern, html):
+              raise SystemExit(f"ERROR: {web_url} HTML missing <meta name=\"gpc-api-origin\" content=\"{api_url}\">.")
+          print(f"Verified live HTML contains gpc-api-origin={api_url}")
+          PY
+
+      - name: Rollback Instructions on Failure
+        if: failure()
+        env:
+          DEPLOYED_SHA: ${{ steps.meta.outputs.sha }}
+        run: |
+          echo "ERROR: Production deploy verification failed for SHA ${DEPLOYED_SHA}."
+          echo "Rollback options (see deploy/coolify-runbook.md):"
+          echo "  1. Instant rollback: set IMAGE_TAG=sha-<prev-7> in Coolify env and click Redeploy."
+          echo "  2. Or revert on main: git revert ${DEPLOYED_SHA} && git push origin main"
+          echo "  3. Re-verify: python3 scripts/ci/docker_smoke.py --api-url ${API_URL} --web-url ${WEB_URL} --expect-sha <prev-sha> --check-security-headers"
