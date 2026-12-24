@@ -344,6 +344,59 @@ describe("finding detail page", () => {
     );
   });
 
+  it.each([
+    [404, "finding not found"],
+    [422, [{ msg: "Input should be a valid UUID" }]],
+  ])("explains a finding that cannot exist (%i)", async (status, detail) => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/findings/f-1": () => ({
+        status,
+        body: { detail },
+      }),
+    });
+    render(<FindingDetailView findingId="f-1" />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This finding does not exist or is no longer available.",
+    );
+    expect(
+      screen.getByRole("link", { name: "Back to findings" }),
+    ).toHaveAttribute("href", "/findings");
+    expect(
+      screen.queryByRole("button", { name: "Retry" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps Retry and offers a way back on other errors", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/findings/f-1": () => ({
+        status: 500,
+        body: { detail: "Service unavailable" },
+      }),
+    });
+    render(<FindingDetailView findingId="f-1" />);
+
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: "Back to findings" }),
+    ).toBeVisible();
+  });
+
+  it("shows the action once when the description repeats it", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/findings/f-1": () => ({
+        body: { ...finding, description: finding.action },
+      }),
+    });
+    render(<FindingDetailView findingId="f-1" />);
+
+    await screen.findByRole("heading", { name: "Stale open pull requests" });
+    expect(screen.getAllByText(finding.action)).toHaveLength(1);
+  });
+
   it("announces initial GET errors and restores focus across Retry", async () => {
     let getCount = 0;
     stubApi({

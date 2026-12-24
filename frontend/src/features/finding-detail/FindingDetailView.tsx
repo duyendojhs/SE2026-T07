@@ -95,7 +95,7 @@ function FindingDetailContent({
   findingId: string;
   role: string | null;
 }): React.JSX.Element {
-  const { data, error, loading, reload } = useApi<Finding>(
+  const { data, error, errorStatus, loading, reload } = useApi<Finding>(
     `/api/v1/tenants/${slug}/findings/${findingId}`,
   );
   const [actionError, setActionError] = useState<string | null>(null);
@@ -138,7 +138,7 @@ function FindingDetailContent({
     if (pending === "retry" && !loading) {
       pendingFocusRef.current = null;
       if (error) {
-        retryButtonRef.current?.focus();
+        (retryButtonRef.current ?? notFoundRef.current)?.focus();
       } else if (activeData) {
         headingRef.current?.focus();
       } else {
@@ -199,21 +199,42 @@ function FindingDetailContent({
     }
   }
 
+  const backLink = (
+    <Link
+      href="/findings"
+      className="mt-5 inline-flex min-h-[24px] items-center text-sm text-[var(--primary)] underline"
+    >
+      Back to findings
+    </Link>
+  );
+
   if (loading && !activeData) return <p role="status">Loading finding…</p>;
   if (error && !activeData) {
+    // 422 is a malformed id: retrying cannot help either.
+    const missing = errorStatus === 404 || errorStatus === 422;
     return (
       <Panel>
-        <p role="alert" className="break-words [overflow-wrap:anywhere]">
-          {error}
-        </p>
-        <button
-          ref={retryButtonRef}
-          type="button"
-          onClick={handleRetry}
-          className="mt-4 rounded border border-[var(--border)] px-4 py-2"
+        <p
+          ref={notFoundRef}
+          tabIndex={-1}
+          role="alert"
+          className="break-words [overflow-wrap:anywhere]"
         >
-          Retry
-        </button>
+          {missing
+            ? "This finding does not exist or is no longer available."
+            : error}
+        </p>
+        {missing ? null : (
+          <button
+            ref={retryButtonRef}
+            type="button"
+            onClick={handleRetry}
+            className="mr-4 mt-4 rounded border border-[var(--border)] px-4 py-2"
+          >
+            Retry
+          </button>
+        )}
+        {backLink}
       </Panel>
     );
   }
@@ -249,9 +270,11 @@ function FindingDetailContent({
           {activeData.rule_version} · scope: {activeData.scope ?? "n/a"} ·
           confidence: {activeData.confidence}
         </p>
-        <p className="mt-4 break-words leading-relaxed [overflow-wrap:anywhere]">
-          {activeData.description}
-        </p>
+        {activeData.description !== activeData.action ? (
+          <p className="mt-4 break-words leading-relaxed [overflow-wrap:anywhere]">
+            {activeData.description}
+          </p>
+        ) : null}
         <MetricList finding={activeData} />
         {activeData.status === "resolved" ? (
           <p className="mt-4 text-sm">
@@ -334,12 +357,7 @@ function FindingDetailContent({
             </dd>
           </div>
         </dl>
-        <Link
-          href="/findings"
-          className="mt-5 inline-flex min-h-[24px] items-center text-sm text-[var(--primary)] underline"
-        >
-          Back to findings
-        </Link>
+        {backLink}
       </Panel>
     </div>
   );
