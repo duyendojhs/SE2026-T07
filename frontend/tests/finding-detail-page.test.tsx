@@ -4,7 +4,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FindingDetailView } from "@/features/finding-detail/FindingDetailView";
 import { ME_READY, stubApi } from "./mockApi";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -47,6 +50,27 @@ const finding = {
 };
 
 describe("finding detail page", () => {
+  it.each([
+    [
+      { module: "src/payments", module_author_count: 1 },
+      "Module: src/payments",
+    ],
+    [{ pr_number: 128 }, "PR #128"],
+  ])("names what the finding is about", async (evidence, label) => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/findings/f-1": () => ({
+        body: { ...finding, evidence },
+      }),
+    });
+    render(<FindingDetailView findingId="f-1" />);
+
+    expect(await screen.findByText(label)).toHaveClass(
+      "[overflow-wrap:anywhere]",
+    );
+    expect(screen.queryByText(/module_author_count/)).not.toBeInTheDocument();
+  });
+
   it("shows explainability fields and acknowledges the finding", async () => {
     let status = "open";
     stubApi({
@@ -139,6 +163,61 @@ describe("finding detail page", () => {
     expect(evidenceLink).toHaveClass("break-all");
     expect(evidenceLink).toHaveAttribute("rel", "noopener noreferrer");
     expect(evidenceLink).toHaveTextContent("(opens in a new tab)");
+  });
+
+  it("says when a finding was resolved instead of offering acknowledge", async () => {
+    vi.stubEnv("TZ", "Asia/Ho_Chi_Minh");
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/findings/f-1": () => ({
+        body: {
+          ...finding,
+          status: "resolved",
+          resolved_at: "2026-12-12T05:00:00+00:00",
+        },
+      }),
+    });
+    render(<FindingDetailView findingId="f-1" />);
+
+    expect(
+      await screen.findByText("This finding was resolved on Dec 12, 2026."),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: /Acknowledg/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("reloads and keeps focus when the finding was resolved meanwhile", async () => {
+    let status = "open";
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/findings/f-1": () => ({
+        body: { ...finding, status },
+      }),
+      "POST /api/v1/tenants/acme/findings/f-1/acknowledge": () => {
+        status = "resolved";
+        return {
+          status: 409,
+          body: { detail: "This finding is already resolved." },
+        };
+      },
+    });
+    const user = userEvent.setup();
+    render(<FindingDetailView findingId="f-1" />);
+    const button = await screen.findByRole("button", {
+      name: "Acknowledge finding",
+    });
+    button.focus();
+    await user.keyboard("{Enter}");
+
+    expect(await screen.findByText(/warning · resolved/)).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This finding is already resolved.",
+    );
+    expect(button).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Stale open pull requests" }),
+    ).toHaveFocus();
   });
 
   it("keeps focus off BODY during Enter acknowledge and prevents double submit", async () => {
@@ -267,6 +346,59 @@ describe("finding detail page", () => {
     expect(screen.getByRole("status")).toHaveTextContent(
       "Finding acknowledged.",
     );
+  });
+
+  it.each([
+    [404, "finding not found"],
+    [422, [{ msg: "Input should be a valid UUID" }]],
+  ])("explains a finding that cannot exist (%i)", async (status, detail) => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/findings/f-1": () => ({
+        status,
+        body: { detail },
+      }),
+    });
+    render(<FindingDetailView findingId="f-1" />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This finding does not exist or is no longer available.",
+    );
+    expect(
+      screen.getByRole("link", { name: "Back to findings" }),
+    ).toHaveAttribute("href", "/findings");
+    expect(
+      screen.queryByRole("button", { name: "Retry" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps Retry and offers a way back on other errors", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/findings/f-1": () => ({
+        status: 500,
+        body: { detail: "Service unavailable" },
+      }),
+    });
+    render(<FindingDetailView findingId="f-1" />);
+
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: "Back to findings" }),
+    ).toBeVisible();
+  });
+
+  it("shows the action once when the description repeats it", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/findings/f-1": () => ({
+        body: { ...finding, description: finding.action },
+      }),
+    });
+    render(<FindingDetailView findingId="f-1" />);
+
+    await screen.findByRole("heading", { name: "Stale open pull requests" });
+    expect(screen.getAllByText(finding.action)).toHaveLength(1);
   });
 
   it("announces initial GET errors and restores focus across Retry", async () => {

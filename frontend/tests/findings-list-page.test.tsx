@@ -62,6 +62,26 @@ const query = (url: URL) => [...url.searchParams.entries()];
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Findings list filters", () => {
+  it("names the module or pull request in each link", async () => {
+    const title = "Module touched by one person with no reviews";
+    const rows = [
+      { evidence: { module: "src/payments", module_author_count: 1 } },
+      { evidence: { module: "src/auth" } },
+      { evidence: { pr_number: 128 } },
+      { evidence: { module: "", pr_number: "128" } },
+    ].map((extra, index) => ({ ...finding(`row-${index}`, title), ...extra }));
+    mockRequests(() => Response.json(rows));
+    render(<FindingsListView />);
+    await screen.findByRole("link", { name: `${title} Module: src/payments` });
+    expect(
+      screen.getByRole("link", { name: `${title} Module: src/auth` }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: `${title} PR #128` }),
+    ).toBeVisible();
+    expect(screen.getByRole("link", { name: title })).toBeVisible();
+  });
+
   it("uses the session tenant, keeps response order, and starts without query", async () => {
     const requests = mockRequests(() => Response.json([second, first]));
     render(<FindingsListView />);
