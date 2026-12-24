@@ -62,6 +62,7 @@ export function PulseSurveyForm({
   const [error, setError] = useState<{
     message: string;
     requiresSignIn?: boolean;
+    refused?: boolean;
   } | null>(null);
   const [notice, setNotice] = useState<{
     message: string;
@@ -73,6 +74,9 @@ export function PulseSurveyForm({
   const busyRef = useRef(false);
   const mountedRef = useRef(true);
   const formRef = useRef<HTMLFormElement | null>(null);
+  const resultRef = useRef<HTMLDivElement | null>(null);
+  const refused = error?.refused === true;
+  const pendingResultFocusRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -80,6 +84,15 @@ export function PulseSurveyForm({
       mountedRef.current = false;
     };
   }, []);
+
+  // Focusing the result also scrolls it into view on small screens.
+  useEffect(() => {
+    if (!pendingResultFocusRef.current || (!notice && !error)) return;
+    // After a refusal, wait for the consent recheck to decide what is shown.
+    if (pulseConsent === "loading") return;
+    pendingResultFocusRef.current = false;
+    resultRef.current?.focus();
+  }, [error, notice, pulseConsent]);
 
   const formLocked = !canSubmit || submittedWeek !== null || alreadySubmitted;
 
@@ -120,6 +133,7 @@ export function PulseSurveyForm({
       support: answers.support as number,
     };
 
+    pendingResultFocusRef.current = true;
     busyRef.current = true;
     setBusy(true);
 
@@ -164,10 +178,13 @@ export function PulseSurveyForm({
             requiresSignIn: true,
           });
         } else if (reason.status === 403) {
+          // Consent may have been withdrawn elsewhere since the page loaded.
           setError({
             message:
               "You do not have permission to submit a pulse response for this workspace.",
+            refused: true,
           });
+          onRetryConsent();
         } else if (reason.status === 422) {
           setError({
             message: "Select a rating from 1 to 5 for all three questions.",
@@ -228,6 +245,8 @@ export function PulseSurveyForm({
 
         {canSubmit && pulseConsent === "error" && (
           <div
+            ref={refused ? resultRef : undefined}
+            tabIndex={-1}
             role="alert"
             className="rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-900"
           >
@@ -247,6 +266,8 @@ export function PulseSurveyForm({
 
         {canSubmit && pulseConsent === "not_granted" && (
           <div
+            ref={refused ? resultRef : undefined}
+            tabIndex={-1}
             role="note"
             className="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--primary-soft)] p-4 text-sm"
           >
@@ -267,6 +288,8 @@ export function PulseSurveyForm({
 
         {notice && (
           <div
+            ref={resultRef}
+            tabIndex={-1}
             role="status"
             aria-live="polite"
             className={
@@ -279,8 +302,10 @@ export function PulseSurveyForm({
           </div>
         )}
 
-        {error && (
+        {error && (!refused || consentGranted) && (
           <div
+            ref={resultRef}
+            tabIndex={-1}
             role="alert"
             className="rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-900"
           >

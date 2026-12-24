@@ -481,7 +481,10 @@ describe("pulse survey page", () => {
     );
 
     mode = "401";
-    await user.click(submitBtn);
+    // The consent recheck after a 403 remounts the form.
+    await user.click(
+      screen.getByRole("button", { name: "Submit weekly pulse" }),
+    );
     expect(await screen.findByRole("alert")).toHaveTextContent(
       /session has expired/i,
     );
@@ -490,7 +493,9 @@ describe("pulse survey page", () => {
     ).toBeInTheDocument();
 
     mode = "201";
-    await user.click(submitBtn);
+    await user.click(
+      screen.getByRole("button", { name: "Submit weekly pulse" }),
+    );
     expect(await screen.findByText(/has been recorded/i)).toBeInTheDocument();
   });
 
@@ -1066,9 +1071,17 @@ describe("pulse survey page", () => {
     expect(within(card).getByText("0.68")).toBeVisible();
     expect(
       within(card).getByText(
-        /Target source: agreement · 8 merged PRs · 12 reviews counted/i,
+        /Target: team agreement · 8 merged PRs · 12 reviews counted/i,
       ),
     ).toBeVisible();
+    for (const text of [
+      "Team-level signals from the last 21 days. Each score runs from 0 to 1; higher is better.",
+      "How far the median PR cycle time is below the target. 0 means at or above the target.",
+      "How evenly reviews are shared across the team.",
+      "Average of the two scores.",
+    ]) {
+      expect(within(card).getByText(text)).toBeVisible();
+    }
   });
 
   it("shows honest insufficient_data notice for Perception Gap when below min_n", async () => {
@@ -1103,8 +1116,156 @@ describe("pulse survey page", () => {
     expect(await within(card).findByText("Insufficient data")).toBeVisible();
     expect(
       within(card).getByText(
-        /2 merged PRs · 3 reviews · target source: baseline_6w/i,
+        /2 merged PRs · 3 reviews · Target: 6-week median \(no agreement set\)/i,
       ),
     ).toBeVisible();
+  });
+
+  function stubSubmit(
+    status: number,
+    aggregate: () => { status?: number; body: unknown } = () => ({
+      body: makeAggregate(),
+    }),
+  ) {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/me/consents": () => ({ body: consentsBody() }),
+      "GET /api/v1/tenants/acme/pulse/perception-gap": () => ({
+        body: INSUFFICIENT_GAP,
+      }),
+      "GET /api/v1/tenants/acme/pulse/aggregate": aggregate,
+      "POST /api/v1/tenants/acme/pulse/responses": () => ({
+        status,
+        body:
+          status === 201
+            ? { id: "r1", week_start: "2026-12-21", submitted: true }
+            : { detail: "synthetic-internal-detail" },
+      }),
+    });
+  }
+
+  async function submitRatings(user: ReturnType<typeof userEvent.setup>) {
+    await screen.findByRole("button", { name: "Submit weekly pulse" });
+    await selectRating(user, "Overall satisfaction", 4);
+    await selectRating(user, "Learning & growth", 4);
+    await selectRating(user, "Support & collaboration", 4);
+    await user.click(
+      screen.getByRole("button", { name: "Submit weekly pulse" }),
+    );
+  }
+
+  it.each([
+    [false, /Pulse consent required/i],
+    [true, /do not have permission/i],
+  ])(
+    "rechecks consent after a refused submission (still granted: %s)",
+    async (stillGranted, message) => {
+      let consentCalls = 0;
+      stubApi({
+        "GET /api/v1/me": () => ({ body: ME_READY }),
+        "GET /api/v1/tenants/acme/me/consents": () => {
+          consentCalls += 1;
+          return { body: consentsBody(consentCalls === 1 || stillGranted) };
+        },
+        "GET /api/v1/tenants/acme/pulse/perception-gap": () => ({
+          body: INSUFFICIENT_GAP,
+        }),
+        "GET /api/v1/tenants/acme/pulse/aggregate": () => ({
+          body: makeAggregate(),
+        }),
+        "POST /api/v1/tenants/acme/pulse/responses": () => ({
+          status: 403,
+          body: { detail: "synthetic-internal-detail" },
+        }),
+      });
+      const user = userEvent.setup();
+      render(<PulsePage />);
+      await submitRatings(user);
+
+      const result = (await screen.findByText(message)).closest("[tabindex]");
+      await waitFor(() => expect(result).toHaveFocus());
+      expect(consentCalls).toBe(2);
+      expect(document.body.textContent).not.toContain("synthetic-internal");
+      if (stillGranted) {
+        expect(
+          screen.getByRole("radio", { name: /^Overall satisfaction: 4 —/ }),
+        ).toBeChecked();
+      } else {
+        expect(screen.queryByText(/do not have permission/i)).toBeNull();
+        expect(screen.queryAllByRole("radio")).toHaveLength(0);
+      }
+    },
+  );
+
+  it.each([
+    [201, "status", /has been recorded/i],
+    [409, "status", /already submitted/i],
+    [500, "alert", /Could not submit/i],
+  ] as const)(
+    "moves focus to the result of a %i submission",
+    async (status, role, message) => {
+      stubSubmit(status);
+      const user = userEvent.setup();
+      render(<PulsePage />);
+      await submitRatings(user);
+      const result = (await screen.findByText(message)).closest(
+        `[role="${role}"]`,
+      );
+      await waitFor(() => expect(result).toHaveFocus());
+      // The aggregate reload that follows a submit must leave focus there.
+      await screen.findByText("3 respondents");
+      expect(result).toHaveFocus();
+    },
+  );
+
+  it("keeps focus in Team results after Retry and Refresh results", async () => {
+    let calls = 0;
+    stubSubmit(201, () => {
+      calls += 1;
+      return calls === 1
+        ? { status: 500, body: {} }
+        : { body: makeAggregate() };
+    });
+    const user = userEvent.setup();
+    render(<PulsePage />);
+
+    await user.click(await screen.findByRole("button", { name: "Retry" }));
+    await screen.findByText("3 respondents");
+    const heading = () => screen.getByRole("heading", { name: "Team results" });
+    expect(heading()).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "Refresh results" }));
+    await screen.findByText("3 respondents");
+    expect(heading()).toHaveFocus();
+  });
+
+  it("does not take focus from the success message when a pending retry ends", async () => {
+    const pending = deferredResponse<PulseAggregatePayload>();
+    let calls = 0;
+    stubSubmit(201);
+    const stubbed = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/pulse/aggregate")) {
+        calls += 1;
+        if (calls === 1) {
+          return Promise.resolve(new Response("{}", { status: 500 }));
+        }
+        return pending.promise.then((response) => response.clone());
+      }
+      return stubbed(input, init);
+    });
+    const user = userEvent.setup();
+    render(<PulsePage />);
+
+    await user.click(await screen.findByRole("button", { name: "Retry" }));
+    await submitRatings(user);
+    const result = (await screen.findByText(/has been recorded/i)).closest(
+      '[role="status"]',
+    );
+    await waitFor(() => expect(result).toHaveFocus());
+
+    await act(async () => pending.resolveJson(makeAggregate()));
+    await screen.findByText("3 respondents");
+    expect(result).toHaveFocus();
   });
 });

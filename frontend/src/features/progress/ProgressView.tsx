@@ -109,7 +109,7 @@ function ForecastCard({
         {forecast.weeks_of_data === 1 ? "week" : "weeks"}
       </p>
       {isWeak ? (
-        <p className="mt-2 text-xs text-amber-900 dark:text-amber-200">
+        <p className="mt-2 text-xs text-amber-900">
           Weak signal: fewer than 6 weeks of historical data (
           {forecast.weeks_of_data}/6 weeks). Treat this forecast as directional
           only.
@@ -214,7 +214,7 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
     <div className="space-y-8">
       <div className="flex flex-wrap items-center justify-end gap-3">
         {exportError ? (
-          <p role="alert" className="text-sm text-red-700 dark:text-red-400">
+          <p role="alert" className="text-sm text-red-700">
             {exportError}
           </p>
         ) : null}
@@ -236,7 +236,13 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
           Each weekly value is a count; its sample size n equals that count. All
           bars share one scale.
         </p>
-        <div className="mt-4 overflow-x-auto" data-testid="weekly-table-scroll">
+        <div
+          className="mt-4 overflow-x-auto"
+          data-testid="weekly-table-scroll"
+          tabIndex={0}
+          role="region"
+          aria-label="Weekly progress table"
+        >
           <table
             className="w-full text-left text-sm"
             aria-describedby="weekly-table-note"
