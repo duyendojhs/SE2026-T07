@@ -240,6 +240,20 @@ def test_backfill_with_fixture_mock_reaches_ready_and_counts_comments(
     UTC reference time so all dated fixtures remain in the observation window.
     """
     tenant, repo = _seed(session)
+    from app.consents.service import grant_consent
+    from app.models import Member
+
+    beta = Member(
+        tenant_id=tenant.id,
+        github_id=9102,
+        login="member-beta",
+        role="member",
+        active=True,
+    )
+    session.add(beta)
+    session.flush()
+    grant_consent(session, tenant.id, beta.id, "ingestion")
+    session.commit()
     monkeypatch.setattr(
         backfill_module,
         "utcnow",

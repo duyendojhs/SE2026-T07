@@ -177,6 +177,7 @@ export interface FixtureOptions {
   currentProgress?: ResponseSpec;
   historicalProgress?: ResponseSpec;
   consents?: ResponseSpec;
+  sync?: ResponseSpec;
 }
 
 const jsonHeaders = {
@@ -218,6 +219,14 @@ export async function installApiFixture(
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin === API_ORIGIN) {
+      if (
+        options.sync &&
+        request.method() === "POST" &&
+        /^\/api\/v1\/tenants\/acme\/repos\/[^/]+\/sync$/.test(url.pathname)
+      ) {
+        await fulfill(route, options.sync);
+        return;
+      }
       if (request.method() === "GET") {
         if (url.pathname === "/api/v1/me") {
           await fulfill(route, response(fixture.me));
