@@ -42,18 +42,27 @@ def _synthetic_records(seed: int, n: int = 48) -> list[PRRecord]:
             terminal_at = created + review_delay + timedelta(days=rng.choice([1, 2, 5]))
         elif number % 3 == 0:
             terminal_at = created + timedelta(days=14)
-        rows.append(PRRecord(
-            tenant_id="synthetic-tenant", repo_id="synthetic-repository",
-            pr_number=number, created_at=created, first_review_at=review_at,
-            merged_at=terminal_at if merged else None,
-            closed_at=terminal_at if not merged and number % 3 == 0 else None,
-        ))
+        rows.append(
+            PRRecord(
+                tenant_id="synthetic-tenant",
+                repo_id="synthetic-repository",
+                pr_number=number,
+                created_at=created,
+                first_review_at=review_at,
+                merged_at=terminal_at if merged else None,
+                closed_at=terminal_at if not merged and number % 3 == 0 else None,
+            )
+        )
     return rows
 
 
 def _interval(values: list[float]) -> dict[str, float | None | int]:
-    return {"median": percentile(values, 50), "p025": percentile(values, 2.5),
-            "p975": percentile(values, 97.5), "n": len(values)}
+    return {
+        "median": percentile(values, 50),
+        "p025": percentile(values, 2.5),
+        "p975": percentile(values, 97.5),
+        "n": len(values),
+    }
 
 
 def run_synthetic_scenario(*, seed: int, replications: int = 100, weeks: int = 8) -> dict[str, Any]:
@@ -70,8 +79,15 @@ def run_synthetic_scenario(*, seed: int, replications: int = 100, weeks: int = 8
     calibration = _synthetic_records(seed)
     model = fit_multistate(calibration, cutoff=cutoff)
     arrivals = [
-        (PRRecord("synthetic-tenant", "synthetic-repository", 1000 + i,
-                  start + timedelta(days=i * weeks * 7 / 12),), False)
+        (
+            PRRecord(
+                "synthetic-tenant",
+                "synthetic-repository",
+                1000 + i,
+                start + timedelta(days=i * weeks * 7 / 12),
+            ),
+            False,
+        )
         for i in range(12)
     ]
     window = ObservationWindow(start, end)
@@ -87,37 +103,65 @@ def run_synthetic_scenario(*, seed: int, replications: int = 100, weeks: int = 8
         scenario.append(after.metrics)
         baseline_counts.append(before.counts)
         scenario_counts.append(after.counts)
-    keys = ("weekly_pr_throughput_mean", "work_in_progress_mean",
-            "median_first_review_latency_hours", "median_pr_cycle_time_hours",
-            "reviewed_within_24h_pct")
+    keys = (
+        "weekly_pr_throughput_mean",
+        "work_in_progress_mean",
+        "median_first_review_latency_hours",
+        "median_pr_cycle_time_hours",
+        "reviewed_within_24h_pct",
+    )
     metrics: dict[str, Any] = {}
     for key in keys:
-        b = [float(row[key]) for row in baseline if row.get(key) is not None]
-        s = [float(row[key]) for row in scenario if row.get(key) is not None]
-        delta = [float(a[key]) - float(baseline[i][key]) for i, a in enumerate(scenario)
-                 if a.get(key) is not None and baseline[i].get(key) is not None]
-        metrics[key] = {"baseline": _interval(b), "scenario": _interval(s),
-                        "paired_delta": _interval(delta), "interval_kind": "conditional_simulation",
-                        "calibrated_prediction_interval": False}
+        b: list[float] = []
+        s: list[float] = []
+        delta: list[float] = []
+        for baseline_row, scenario_row in zip(baseline, scenario, strict=True):
+            baseline_value = baseline_row.get(key)
+            scenario_value = scenario_row.get(key)
+            if baseline_value is not None:
+                b.append(float(baseline_value))
+            if scenario_value is not None:
+                s.append(float(scenario_value))
+            if baseline_value is not None and scenario_value is not None:
+                delta.append(float(scenario_value) - float(baseline_value))
+        metrics[key] = {
+            "baseline": _interval(b),
+            "scenario": _interval(s),
+            "paired_delta": _interval(delta),
+            "interval_kind": "conditional_simulation",
+            "calibrated_prediction_interval": False,
+        }
     return {
-        "status": "available", "simulator_version": SIMULATOR_VERSION,
+        "status": "available",
+        "simulator_version": SIMULATOR_VERSION,
         "scenario_definition": "cap first review latency at 24 elapsed hours",
-        "calibration": {"mode": "synthetic", "source": FIXTURE_ID,
-                        "fit_n": model.fit_n, "future_data_excluded": True},
-        "seed": seed, "replications": replications, "pairing": "same forecast stream per replication",
+        "calibration": {
+            "mode": "synthetic",
+            "source": FIXTURE_ID,
+            "fit_n": model.fit_n,
+            "future_data_excluded": True,
+        },
+        "seed": seed,
+        "replications": replications,
+        "pairing": "same forecast stream per replication",
         "metrics": metrics,
-        "counts": {"synthetic_fit_prs": model.fit_n, "simulated_arrivals": len(arrivals),
-                   "replications": replications,
-                   "baseline_censored_total": sum(c["open_right_censored"] for c in baseline_counts),
-                   "scenario_censored_total": sum(c["open_right_censored"] for c in scenario_counts),
-                   "excluded_draft_total": sum(c["draft_excluded"] for c in baseline_counts)},
+        "counts": {
+            "synthetic_fit_prs": model.fit_n,
+            "simulated_arrivals": len(arrivals),
+            "replications": replications,
+            "baseline_censored_total": sum(c["open_right_censored"] for c in baseline_counts),
+            "scenario_censored_total": sum(c["open_right_censored"] for c in scenario_counts),
+            "excluded_draft_total": sum(c["draft_excluded"] for c in baseline_counts),
+        },
         "limitations": LIMITATIONS,
-        "disclosures": {"hypothetical_not_prediction": True,
-                        "reviewer_capacity_not_modelled": True,
-                        "causal_effect_not_established": True,
-                        "conditional_interval_not_calibrated": True,
-                        "method_c_v3_empirical_coverage": 0.829,
-                        "predictive_coverage_research_gate_passed": False},
+        "disclosures": {
+            "hypothetical_not_prediction": True,
+            "reviewer_capacity_not_modelled": True,
+            "causal_effect_not_established": True,
+            "conditional_interval_not_calibrated": True,
+            "method_c_v3_empirical_coverage": 0.829,
+            "predictive_coverage_research_gate_passed": False,
+        },
     }
 
 
@@ -131,18 +175,32 @@ def run_backtest(*, seed: int, replications: int = 100) -> dict[str, Any]:
     }
     predictions = {
         "weekly_throughput": result["metrics"]["weekly_pr_throughput_mean"]["baseline"]["median"],
-        "median_first_review_latency_hours": result["metrics"]["median_first_review_latency_hours"]["baseline"]["median"],
-        "median_pr_cycle_time_hours": result["metrics"]["median_pr_cycle_time_hours"]["baseline"]["median"],
+        "median_first_review_latency_hours": result["metrics"]["median_first_review_latency_hours"][
+            "baseline"
+        ]["median"],
+        "median_pr_cycle_time_hours": result["metrics"]["median_pr_cycle_time_hours"]["baseline"][
+            "median"
+        ],
     }
     metrics: dict[str, Any] = {}
     for key, actual in truth.items():
         predicted = [float(predictions[key])] * len(actual) if predictions[key] is not None else []
-        metrics[key] = {"errors": error_metrics(actual, predicted) if predicted else None,
-                        "actual": actual, "predicted_median": predictions[key],
-                        "evaluation_sample_n": len(actual)}
-    return {"status": "available", "fixture_id": FIXTURE_ID,
-            "holdout": {"evaluation_unit": "synthetic_registered_fixture", "sample_n": 4,
-                        "metric_results": metrics, "future_data_excluded": True,
-                        "zero_actuals_excluded_from_mape": True},
-            "conditional_interval": "simulation percentiles; not predictive coverage",
-            "limitations": LIMITATIONS}
+        metrics[key] = {
+            "errors": error_metrics(actual, predicted) if predicted else None,
+            "actual": actual,
+            "predicted_median": predictions[key],
+            "evaluation_sample_n": len(actual),
+        }
+    return {
+        "status": "available",
+        "fixture_id": FIXTURE_ID,
+        "holdout": {
+            "evaluation_unit": "synthetic_registered_fixture",
+            "sample_n": 4,
+            "metric_results": metrics,
+            "future_data_excluded": True,
+            "zero_actuals_excluded_from_mape": True,
+        },
+        "conditional_interval": "simulation percentiles; not predictive coverage",
+        "limitations": LIMITATIONS,
+    }

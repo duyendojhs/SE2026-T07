@@ -64,8 +64,10 @@ class PRRecord:
 
     def __post_init__(self) -> None:
         if (
-            not isinstance(self.tenant_id, str) or not self.tenant_id.strip()
-            or not isinstance(self.repo_id, str) or not self.repo_id.strip()
+            not isinstance(self.tenant_id, str)
+            or not self.tenant_id.strip()
+            or not isinstance(self.repo_id, str)
+            or not self.repo_id.strip()
         ):
             raise ValueError("tenant_id and repo_id are required")
         if self.pr_number < 1:
@@ -93,8 +95,15 @@ class PRRecord:
     @classmethod
     def from_mapping(cls, row: dict[str, Any]) -> PRRecord:
         allowed = {
-            "tenant_id", "repo_id", "pr_number", "created_at", "is_draft",
-            "first_review_at", "first_review_is_bot", "merged_at", "closed_at",
+            "tenant_id",
+            "repo_id",
+            "pr_number",
+            "created_at",
+            "is_draft",
+            "first_review_at",
+            "first_review_is_bot",
+            "merged_at",
+            "closed_at",
         }
         extra = set(row) - allowed
         missing = {"tenant_id", "repo_id", "pr_number", "created_at"} - set(row)
@@ -105,7 +114,7 @@ class PRRecord:
         parsed = dict(row)
         for name in ("created_at", "first_review_at", "merged_at", "closed_at"):
             if isinstance(parsed.get(name), str):
-                parsed[name] = datetime.fromisoformat(parsed[name].replace("Z", "+00:00"))
+                parsed[name] = datetime.fromisoformat(parsed[name])
         return cls(**parsed)
 
 

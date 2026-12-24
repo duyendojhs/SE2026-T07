@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import uuid
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlmodel import select
 
 from app.api.deps import DbSession
 from app.auth.dependencies import require_role, require_session, require_tenant
+from app.auth.session import SessionData
 from app.models import Repository, Tenant
 from app.simulator.service import run_backtest, run_synthetic_scenario
 
@@ -42,36 +43,54 @@ def _tenant_id(session: DbSession, slug: str) -> uuid.UUID:
     return tenant.id
 
 
-@router.post("/scenario-runs")
-def scenario_run(body: ScenarioRequest, session: DbSession, request: Request, slug: str) -> dict[str, object]:
+def _simulator_access(request: Request, slug: str) -> SessionData:
     current = require_tenant(slug, require_session(request))
-    require_role(current, "owner", "member")
+    return require_role(current, "owner", "member")
+
+
+@router.post("/scenario-runs")
+def scenario_run(
+    body: ScenarioRequest,
+    session: DbSession,
+    slug: str,
+    current: Annotated[SessionData, Depends(_simulator_access)],
+) -> dict[str, object]:
     tenant_id = _tenant_id(session, slug)
-    repo = session.exec(select(Repository).where(
-        Repository.id == body.repository_id, Repository.tenant_id == tenant_id
-    )).first()
+    repo = session.exec(
+        select(Repository).where(
+            Repository.id == body.repository_id, Repository.tenant_id == tenant_id
+        )
+    ).first()
     if repo is None:
         raise HTTPException(status_code=404, detail="repository not found")
     if body.calibration_mode == "historical":
         return {
-            "status": "unavailable", "reason": "chronology_not_approved",
+            "status": "unavailable",
+            "reason": "chronology_not_approved",
             "message": "Historical calibration is unavailable until the D-16 and ADR-007 decisions are approved.",
             "synthetic_backtest_available": True,
             "limitations": ["No historical window or review-ready proxy has been approved."],
-            "disclosures": {"hypothetical_not_prediction": True,
-                            "method_c_v3_empirical_coverage": 0.829,
-                            "predictive_coverage_research_gate_passed": False},
+            "disclosures": {
+                "hypothetical_not_prediction": True,
+                "method_c_v3_empirical_coverage": 0.829,
+                "predictive_coverage_research_gate_passed": False,
+            },
         }
     try:
-        return run_synthetic_scenario(seed=body.seed, replications=body.replications, weeks=body.weeks)
+        return run_synthetic_scenario(
+            seed=body.seed, replications=body.replications, weeks=body.weeks
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.post("/backtests")
-def synthetic_backtest(body: BacktestRequest, session: DbSession, request: Request, slug: str) -> dict[str, object]:
-    current = require_tenant(slug, require_session(request))
-    require_role(current, "owner", "member")
+def synthetic_backtest(
+    body: BacktestRequest,
+    session: DbSession,
+    slug: str,
+    current: Annotated[SessionData, Depends(_simulator_access)],
+) -> dict[str, object]:
     _tenant_id(session, slug)
     try:
         return run_backtest(seed=body.seed, replications=body.replications)

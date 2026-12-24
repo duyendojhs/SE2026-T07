@@ -18,8 +18,8 @@ from app.api import (
     pulse,
     qa,
     readiness,
-    summary,
     simulator,
+    summary,
     tenants,
     webhooks,
 )

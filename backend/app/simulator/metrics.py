@@ -5,7 +5,9 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 
-def error_metrics(actual: Sequence[float], predicted: Sequence[float]) -> dict[str, float | int | None]:
+def error_metrics(
+    actual: Sequence[float], predicted: Sequence[float]
+) -> dict[str, float | int | None]:
     if len(actual) != len(predicted):
         raise ValueError("actual and predicted lengths must match")
     if not actual:
@@ -40,12 +42,23 @@ def summarize_paired_metrics(
 ) -> dict[str, object]:
     if len(baseline) != len(scenario) or not baseline:
         raise ValueError("paired replication arrays must be non-empty and equal length")
-    keys = sorted(set.intersection(*(set(row) for row in baseline), *(set(row) for row in scenario)))
+    keys = sorted(
+        set.intersection(*(set(row) for row in baseline), *(set(row) for row in scenario))
+    )
     summary: dict[str, object] = {}
     for key in keys:
-        b = [float(row[key]) for row in baseline if row[key] is not None]
-        s = [float(row[key]) for row in scenario if row[key] is not None]
-        paired = [(float(srow[key]) - float(brow[key])) for brow, srow in zip(baseline, scenario, strict=True) if brow[key] is not None and srow[key] is not None]
+        b: list[float] = []
+        s: list[float] = []
+        paired: list[float] = []
+        for baseline_row, scenario_row in zip(baseline, scenario, strict=True):
+            baseline_value = baseline_row[key]
+            scenario_value = scenario_row[key]
+            if baseline_value is not None:
+                b.append(float(baseline_value))
+            if scenario_value is not None:
+                s.append(float(scenario_value))
+            if baseline_value is not None and scenario_value is not None:
+                paired.append(float(scenario_value) - float(baseline_value))
         summary[key] = {
             "baseline_median": percentile(b, 50),
             "baseline_p025": percentile(b, 2.5),
@@ -56,6 +69,8 @@ def summarize_paired_metrics(
             "paired_delta_median": percentile(paired, 50),
             "paired_delta_p025": percentile(paired, 2.5),
             "paired_delta_p975": percentile(paired, 97.5),
-            "baseline_n": len(b), "scenario_n": len(s), "paired_n": len(paired),
+            "baseline_n": len(b),
+            "scenario_n": len(s),
+            "paired_n": len(paired),
         }
     return summary

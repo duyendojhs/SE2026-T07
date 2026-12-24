@@ -1,5 +1,5 @@
-from datetime import UTC, datetime, timedelta
 import random
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -20,9 +20,14 @@ def test_method_c_service_is_seed_reproducible_and_paired() -> None:
 def test_fit_truncates_post_cutoff_lifecycle_and_terminal_events() -> None:
     created = datetime(2025, 1, 1, tzinfo=UTC)
     cutoff = created + timedelta(days=7)
-    row = PRRecord("t", "r", 1, created,
-                   first_review_at=cutoff + timedelta(hours=1),
-                   merged_at=cutoff + timedelta(days=1))
+    row = PRRecord(
+        "t",
+        "r",
+        1,
+        created,
+        first_review_at=cutoff + timedelta(hours=1),
+        merged_at=cutoff + timedelta(days=1),
+    )
     model = fit_multistate([row], cutoff=cutoff)
     assert model.unreviewed.n_censored == 1
     assert model.unreviewed.n_events == 0
@@ -40,30 +45,45 @@ def test_tenant_and_repository_identity_are_enforced() -> None:
 def test_exact_24h_boundary_counts_as_met() -> None:
     start = datetime(2025, 1, 1, tzinfo=UTC)
     row = PRRecord("t", "r", 1, start, first_review_at=start + timedelta(hours=24))
-    result = simulate([row], tenant_id="t", window=ObservationWindow(start, start + timedelta(hours=36)))
+    result = simulate(
+        [row], tenant_id="t", window=ObservationWindow(start, start + timedelta(hours=36))
+    )
     assert result.metrics["reviewed_within_24h_pct"] == 100
 
 
 def test_half_open_window_excludes_arrival_at_end() -> None:
     start = datetime(2025, 1, 1, tzinfo=UTC)
     with pytest.raises(ValueError, match="window end"):
-        simulate([PRRecord("t", "r", 1, start + timedelta(days=7))], tenant_id="t",
-                 window=ObservationWindow(start, start + timedelta(days=7)))
+        simulate(
+            [PRRecord("t", "r", 1, start + timedelta(days=7))],
+            tenant_id="t",
+            window=ObservationWindow(start, start + timedelta(days=7)),
+        )
 
 
 def test_weekly_boundary_merge_belongs_to_following_half_open_bucket() -> None:
     start = datetime(2025, 1, 1, tzinfo=UTC)
     row = PRRecord("t", "r", 1, start, merged_at=start + timedelta(days=7))
-    result = simulate([row], tenant_id="t", window=ObservationWindow(start, start + timedelta(days=14)))
+    result = simulate(
+        [row], tenant_id="t", window=ObservationWindow(start, start + timedelta(days=14))
+    )
     assert [week["throughput"] for week in result.weekly] == [0, 1]
     assert [week["wip_at_end"] for week in result.weekly] == [1, 0]
 
 
 def test_window_start_merge_is_counted_and_carry_in_is_retained() -> None:
     start = datetime(2025, 1, 8, tzinfo=UTC)
-    carry = PRRecord("t", "r", 1, start - timedelta(days=2),
-                     first_review_at=start - timedelta(days=1), merged_at=start)
-    result = simulate([carry], tenant_id="t", window=ObservationWindow(start, start + timedelta(days=7)))
+    carry = PRRecord(
+        "t",
+        "r",
+        1,
+        start - timedelta(days=2),
+        first_review_at=start - timedelta(days=1),
+        merged_at=start,
+    )
+    result = simulate(
+        [carry], tenant_id="t", window=ObservationWindow(start, start + timedelta(days=7))
+    )
     assert result.metrics["weekly_pr_throughput_mean"] == 1
     assert result.counts["merged"] == 1
     assert result.counts["reviewed"] == 0
@@ -80,7 +100,9 @@ def test_same_time_review_precedes_competing_merge_terminal() -> None:
     start = datetime(2025, 1, 1, tzinfo=UTC)
     event_time = start + timedelta(hours=5)
     row = PRRecord("t", "r", 1, start, first_review_at=event_time, merged_at=event_time)
-    result = simulate([row], tenant_id="t", window=ObservationWindow(start, start + timedelta(days=7)))
+    result = simulate(
+        [row], tenant_id="t", window=ObservationWindow(start, start + timedelta(days=7))
+    )
     assert result.counts["reviewed"] == 1
     assert result.counts["merged"] == 1
 
@@ -95,7 +117,9 @@ def test_empty_cohort_is_a_valid_empty_aggregate() -> None:
 def test_right_censoring_and_review_opportunity_counts_are_explicit() -> None:
     start = datetime(2025, 1, 1, tzinfo=UTC)
     row = PRRecord("t", "r", 1, start + timedelta(days=1))
-    result = simulate([row], tenant_id="t", window=ObservationWindow(start, start + timedelta(hours=36)))
+    result = simulate(
+        [row], tenant_id="t", window=ObservationWindow(start, start + timedelta(hours=36))
+    )
     assert result.counts["open_right_censored"] == 1
     assert result.counts["review_24h_censored_before_opportunity_n"] == 1
 
@@ -147,12 +171,36 @@ def test_backtest_reports_synthetic_holdout_and_caveats() -> None:
     assert "not predictive coverage" in result["conditional_interval"]
 
 
-def test_scenario_preserves_throughput_and_cycle_under_review_only_change() -> None:
+def test_scenario_preserves_observed_post_review_merge_delay() -> None:
     result = run_synthetic_scenario(seed=123, replications=10, weeks=2)
-    throughput = result["metrics"]["weekly_pr_throughput_mean"]
     cycle = result["metrics"]["median_pr_cycle_time_hours"]
-    assert throughput["baseline"]["median"] == throughput["scenario"]["median"]
-    assert cycle["baseline"]["median"] == cycle["scenario"]["median"]
+    assert cycle["scenario"]["median"] < cycle["baseline"]["median"]
+
+
+def test_24h_policy_moves_merge_with_review_and_preserves_delay_across_week() -> None:
+    start = datetime(2025, 1, 1, tzinfo=UTC)
+    row = PRRecord(
+        "t",
+        "r",
+        1,
+        start,
+        first_review_at=start + timedelta(days=6),
+        merged_at=start + timedelta(days=8),
+    )
+    window = ObservationWindow(start, start + timedelta(days=14))
+
+    baseline = simulate([row], tenant_id="t", window=window)
+    scenario = simulate([row], tenant_id="t", window=window, cap_review_24h=True)
+
+    assert [week["throughput"] for week in baseline.weekly] == [0, 1]
+    assert [week["throughput"] for week in scenario.weekly] == [1, 0]
+    assert [week["wip_at_end"] for week in baseline.weekly] == [1, 0]
+    assert [week["wip_at_end"] for week in scenario.weekly] == [0, 0]
+    assert baseline.metrics["median_first_review_latency_hours"] == 144
+    assert scenario.metrics["median_first_review_latency_hours"] == 24
+    assert baseline.metrics["median_pr_cycle_time_hours"] == 192
+    assert scenario.metrics["median_pr_cycle_time_hours"] == 72
+    assert 192 - 144 == 72 - 24
 
 
 @pytest.mark.parametrize("seed,reps,weeks", [(-1, 10, 4), (0, 9, 4), (0, 10, 13)])
