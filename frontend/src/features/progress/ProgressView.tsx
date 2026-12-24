@@ -20,6 +20,10 @@ import {
   metaString,
 } from "@/shared/lib/format";
 
+// Stays put while the table scrolls sideways; the inset shadow is its right edge.
+const WEEK_CELL =
+  "sticky left-0 bg-[var(--surface)] py-2 pr-2 shadow-[inset_-1px_0_0_var(--border)]";
+
 function formatWeekStart(value: string): string {
   const match = /^(\d{4}-\d{2}-\d{2})/.exec(value);
   return match ? match[1] : value;
@@ -281,7 +285,7 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
           >
             <thead>
               <tr className="border-b border-[var(--border)]">
-                <th scope="col" className="whitespace-nowrap py-2 pr-4">
+                <th scope="col" className={WEEK_CELL}>
                   Week starting
                 </th>
                 <th scope="col" className="py-2 pr-4">
@@ -305,7 +309,7 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
                     className="border-b border-[var(--border)]"
                   >
                     <td
-                      className={`py-2 pr-4 ${isIsoDate ? "whitespace-nowrap" : "break-all"}`}
+                      className={`${WEEK_CELL} ${isIsoDate ? "whitespace-nowrap" : "break-all"}`}
                     >
                       <time dateTime={week.week_start} title={week.week_start}>
                         {weekLabel}

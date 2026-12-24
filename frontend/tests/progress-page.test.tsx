@@ -778,3 +778,19 @@ describe("progress scope change wording", () => {
     expect(await screen.findByText(sentence)).toBeVisible();
   });
 });
+
+describe("progress weekly table week column", () => {
+  it("keeps the week cells in place while the table scrolls sideways", async () => {
+    renderProgress(backendPopulatedPayload);
+
+    const table = await screen.findByTestId("weekly-progress-table");
+    const rows = within(table).getAllByRole("row");
+    const first = [
+      within(table).getByRole("columnheader", { name: "Week starting" }),
+      ...rows.slice(1).map((row) => within(row).getAllByRole("cell")[0]),
+    ];
+    first.forEach((cell) => {
+      expect(cell).toHaveClass("sticky", "left-0", "bg-[var(--surface)]");
+    });
+  });
+});
