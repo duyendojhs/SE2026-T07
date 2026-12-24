@@ -286,6 +286,12 @@ def test_pr_backfill_id_precedence_regrant_tenant_isolation_and_ai_gate_off(
 ) -> None:
     t1, r1, alice1, _bob1 = _seed(session, slug="pr-p-t1", install_id=7201, repo_gh_id=8201)
     t2, r2, _alice2, _bob2 = _seed(session, slug="pr-p-t2", install_id=7202, repo_gh_id=8202)
+    other_alice = Member(
+        tenant_id=t1.id, github_id=9100, login="alice-alt", role="member", active=True
+    )
+    session.add(other_alice)
+    session.flush()
+    grant_consent(session, t1.id, other_alice.id, "ingestion")
     withdraw_consent(session, t1.id, alice1.id, "ingestion")
     session.commit()
     assert (

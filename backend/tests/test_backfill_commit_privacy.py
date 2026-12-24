@@ -257,9 +257,9 @@ def test_backfill_redacts_withdrawn_commit_author_on_repo_and_pr_paths(
     assert pr.ai_signal is True
     assert pr.ai_signal_reason == "trailer"
 
-    # Unrelated actors, external IDs sharing a login, and unlinked names remain intact.
+    # Unrelated consented actors and unlinked names remain intact; external non-member is redacted.
     assert by_sha["b" * 40].author_login == "bob"
-    assert by_sha["c" * 40].author_login == "alice"
+    assert by_sha["c" * 40].author_login is None
     assert by_sha["d" * 40].author_login == "Alice Example"
     assert by_sha["e" * 40].author_login == "Bob"
     expected_bad_author = None if role == "author" else "bob"
@@ -990,6 +990,10 @@ def test_reconciliation_preserves_distinct_trusted_actor_id_in_both_orders(
         install_id=8601 if repo_is_other else 8602,
         repo_gh_id=9601 if repo_is_other else 9602,
     )
+    other = Member(tenant_id=tenant.id, github_id=9100, login="other", role="member", active=True)
+    session.add(other)
+    session.flush()
+    grant_consent(session, tenant.id, other.id, "ingestion")
     withdraw_consent(session, tenant.id, alice.id, "ingestion")
     session.commit()
     assert (
@@ -1064,6 +1068,10 @@ def test_reconciliation_handles_author_and_committer_roles_separately(
     session: Session,
 ) -> None:
     tenant, repo, alice, _bob = _seed(session, slug="cf3-roles", install_id=8603, repo_gh_id=9603)
+    other = Member(tenant_id=tenant.id, github_id=9100, login="other", role="member", active=True)
+    session.add(other)
+    session.flush()
+    grant_consent(session, tenant.id, other.id, "ingestion")
     withdraw_consent(session, tenant.id, alice.id, "ingestion")
     session.commit()
 
@@ -1231,6 +1239,10 @@ def test_trusted_commit_author_preserved_across_partial_syncs(session: Session, 
         install_id=8800 + id_offset,
         repo_gh_id=9800 + id_offset,
     )
+    other = Member(tenant_id=tenant.id, github_id=9100, login="other", role="member", active=True)
+    session.add(other)
+    session.flush()
+    grant_consent(session, tenant.id, other.id, "ingestion")
     withdraw_consent(session, tenant.id, alice.id, "ingestion")
     session.commit()
     assert (
@@ -1316,6 +1328,10 @@ def test_existing_commit_author_preserved_when_author_id_missing(
         install_id=8900 + id_offset,
         repo_gh_id=9900 + id_offset,
     )
+    other = Member(tenant_id=tenant.id, github_id=9100, login="other", role="member", active=True)
+    session.add(other)
+    session.flush()
+    grant_consent(session, tenant.id, other.id, "ingestion")
     withdraw_consent(session, tenant.id, alice.id, "ingestion")
     session.commit()
     assert (
