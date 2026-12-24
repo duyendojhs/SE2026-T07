@@ -207,6 +207,10 @@ export async function installPagesFixture(page: Page) {
   const fixture = await installApiFixture(page, {
     consents: { body: consents },
   });
+  // The sign-in page asks this to decide whether to offer the demo workspace.
+  await page.route(`${API_ORIGIN}/api/v1/auth/mode`, (route) =>
+    route.fulfill({ headers: CORS, json: { demo_mode: false } }),
+  );
   const tenant = `${API_ORIGIN}/api/v1/tenants/acme`;
   await page.route(`${tenant}/**`, async (route) => {
     const request = route.request();
