@@ -114,33 +114,39 @@ describe("transparency page", () => {
     return screen.findByTestId("audit-verdict");
   }
 
-  it("says what a valid chain does and does not prove", async () => {
-    await stubVerify({
-      valid: true,
-      checked_entries: 12,
-      reason: "chain and checkpoint verified",
-      anchor: "verified",
-    });
-    const meaning = screen.getByTestId("audit-meaning");
-    expect(meaning).toHaveTextContent(
-      "have not been changed since they were chained",
-    );
-    expect(meaning).toHaveTextContent(
-      "does not prove that every action was recorded",
-    );
-    expect(meaning).toHaveTextContent("separate file");
-  });
+  it.each([
+    ["verified", "The copy covers only the checkpoint, not later entries."],
+    ["not_configured", "could also rewrite the checkpoint"],
+    [undefined, "without this check noticing"],
+  ])(
+    "claims no more for a valid chain than the check proves (anchor %s)",
+    async (anchor, anchorWords) => {
+      await stubVerify({
+        valid: true,
+        checked_entries: 12,
+        reason: "chain and checkpoint verified",
+        anchor,
+      });
+      const meaning = screen.getByTestId("audit-meaning");
+      expect(meaning).toHaveTextContent(
+        "the entry named by the latest checkpoint has the hash recorded there",
+      );
+      expect(meaning).toHaveTextContent(
+        "Checkpoints are written only at the first entry and after every 1,000 entries, so someone with database access could change or remove later entries without this check noticing.",
+      );
+      expect(meaning).toHaveTextContent(
+        "does not prove that every action was recorded",
+      );
+      expect(meaning).toHaveTextContent(anchorWords);
+      expect(meaning).not.toHaveTextContent("have not been changed");
+    },
+  );
 
-  it("warns that there is no separate checkpoint copy when none is configured", async () => {
-    await stubVerify({
-      valid: true,
-      checked_entries: 3,
-      reason: "chain and checkpoint verified",
-      anchor: "not_configured",
-    });
-    expect(screen.getByTestId("audit-meaning")).toHaveTextContent(
-      "No separate copy of the checkpoint is set up",
-    );
+  it("does not call the audit entries unchangeable below the table", async () => {
+    await stubVerify({ valid: true, reason: "empty chain" });
+    const note = screen.getByText(/SHA-256 hashes/);
+    expect(note).toHaveTextContent("The application only adds audit entries");
+    expect(note).not.toHaveTextContent("append-only");
   });
 
   it.each([
@@ -158,7 +164,9 @@ describe("transparency page", () => {
     await stubVerify({ valid: false, reason });
     const meaning = screen.getByTestId("audit-meaning");
     expect(meaning).toHaveTextContent(words);
-    expect(meaning).toHaveTextContent("does not say who changed anything");
+    expect(meaning).toHaveTextContent(
+      "does not show what happened, who did it or why",
+    );
     expect(meaning).toHaveTextContent("Tell the workspace owner");
     expect(screen.getByText(`Reason: ${reason}`)).toBeVisible();
     expect(screen.queryByText(/Checked entries/)).toBeNull();
@@ -171,7 +179,7 @@ describe("transparency page", () => {
       reason: "no checkpoint available",
     });
     expect(screen.getByTestId("audit-meaning")).toHaveTextContent(
-      "This is not a failure",
+      "neither a pass nor a failure",
     );
     expect(screen.queryByText(/Checked entries/)).toBeNull();
   });

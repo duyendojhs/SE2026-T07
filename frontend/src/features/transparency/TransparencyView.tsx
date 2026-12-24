@@ -37,20 +37,22 @@ function verdict(data: AuditVerifyPayload & { anchor?: string }): {
       label: "Nothing to verify yet",
       tone: "bg-slate-100 text-slate-900",
       meaning:
-        "No audit entries have been recorded for this workspace, so there was nothing to check. This is not a passed check.",
+        "The audit log for this workspace has no entries, so there was nothing to check. This is not a passed check.",
     };
   }
   if (data.valid === true) {
+    // Checkpoints exist only at entry 1 and every 1,000th, and entry hashes are
+    // unkeyed: a valid result cannot show that later entries are untouched.
     const copy =
       data.anchor === "verified"
-        ? " The latest checkpoint also matches a copy kept in a separate file."
+        ? " The checkpoint also matches a copy kept in a separate file. The copy covers only the checkpoint, not later entries."
         : data.anchor === "not_configured"
-          ? " No separate copy of the checkpoint is set up, so a rewrite of the whole log in the database would not be noticed."
+          ? " No separate copy of the checkpoint is set up, so someone with database access could also rewrite the checkpoint."
           : "";
     return {
       label: "Chain valid",
       tone: "bg-emerald-100 text-emerald-900",
-      meaning: `The recorded entries have not been changed since they were chained, and they match the latest checkpoint. This does not prove that every action was recorded, or that none of the newest entries were removed.${copy}`,
+      meaning: `Each entry matches its own fingerprint and links to the one before it, and the entry named by the latest checkpoint has the hash recorded there. Checkpoints are written only at the first entry and after every 1,000 entries, so someone with database access could change or remove later entries without this check noticing. It also does not prove that every action was recorded.${copy}`,
     };
   }
   if (data.valid === false) {
@@ -60,14 +62,14 @@ function verdict(data: AuditVerifyPayload & { anchor?: string }): {
     return {
       label: "Chain invalid",
       tone: "bg-red-100 text-red-900",
-      meaning: `${what} This result does not say who changed anything or why. Tell the workspace owner.`,
+      meaning: `${what} The result alone does not show what happened, who did it or why. Tell the workspace owner.`,
     };
   }
   return {
     label: "Unknown",
     tone: "bg-amber-100 text-amber-900",
     meaning:
-      "There is no checkpoint to compare the entries with yet, so they were not checked. This is not a failure.",
+      "There is no checkpoint to compare the entries with, so they were not checked: this is neither a pass nor a failure. A checkpoint is normally written with the first entry, so tell the workspace owner.",
   };
 }
 
@@ -274,8 +276,9 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
           <p className="muted mt-3">No audit entries yet.</p>
         )}
         <p className="muted mt-4 text-sm">
-          Audit entries are append-only and chained with SHA-256 hashes. Actor
-          identities are stored as HMAC hashes, never raw logins. Read the{" "}
+          The application only adds audit entries and chains them with SHA-256
+          hashes. Actor identities are stored as HMAC hashes, never raw logins.
+          Read the{" "}
           <Link href="/privacy" className="text-[var(--primary)] underline">
             privacy statement
           </Link>
