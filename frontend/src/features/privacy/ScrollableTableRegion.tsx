@@ -37,7 +37,7 @@ export function ScrollableTableRegion({
   }, []);
 
   return (
-    <div className="my-4 space-y-2">
+    <div className="my-4 space-y-2 [container-type:inline-size]">
       {overflows ? (
         <p id={hintId} className="muted text-xs">
           {hint}
