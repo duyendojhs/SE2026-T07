@@ -192,12 +192,20 @@ export function PrivacyDocument({
           label={lastHeading}
           hint="Scroll horizontally to view all consent details."
         >
-          <table className="w-full min-w-[44rem] border-collapse text-left text-sm">
-            <thead>
-              <tr className="border-b border-[var(--border)] bg-[var(--background)]">
+          {/* Below 640px each row stacks; explicit roles keep it a table. */}
+          <table
+            role="table"
+            className="w-full border-collapse text-left text-sm max-sm:block sm:min-w-[44rem]"
+          >
+            <thead role="rowgroup" className="max-sm:sr-only">
+              <tr
+                role="row"
+                className="border-b border-[var(--border)] bg-[var(--background)]"
+              >
                 {headers.map((cell, cellIndex) => (
                   <th
                     key={cellIndex}
+                    role="columnheader"
                     scope="col"
                     className={`px-3 py-2 align-top font-semibold ${cellIndex <= 1 ? "whitespace-nowrap" : ""}`}
                   >
@@ -206,17 +214,26 @@ export function PrivacyDocument({
                 ))}
               </tr>
             </thead>
-            <tbody>
+            <tbody role="rowgroup" className="max-sm:block">
               {rows.map((row, rIndex) => (
                 <tr
                   key={rIndex}
-                  className="border-b border-[var(--border)] last:border-b-0"
+                  role="row"
+                  className="border-b border-[var(--border)] last:border-b-0 max-sm:block max-sm:py-2"
                 >
-                  {headers.map((_, cellIndex) => (
+                  {headers.map((header, cellIndex) => (
                     <td
                       key={cellIndex}
-                      className={`px-3 py-2 align-top leading-relaxed ${cellIndex <= 1 ? "whitespace-nowrap" : ""}`}
+                      role="cell"
+                      className={`px-3 py-2 align-top leading-relaxed max-sm:block max-sm:py-1 max-sm:[overflow-wrap:anywhere] max-sm:[&_code]:[overflow-wrap:anywhere] ${cellIndex <= 1 ? "sm:whitespace-nowrap" : ""}`}
                     >
+                      {/* The column header already names the cell for screen readers. */}
+                      <span
+                        aria-hidden="true"
+                        className="block text-xs font-semibold sm:hidden"
+                      >
+                        {renderInline(header, true)}
+                      </span>
                       {renderInline(row[cellIndex] ?? "", true)}
                     </td>
                   ))}

@@ -155,6 +155,25 @@ describe("privacy page", () => {
     expect(rows[3]).toHaveTextContent("deleted immediately");
   });
 
+  it("labels each consent cell with its column so rows can stack on a phone", () => {
+    render(<PrivacyPage />);
+
+    const table = screen.getByRole("table");
+    // Explicit roles keep the table structure when CSS displays it as blocks.
+    expect(table).toHaveAttribute("role", "table");
+    const row = within(table).getAllByRole("row")[1];
+    expect(row).toHaveAttribute("role", "row");
+    const labels = within(row)
+      .getAllByRole("cell")
+      .map((cell) => cell.querySelector("[aria-hidden='true']")?.textContent);
+    expect(labels).toEqual([
+      "Brief item",
+      "Scope",
+      "What it enables",
+      "Effect of withdrawal",
+    ]);
+  });
+
   it("keeps multiline list items merged inside one semantic list", () => {
     render(<PrivacyPage />);
 
