@@ -22,14 +22,15 @@ Required checks on `main`: **`CI Gate`** (`.github/workflows/ci.yml`) and **`Sec
   1. `lint-and-types` — governance presence, `ruff check .`, `ruff format --check .`, `mypy app`, `npm run lint` (`ADR-015`), `npm run typecheck`, `npm run format:check`.
   2. `backend-tests` — Postgres 16 + Redis 7 services, `alembic upgrade head` / `downgrade -1` / `upgrade head` / `alembic check`, privacy/allowlist/AST/OpenAPI gates, Redis+PG integration (`0 skipped` enforced), `pytest --cov=app --cov-fail-under=85`.
   3. `frontend-tests` — `npm ci`, `npm test`, `npm run build`.
-  4. `docker-fullstack-smoke` — `scripts/ci/verify_compose_env.py`, full `docker compose up -d --build`, `scripts/ci/docker_smoke.py`.
+  4. `frontend-ui` — `npm ci`, Playwright Chromium, `npm run build`, `npm run test:ui` against the production standalone build with synthetic API data: smoke flows, layout and axe checks on Overview, Progress and Consents at 390x844 and 1366x768, keyboard scrolling of the weekly progress table, and no 5xx from any page.
+  5. `docker-fullstack-smoke` — `scripts/ci/verify_compose_env.py`, full `docker compose up -d --build`, `scripts/ci/docker_smoke.py`.
 - **`Security Gate`** aggregates: Gitleaks secret scan, CodeQL (`python`, `javascript-typescript`), Trivy FS/IaC/container image scans, Bandit/`pip-audit`/`npm audit`, and PR-only Dependency Review (skipped cleanly on `push`/`schedule`).
 
 ## Known Deferred Items & Next Steps
 - Optional offsite backup destination: wire Cloudflare R2 remote for `se2026-backup.timer` (3-2-1 backup).
 - Nightly quality gates (`.github/workflows/nightly.yml`): enforced `mutmut` kill-rate floor (`84.2%` measured on `app/ai/validator.py`, floor `70%`) and 60-team benchmark F1 regression floor (`min_F1=0.933`, floor `0.90`).
 - Dependabot (`.github/dependabot.yml`): weekly grouped `minor-and-patch` PRs with `7d` cooldown (`14d` major / `7d` minor / `3d` patch), `rebase-strategy: disabled`, `pip` security-CVE-alerts-only (`open-pull-requests-limit: 0`), and locked major pins per `ADR-014`/`ADR-015`.
-- Active teammate scopes (do not overlap): check open GitHub issues and PRs before modifying frontend a11y/Chromium CI (`#204`) or DES simulator (`#72`).
+- Active teammate scopes (do not overlap): check open GitHub issues and PRs before modifying DES simulator (`#72`).
 
 ## Rules for Updating This File
 - Keep it under ~80 lines; point to source files and GitHub issues instead of duplicating long specs.
