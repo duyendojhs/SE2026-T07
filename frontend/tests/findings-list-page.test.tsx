@@ -1,7 +1,31 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FindingsListView } from "@/features/findings/FindingsListView";
+
+// As in Next.js: the search parameters follow history.replaceState.
+vi.mock("next/navigation", async () => {
+  const { useSyncExternalStore } = await import("react");
+  const subscribe = (notify: () => void) => {
+    window.addEventListener("addresschange", notify);
+    return () => window.removeEventListener("addresschange", notify);
+  };
+  return {
+    useSearchParams: () =>
+      new URLSearchParams(
+        useSyncExternalStore(subscribe, () => window.location.search),
+      ),
+  };
+});
+
+beforeEach(() => {
+  window.history.replaceState(null, "", "/findings");
+  const replace = window.history.replaceState.bind(window.history);
+  vi.spyOn(window.history, "replaceState").mockImplementation((...args) => {
+    replace(...args);
+    window.dispatchEvent(new Event("addresschange"));
+  });
+});
 
 const me = {
   github_id: 1,
@@ -59,7 +83,10 @@ function mockRequests(
 const lists = (requests: RequestRecord[]) =>
   requests.filter(({ url }) => url.pathname.endsWith("/findings"));
 const query = (url: URL) => [...url.searchParams.entries()];
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe("Findings list filters", () => {
   it("names the module or pull request in each link", async () => {
@@ -386,5 +413,34 @@ describe("Findings list filters", () => {
     await user.selectOptions(status, "open");
     await screen.findByRole("link", { name: filtered.title });
     expect(status).toHaveFocus();
+  });
+});
+
+describe("Findings filters in the address", () => {
+  it("applies the known values and ignores the others", async () => {
+    window.history.replaceState(null, "", "/findings?severity=x&status=open");
+    const requests = mockRequests(() => Response.json([first]));
+    render(<FindingsListView />);
+    const link = await screen.findByRole("link", { name: first.title });
+    expect(query(lists(requests)[0].url)).toEqual([["status", "open"]]);
+    expect(screen.getByLabelText("Severity")).toHaveValue("");
+    expect(screen.getByLabelText("Status")).toHaveValue("open");
+    expect(link).toHaveAttribute("href", `/findings/${first.id}?status=open`);
+  });
+
+  it("writes a change to the address without a new history entry", async () => {
+    mockRequests(() => Response.json([first]));
+    const user = userEvent.setup();
+    render(<FindingsListView />);
+    await screen.findByRole("link", { name: first.title });
+    const entries = window.history.length;
+
+    await user.selectOptions(screen.getByLabelText("Severity"), "warning");
+    await user.selectOptions(screen.getByLabelText("Status"), "open");
+    expect(window.location.search).toBe("?severity=warning&status=open");
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(window.location.search).toBe("");
+    expect(window.location.pathname).toBe("/findings");
+    expect(window.history.length).toBe(entries);
   });
 });

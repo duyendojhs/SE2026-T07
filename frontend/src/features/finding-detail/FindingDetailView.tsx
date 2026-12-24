@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import { ApiError, apiPost } from "@/shared/api/http";
 import { useApi } from "@/shared/api/useApi";
@@ -102,6 +103,14 @@ function FindingDetailContent({
   const [statusMessage, setStatusMessage] = useState("");
   const [ackOverride, setAckOverride] = useState<Finding | null>(null);
   const [busy, setBusy] = useState(false);
+  // Hand the list its filters back; the list drops values it does not know.
+  const search = useSearchParams();
+  const filters = new URLSearchParams();
+  for (const key of ["severity", "status"]) {
+    const value = search?.get(key);
+    if (value) filters.set(key, value);
+  }
+  const listQuery = filters.toString();
   const inFlightRef = useRef(false);
   const activeRef = useRef(true);
   const pendingFocusRef = useRef<"acknowledged" | "resolved" | "retry" | null>(
@@ -201,7 +210,7 @@ function FindingDetailContent({
 
   const backLink = (
     <Link
-      href="/findings"
+      href={listQuery ? `/findings?${listQuery}` : "/findings"}
       className="mt-5 inline-flex min-h-[24px] items-center text-sm text-[var(--primary)] underline"
     >
       Back to findings

@@ -1,23 +1,48 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useRef } from "react";
 import { useApi } from "@/shared/api/useApi";
 import type { Finding } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
 import { findingSubject } from "@/shared/lib/format";
 
+const FILTERS: Record<string, string[]> = {
+  severity: ["critical", "high", "warning", "medium", "low", "info"],
+  status: ["open", "acknowledged", "resolved"],
+};
+
+/** The known filter values of a query; anything else is dropped. */
+function filterQuery(search: Pick<URLSearchParams, "get"> | null): string {
+  const known = new URLSearchParams();
+  for (const [key, values] of Object.entries(FILTERS)) {
+    const value = search?.get(key);
+    if (value && values.includes(value)) known.set(key, value);
+  }
+  return known.toString();
+}
+
+// The address holds the filters, so Back and reload keep them. replaceState adds
+// no history entry and moves neither focus nor scroll.
+function showFilters(severity: string, status: string): void {
+  const query = filterQuery(new URLSearchParams({ severity, status }));
+  window.history.replaceState(
+    null,
+    "",
+    query ? `?${query}` : window.location.pathname,
+  );
+}
+
 function FindingsListContent({ slug }: { slug: string }): React.JSX.Element {
-  const [severity, setSeverity] = useState("");
-  const [status, setStatus] = useState("");
+  const query = filterQuery(useSearchParams());
+  const filters = new URLSearchParams(query);
+  const severity = filters.get("severity") ?? "";
+  const status = filters.get("status") ?? "";
   const severityRef = useRef<HTMLSelectElement>(null);
   const retryRef = useRef<HTMLButtonElement>(null);
   const pendingRetryFocusRef = useRef(false);
-  const params = new URLSearchParams();
-  if (severity) params.set("severity", severity);
-  if (status) params.set("status", status);
-  const query = params.toString();
   const path = `/api/v1/tenants/${slug}/findings${query ? `?${query}` : ""}`;
   const { data, error, loading, reload } = useApi<Finding[]>(path);
 
@@ -55,7 +80,7 @@ function FindingsListContent({ slug }: { slug: string }): React.JSX.Element {
             value={severity}
             onChange={(event) => {
               pendingRetryFocusRef.current = false;
-              setSeverity(event.target.value);
+              showFilters(event.target.value, status);
             }}
           >
             <option value="">All severities</option>
@@ -75,7 +100,7 @@ function FindingsListContent({ slug }: { slug: string }): React.JSX.Element {
             value={status}
             onChange={(event) => {
               pendingRetryFocusRef.current = false;
-              setStatus(event.target.value);
+              showFilters(severity, event.target.value);
             }}
           >
             <option value="">All statuses</option>
@@ -90,8 +115,7 @@ function FindingsListContent({ slug }: { slug: string }): React.JSX.Element {
           onClick={() => {
             pendingRetryFocusRef.current = false;
             severityRef.current?.focus();
-            setSeverity("");
-            setStatus("");
+            showFilters("", "");
           }}
           className="rounded border border-[var(--border)] px-4 py-3 disabled:opacity-50"
         >
@@ -137,7 +161,7 @@ function FindingsListContent({ slug }: { slug: string }): React.JSX.Element {
                 >
                   <Link
                     className="font-semibold text-[var(--primary)] underline"
-                    href={`/findings/${finding.id}`}
+                    href={`/findings/${finding.id}${query ? `?${query}` : ""}`}
                   >
                     {finding.title}
                     {findingSubject(finding.evidence) ? (
