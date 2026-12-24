@@ -1,9 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type RefObject,
+} from "react";
 import { apiGet, apiPost, ApiError } from "@/shared/api/http";
-import { useApi } from "@/shared/api/useApi";
+import { useApi, type ApiState } from "@/shared/api/useApi";
 import type {
   AgreementItem,
   AgreementMetricOption,
@@ -15,6 +21,7 @@ import { Panel } from "@/shared/components/ui/Panel";
 
 const COMPARATORS = ["<=", ">=", "<", ">", "=="] as const;
 const CUSTOM_METRIC_VALUE = "__custom__";
+const METRICS_LOADING_ERROR = "The metric list is still loading.";
 
 // The browser's local calendar date; toISOString() would give the UTC one.
 function localIsoDate(date: Date = new Date()): string {
@@ -58,6 +65,52 @@ function localTimestamp(value: string): string {
     minute: "2-digit",
     timeZoneName: "short",
   }).format(new Date(value));
+}
+
+// Retry unmounts its own button; put focus somewhere sensible when it settles.
+function useRetry(
+  { loading, error, reload }: ApiState<unknown>,
+  successRef: RefObject<HTMLElement>,
+): { retryRef: RefObject<HTMLButtonElement>; retry: () => void } {
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const pendingRef = useRef(false);
+  useEffect(() => {
+    if (!pendingRef.current || loading) return;
+    pendingRef.current = false;
+    if (document.activeElement !== document.body) return;
+    (error ? retryRef.current : successRef.current)?.focus();
+  }, [loading, error, successRef]);
+  function retry(): void {
+    pendingRef.current = true;
+    reload();
+  }
+  return { retryRef, retry };
+}
+
+function LoadError({
+  message,
+  buttonRef,
+  onRetry,
+}: {
+  message: string;
+  buttonRef: RefObject<HTMLButtonElement>;
+  onRetry: () => void;
+}): React.JSX.Element {
+  return (
+    <div className="mt-4">
+      <p role="alert" className="text-sm text-red-700">
+        {message}
+      </p>
+      <button
+        ref={buttonRef}
+        type="button"
+        onClick={onRetry}
+        className="mt-2 rounded border border-[#7c8aa0] px-3 py-1.5 text-sm font-medium"
+      >
+        Retry
+      </button>
+    </div>
+  );
 }
 
 function EnforcedBadge({
@@ -187,6 +240,17 @@ function AgreementsSection({
     `/api/v1/tenants/${slug}/agreements/metrics`,
   );
 
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const metricRef = useRef<HTMLSelectElement>(null);
+  const { retryRef: listRetryRef, retry: retryList } = useRetry(
+    agreementsApi,
+    headingRef,
+  );
+  const { retryRef: metricsRetryRef, retry: retryMetrics } = useRetry(
+    metricsApi,
+    metricRef,
+  );
+
   const [name, setName] = useState("");
   const [selectedMetric, setSelectedMetric] = useState("");
   const [customMetricKey, setCustomMetricKey] = useState("");
@@ -195,6 +259,8 @@ function AgreementsSection({
   const [activeFrom, setActiveFrom] = useState(() => localIsoDate());
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [saved, setSaved] = useState("");
+  const inFlightRef = useRef(false);
 
   const catalog = metricsApi.data ?? [];
   const effectiveSelection =
@@ -204,6 +270,8 @@ function AgreementsSection({
     (item) => item.metric_key === effectiveSelection,
   );
   const isCustom = effectiveSelection === CUSTOM_METRIC_VALUE;
+  // Until the catalog answers, only a metric the user already chose is shown.
+  const showCustomKey = isCustom && !(metricsApi.loading && !selectedMetric);
 
   function handleMetricChange(nextKey: string): void {
     setSelectedMetric(nextKey);
@@ -216,12 +284,19 @@ function AgreementsSection({
 
   async function handleSubmit(event: FormEvent): Promise<void> {
     event.preventDefault();
+    if (metricsApi.loading && !selectedMetric) {
+      setSubmitError(METRICS_LOADING_ERROR);
+      return;
+    }
     const metricKey = isCustom ? customMetricKey.trim() : effectiveSelection;
     const parsedTarget = Number(target);
+    if (inFlightRef.current) return;
+    setSaved("");
     if (!name.trim() || !metricKey || Number.isNaN(parsedTarget)) {
       setSubmitError("Enter a name, metric key, and numeric target.");
       return;
     }
+    inFlightRef.current = true;
     setSubmitting(true);
     setSubmitError(null);
     try {
@@ -232,14 +307,22 @@ function AgreementsSection({
         target: parsedTarget,
         active_from: activeFrom,
       });
+      setSaved(`Agreement "${name.trim()}" saved.`);
       setName("");
       if (isCustom) setCustomMetricKey("");
       agreementsApi.reload();
     } catch (reason: unknown) {
       setSubmitError(errorMessage(reason));
     } finally {
+      inFlightRef.current = false;
       setSubmitting(false);
     }
+  }
+
+  // This one error stops being true when the catalog request settles. Dropping
+  // it, not just hiding it, keeps a later retry from bringing it back.
+  if (submitError === METRICS_LOADING_ERROR && !metricsApi.loading) {
+    setSubmitError(null);
   }
 
   const agreements = agreementsApi.data ?? [];
@@ -253,7 +336,9 @@ function AgreementsSection({
 
   return (
     <Panel>
-      <h2 className="text-xl font-semibold">Working agreements</h2>
+      <h2 ref={headingRef} tabIndex={-1} className="text-xl font-semibold">
+        Working agreements
+      </h2>
       <p className="muted mt-1 text-sm">
         Team-level metric targets, versioned by active date window.
       </p>
@@ -261,6 +346,11 @@ function AgreementsSection({
       {isOwner ? (
         <form
           onSubmit={handleSubmit}
+          onChange={() => {
+            setSaved("");
+            // A later successful retry must not switch what is being filled in.
+            if (metricsApi.error) setSelectedMetric(CUSTOM_METRIC_VALUE);
+          }}
           className="mt-4 space-y-3 rounded border border-[var(--border)] bg-slate-50 p-4"
           aria-label="Create working agreement"
         >
@@ -277,26 +367,39 @@ function AgreementsSection({
                 className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
               />
             </label>
-            <label className="block text-sm">
-              <span className="font-medium">Metric</span>
-              <select
-                value={effectiveSelection}
-                onChange={(e) => handleMetricChange(e.target.value)}
-                className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
-              >
-                {catalog.map((item) => (
-                  <option key={item.metric_key} value={item.metric_key}>
-                    {item.label} ({item.unit})
+            {metricsApi.loading ? (
+              <p role="status" className="muted self-end py-2 text-sm">
+                Loading metrics…
+              </p>
+            ) : metricsApi.error ? (
+              <LoadError
+                message="Could not load the metric list."
+                buttonRef={metricsRetryRef}
+                onRetry={retryMetrics}
+              />
+            ) : (
+              <label className="block text-sm">
+                <span className="font-medium">Metric</span>
+                <select
+                  ref={metricRef}
+                  value={effectiveSelection}
+                  onChange={(e) => handleMetricChange(e.target.value)}
+                  className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
+                >
+                  {catalog.map((item) => (
+                    <option key={item.metric_key} value={item.metric_key}>
+                      {item.label} ({item.unit})
+                    </option>
+                  ))}
+                  <option value={CUSTOM_METRIC_VALUE}>
+                    Custom metric key (recorded only)
                   </option>
-                ))}
-                <option value={CUSTOM_METRIC_VALUE}>
-                  Custom metric key (recorded only)
-                </option>
-              </select>
-            </label>
+                </select>
+              </label>
+            )}
           </div>
 
-          {isCustom ? (
+          {showCustomKey ? (
             <label className="block text-sm">
               <span className="font-medium">Custom metric key</span>
               <input
@@ -367,11 +470,14 @@ function AgreementsSection({
 
           <button
             type="submit"
-            disabled={submitting}
-            className="rounded bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+            aria-disabled={submitting}
+            className="rounded bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-white aria-disabled:opacity-60"
           >
             {submitting ? "Saving…" : "Create agreement"}
           </button>
+          <p role="status" className="text-sm text-emerald-800">
+            {saved}
+          </p>
         </form>
       ) : (
         <p className="muted mt-3 text-sm">
@@ -385,9 +491,11 @@ function AgreementsSection({
           Loading agreements…
         </p>
       ) : agreementsApi.error ? (
-        <p role="alert" className="mt-4 text-sm text-red-700">
-          {agreementsApi.error}
-        </p>
+        <LoadError
+          message="Could not load working agreements."
+          buttonRef={listRetryRef}
+          onRetry={retryList}
+        />
       ) : agreements.length === 0 ? (
         <p className="muted mt-4 text-sm">
           No working agreements recorded yet.
@@ -440,12 +548,17 @@ function InterventionsSection({
     `/api/v1/tenants/${slug}/interventions`,
   );
 
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const { retryRef, retry } = useRetry(interventionsApi, headingRef);
+
   const [action, setAction] = useState("");
   const [findingId, setFindingId] = useState("");
   const [expectedEffect, setExpectedEffect] = useState("");
   const [plannedAt, setPlannedAt] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [saved, setSaved] = useState("");
+  const inFlightRef = useRef(false);
 
   const [effects, setEffects] = useState<
     Record<string, { payload: InterventionEffectPayload; checkedAt: number }>
@@ -454,13 +567,17 @@ function InterventionsSection({
     {},
   );
   const [effectErrors, setEffectErrors] = useState<Record<string, string>>({});
+  const checkingRef = useRef(new Set<string>());
 
   async function handleSubmit(event: FormEvent): Promise<void> {
     event.preventDefault();
+    if (inFlightRef.current) return;
+    setSaved("");
     if (!action.trim()) {
       setSubmitError("Describe the team intervention action.");
       return;
     }
+    inFlightRef.current = true;
     setSubmitting(true);
     setSubmitError(null);
     try {
@@ -470,6 +587,7 @@ function InterventionsSection({
         expected_effect: expectedEffect.trim() || null,
         planned_at: plannedAt ? new Date(plannedAt).toISOString() : null,
       });
+      setSaved(`Intervention "${action.trim()}" saved.`);
       setAction("");
       setFindingId("");
       setExpectedEffect("");
@@ -478,11 +596,14 @@ function InterventionsSection({
     } catch (reason: unknown) {
       setSubmitError(errorMessage(reason));
     } finally {
+      inFlightRef.current = false;
       setSubmitting(false);
     }
   }
 
   async function checkEffect(id: string): Promise<void> {
+    if (checkingRef.current.has(id)) return;
+    checkingRef.current.add(id);
     setEffectLoading((prev) => ({ ...prev, [id]: true }));
     setEffectErrors((prev) => {
       const next = { ...prev };
@@ -499,6 +620,7 @@ function InterventionsSection({
     } catch (reason: unknown) {
       setEffectErrors((prev) => ({ ...prev, [id]: errorMessage(reason) }));
     } finally {
+      checkingRef.current.delete(id);
       setEffectLoading((prev) => ({ ...prev, [id]: false }));
     }
   }
@@ -507,7 +629,9 @@ function InterventionsSection({
 
   return (
     <Panel>
-      <h2 className="text-xl font-semibold">Intervention ledger</h2>
+      <h2 ref={headingRef} tabIndex={-1} className="text-xl font-semibold">
+        Intervention ledger
+      </h2>
       <p className="muted mt-1 text-sm">
         Record team experiments and check 21-day before/after median cycle time.
       </p>
@@ -515,6 +639,7 @@ function InterventionsSection({
       {canCreate ? (
         <form
           onSubmit={handleSubmit}
+          onChange={() => setSaved("")}
           className="mt-4 space-y-3 rounded border border-[var(--border)] bg-slate-50 p-4"
           aria-label="Record intervention"
         >
@@ -569,11 +694,14 @@ function InterventionsSection({
           ) : null}
           <button
             type="submit"
-            disabled={submitting}
-            className="rounded bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+            aria-disabled={submitting}
+            className="rounded bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-white aria-disabled:opacity-60"
           >
             {submitting ? "Saving…" : "Record intervention"}
           </button>
+          <p role="status" className="text-sm text-emerald-800">
+            {saved}
+          </p>
         </form>
       ) : (
         <p className="muted mt-3 text-sm">
@@ -587,9 +715,11 @@ function InterventionsSection({
           Loading interventions…
         </p>
       ) : interventionsApi.error ? (
-        <p role="alert" className="mt-4 text-sm text-red-700">
-          {interventionsApi.error}
-        </p>
+        <LoadError
+          message="Could not load interventions."
+          buttonRef={retryRef}
+          onRetry={retry}
+        />
       ) : interventions.length === 0 ? (
         <p className="muted mt-4 text-sm">No interventions recorded yet.</p>
       ) : (
@@ -637,8 +767,8 @@ function InterventionsSection({
                   <button
                     type="button"
                     onClick={() => checkEffect(item.id)}
-                    disabled={isLoading}
-                    className="rounded border border-[#7c8aa0] px-3 py-1.5 text-sm font-medium disabled:opacity-60"
+                    aria-disabled={isLoading}
+                    className="rounded border border-[#7c8aa0] px-3 py-1.5 text-sm font-medium aria-disabled:opacity-60"
                   >
                     {isLoading ? "Checking…" : "Check 21-day effect"}
                   </button>
@@ -648,12 +778,14 @@ function InterventionsSection({
                     {effectError}
                   </p>
                 ) : null}
-                {effect ? (
-                  <EffectSummary
-                    effect={effect.payload}
-                    checkedAt={effect.checkedAt}
-                  />
-                ) : null}
+                <div role="status">
+                  {effect ? (
+                    <EffectSummary
+                      effect={effect.payload}
+                      checkedAt={effect.checkedAt}
+                    />
+                  ) : null}
+                </div>
               </li>
             );
           })}
