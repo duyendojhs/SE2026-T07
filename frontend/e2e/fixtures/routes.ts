@@ -1,14 +1,76 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
+import { FINDING } from "./pages";
 
-export const ROUTES = [
-  { name: "Overview", path: "/", heading: /^Overview$/ },
-  { name: "Progress", path: "/progress", heading: /Last 4 weeks/ },
+interface UiRouteSpec {
+  name: string;
+  path: string;
+  heading: RegExp;
+  /** Shows that the page rendered its data, not only its frame. */
+  ready: (page: Page) => Locator;
+}
+
+export const ROUTES: readonly UiRouteSpec[] = [
+  {
+    name: "Overview",
+    path: "/",
+    heading: /^Overview$/,
+    ready: (p) => p.getByTestId("kpi-prs_awaiting_review"),
+  },
+  {
+    name: "Progress",
+    path: "/progress",
+    heading: /Last 4 weeks/,
+    ready: (p) => p.getByTestId("weekly-progress-table"),
+  },
   {
     name: "Consents",
     path: "/settings/consents",
     heading: /^Consents$/,
+    ready: (p) => p.getByRole("checkbox").nth(3),
   },
-] as const;
+  {
+    name: "Pulse",
+    path: "/pulse",
+    heading: /^Weekly pulse$/,
+    ready: (p) => p.getByRole("button", { name: "Submit weekly pulse" }),
+  },
+  {
+    name: "Coaching",
+    path: "/coaching",
+    heading: /^Coaching$/,
+    ready: (p) => p.getByRole("button", { name: "Check 21-day effect" }),
+  },
+  {
+    name: "Findings",
+    path: "/findings",
+    heading: /^Findings$/,
+    ready: (p) => p.getByRole("link", { name: new RegExp(FINDING.title) }),
+  },
+  {
+    name: "Finding detail",
+    path: `/findings/${FINDING.id}`,
+    heading: /^Finding detail$/,
+    ready: (p) => p.getByRole("button", { name: "Acknowledge finding" }),
+  },
+  {
+    name: "Weekly summary",
+    path: "/weekly-summary",
+    heading: /^Weekly summary$/,
+    ready: (p) => p.getByTestId("citations-list"),
+  },
+  {
+    name: "Contribution map",
+    path: "/contribution-map",
+    heading: /^Contribution map$/,
+    ready: (p) => p.getByRole("region", { name: "Contribution map" }),
+  },
+  {
+    name: "Collaboration graph",
+    path: "/collaboration-graph",
+    heading: /^Collaboration graph$/,
+    ready: (p) => p.getByRole("heading", { name: "Module readiness" }),
+  },
+];
 
 export type UiRoute = (typeof ROUTES)[number];
 
@@ -17,11 +79,5 @@ export async function loadRoute(page: Page, route: UiRoute): Promise<void> {
   await expect(
     page.getByRole("heading", { name: route.heading }),
   ).toBeVisible();
-  if (route.path === "/") {
-    await expect(page.getByTestId("kpi-prs_awaiting_review")).toBeVisible();
-  } else if (route.path === "/progress") {
-    await expect(page.getByTestId("weekly-progress-table")).toBeVisible();
-  } else {
-    await expect(page.getByRole("checkbox")).toHaveCount(4);
-  }
+  await expect(route.ready(page)).toBeVisible();
 }
