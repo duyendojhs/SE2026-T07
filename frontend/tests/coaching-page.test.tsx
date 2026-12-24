@@ -520,7 +520,13 @@ describe("coaching page", () => {
     expect(screen.getByText(/30\.0 h/)).toBeVisible();
     expect(screen.getByText(/20\.5 h/)).toBeVisible();
 
-    await user.click(buttons[1]);
+    const second = buttons[1].closest("li")!;
+    const region = within(second).getByRole("status");
+    buttons[1].focus();
+    await user.keyboard("{Enter}");
     expect(await screen.findByText(/Insufficient data/)).toBeVisible();
+    // The live region was there before the result, so it is announced.
+    expect(region).toHaveTextContent(/Insufficient data/);
+    expect(buttons[1]).toHaveFocus();
   });
 });

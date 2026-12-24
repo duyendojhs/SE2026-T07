@@ -560,6 +560,7 @@ function InterventionsSection({
     {},
   );
   const [effectErrors, setEffectErrors] = useState<Record<string, string>>({});
+  const checkingRef = useRef(new Set<string>());
 
   async function handleSubmit(event: FormEvent): Promise<void> {
     event.preventDefault();
@@ -594,6 +595,8 @@ function InterventionsSection({
   }
 
   async function checkEffect(id: string): Promise<void> {
+    if (checkingRef.current.has(id)) return;
+    checkingRef.current.add(id);
     setEffectLoading((prev) => ({ ...prev, [id]: true }));
     setEffectErrors((prev) => {
       const next = { ...prev };
@@ -610,6 +613,7 @@ function InterventionsSection({
     } catch (reason: unknown) {
       setEffectErrors((prev) => ({ ...prev, [id]: errorMessage(reason) }));
     } finally {
+      checkingRef.current.delete(id);
       setEffectLoading((prev) => ({ ...prev, [id]: false }));
     }
   }
@@ -756,8 +760,8 @@ function InterventionsSection({
                   <button
                     type="button"
                     onClick={() => checkEffect(item.id)}
-                    disabled={isLoading}
-                    className="rounded border border-[#7c8aa0] px-3 py-1.5 text-sm font-medium disabled:opacity-60"
+                    aria-disabled={isLoading}
+                    className="rounded border border-[#7c8aa0] px-3 py-1.5 text-sm font-medium aria-disabled:opacity-60"
                   >
                     {isLoading ? "Checking…" : "Check 21-day effect"}
                   </button>
@@ -767,12 +771,14 @@ function InterventionsSection({
                     {effectError}
                   </p>
                 ) : null}
-                {effect ? (
-                  <EffectSummary
-                    effect={effect.payload}
-                    checkedAt={effect.checkedAt}
-                  />
-                ) : null}
+                <div role="status">
+                  {effect ? (
+                    <EffectSummary
+                      effect={effect.payload}
+                      checkedAt={effect.checkedAt}
+                    />
+                  ) : null}
+                </div>
               </li>
             );
           })}
