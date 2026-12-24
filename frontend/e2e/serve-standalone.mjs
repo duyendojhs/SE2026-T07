@@ -1,5 +1,4 @@
-import { cp, mkdir, access } from "node:fs/promises";
-import { constants } from "node:fs";
+import { cp } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -7,29 +6,20 @@ import { fileURLToPath } from "node:url";
 const frontendRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const standaloneRoot = join(frontendRoot, ".next", "standalone");
 
-await mkdir(join(standaloneRoot, ".next", "static"), { recursive: true });
+// Copy only what the Dockerfile copies, so a file missing from the standalone
+// output fails here as it would in production.
 await cp(
   join(frontendRoot, ".next", "static"),
   join(standaloneRoot, ".next", "static"),
   { recursive: true },
 );
 
-const publicRoot = join(frontendRoot, "public");
-try {
-  await access(publicRoot, constants.F_OK);
-  await cp(join(frontendRoot, "public"), join(standaloneRoot, "public"), {
-    recursive: true,
-  });
-} catch (error) {
-  if (error?.code !== "ENOENT") throw error;
-}
-
 const server = spawn(process.execPath, [join(standaloneRoot, "server.js")], {
   cwd: standaloneRoot,
   env: {
     ...process.env,
     HOSTNAME: "127.0.0.1",
-    PORT: process.env.PORT ?? "4173",
+    PORT: "4173",
     NODE_ENV: "production",
   },
   stdio: "inherit",

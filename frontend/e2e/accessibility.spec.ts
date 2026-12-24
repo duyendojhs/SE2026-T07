@@ -17,7 +17,7 @@ for (const route of ROUTES) {
         width: viewport.width,
         height: viewport.height,
       });
-      const fixture = installApiFixture(page);
+      const fixture = await installApiFixture(page);
       await loadRoute(page, route);
 
       const results = await new AxeBuilder({ page }).analyze();

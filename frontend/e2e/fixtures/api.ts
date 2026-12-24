@@ -1,10 +1,8 @@
 import type { Page, Route } from "@playwright/test";
 
-const apiOrigin =
-  process.env.UI_FIXTURE_ORIGIN ??
-  process.env.NEXT_PUBLIC_API_ORIGIN ??
-  "http://127.0.0.1:4174";
-const appOrigin = `http://127.0.0.1:${process.env.PORT ?? "4173"}`;
+// Fixed on purpose: a developer's shell must not be able to redirect the tests.
+export const APP_ORIGIN = "http://127.0.0.1:4173";
+export const API_ORIGIN = "http://127.0.0.1:4174";
 
 export const ME_READY = {
   github_id: 42,
@@ -185,7 +183,7 @@ const jsonHeaders = {
   "access-control-allow-credentials": "true",
   "access-control-allow-headers": "Accept, Content-Type",
   "access-control-allow-methods": "GET, OPTIONS",
-  "access-control-allow-origin": appOrigin,
+  "access-control-allow-origin": APP_ORIGIN,
   "content-type": "application/json",
 };
 
@@ -193,10 +191,10 @@ function response(body: unknown, status = 200): ResponseSpec {
   return { body, status };
 }
 
-export function installApiFixture(
+export async function installApiFixture(
   page: Page,
   options: FixtureOptions = {},
-): { unexpectedRequests: string[] } {
+): Promise<{ unexpectedRequests: string[] }> {
   const unexpectedRequests: string[] = [];
   const fixture = {
     me: options.me ?? ME_READY,
@@ -216,10 +214,10 @@ export function installApiFixture(
     });
   };
 
-  void page.route("**/*", async (route) => {
+  await page.route("**/*", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
-    if (url.origin === apiOrigin) {
+    if (url.origin === API_ORIGIN) {
       if (request.method() === "GET") {
         if (url.pathname === "/api/v1/me") {
           await fulfill(route, response(fixture.me));
@@ -253,7 +251,7 @@ export function installApiFixture(
       await route.abort();
       return;
     }
-    if (url.origin === appOrigin) {
+    if (url.origin === APP_ORIGIN) {
       await route.continue();
       return;
     }

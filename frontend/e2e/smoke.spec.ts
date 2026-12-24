@@ -1,12 +1,14 @@
 import { expect, test } from "@playwright/test";
-import { ME_READY, installApiFixture } from "./fixtures/api";
+import { API_ORIGIN, ME_READY, installApiFixture } from "./fixtures/api";
 
 test("loads the production dashboard with fixture data and assets", async ({
   page,
 }) => {
-  const fixture = installApiFixture(page);
+  const fixture = await installApiFixture(page);
   const failedAssets: string[] = [];
   const loadedAssets = new Set<string>();
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
   page.on("response", (response) => {
     const type = response.request().resourceType();
     if (type !== "stylesheet" && type !== "script") return;
@@ -26,13 +28,18 @@ test("loads the production dashboard with fixture data and assets", async ({
 
   expect(loadedAssets).toEqual(new Set(["stylesheet", "script"]));
   expect(failedAssets).toEqual([]);
+  await expect(page.locator('meta[name="gpc-api-origin"]')).toHaveAttribute(
+    "content",
+    API_ORIGIN,
+  );
+  expect(pageErrors).toEqual([]);
   expect(fixture.unexpectedRequests).toEqual([]);
 });
 
 test("switches Replay weeks and updates the selected metrics", async ({
   page,
 }) => {
-  const fixture = installApiFixture(page);
+  const fixture = await installApiFixture(page);
   await page.goto("/progress");
   await expect(
     page.getByRole("heading", { name: /Last 4 weeks/ }),
@@ -61,7 +68,7 @@ test("switches Replay weeks and updates the selected metrics", async ({
 test("opens consent settings without mutating read-only state", async ({
   page,
 }) => {
-  const fixture = installApiFixture(page, {
+  const fixture = await installApiFixture(page, {
     me: ME_READY,
   });
   await page.goto("/settings/consents");
@@ -80,7 +87,7 @@ test("opens consent settings without mutating read-only state", async ({
 test("shows a backend error state and keeps retry available", async ({
   page,
 }) => {
-  const fixture = installApiFixture(page, {
+  const fixture = await installApiFixture(page, {
     dashboard: {
       status: 503,
       body: { detail: "Synthetic dashboard failure" },
