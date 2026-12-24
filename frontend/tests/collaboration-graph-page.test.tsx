@@ -853,4 +853,38 @@ describe("collaboration graph page", () => {
       screen.getByRole("group", { name: "Graph legend" }),
     ).toBeInTheDocument();
   });
+
+  it("pins the selection details to the viewport and keeps the pressed node clear of them", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/collaboration-graph": () => ({
+        body: fullFourMemberGraph(),
+      }),
+      "GET /api/v1/tenants/acme/readiness-map": () => ({
+        body: fullReadiness(),
+      }),
+    });
+    const user = userEvent.setup();
+    render(<CollaborationGraphPage />);
+    const alice = await screen.findByRole("button", { name: "alice" });
+    const rect = (top: number) => ({ top, bottom: top + 40 }) as DOMRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        return rect(this.getAttribute("role") === "status" ? 500 : 600);
+      },
+    );
+    const scrollIntoView = vi.fn();
+    alice.scrollIntoView = scrollIntoView;
+
+    await user.click(alice);
+    const details = screen.getByRole("region", { name: "Selection details" });
+    expect(details).toHaveAttribute("tabindex", "0");
+    expect(screen.getByRole("status")).toHaveClass("sticky", "bottom-0");
+    expect(document.documentElement.style.scrollPaddingBottom).not.toBe("");
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+
+    await user.click(screen.getByRole("button", { name: "Clear selection" }));
+    expect(screen.getByRole("status")).not.toHaveClass("sticky");
+    expect(document.documentElement.style.scrollPaddingBottom).toBe("");
+  });
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useApi } from "@/shared/api/useApi";
 import type {
   CollaborationGraphPayload,
@@ -119,6 +119,26 @@ function CollaborationGraphContent({
     `/api/v1/tenants/${slug}/readiness-map`,
   );
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const detailsRef = useRef<HTMLDivElement>(null);
+
+  // The details stick to the bottom of the viewport, so keep focus above them.
+  useLayoutEffect(() => {
+    const panel = detailsRef.current;
+    if (!selectedNodeId || !panel) return;
+    const root = document.documentElement;
+    root.style.scrollPaddingBottom = `${panel.offsetHeight + 8}px`;
+    const active = document.activeElement;
+    if (
+      active &&
+      !panel.contains(active) &&
+      active.getBoundingClientRect().bottom > panel.getBoundingClientRect().top
+    ) {
+      active.scrollIntoView?.({ block: "nearest" });
+    }
+    return () => {
+      root.style.scrollPaddingBottom = "";
+    };
+  }, [selectedNodeId]);
 
   if (graphApi.loading) {
     return <p role="status">Loading collaboration graph…</p>;
@@ -320,9 +340,19 @@ function CollaborationGraphContent({
             </div>
           </div>
 
-          <div role="status" aria-live="polite">
+          <div
+            ref={detailsRef}
+            role="status"
+            aria-live="polite"
+            className={selectedNode ? "sticky bottom-0 z-10" : undefined}
+          >
             {selectedNode ? (
-              <div className="rounded-lg border border-[var(--border)] bg-[var(--primary-soft)] p-4 text-sm">
+              <div
+                role="region"
+                aria-label="Selection details"
+                tabIndex={0}
+                className="max-h-[40vh] overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--primary-soft)] p-4 text-sm shadow-lg focus-visible:outline-offset-[-3px]"
+              >
                 <p className="flex flex-wrap items-center gap-2 break-words font-semibold">
                   <span>
                     {selectedNode.kind === "module" ? "Module" : "Member"}:{" "}
