@@ -468,6 +468,12 @@ def test_replay_preserves_id_precedence_regrant_tenant_isolation_and_fails_close
 ) -> None:
     t1, r1, alice1, _bob1 = _seed(session, slug="wh-rp-t1", install_id=7901, repo_gh_id=7951)
     t2, r2, _alice2, _bob2 = _seed(session, slug="wh-rp-t2", install_id=7902, repo_gh_id=7952)
+    other_alice = Member(
+        tenant_id=t1.id, github_id=9100, login="alice-alt", role="member", active=True
+    )
+    session.add(other_alice)
+    session.flush()
+    grant_consent(session, t1.id, other_alice.id, "ingestion")
 
     v1_secret = "synthetic-replay-marker-v1-secret-32b"
     monkeypatch.setattr(settings, "withdrawal_marker_key_id", "v1")

@@ -1,5 +1,8 @@
+import type { Metadata } from "next";
 import { FindingsListView } from "@/features/findings/FindingsListView";
 import { PageHeader } from "@/shared/components/layout/PageHeader";
+
+export const metadata: Metadata = { title: "Findings" };
 
 export default function FindingsPage(): React.JSX.Element {
   return (

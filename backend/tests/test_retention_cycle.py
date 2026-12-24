@@ -170,6 +170,16 @@ def test_repeat_withdrawal_without_relogin_purges_signed_issue_activity(
     """Ported test_signed[cycle]: grant -> withdraw -> re-grant -> webhook -> withdraw."""
     tenant, _repo = _seed_tenant(session)
     member = _seed_member(session, tenant, 9001, "alice")
+    bob_member = _seed_member(session, tenant, 9002, "bob")
+    session.add(
+        Consent(
+            tenant_id=tenant.id,
+            member_id=bob_member.id,
+            scope_item=SCOPE_INGESTION,
+            consent_version=CONSENT_VERSION,
+        )
+    )
+    session.commit()
     _login(client, 9001, "owner")
 
     async def inline(*_args: object) -> bool:
@@ -281,6 +291,16 @@ def test_repeat_withdrawal_purges_pr_review_comment_commit_and_keeps_bob(
 ) -> None:
     tenant, repo = _seed_tenant(session)
     member = _seed_member(session, tenant, 9001, "alice")
+    bob_member = _seed_member(session, tenant, 9002, "bob")
+    session.add(
+        Consent(
+            tenant_id=tenant.id,
+            member_id=bob_member.id,
+            scope_item=SCOPE_INGESTION,
+            consent_version=CONSENT_VERSION,
+        )
+    )
+    session.commit()
     _login(client, 9001, "owner")
 
     async def inline(*_args: object) -> bool:
@@ -468,6 +488,17 @@ def test_repeat_withdrawal_preserves_distinct_id_sharing_login(
     alice = {"id": 9001, "login": "alice"}
     external_alice = {"id": 9100, "login": "alice"}
     bob = {"id": 9002, "login": "bob"}
+    for gh_id, login in ((9002, "bob"), (9100, "alice-alt")):
+        m = _seed_member(session, tenant, gh_id, login)
+        session.add(
+            Consent(
+                tenant_id=tenant.id,
+                member_id=m.id,
+                scope_item=SCOPE_INGESTION,
+                consent_version=CONSENT_VERSION,
+            )
+        )
+    session.commit()
 
     # Issue 701: owned by withdrawn member 9001
     # Issue 702: owned by external account 9100 sharing login "alice"
@@ -629,6 +660,17 @@ def test_first_withdrawal_preserves_distinct_id_sharing_login(
     """Trusted RawEvent IDs protect external 9100 even during cycle-1 purge."""
     tenant, _repo = _seed_tenant(session)
     _seed_member(session, tenant, 9001, "alice")
+    for gh_id, login in ((9002, "bob"), (9100, "alice-alt")):
+        m = _seed_member(session, tenant, gh_id, login)
+        session.add(
+            Consent(
+                tenant_id=tenant.id,
+                member_id=m.id,
+                scope_item=SCOPE_INGESTION,
+                consent_version=CONSENT_VERSION,
+            )
+        )
+    session.commit()
     _login(client, 9001, "owner")
 
     async def inline(*_args: object) -> bool:
@@ -707,6 +749,17 @@ def test_repeat_withdrawal_clears_renamed_user_and_keeps_other_id(
     monkeypatch,  # type: ignore[no-untyped-def]
 ) -> None:
     tenant, _repo, _member = _seed_cycle2_member(client, session, monkeypatch)
+    for gh_id, login in ((9002, "bob"), (9100, "alice-alt")):
+        m = _seed_member(session, tenant, gh_id, login)
+        session.add(
+            Consent(
+                tenant_id=tenant.id,
+                member_id=m.id,
+                scope_item=SCOPE_INGESTION,
+                consent_version=CONSENT_VERSION,
+            )
+        )
+    session.commit()
     renamed = {"id": 9001, "login": "alice-new"}
     other = {"id": 9100, "login": "alice-new"}
     bob = {"id": 9002, "login": "bob"}
@@ -1300,6 +1353,16 @@ def test_repeat_withdrawal_tenant_isolation(
             consent_version=CONSENT_VERSION,
         )
     )
+    for t in (tenant_a, tenant_b):
+        bob_m = _seed_member(session, t, 9002, "bob")
+        session.add(
+            Consent(
+                tenant_id=t.id,
+                member_id=bob_m.id,
+                scope_item=SCOPE_INGESTION,
+                consent_version=CONSENT_VERSION,
+            )
+        )
     session.commit()
 
     alice = {"id": 9001, "login": "alice"}
@@ -1650,6 +1713,17 @@ def test_incomplete_backfill_issue_closer_preserves_prior_owner(
 
     bob = {"id": 9002, "login": "bob"}
     closer = {"id": 9001 if repeat else 9100, "login": "alice"}
+    for gh_id, login in ((9002, "bob"), *([(9100, "alice-alt")] if not repeat else [])):
+        m = _seed_member(session, tenant, gh_id, login)
+        session.add(
+            Consent(
+                tenant_id=tenant.id,
+                member_id=m.id,
+                scope_item=SCOPE_INGESTION,
+                consent_version=CONSENT_VERSION,
+            )
+        )
+    session.commit()
     # 1801: closed_by=None (preserve prior closer)
     # 1802: closed_by={} (preserve prior closer on backfill.issue)
     # 1803: closed_by={"id": closer_id} (ID-only, no login -> preserve prior closer)

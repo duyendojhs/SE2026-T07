@@ -168,6 +168,18 @@ def test_real_backfill_persists_metadata_only_and_emits_no_payload_logs(
     session: Session, caplog: pytest.LogCaptureFixture
 ) -> None:
     tenant, repo = _seed(session)
+    for gh_id, login in (
+        (2001, "alice"),
+        (2002, "bob"),
+        (2003, "reviewer"),
+        (2004, "commenter"),
+    ):
+        m = Member(tenant_id=tenant.id, github_id=gh_id, login=login, role="member", active=True)
+        session.add(m)
+        session.flush()
+        session.add(Consent(tenant_id=tenant.id, member_id=m.id, scope_item="ingestion"))
+        session.add(Consent(tenant_id=tenant.id, member_id=m.id, scope_item="ai_signal"))
+    session.commit()
     subject = "ALLOWED_SUBJECT_" + "S" * 220
     commit_message = (
         subject + "\n\nCOMMIT_BODY_SENTINEL_A8B7\n"

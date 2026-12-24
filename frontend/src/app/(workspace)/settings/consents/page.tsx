@@ -1,5 +1,8 @@
+import type { Metadata } from "next";
 import { ConsentsView } from "@/features/consents/ConsentsView";
 import { PageHeader } from "@/shared/components/layout/PageHeader";
+
+export const metadata: Metadata = { title: "Consents" };
 
 export default function ConsentsPage(): React.JSX.Element {
   return (

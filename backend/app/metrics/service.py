@@ -262,10 +262,13 @@ def review_concentration_hhi(reviews: Sequence[ReviewFact], as_of: datetime) -> 
     for review in reviews:
         if _utc(review.submitted_at) > as_of:
             continue
-        if is_bot(review.reviewer_login):
+        login = (review.reviewer_login or "").strip()
+        if not login:
+            continue
+        if is_bot(login):
             bots_excluded += 1
             continue
-        counts[review.reviewer_login] = counts.get(review.reviewer_login, 0) + 1
+        counts[login] = counts.get(login, 0) + 1
     total = sum(counts.values())
     value = sum((count / total) ** 2 for count in counts.values()) if total else None
     return _result(

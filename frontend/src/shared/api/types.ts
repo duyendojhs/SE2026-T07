@@ -206,6 +206,7 @@ export interface MePayload {
   role: string | null;
   member_id: string | null;
   authorized: boolean;
+  demo_mode?: boolean;
 }
 
 export type PulseQuestionKey = "satisfaction" | "learning" | "support";

@@ -4,7 +4,10 @@ import "./globals.css";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "GitHub Project Coach",
+  title: {
+    default: "GitHub Project Coach",
+    template: "%s · GitHub Project Coach",
+  },
   description: "Metadata-only collaboration coach for student software teams.",
 };
 
