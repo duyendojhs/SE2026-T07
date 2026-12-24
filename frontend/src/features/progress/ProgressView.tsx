@@ -236,7 +236,13 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
           Each weekly value is a count; its sample size n equals that count. All
           bars share one scale.
         </p>
-        <div className="mt-4 overflow-x-auto" data-testid="weekly-table-scroll">
+        <div
+          className="mt-4 overflow-x-auto"
+          data-testid="weekly-table-scroll"
+          tabIndex={0}
+          role="region"
+          aria-label="Weekly progress table"
+        >
           <table
             className="w-full text-left text-sm"
             aria-describedby="weekly-table-note"
