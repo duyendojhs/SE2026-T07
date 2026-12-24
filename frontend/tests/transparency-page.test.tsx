@@ -102,6 +102,94 @@ describe("transparency page", () => {
     expect(screen.getByText("No audit entries yet.")).toBeVisible();
   });
 
+  function stubVerify(body: Record<string, unknown>) {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/audit/verify": () => ({
+        body: { checkpoint_id: "cp-1", checked_entries: 0, ...body },
+      }),
+      "GET /api/v1/tenants/acme/audit": () => ({ body: [] }),
+    });
+    render(<TransparencyPage />);
+    return screen.findByTestId("audit-verdict");
+  }
+
+  it("says what a valid chain does and does not prove", async () => {
+    await stubVerify({
+      valid: true,
+      checked_entries: 12,
+      reason: "chain and checkpoint verified",
+      anchor: "verified",
+    });
+    const meaning = screen.getByTestId("audit-meaning");
+    expect(meaning).toHaveTextContent(
+      "have not been changed since they were chained",
+    );
+    expect(meaning).toHaveTextContent(
+      "does not prove that every action was recorded",
+    );
+    expect(meaning).toHaveTextContent("separate file");
+  });
+
+  it("warns that there is no separate checkpoint copy when none is configured", async () => {
+    await stubVerify({
+      valid: true,
+      checked_entries: 3,
+      reason: "chain and checkpoint verified",
+      anchor: "not_configured",
+    });
+    expect(screen.getByTestId("audit-meaning")).toHaveTextContent(
+      "No separate copy of the checkpoint is set up",
+    );
+  });
+
+  it.each([
+    ["checkpoint entry is missing", "points to is missing"],
+    ["checkpoint entry tenant mismatch", "another workspace"],
+    ["checkpoint hash mismatch", "does not match the entry it points to"],
+    ["prev_hash mismatch", "does not link to the entry before it"],
+    ["seq mismatch", "gap or is out of order"],
+    ["entry hash mismatch", "no longer match its fingerprint"],
+    ["checkpoint anchor missing", "separate copy of the checkpoint is missing"],
+    ["checkpoint anchor unreadable", "could not be read"],
+    ["checkpoint anchor mismatch", "does not match its separate copy"],
+    ["a new reason", "does not recognise"],
+  ])("explains an invalid chain (%s)", async (reason, words) => {
+    await stubVerify({ valid: false, reason });
+    const meaning = screen.getByTestId("audit-meaning");
+    expect(meaning).toHaveTextContent(words);
+    expect(meaning).toHaveTextContent("does not say who changed anything");
+    expect(meaning).toHaveTextContent("Tell the workspace owner");
+    expect(screen.getByText(`Reason: ${reason}`)).toBeVisible();
+    expect(screen.queryByText(/Checked entries/)).toBeNull();
+  });
+
+  it("says that a missing checkpoint is not a failure", async () => {
+    await stubVerify({
+      valid: "unknown",
+      checkpoint_id: null,
+      reason: "no checkpoint available",
+    });
+    expect(screen.getByTestId("audit-meaning")).toHaveTextContent(
+      "This is not a failure",
+    );
+    expect(screen.queryByText(/Checked entries/)).toBeNull();
+  });
+
+  it("does not show an empty chain as a passed check", async () => {
+    const verdict = await stubVerify({
+      valid: true,
+      checkpoint_id: null,
+      reason: "empty chain",
+    });
+    expect(verdict).toHaveTextContent("Nothing to verify yet");
+    expect(screen.getByTestId("audit-meaning")).toHaveTextContent(
+      "This is not a passed check",
+    );
+    expect(screen.queryByText(/Chain valid/)).toBeNull();
+    expect(screen.queryByText(/Checked entries/)).toBeNull();
+  });
+
   it("renders audit verification errors as alerts with retry", async () => {
     let attempts = 0;
     stubApi({

@@ -7,17 +7,68 @@ import type { AuditEntry, AuditVerifyPayload } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
 
-function verdict(valid: AuditVerifyPayload["valid"]): {
+/** One plain sentence per reason `AuditService.verify` can return. */
+const INVALID_REASONS: Record<string, string> = {
+  "checkpoint entry is missing":
+    "The entry that the latest checkpoint points to is missing.",
+  "checkpoint entry tenant mismatch":
+    "The latest checkpoint points to an entry from another workspace.",
+  "checkpoint hash mismatch":
+    "The latest checkpoint does not match the entry it points to.",
+  "prev_hash mismatch": "An entry does not link to the entry before it.",
+  "seq mismatch": "The entry numbering has a gap or is out of order.",
+  "entry hash mismatch":
+    "The contents of an entry no longer match its fingerprint.",
+  "checkpoint anchor missing":
+    "The separate copy of the checkpoint is missing.",
+  "checkpoint anchor unreadable":
+    "The separate copy of the checkpoint could not be read.",
+  "checkpoint anchor mismatch":
+    "The latest checkpoint does not match its separate copy.",
+};
+
+function verdict(data: AuditVerifyPayload & { anchor?: string }): {
   label: string;
   tone: string;
+  meaning: string;
 } {
-  if (valid === true) {
-    return { label: "Chain valid", tone: "bg-emerald-100 text-emerald-900" };
+  if (data.reason === "empty chain") {
+    return {
+      label: "Nothing to verify yet",
+      tone: "bg-slate-100 text-slate-900",
+      meaning:
+        "No audit entries have been recorded for this workspace, so there was nothing to check. This is not a passed check.",
+    };
   }
-  if (valid === false) {
-    return { label: "Chain invalid", tone: "bg-red-100 text-red-900" };
+  if (data.valid === true) {
+    const copy =
+      data.anchor === "verified"
+        ? " The latest checkpoint also matches a copy kept in a separate file."
+        : data.anchor === "not_configured"
+          ? " No separate copy of the checkpoint is set up, so a rewrite of the whole log in the database would not be noticed."
+          : "";
+    return {
+      label: "Chain valid",
+      tone: "bg-emerald-100 text-emerald-900",
+      meaning: `The recorded entries have not been changed since they were chained, and they match the latest checkpoint. This does not prove that every action was recorded, or that none of the newest entries were removed.${copy}`,
+    };
   }
-  return { label: "Unknown", tone: "bg-amber-100 text-amber-900" };
+  if (data.valid === false) {
+    const what =
+      INVALID_REASONS[data.reason ?? ""] ??
+      "The check failed for a reason this page does not recognise.";
+    return {
+      label: "Chain invalid",
+      tone: "bg-red-100 text-red-900",
+      meaning: `${what} This result does not say who changed anything or why. Tell the workspace owner.`,
+    };
+  }
+  return {
+    label: "Unknown",
+    tone: "bg-amber-100 text-amber-900",
+    meaning:
+      "There is no checkpoint to compare the entries with yet, so they were not checked. This is not a failure.",
+  };
 }
 
 function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
@@ -26,6 +77,7 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
   );
   const log = useApi<AuditEntry[]>(`/api/v1/tenants/${slug}/audit?limit=20`);
   const verifyHeadingRef = useRef<HTMLHeadingElement>(null);
+  const result = verify.data ? verdict(verify.data) : null;
 
   useEffect(() => {
     if (window.location.hash !== "#audit-verification") return;
@@ -61,27 +113,34 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
               Retry
             </button>
           </div>
-        ) : verify.data ? (
+        ) : result ? (
           <div className="mt-3 space-y-2 text-sm">
             <p>
               <span
-                className={`rounded px-2 py-1 text-xs font-semibold ${verdict(verify.data.valid).tone}`}
+                className={`rounded px-2 py-1 text-xs font-semibold ${result.tone}`}
                 data-testid="audit-verdict"
               >
-                {verdict(verify.data.valid).label}
+                {result.label}
               </span>
             </p>
-            <p>
-              Checked entries:{" "}
-              <strong data-testid="audit-checked">
-                {verify.data.checked_entries}
-              </strong>
+            <p className="max-w-[72ch]" data-testid="audit-meaning">
+              {result.meaning}
             </p>
-            {verify.data.reason ? (
-              <p className="muted">Reason: {verify.data.reason}</p>
+            {/* A count is only a finding when entries were actually checked. */}
+            {verify.data?.valid === true &&
+            verify.data.reason !== "empty chain" ? (
+              <p>
+                Checked entries:{" "}
+                <strong data-testid="audit-checked">
+                  {verify.data.checked_entries}
+                </strong>
+              </p>
             ) : null}
-            {verify.data.checkpoint_id ? (
-              <p className="muted">
+            {verify.data?.reason ? (
+              <p className="muted break-words">Reason: {verify.data.reason}</p>
+            ) : null}
+            {verify.data?.checkpoint_id ? (
+              <p className="muted break-words [overflow-wrap:anywhere]">
                 Latest checkpoint: {verify.data.checkpoint_id}
               </p>
             ) : null}
