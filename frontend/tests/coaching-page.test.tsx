@@ -673,6 +673,21 @@ describe("replacing an agreement", () => {
     expect(notice()).toContain("Pick a later start date");
   });
 
+  it("makes no claim about a year it cannot use", async () => {
+    stubCoaching(INITIAL_AGREEMENTS);
+    const user = userEvent.setup();
+    render(<CoachingPage />);
+
+    const metric = await screen.findByLabelText("Metric");
+    await screen.findByTestId("active-agreements");
+    await user.selectOptions(metric, "review_latency_hours");
+    await user.type(screen.getByLabelText("Agreement name"), "Kept");
+    startOn("20260-12-24");
+    expect(screen.getByLabelText("Active from")).toHaveValue("20260-12-24");
+    expect(notice()).toBeUndefined();
+    expect(screen.getByLabelText("Agreement name")).toHaveValue("Kept");
+  });
+
   it("says so when the list cannot be checked", async () => {
     stubApi({
       "GET /api/v1/me": () => ({ body: ME_READY }),

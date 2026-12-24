@@ -306,7 +306,9 @@ function AgreementsSection({
     const open = agreementsApi.data?.find(
       (item) => item.metric_key === metricKey && item.active_to === null,
     );
-    if (!open || !activeFrom) return "";
+    // A typed year can run past four digits, which neither Date here nor the
+    // string comparison below can handle. Say nothing about such a date.
+    if (!open || !/^\d{4}-\d{2}-\d{2}$/.test(activeFrom)) return "";
     return activeFrom > open.active_from
       ? `Saving ends "${open.name}" (from ${open.active_from}) on ${dayBefore(activeFrom)}.`
       : `"${open.name}" for this metric starts on ${open.active_from}. Pick a later start date to replace it.`;
@@ -491,6 +493,7 @@ function AgreementsSection({
               <input
                 type="date"
                 required
+                max="9999-12-31"
                 value={activeFrom}
                 aria-describedby="replacement-notice"
                 onChange={(e) => setActiveFrom(e.target.value)}
