@@ -172,6 +172,9 @@ def acknowledge_finding(
     require_role(current, "owner", "member")
     tenant_id = _tenant_id(session, slug)
     finding = _get_finding(session, tenant_id, finding_id)
+    # Lock and re-read: a rule run may be resolving this row. FOR NO KEY UPDATE is the
+    # lock the status update takes anyway, always before the audit append's lock.
+    session.refresh(finding, with_for_update={"key_share": True})
     # Acknowledging would keep resolved_at, so the rule runner could never resolve it again.
     if finding.status == "resolved":
         raise HTTPException(status_code=409, detail="This finding is already resolved.")
