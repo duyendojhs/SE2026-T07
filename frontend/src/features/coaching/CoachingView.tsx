@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { apiGet, apiPost, ApiError } from "@/shared/api/http";
 import { useApi } from "@/shared/api/useApi";
@@ -15,8 +16,26 @@ import { Panel } from "@/shared/components/ui/Panel";
 const COMPARATORS = ["<=", ">=", "<", ">", "=="] as const;
 const CUSTOM_METRIC_VALUE = "__custom__";
 
-function todayIsoDate(): string {
-  return new Date().toISOString().slice(0, 10);
+// The browser's local calendar date; toISOString() would give the UTC one.
+function localIsoDate(date: Date = new Date()): string {
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+type Period = "active" | "upcoming" | "historical";
+
+const PERIOD_HEADINGS: Record<Period, string> = {
+  active: "Active",
+  upcoming: "Upcoming",
+  historical: "Historical",
+};
+
+function agreementPeriod(agreement: AgreementItem, today: string): Period {
+  if (agreement.active_from > today) return "upcoming";
+  if (agreement.active_to !== null && agreement.active_to < today)
+    return "historical";
+  return "active";
 }
 
 function formatHours(value: number | null | undefined): string {
@@ -30,6 +49,17 @@ function errorMessage(reason: unknown): string {
     : "Request failed unexpectedly.";
 }
 
+function localTimestamp(value: string): string {
+  return new Intl.DateTimeFormat("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "short",
+  }).format(new Date(value));
+}
+
 function EnforcedBadge({
   enforcedBy,
 }: {
@@ -38,7 +68,7 @@ function EnforcedBadge({
   if (enforcedBy) {
     return (
       <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-900">
-        Auto-enforced by {enforcedBy}
+        Checked automatically
       </span>
     );
   }
@@ -51,14 +81,16 @@ function EnforcedBadge({
 
 function EffectSummary({
   effect,
+  checkedAt,
 }: {
   effect: InterventionEffectPayload;
+  checkedAt: number;
 }): React.JSX.Element {
   if (effect.status === "not_scheduled") {
     return (
       <p className="muted mt-2 text-sm" data-testid="effect-result">
-        Not scheduled: add a planned date to compare the {effect.window_days}
-        -day before/after cycle-time windows.
+        Not scheduled. Record a new intervention with a planned date to compare
+        the {effect.window_days}-day before/after windows.
       </p>
     );
   }
@@ -72,6 +104,10 @@ function EffectSummary({
   }
   const delta = effect.delta_median_hours ?? 0;
   const signedDelta = `${delta > 0 ? "+" : ""}${delta.toFixed(1)} h`;
+  // The backend reports "measured" as soon as both sides have enough PRs.
+  const windowEnd = effect.planned_at
+    ? new Date(Date.parse(effect.planned_at) + effect.window_days * 86_400_000)
+    : null;
   return (
     <div
       className="mt-2 rounded bg-slate-50 px-3 py-2 text-sm"
@@ -87,29 +123,47 @@ function EffectSummary({
         Delta:{" "}
         <span className="font-semibold text-slate-900">{signedDelta}</span>
       </p>
+      {windowEnd && checkedAt < windowEnd.getTime() ? (
+        <p className="mt-1 text-amber-900">
+          Provisional: the {effect.window_days}-day window ends{" "}
+          {localIsoDate(windowEnd)}.
+        </p>
+      ) : null}
     </div>
   );
 }
 
 function AgreementRow({
   agreement,
-  historical,
+  period,
+  metric,
 }: {
   agreement: AgreementItem;
-  historical: boolean;
+  period: Period;
+  metric: AgreementMetricOption | undefined;
 }): React.JSX.Element {
   return (
     <li className="rounded border border-[var(--border)] p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="font-semibold break-words">{agreement.name}</p>
-          <p className="muted mt-1 text-sm">
-            <code className="text-xs">{agreement.metric_key}</code>{" "}
-            {agreement.comparator} {agreement.target}
+          <p className="font-semibold break-words [overflow-wrap:anywhere]">
+            {agreement.name}
+          </p>
+          <p className="muted mt-1 text-sm break-words [overflow-wrap:anywhere]">
+            {metric ? (
+              `${metric.label} ${agreement.comparator} ${agreement.target} ${metric.unit}`
+            ) : (
+              <>
+                <code className="text-xs">{agreement.metric_key}</code>{" "}
+                {agreement.comparator} {agreement.target}
+              </>
+            )}
           </p>
           <p className="muted mt-1 text-xs">
-            Active: {agreement.active_from} – {agreement.active_to ?? "present"}
-            {historical ? " (historical)" : ""}
+            {period === "upcoming"
+              ? `Starts ${agreement.active_from}${agreement.active_to ? `, ends ${agreement.active_to}` : ""}`
+              : `Active: ${agreement.active_from} – ${agreement.active_to ?? "present"}`}
+            {period === "historical" ? " (historical)" : ""}
           </p>
         </div>
         <EnforcedBadge enforcedBy={agreement.enforced_by} />
@@ -138,7 +192,7 @@ function AgreementsSection({
   const [customMetricKey, setCustomMetricKey] = useState("");
   const [comparator, setComparator] = useState<string>("<=");
   const [target, setTarget] = useState("48");
-  const [activeFrom, setActiveFrom] = useState(todayIsoDate);
+  const [activeFrom, setActiveFrom] = useState(() => localIsoDate());
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -189,8 +243,13 @@ function AgreementsSection({
   }
 
   const agreements = agreementsApi.data ?? [];
-  const activeAgreements = agreements.filter((a) => a.active_to === null);
-  const historicalAgreements = agreements.filter((a) => a.active_to !== null);
+  const today = localIsoDate();
+  const groups = (["active", "upcoming", "historical"] as const).map(
+    (period) => ({
+      period,
+      items: agreements.filter((a) => agreementPeriod(a, today) === period),
+    }),
+  );
 
   return (
     <Panel>
@@ -257,7 +316,7 @@ function AgreementsSection({
             <p className="muted text-xs">
               Unit: {selectedOption.unit} ·{" "}
               {selectedOption.enforced_by
-                ? `Auto-enforced by ${selectedOption.enforced_by}`
+                ? "Checked automatically"
                 : "Recorded only, not auto-evaluated."}
             </p>
           ) : null}
@@ -335,43 +394,34 @@ function AgreementsSection({
         </p>
       ) : (
         <div className="mt-5 space-y-5">
-          <div>
-            <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-600">
-              Active
-            </h3>
-            {activeAgreements.length === 0 ? (
-              <p className="muted mt-2 text-sm">No active agreements.</p>
-            ) : (
-              <ul className="mt-2 space-y-2" data-testid="active-agreements">
-                {activeAgreements.map((agreement) => (
-                  <AgreementRow
-                    key={agreement.id}
-                    agreement={agreement}
-                    historical={false}
-                  />
-                ))}
-              </ul>
-            )}
-          </div>
-          {historicalAgreements.length > 0 ? (
-            <div>
-              <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-600">
-                Historical
-              </h3>
-              <ul
-                className="mt-2 space-y-2"
-                data-testid="historical-agreements"
-              >
-                {historicalAgreements.map((agreement) => (
-                  <AgreementRow
-                    key={agreement.id}
-                    agreement={agreement}
-                    historical={true}
-                  />
-                ))}
-              </ul>
-            </div>
-          ) : null}
+          {groups.map(({ period, items }) =>
+            period !== "active" && items.length === 0 ? null : (
+              <div key={period}>
+                <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-600">
+                  {PERIOD_HEADINGS[period]}
+                </h3>
+                {items.length === 0 ? (
+                  <p className="muted mt-2 text-sm">No active agreements.</p>
+                ) : (
+                  <ul
+                    className="mt-2 space-y-2"
+                    data-testid={`${period}-agreements`}
+                  >
+                    {items.map((agreement) => (
+                      <AgreementRow
+                        key={agreement.id}
+                        agreement={agreement}
+                        period={period}
+                        metric={catalog.find(
+                          (item) => item.metric_key === agreement.metric_key,
+                        )}
+                      />
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ),
+          )}
         </div>
       )}
     </Panel>
@@ -398,7 +448,7 @@ function InterventionsSection({
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const [effects, setEffects] = useState<
-    Record<string, InterventionEffectPayload>
+    Record<string, { payload: InterventionEffectPayload; checkedAt: number }>
   >({});
   const [effectLoading, setEffectLoading] = useState<Record<string, boolean>>(
     {},
@@ -443,7 +493,9 @@ function InterventionsSection({
       const payload = await apiGet<InterventionEffectPayload>(
         `/api/v1/tenants/${slug}/interventions/${id}/effect`,
       );
-      setEffects((prev) => ({ ...prev, [id]: payload }));
+      // Each check keeps its own time, so a later one can end "Provisional".
+      const result = { payload, checkedAt: Date.now() };
+      setEffects((prev) => ({ ...prev, [id]: result }));
     } catch (reason: unknown) {
       setEffectErrors((prev) => ({ ...prev, [id]: errorMessage(reason) }));
     } finally {
@@ -479,7 +531,7 @@ function InterventionsSection({
             />
           </label>
           <div className="grid gap-3 md:grid-cols-3">
-            <label className="block text-sm">
+            <label className="block min-w-0 text-sm">
               <span className="font-medium">Linked finding ID (optional)</span>
               <input
                 type="text"
@@ -489,7 +541,7 @@ function InterventionsSection({
                 className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
               />
             </label>
-            <label className="block text-sm">
+            <label className="block min-w-0 text-sm">
               <span className="font-medium">Planned at (optional)</span>
               <input
                 type="datetime-local"
@@ -498,7 +550,7 @@ function InterventionsSection({
                 className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
               />
             </label>
-            <label className="block text-sm">
+            <label className="block min-w-0 text-sm">
               <span className="font-medium">Expected effect (optional)</span>
               <input
                 type="text"
@@ -553,20 +605,32 @@ function InterventionsSection({
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="font-semibold break-words">{item.action}</p>
+                    <p className="font-semibold break-words [overflow-wrap:anywhere]">
+                      {item.action}
+                    </p>
                     {item.expected_effect ? (
-                      <p className="muted mt-1 text-sm">
+                      <p className="muted mt-1 text-sm break-words [overflow-wrap:anywhere]">
                         Expected: {item.expected_effect}
                       </p>
                     ) : null}
                     <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
                       {item.finding_id ? (
-                        <span className="rounded bg-blue-100 px-2 py-0.5 font-medium text-blue-900">
-                          Finding: {item.finding_id}
-                        </span>
+                        <Link
+                          href={`/findings/${encodeURIComponent(item.finding_id)}`}
+                          className="inline-block rounded bg-blue-100 px-2 py-1 font-medium text-blue-900 underline"
+                        >
+                          View linked finding
+                        </Link>
                       ) : null}
                       <span className="muted">
-                        Planned: {item.planned_at ?? "Not scheduled"}
+                        Planned:{" "}
+                        {item.planned_at ? (
+                          <time dateTime={item.planned_at}>
+                            {localTimestamp(item.planned_at)}
+                          </time>
+                        ) : (
+                          "Not scheduled"
+                        )}
                       </span>
                     </div>
                   </div>
@@ -584,7 +648,12 @@ function InterventionsSection({
                     {effectError}
                   </p>
                 ) : null}
-                {effect ? <EffectSummary effect={effect} /> : null}
+                {effect ? (
+                  <EffectSummary
+                    effect={effect.payload}
+                    checkedAt={effect.checkedAt}
+                  />
+                ) : null}
               </li>
             );
           })}
