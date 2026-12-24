@@ -70,6 +70,31 @@ function held(apply: () => unknown) {
   };
 }
 
+type Reply = { status?: number; body: unknown };
+
+/** The list loads once; every later load fails or never answers. */
+function brokenReload(
+  initial: Record<string, boolean>,
+  reload: "fails" | "hangs",
+  posts: Record<string, () => Reply>,
+) {
+  let loads = 0;
+  return stubApi({
+    "GET /api/v1/me": () => ({ body: ME_READY }),
+    "GET /api/v1/tenants/acme/me/consents": () => {
+      if (++loads === 1) return { body: state(initial) };
+      if (reload === "hangs") return new Promise<Reply>(() => {});
+      return { status: 500, body: { detail: "boom" } };
+    },
+    ...posts,
+  });
+}
+
+const sent = (calls: ReturnType<typeof stubApi>, path: string) =>
+  calls.mock.calls.filter(
+    ([url, init]) => init?.method === "POST" && String(url).endsWith(path),
+  ).length;
+
 describe("consents page", () => {
   it("starts with every scope unchecked and grants via POST", async () => {
     const granted: Record<string, boolean> = {};
@@ -468,5 +493,82 @@ describe("consents page", () => {
     expect(
       await screen.findByRole("heading", { name: "My consent scopes" }),
     ).toHaveFocus();
+  });
+
+  it.each(["fails", "hangs"] as const)(
+    "shows a saved withdrawal when the reload %s",
+    async (reload) => {
+      const calls = brokenReload(
+        { ai_signal: true, contribution_map: true },
+        reload,
+        {
+          "POST /api/v1/tenants/acme/me/consents/ai_signal/withdraw": () => ({
+            body: { granted: false, rules_error: "boom" },
+          }),
+          "POST /api/v1/tenants/acme/me/consents/contribution_map/withdraw":
+            () => ({ body: { granted: false } }),
+        },
+      );
+      const user = userEvent.setup();
+      render(<ConsentsPage />);
+      const ai = await screen.findByRole("checkbox", { name: /AI signal/ });
+
+      await user.click(ai);
+      await waitFor(() => expect(ai).not.toBeChecked());
+      expect(
+        screen.queryByRole("button", { name: "Withdraw AI signal" }),
+      ).not.toBeInTheDocument();
+      expect(result("ai_signal")).toHaveTextContent("Rules could not be rerun");
+      // Another scope stays usable.
+      await user.click(
+        screen.getByRole("checkbox", { name: /Contribution map/ }),
+      );
+      await waitFor(() =>
+        expect(sent(calls, "contribution_map/withdraw")).toBe(1),
+      );
+      expect(sent(calls, "ai_signal/withdraw")).toBe(1);
+    },
+  );
+
+  it.each(["fails", "hangs"] as const)(
+    "shows a saved grant when the reload %s",
+    async (reload) => {
+      brokenReload({}, reload, {
+        "POST /api/v1/tenants/acme/me/consents": () => ({
+          body: { scope: "contribution_map", granted: true },
+        }),
+      });
+      const user = userEvent.setup();
+      render(<ConsentsPage />);
+      const box = await screen.findByRole("checkbox", {
+        name: /Contribution map/,
+      });
+
+      await user.click(box);
+      await waitFor(() => expect(box).toBeChecked());
+      expect(result("contribution_map")).toHaveTextContent("Consent granted");
+      expect(
+        screen.getByRole("button", { name: "Withdraw contribution map" }),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    ["skipped_regranted", { body: { purge: "skipped_regranted" } }],
+    ["an unknown result", { status: 500, body: { detail: "boom" } }],
+  ])("keeps ingestion ticked after %s", async (_name, reply) => {
+    brokenReload({ ingestion: true }, "hangs", {
+      "POST /api/v1/tenants/acme/me/consents/ingestion/withdraw": () => reply,
+    });
+    const user = userEvent.setup();
+    render(<ConsentsPage />);
+    const box = await screen.findByRole("checkbox", { name: /Ingestion/ });
+
+    await user.click(box);
+    await user.click(
+      screen.getByRole("button", { name: "Confirm withdrawal" }),
+    );
+    await waitFor(() => expect(result("ingestion")).not.toBeEmptyDOMElement());
+    expect(box).toBeChecked();
   });
 });

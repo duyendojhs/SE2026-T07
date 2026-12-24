@@ -302,13 +302,25 @@ function ConsentsContent({
     });
   }
 
+  // A saved change shows at once: the reload may be slow or fail.
+  function save(scope: string, change: Partial<ConsentScopeState>): void {
+    setScopes(
+      (all) =>
+        all?.map((state) =>
+          state.scope === scope ? { ...state, ...change } : state,
+        ) ?? null,
+    );
+  }
+
   async function grant(scope: string): Promise<void> {
     markBusy(scope, true);
     report(scope, undefined);
     try {
-      await apiPost<ConsentScopeState>(`/api/v1/tenants/${slug}/me/consents`, {
-        scope,
-      });
+      const saved = await apiPost<ConsentScopeState>(
+        `/api/v1/tenants/${slug}/me/consents`,
+        { scope },
+      );
+      save(scope, saved);
       report(scope, {
         text: "Consent granted. You can withdraw it at any time; every change is audited.",
         granted: true,
@@ -331,6 +343,13 @@ function ConsentsContent({
       const body = await apiPost<Record<string, unknown>>(
         `/api/v1/tenants/${slug}/me/consents/${scope}/withdraw`,
       );
+      // "skipped_regranted" means the scope is granted again.
+      if (body.purge !== "skipped_regranted") {
+        save(scope, {
+          granted: false,
+          withdrawn_at: (body.withdrawn_at as string | null) ?? null,
+        });
+      }
       report(scope, withdrawalResult(scope, body));
       reload();
     } catch (reason) {
