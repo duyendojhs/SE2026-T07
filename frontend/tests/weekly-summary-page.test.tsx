@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import WeeklySummaryPage from "@/app/(workspace)/weekly-summary/page";
-import { ME_READY, stubApi } from "./mockApi";
+import { jsonBody, ME_READY, stubApi } from "./mockApi";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -541,5 +541,85 @@ describe("weekly summary page", () => {
     expect(
       within(screen.getByTestId("citations-list")).getByRole("listitem"),
     ).toHaveClass("break-words", "[overflow-wrap:anywhere]");
+  });
+
+  it("submits starter chip and custom questions in Facts Q&A and renders citations or refusal", async () => {
+    const questions: string[] = [];
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/weekly-summary": () => ({
+        body: {
+          status: "template",
+          text: "Weekly summary (template): Cycle time is 1.5 hours. [F1]",
+          provider: "mock",
+          citations: [
+            { fact_id: "F1", text: "Cycle time is 1.5 hours (n=8)." },
+          ],
+        },
+      }),
+      "POST /api/v1/tenants/acme/ask": (init) => {
+        const body = jsonBody(init) as { question: string };
+        questions.push(body.question);
+        if (body.question === "Active findings") {
+          return {
+            body: {
+              status: "template",
+              text: "There is 1 active finding. [F1]",
+              provider: "mock",
+              tool: "active_findings",
+              as_of: "2026-12-24T00:00:00Z",
+              citations: [
+                {
+                  fact_id: "F1",
+                  text: "Finding stale_pr (warning, open): PR #12 stale.",
+                  source: "findings:stale_pr",
+                },
+              ],
+            },
+          };
+        }
+        return {
+          body: {
+            status: "refusal",
+            text: "I can answer only the allowlisted team metrics and active-findings questions.",
+            provider: "none",
+            tool: null,
+            as_of: "2026-12-24T00:00:00Z",
+            citations: [],
+          },
+        };
+      },
+    });
+    const user = userEvent.setup();
+    render(<WeeklySummaryPage />);
+
+    await screen.findByRole("heading", { name: "Ask team facts" });
+    await user.click(screen.getByRole("button", { name: "Active findings" }));
+
+    const answer = await screen.findByTestId("qa-answer");
+    expect(within(answer).getByTestId("qa-status")).toHaveTextContent(
+      "Template",
+    );
+    expect(within(answer).getByText("Provider: mock")).toBeVisible();
+    expect(within(answer).getByText(/\(findings:stale_pr\)/)).toBeVisible();
+    expect(
+      within(answer).getByText(/Finding stale_pr \(warning, open\)/),
+    ).toBeVisible();
+
+    const input = screen.getByLabelText("Ask a question about team facts");
+    await user.clear(input);
+    await user.type(input, "Who is the slowest developer?");
+    await user.click(screen.getByRole("button", { name: "Ask" }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("qa-status")).toHaveTextContent("Refusal"),
+    );
+    expect(screen.getByTestId("qa-answer")).toHaveTextContent(
+      "allowlisted team metrics",
+    );
+    expect(questions).toEqual([
+      "Active findings",
+      "Who is the slowest developer?",
+    ]);
   });
 });
