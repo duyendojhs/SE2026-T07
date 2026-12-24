@@ -154,3 +154,50 @@ def test_intervention_effect_insufficient_then_measured(
     assert body["baseline"]["median_cycle_hours"] == 48.0
     assert body["post"]["median_cycle_hours"] == 24.0
     assert body["delta_median_hours"] == -24.0
+
+
+def test_agreement_metric_catalog_is_readable_by_every_role(
+    client: TestClient, session: Session
+) -> None:
+    _seed_tenant(session)
+    for github_id, login, role in [(9001, "owner1", "owner"), (9002, "member1", "member")]:
+        _login(client, "coaching-test", github_id, login, role)
+        response = client.get("/api/v1/tenants/coaching-test/agreements/metrics")
+        assert response.status_code == 200
+        catalog = {item["metric_key"]: item for item in response.json()}
+        assert set(catalog) == {
+            "target_cycle_hours",
+            "review_latency_hours",
+            "wip_count",
+            "review_concentration_hhi",
+        }
+        assert catalog["wip_count"]["enforced_by"] == "rule:wip_limit"
+        assert catalog["target_cycle_hours"]["enforced_by"] == "pulse:perception_gap"
+    _login(client, "coaching-test", 9003, "viewer1", "viewer")
+    assert client.get("/api/v1/tenants/coaching-test/agreements/metrics").status_code == 200
+    client.cookies.clear()
+    assert client.get("/api/v1/tenants/coaching-test/agreements/metrics").status_code == 401
+
+
+def test_agreement_reports_enforced_by_and_none_for_custom_keys(
+    client: TestClient, session: Session
+) -> None:
+    _seed_tenant(session)
+    _login(client, "coaching-test", 9001, "owner1", "owner")
+    for key in ("wip_count", "cycle_time_p50"):
+        created = client.post(
+            "/api/v1/tenants/coaching-test/agreements",
+            json={
+                "name": key,
+                "metric_key": key,
+                "comparator": "<=",
+                "target": 5,
+                "active_from": "2026-01-01T00:00:00Z",
+            },
+        )
+        assert created.status_code == 201, created.text
+    listed = {
+        a["metric_key"]: a for a in client.get("/api/v1/tenants/coaching-test/agreements").json()
+    }
+    assert listed["wip_count"]["enforced_by"] == "rule:wip_limit"
+    assert listed["cycle_time_p50"]["enforced_by"] is None

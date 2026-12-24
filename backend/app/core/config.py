@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     withdrawal_marker_key_id: str = "v1"
     withdrawal_marker_previous_secrets: str | None = None
     backfill_days: int = 90
+    sync_cooldown_seconds: int = 300
     github_reserve_requests: int = 100
     llm_timeout_seconds: float = 20.0
     llm_enabled: bool = False

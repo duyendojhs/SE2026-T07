@@ -26,7 +26,7 @@ with Should/Could/Stretch kept separate from Must.
 | FR-14 | Working agreement | Should | `api/coaching.py` | `test_coaching_api.py` | Done (API) |
 | FR-15 | Intervention ledger | Should | `api/coaching.py` | `test_coaching_api.py` | Done (API) |
 | FR-16 | Contribution map (symmetric, score-free, ADR-009) | Must | `contributions/service.py`, `api/contribution_map.py`, `frontend/src/features/contribution-map/` | `test_contribution_map.py`, `test_closed_by_attribution.py`, `test_consents_api.py`, `frontend/tests/contribution-map-page.test.tsx` | Done — API and `/contribution-map` page |
-| FR-16b | Collaboration graph | Should | `graph/service.py`, `api/collaboration_graph.py` | `test_collaboration_graph.py` | Done (API) |
+| FR-16b | Collaboration graph | Should | `graph/service.py`, `api/collaboration_graph.py` | `test_collaboration_graph.py` | Done |
 | FR-17 | Simulator + backtest | Could | — | — | Planned (S4b) |
 | FR-18 | Synthetic teams + benchmark | Could | `backend/app/benchmark/` | `backend/tests/benchmark/`, `docs/04-quality/benchmark-results.md` | Partial — runner/report done; ground truth remains pending human approval, so no level-5 claim |
 | FR-19 | Transparency + hash-chain verify | Should | `audit/service.py`, `api/audit.py` | `test_audit_api.py` | Done |
@@ -36,8 +36,8 @@ with Should/Could/Stretch kept separate from Must.
 | FR-23 | Repo Replay timeline | Could | `frontend/src/features/progress/RepoReplay.tsx`, `replay.ts` | `frontend/tests/progress-replay.test.ts`, `frontend/tests/progress-page.test.tsx`, `frontend/tests/repo-replay-disclosure.test.tsx`; local synthetic metadata verification | Done — merged via #202 (closes #78); expandable, selectable, retryable eight-week metadata timeline; closure counts reflect each issue's latest recorded closure date rather than immutable event history |
 | FR-24 | Progress report (issues/PRs/milestone) | Must | `api/dashboard.py` (`/progress`), `metrics/service.py`, `frontend/src/features/progress/` | `test_dashboard_progress_api.py`, `test_metrics.py`, `frontend/tests/progress-page.test.tsx` | Done — API (4-week series, milestones `x/y`, hidden empty, no-milestone fallback, `scope_change` unknown) and `/progress` page |
 | FR-25 | Review depth; rule independent of AI flag | Should | `rules/review_depth.py`, `ingestion/ai_signal.py`, `consents/service.py` | `test_ai_signal.py`, `tests/rules/test_review_depth_rule.py`, `test_consents_api.py` | Done |
-| FR-26 | Readiness map (module x member) | Should | `readiness/service.py`, `api/readiness.py` | `test_readiness.py`, `test_pr_files.py` | Done (API) |
-| FR-27 | Milestone forecast (P50–P80) | Should | `metrics/forecast.py` | `test_forecast.py` | Done |
+| FR-26 | Readiness map (module x member) | Should | `readiness/service.py`, `api/readiness.py` | `test_readiness.py`, `test_pr_files.py` | Done |
+| FR-27 | Milestone forecast (P50–P80) | Should | `metrics/forecast.py` | `test_forecast.py` | Done (API — UI in P1b) |
 | FR-28 | Issue closer attribution (`closed_by_login`) | Must | `models.Issue`, `ingestion/normalizer.py`, `ingestion/processor.py`, `ingestion/backfill.py`, `api/contribution_map.py` | `test_closed_by_attribution.py` | Done — webhook sender, issue `closed_by`, backfill preservation, closer-based map counts with assignee fallback; migration `a3b4c5d6e7f8` |
 
 ## 2. Consent & privacy controls (ADR-013)

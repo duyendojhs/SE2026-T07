@@ -548,6 +548,53 @@
         ]
       }
     },
+    "/api/v1/tenants/{slug}/agreements/metrics": {
+      "get": {
+        "operationId": "list_agreement_metrics_api_v1_tenants__slug__agreements_metrics_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response List Agreement Metrics Api V1 Tenants  Slug  Agreements Metrics Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Agreement Metrics",
+        "tags": [
+          "coaching"
+        ]
+      }
+    },
     "/api/v1/tenants/{slug}/ask": {
       "post": {
         "operationId": "ask_question_api_v1_tenants__slug__ask_post",
