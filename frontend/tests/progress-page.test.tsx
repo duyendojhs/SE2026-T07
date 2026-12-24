@@ -573,4 +573,113 @@ describe("progress page", () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByText(/NaN|0\/0/)).not.toBeInTheDocument();
   });
+
+  it("downloads progress.md via authenticated Blob fetch and revokes object URL", async () => {
+    const createObjectURL = vi.fn(() => "blob:mock-progress-report");
+    const revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, "createObjectURL", {
+      value: createObjectURL,
+      configurable: true,
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      value: revokeObjectURL,
+      configurable: true,
+    });
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+
+    const fetchMock = stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/progress": () => ({
+        body: backendPopulatedPayload,
+      }),
+      "GET /api/v1/tenants/acme/exports/progress.md": () => ({
+        status: 200,
+        headers: { "Content-Type": "text/markdown" },
+        body: "# Progress Report\n\nAll good.",
+      }),
+    });
+
+    const user = userEvent.setup();
+    render(<ProgressPage />);
+
+    const exportBtn = await screen.findByRole("button", {
+      name: "Export Markdown",
+    });
+    await user.click(exportBtn);
+
+    await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(1));
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:mock-progress-report");
+    const exportCall = fetchMock.mock.calls.find(([input]) =>
+      String(input).endsWith("/exports/progress.md"),
+    );
+    expect(exportCall?.[1]).toMatchObject({ credentials: "include" });
+  });
+
+  it("shows an inline error when Export Markdown fails", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/progress": () => ({
+        body: backendPopulatedPayload,
+      }),
+      "GET /api/v1/tenants/acme/exports/progress.md": () => ({
+        status: 500,
+        body: { detail: "Export unavailable" },
+      }),
+    });
+    const user = userEvent.setup();
+    render(<ProgressPage />);
+
+    await user.click(
+      await screen.findByRole("button", { name: "Export Markdown" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Export unavailable",
+    );
+  });
+
+  it("renders Milestone Forecast cards for ok and weak_signal statuses", async () => {
+    renderProgress({
+      ...backendPopulatedPayload,
+      milestone_forecasts: [
+        {
+          milestone: "Sprint 1",
+          status: "ok",
+          remaining: 4,
+          weeks_of_data: 8,
+          p50_weeks: 2,
+          p80_weeks: 4,
+          prob_finish_by_deadline: 0.75,
+          median_weekly_closes: 2,
+        },
+        {
+          milestone: "Sprint 2",
+          status: "weak_signal",
+          remaining: 6,
+          weeks_of_data: 3,
+          p50_weeks: 3,
+          p80_weeks: 5,
+          prob_finish_by_deadline: 0.5,
+          median_weekly_closes: 2,
+        },
+      ],
+    });
+
+    const section = (
+      await screen.findByRole("heading", { name: "Milestone forecasts" })
+    ).closest("section")!;
+    expect(within(section).getByText("Sprint 1")).toBeVisible();
+    expect(within(section).getByText("ok")).toBeVisible();
+    expect(within(section).getByText("2–4 weeks")).toBeVisible();
+    expect(within(section).getByText("75%")).toBeVisible();
+    expect(within(section).getByText("Sprint 2")).toBeVisible();
+    expect(within(section).getByText("weak signal")).toBeVisible();
+    expect(
+      within(section).getByText(
+        /fewer than 6 weeks of historical data \(3\/6 weeks\)/i,
+      ),
+    ).toBeVisible();
+  });
 });

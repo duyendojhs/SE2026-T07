@@ -1,10 +1,90 @@
 "use client";
 
 import { useApi } from "@/shared/api/useApi";
-import type { ConsentsPayload } from "@/shared/api/types";
+import type { ConsentsPayload, PerceptionGapPayload } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
+import { Panel } from "@/shared/components/ui/Panel";
 import { PulseAggregatePanel } from "./PulseAggregatePanel";
 import { PulseSurveyForm, type PulseConsentState } from "./PulseSurveyForm";
+
+function PerceptionGapPanel({
+  data,
+  loading,
+  error,
+  onRetry,
+}: {
+  data: PerceptionGapPayload | null;
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
+}): React.JSX.Element {
+  return (
+    <Panel>
+      <h2 className="text-xl font-semibold">Perception Gap</h2>
+      {loading ? (
+        <p role="status" className="muted mt-3">
+          Loading Perception Gap…
+        </p>
+      ) : error ? (
+        <div className="mt-3">
+          <p role="alert" className="break-words [overflow-wrap:anywhere]">
+            {error}
+          </p>
+          <button
+            type="button"
+            onClick={onRetry}
+            className="mt-3 rounded border border-[#7c8aa0] px-4 py-2 text-sm"
+          >
+            Retry Perception Gap
+          </button>
+        </div>
+      ) : !data ? (
+        <p className="muted mt-3">Perception Gap data unavailable.</p>
+      ) : data.status === "insufficient_data" ? (
+        <div className="mt-3 space-y-1 text-sm">
+          <p className="font-medium">Insufficient data</p>
+          <p className="muted">
+            Need at least {data.min_n} merged PRs and {data.min_n} reviews in
+            the last 21 days to compute flow and collaboration scores.
+          </p>
+          <p className="muted">
+            Currently counted: {data.merged_prs} merged PRs ·{" "}
+            {data.reviews_counted} reviews · target source: {data.target_source}
+          </p>
+        </div>
+      ) : (
+        <div className="mt-4 space-y-4">
+          <dl className="grid gap-4 sm:grid-cols-3">
+            <div className="surface shell-border rounded-lg border p-3">
+              <dt className="muted text-xs">Flow score</dt>
+              <dd className="mt-1 text-2xl font-bold">
+                {data.flow_score !== null ? data.flow_score.toFixed(2) : "—"}
+              </dd>
+            </div>
+            <div className="surface shell-border rounded-lg border p-3">
+              <dt className="muted text-xs">Collaboration score</dt>
+              <dd className="mt-1 text-2xl font-bold">
+                {data.collab_score !== null
+                  ? data.collab_score.toFixed(2)
+                  : "—"}
+              </dd>
+            </div>
+            <div className="surface shell-border rounded-lg border p-3">
+              <dt className="muted text-xs">Composite</dt>
+              <dd className="mt-1 text-2xl font-bold">
+                {data.composite !== null ? data.composite.toFixed(2) : "—"}
+              </dd>
+            </div>
+          </dl>
+          <p className="muted text-xs">
+            Target source: {data.target_source} · {data.merged_prs} merged PRs ·{" "}
+            {data.reviews_counted} reviews counted
+          </p>
+        </div>
+      )}
+    </Panel>
+  );
+}
 
 function PulseContent({
   slug,
@@ -16,6 +96,9 @@ function PulseContent({
   const canSubmit = role === "owner" || role === "member";
   const aggregateApi = useApi<unknown>(
     `/api/v1/tenants/${slug}/pulse/aggregate`,
+  );
+  const perceptionGapApi = useApi<PerceptionGapPayload>(
+    `/api/v1/tenants/${slug}/pulse/perception-gap`,
   );
   const consentsApi = useApi<ConsentsPayload>(
     canSubmit ? `/api/v1/tenants/${slug}/me/consents` : null,
@@ -49,6 +132,12 @@ function PulseContent({
         loading={aggregateApi.loading}
         error={aggregateApi.error}
         onRetry={aggregateApi.reload}
+      />
+      <PerceptionGapPanel
+        data={perceptionGapApi.data}
+        loading={perceptionGapApi.loading}
+        error={perceptionGapApi.error}
+        onRetry={perceptionGapApi.reload}
       />
     </div>
   );
