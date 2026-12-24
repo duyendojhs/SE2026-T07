@@ -677,3 +677,98 @@ describe("overview sync result", () => {
     },
   );
 });
+
+describe("overview reload after a sync", () => {
+  function setup(second: () => { status?: number; body: unknown }) {
+    let dashboardCalls = 0;
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let repoCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input)).pathname;
+        const reply = (body: unknown, status = 200) =>
+          Response.json(body, { status });
+        if (path === "/api/v1/me") return reply(ME_READY);
+        if (path.endsWith("/sync"))
+          return reply({
+            status: "ready",
+            counts: { issues: 1 },
+            errors: [],
+            backfill_days: 90,
+          });
+        if (path.endsWith("/repos")) {
+          if (++repoCalls > 1) await held;
+          return reply([repositories[0]]);
+        }
+        if (++dashboardCalls === 1) return reply(dashboardPayload());
+        await held;
+        const answer = second();
+        return reply(answer.body, answer.status);
+      }),
+    );
+    render(<HomePage />);
+    return { release: () => release(), user: userEvent.setup() };
+  }
+
+  const newer = () => {
+    const payload = dashboardPayload();
+    payload.kpis.prs_awaiting_review = kpi("prs_awaiting_review", 7, "prs", 8);
+    return { body: payload };
+  };
+
+  it("keeps the numbers, the repository list and the focus while reloading", async () => {
+    const { release, user } = setup(newer);
+    const button = await screen.findByRole("button", { name: "Sync now" });
+    await user.click(button);
+    await screen.findByText(/^Synced/);
+
+    expect(screen.queryByText("Loading dashboard…")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Loading repository sync…"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("kpi-prs_awaiting_review")).toHaveTextContent(
+      "3",
+    );
+    expect(button).toBeInTheDocument();
+    expect(button).toHaveFocus();
+
+    await act(async () => release());
+    await waitFor(() =>
+      expect(screen.getByTestId("kpi-prs_awaiting_review")).toHaveTextContent(
+        "7",
+      ),
+    );
+    expect(button).toHaveFocus();
+  });
+
+  it("keeps the old numbers and offers Retry when the reload fails", async () => {
+    let attempts = 0;
+    const { release, user } = setup(() =>
+      ++attempts === 1
+        ? { status: 500, body: { detail: "Dashboard down" } }
+        : newer(),
+    );
+    await user.click(await screen.findByRole("button", { name: "Sync now" }));
+    await act(async () => release());
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "The numbers below could not be refreshed. Dashboard down",
+    );
+    expect(screen.getByTestId("kpi-prs_awaiting_review")).toHaveTextContent(
+      "3",
+    );
+    const retry = screen.getByRole("button", { name: "Retry" });
+    await user.click(retry);
+    await waitFor(() =>
+      expect(screen.getByTestId("kpi-prs_awaiting_review")).toHaveTextContent(
+        "7",
+      ),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
