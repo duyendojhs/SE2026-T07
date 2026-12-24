@@ -671,7 +671,9 @@ describe("overview sync result", () => {
     async (_name, answer) => {
       const fetchMock = await syncAnswering(answer);
       expect(
-        await screen.findByText(/The sync result is unknown/),
+        await screen.findByText(
+          "The sync result is unknown: the server did not confirm a result. The sync may still be running, so check the repository status before syncing again.",
+        ),
       ).toBeVisible();
       await waitFor(() => expect(repositoryLoads(fetchMock)).toBe(2));
     },

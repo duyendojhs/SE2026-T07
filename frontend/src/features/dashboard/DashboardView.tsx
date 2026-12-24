@@ -187,7 +187,7 @@ const SYNC_GAPS: Record<string, string> = {
 const UNKNOWN_RESULT: RepoSyncFeedback = {
   kind: "warning",
   message:
-    "The sync result is unknown: no answer came back from the server. The sync may still be running, so check the repository status before syncing again.",
+    "The sync result is unknown: the server did not confirm a result. The sync may still be running, so check the repository status before syncing again.",
 };
 
 // The auth callbacks redirect here with one of these parameters.
