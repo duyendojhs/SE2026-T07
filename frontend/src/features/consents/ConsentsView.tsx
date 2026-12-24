@@ -346,7 +346,7 @@ function ConsentsContent({
                 <label className="flex items-start gap-3">
                   <input
                     type="checkbox"
-                    className="mt-1"
+                    className="mt-1 aria-disabled:opacity-50"
                     checked={state.granted}
                     disabled={readOnly}
                     aria-disabled={busy || undefined}
@@ -387,7 +387,7 @@ function ConsentsContent({
                           askOrWithdraw(state.scope, event.currentTarget);
                         }
                       }}
-                      className="rounded border border-[var(--border)] px-3 py-1 text-sm"
+                      className="rounded border border-[var(--border)] px-3 py-1 text-sm aria-disabled:opacity-50"
                     >
                       Withdraw {state.scope}
                     </button>
