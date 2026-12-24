@@ -4,6 +4,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FindingDetailView } from "@/features/finding-detail/FindingDetailView";
 import { ME_READY, stubApi } from "./mockApi";
 
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(window.location.search),
+}));
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -514,4 +518,17 @@ describe("finding detail page", () => {
     ).toBeVisible();
     expect(screen.getByRole("status")).toHaveTextContent("");
   });
+});
+
+it("returns to the list with the filters it was opened from", async () => {
+  window.history.replaceState(null, "", "/findings/f-1?status=open&other=1");
+  stubApi({
+    "GET /api/v1/me": () => ({ body: ME_READY }),
+    "GET /api/v1/tenants/acme/findings/f-1": () => ({ body: finding }),
+  });
+  render(<FindingDetailView findingId="f-1" />);
+  expect(
+    await screen.findByRole("link", { name: "Back to findings" }),
+  ).toHaveAttribute("href", "/findings?status=open");
+  window.history.replaceState(null, "", "/");
 });
