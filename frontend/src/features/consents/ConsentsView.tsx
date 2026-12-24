@@ -50,7 +50,7 @@ const CONFIRMATIONS: Record<
     effects: [
       <>
         Your pulse answers are deleted, and your login and name are removed from
-        stored activity. Some copies can remain for a while; the{" "}
+        stored activity. Some copies can remain; the{" "}
         <Link href="/privacy" className="underline">
           Privacy page
         </Link>{" "}
@@ -77,10 +77,10 @@ const INGESTION_PURGE: Record<string, Result> = {
     text: "Ingestion consent withdrawn. Deletion of your personal data is queued. The target is within 24 hours; it is not guaranteed.",
   },
   completed: {
-    text: "Ingestion consent withdrawn. Your personal data has been deleted or anonymized. Some copies can remain for a while.",
+    text: "Ingestion consent withdrawn. Your personal data has been deleted or anonymized. Some copies can remain.",
   },
   already_purged: {
-    text: "Ingestion consent withdrawn. Your personal data was already deleted or anonymized. Some copies can remain for a while.",
+    text: "Ingestion consent withdrawn. Your personal data was already deleted or anonymized. Some copies can remain.",
   },
   pending_unavailable: {
     text: "Ingestion consent withdrawn, but your data has not been deleted yet: the deletion could not run. It is recorded as pending. Ask your workspace owner to check it.",
