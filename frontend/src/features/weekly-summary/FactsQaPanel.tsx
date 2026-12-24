@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { apiPost, ApiError } from "@/shared/api/http";
 import type { QAResponse } from "@/shared/api/types";
 import { Panel } from "@/shared/components/ui/Panel";
@@ -19,10 +19,18 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
   const [answer, setAnswer] = useState<QAResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const inFlightRef = useRef(false);
+  const resultRef = useRef<HTMLDivElement>(null);
+
+  // Brings the running question, then its answer, into view. Focus stays put.
+  useEffect(() => {
+    if (sent) resultRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [sent, loading]);
 
   async function submitQuestion(text: string): Promise<void> {
     const trimmed = text.trim();
-    if (!trimmed) return;
+    if (!trimmed || inFlightRef.current) return;
+    inFlightRef.current = true;
     setLoading(true);
     setSent(trimmed);
     setAnswer(null);
@@ -42,6 +50,7 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
           : "Request failed unexpectedly.",
       );
     } finally {
+      inFlightRef.current = false;
       setLoading(false);
     }
   }
@@ -52,6 +61,7 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
   }
 
   function handleChipClick(chip: string): void {
+    if (inFlightRef.current) return; // keep what is typed in the field
     setQuestion(chip);
     void submitQuestion(chip);
   }
@@ -69,9 +79,9 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
           <button
             key={chip}
             type="button"
-            disabled={loading}
+            aria-disabled={loading}
             onClick={() => handleChipClick(chip)}
-            className="rounded-full border border-[#7c8aa0] bg-white px-3 py-1 text-xs font-medium hover:bg-slate-50 disabled:opacity-60"
+            className="rounded-full border border-[#7c8aa0] bg-white px-3 py-1 text-xs font-medium hover:bg-slate-50 aria-disabled:opacity-60"
           >
             {chip}
           </button>
@@ -90,75 +100,82 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
         />
         <button
           type="submit"
-          disabled={loading || !question.trim()}
-          className="rounded bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+          aria-disabled={loading || !question.trim()}
+          className="rounded bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-white aria-disabled:opacity-60"
         >
           {loading ? "Asking…" : "Ask"}
         </button>
       </form>
 
-      {loading ? (
-        <p className="muted mt-3 break-words text-sm [overflow-wrap:anywhere]">
-          Asking: {sent}
-        </p>
-      ) : null}
+      {/* The scroll margin keeps the result off the edge of the screen. */}
+      <div ref={resultRef} className="scroll-my-4">
+        {/* Always mounted, so screen readers hear what appears in it. */}
+        <div role="status">
+          {loading ? (
+            <p className="muted mt-3 break-words text-sm [overflow-wrap:anywhere]">
+              Asking: {sent}
+            </p>
+          ) : null}
 
-      {error ? (
-        <p
-          role="alert"
-          className="mt-3 break-words text-sm text-red-700 [overflow-wrap:anywhere]"
-        >
-          No answer for: {sent}. {error}
-        </p>
-      ) : null}
-
-      {answer ? (
-        <div
-          className={`mt-4 rounded border p-4 ${
-            answer.status === "refusal"
-              ? "border-slate-300 bg-slate-100 text-slate-900"
-              : "border-[var(--border)] bg-slate-50"
-          }`}
-          data-testid="qa-answer"
-        >
-          <p className="mb-2 break-words text-sm font-semibold [overflow-wrap:anywhere]">
-            Question: {sent}
-          </p>
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span
-              className={`rounded px-2 py-0.5 font-semibold ${
+          {answer ? (
+            <div
+              className={`mt-4 rounded border p-4 ${
                 answer.status === "refusal"
-                  ? "bg-slate-300 text-slate-900"
-                  : answer.status === "llm"
-                    ? "bg-emerald-100 text-emerald-900"
-                    : "bg-blue-100 text-blue-900"
+                  ? "border-slate-300 bg-slate-100 text-slate-900"
+                  : "border-[var(--border)] bg-slate-50"
               }`}
-              data-testid="qa-status"
+              data-testid="qa-answer"
             >
-              {answer.status === "refusal"
-                ? "Refusal"
-                : answer.status === "llm"
-                  ? "LLM"
-                  : "Template"}
-            </span>
-            <span className="muted">Provider: {answer.provider}</span>
-          </div>
-          <p className="mt-2 break-words text-sm leading-relaxed [overflow-wrap:anywhere]">
-            {answer.text}
-          </p>
-          {answer.citations.length > 0 ? (
-            <ul className="mt-3 space-y-1 border-t border-[var(--border)] pt-3 text-xs">
-              {answer.citations.map((citation) => (
-                <li key={citation.fact_id} className="break-words">
-                  <span className="font-semibold">[{citation.fact_id}]</span>{" "}
-                  <span className="muted">({citation.source})</span>{" "}
-                  {citation.text}
-                </li>
-              ))}
-            </ul>
+              <p className="mb-2 break-words text-sm font-semibold [overflow-wrap:anywhere]">
+                Question: {sent}
+              </p>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span
+                  className={`rounded px-2 py-0.5 font-semibold ${
+                    answer.status === "refusal"
+                      ? "bg-slate-300 text-slate-900"
+                      : answer.status === "llm"
+                        ? "bg-emerald-100 text-emerald-900"
+                        : "bg-blue-100 text-blue-900"
+                  }`}
+                  data-testid="qa-status"
+                >
+                  {answer.status === "refusal"
+                    ? "Refusal"
+                    : answer.status === "llm"
+                      ? "LLM"
+                      : "Template"}
+                </span>
+                <span className="muted">Provider: {answer.provider}</span>
+              </div>
+              <p className="mt-2 break-words text-sm leading-relaxed [overflow-wrap:anywhere]">
+                {answer.text}
+              </p>
+              {answer.citations.length > 0 ? (
+                <ul className="mt-3 space-y-1 border-t border-[var(--border)] pt-3 text-xs">
+                  {answer.citations.map((citation) => (
+                    <li key={citation.fact_id} className="break-words">
+                      <span className="font-semibold">
+                        [{citation.fact_id}]
+                      </span>{" "}
+                      <span className="muted">({citation.source})</span>{" "}
+                      {citation.text}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
           ) : null}
         </div>
-      ) : null}
+        {error ? (
+          <p
+            role="alert"
+            className="mt-3 break-words text-sm text-red-700 [overflow-wrap:anywhere]"
+          >
+            No answer for: {sent}. {error}
+          </p>
+        ) : null}
+      </div>
     </Panel>
   );
 }

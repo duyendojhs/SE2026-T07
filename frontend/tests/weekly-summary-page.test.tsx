@@ -688,6 +688,52 @@ describe("Ask team facts", () => {
     expect(field()).toHaveValue("something else");
   });
 
+  it("announces the running question and the answer, keeping focus", async () => {
+    const asked = holdAsks();
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    const user = userEvent.setup();
+    render(<WeeklySummaryPage />);
+
+    await screen.findByRole("heading", { name: "Ask team facts" });
+    chip("Stale PRs").focus();
+    await user.keyboard("{Enter}");
+    const live = screen.getByText("Asking: Stale PRs").closest("[role=status]");
+    expect(live).not.toBeNull();
+    expect(chip("Stale PRs")).toHaveFocus();
+    expect(scrolled).toHaveBeenCalled();
+
+    scrolled.mockClear();
+    await asked[0]();
+    expect(screen.getByTestId("qa-answer").closest("[role=status]")).toBe(live);
+    expect(chip("Stale PRs")).toHaveFocus();
+    expect(scrolled).toHaveBeenCalled();
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
+  });
+
+  it("sends nothing on a second press while a question runs", async () => {
+    const asked = holdAsks();
+    const user = userEvent.setup();
+    render(<WeeklySummaryPage />);
+
+    await screen.findByRole("heading", { name: "Ask team facts" });
+    await user.type(field(), "My question");
+    const ask = screen.getByRole("button", { name: "Ask" });
+    await user.click(ask);
+    await user.click(ask);
+    await user.click(chip("Stale PRs"));
+    await user.type(field(), "{Enter}");
+    expect(asked).toHaveLength(1);
+    expect(field()).toHaveValue("My question");
+
+    await user.clear(field());
+    ask.focus();
+    await asked[0]();
+    expect(ask).toHaveFocus();
+    await user.click(ask); // an empty field sends nothing
+    expect(asked).toHaveLength(1);
+  });
+
   it("removes the old answer while a new question runs and says which one failed", async () => {
     const asked = holdAsks();
     const user = userEvent.setup();
