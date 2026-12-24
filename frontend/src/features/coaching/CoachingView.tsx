@@ -81,11 +81,11 @@ function EnforcedBadge({
 
 function EffectSummary({
   effect,
+  checkedAt,
 }: {
   effect: InterventionEffectPayload;
+  checkedAt: number;
 }): React.JSX.Element {
-  // Read the clock once per result; rendering itself has to stay pure.
-  const [checkedAt] = useState(() => Date.now());
   if (effect.status === "not_scheduled") {
     return (
       <p className="muted mt-2 text-sm" data-testid="effect-result">
@@ -448,7 +448,7 @@ function InterventionsSection({
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const [effects, setEffects] = useState<
-    Record<string, InterventionEffectPayload>
+    Record<string, { payload: InterventionEffectPayload; checkedAt: number }>
   >({});
   const [effectLoading, setEffectLoading] = useState<Record<string, boolean>>(
     {},
@@ -493,7 +493,9 @@ function InterventionsSection({
       const payload = await apiGet<InterventionEffectPayload>(
         `/api/v1/tenants/${slug}/interventions/${id}/effect`,
       );
-      setEffects((prev) => ({ ...prev, [id]: payload }));
+      // Each check keeps its own time, so a later one can end "Provisional".
+      const result = { payload, checkedAt: Date.now() };
+      setEffects((prev) => ({ ...prev, [id]: result }));
     } catch (reason: unknown) {
       setEffectErrors((prev) => ({ ...prev, [id]: errorMessage(reason) }));
     } finally {
@@ -646,7 +648,12 @@ function InterventionsSection({
                     {effectError}
                   </p>
                 ) : null}
-                {effect ? <EffectSummary effect={effect} /> : null}
+                {effect ? (
+                  <EffectSummary
+                    effect={effect.payload}
+                    checkedAt={effect.checkedAt}
+                  />
+                ) : null}
               </li>
             );
           })}

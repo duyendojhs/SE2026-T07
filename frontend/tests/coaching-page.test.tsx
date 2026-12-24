@@ -161,6 +161,15 @@ describe("coaching page", () => {
       screen.queryByText("Provisional: the 21-day window ends 2027-01-04.") !==
         null,
     ).toBe(open);
+    if (!open) return;
+
+    // Checking again after the window has ended must not keep the old label.
+    vi.setSystemTime(new Date("2027-01-10T03:00:00Z"));
+    await user.click(
+      screen.getByRole("button", { name: "Check 21-day effect" }),
+    );
+    await waitFor(() => expect(screen.queryByText(/^Provisional:/)).toBeNull());
+    expect(screen.getByText(/-29\.2 h/)).toBeVisible();
   });
 
   it("uses the local calendar date shortly after midnight", async () => {
