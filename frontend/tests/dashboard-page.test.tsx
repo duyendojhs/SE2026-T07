@@ -772,3 +772,39 @@ describe("overview reload after a sync", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
+
+describe("overview for new teams", () => {
+  const stubOverview = (repos: unknown[] = repositories) =>
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/dashboard": () => ({
+        body: dashboardPayload(),
+      }),
+      "GET /api/v1/tenants/acme/repos": () => ({ body: repos }),
+    });
+  afterEach(() => window.history.replaceState(null, "", "/"));
+
+  it.each([
+    ["installed", "GitHub App installation connected."],
+    ["connected", "Signed in with GitHub."],
+  ])("confirms the %s callback once", async (parameter, message) => {
+    window.history.replaceState(null, "", `/?${parameter}=1&keep=yes`);
+    stubOverview();
+    const first = render(<HomePage />);
+    expect(await screen.findByText(message)).toHaveAttribute("role", "status");
+    expect(window.location.search).toBe("?keep=yes");
+    first.unmount();
+
+    render(<HomePage />);
+    await screen.findByTestId("kpi-prs_awaiting_review");
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+  });
+
+  it("says what to do when no repository is connected", async () => {
+    stubOverview([]);
+    render(<HomePage />);
+    expect(
+      await screen.findByRole("link", { name: "install the GitHub App" }),
+    ).toHaveAttribute("href", "/install");
+  });
+});

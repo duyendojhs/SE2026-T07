@@ -146,6 +146,35 @@ const UNKNOWN_RESULT: RepoSyncFeedback = {
     "The sync result is unknown: no answer came back from the server. The sync may still be running, so check the repository status before syncing again.",
 };
 
+// The auth callbacks redirect here with one of these parameters.
+const CALLBACK_NOTICES = [
+  ["installed", "GitHub App installation connected."],
+  ["connected", "Signed in with GitHub."],
+] as const;
+
+function readCallbackNotice(): string | null {
+  const params = new URLSearchParams(window.location.search);
+  const match = CALLBACK_NOTICES.find(([name]) => params.get(name) === "1");
+  return match ? match[1] : null;
+}
+
+// Only rendered on the client, inside RequireTenant.
+function CallbackNotice(): React.JSX.Element | null {
+  const [notice] = useState(readCallbackNotice);
+  useEffect(() => {
+    if (!notice) return;
+    // Removed from the address so that reload and Back do not repeat it.
+    const url = new URL(window.location.href);
+    for (const [name] of CALLBACK_NOTICES) url.searchParams.delete(name);
+    window.history.replaceState(null, "", url);
+  }, [notice]);
+  return notice ? (
+    <p role="status" className="mb-4 text-sm text-emerald-700">
+      {notice}
+    </p>
+  ) : null;
+}
+
 function formatSyncCounts(counts: Record<string, number>): string {
   const entries = Object.entries(counts);
   if (entries.length === 0) return "no records updated";
@@ -363,6 +392,13 @@ function RepositorySyncStatus({
         <>
           {failure}
           <p className="muted mt-3">No repositories connected.</p>
+          <p className="mt-2 text-sm">
+            To connect one,{" "}
+            <Link className="text-[var(--primary)] underline" href="/install">
+              install the GitHub App
+            </Link>
+            .
+          </p>
         </>
       ) : (
         <>
@@ -573,7 +609,10 @@ export function DashboardView(): React.JSX.Element {
   return (
     <RequireTenant>
       {({ slug, me }) => (
-        <DashboardContent key={slug} slug={slug} role={me.role} />
+        <>
+          <CallbackNotice />
+          <DashboardContent key={slug} slug={slug} role={me.role} />
+        </>
       )}
     </RequireTenant>
   );
