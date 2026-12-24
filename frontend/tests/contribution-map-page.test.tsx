@@ -450,4 +450,37 @@ describe("contribution map page", () => {
     expect(reasonText).toHaveClass("break-words");
     expect(reasonText).toHaveClass("[overflow-wrap:anywhere]");
   });
+
+  it("keeps the member column in place while the table scrolls", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/contribution-map": () => ({
+        body: {
+          members: [
+            {
+              login: "an-nguyen",
+              prs_opened: 1,
+              reviews: 2,
+              issues_closed: 3,
+              commits: 4,
+            },
+          ],
+          commits_reliable: true,
+          commits_unreliable_reasons: [],
+        },
+      }),
+    });
+    render(<ContributionMapPage />);
+
+    const rowHeader = await screen.findByRole("rowheader", {
+      name: "an-nguyen",
+    });
+    for (const cell of [
+      screen.getByRole("columnheader", { name: "Member" }),
+      rowHeader,
+    ]) {
+      expect(cell).toHaveClass("sticky", "left-0", "bg-[var(--surface)]");
+    }
+    expect(screen.getByText("an-nguyen")).toHaveClass("w-max");
+  });
 });

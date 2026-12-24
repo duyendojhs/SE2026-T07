@@ -6,6 +6,10 @@ import type { ContributionMapPayload } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
 
+// Stays put while the table scrolls sideways; the inset shadow is its right edge.
+const MEMBER_CELL =
+  "sticky left-0 bg-[var(--surface)] py-2 pr-2 shadow-[inset_-1px_0_0_var(--border)]";
+
 function ContributionMapContent({ slug }: { slug: string }): React.JSX.Element {
   const { data, error, loading, reload } = useApi<ContributionMapPayload>(
     `/api/v1/tenants/${slug}/contribution-map`,
@@ -98,10 +102,10 @@ function ContributionMapContent({ slug }: { slug: string }): React.JSX.Element {
                 </caption>
                 <thead>
                   <tr className="border-b border-[var(--border)]">
-                    <th scope="col" className="py-2 pr-4">
+                    <th scope="col" className={MEMBER_CELL}>
                       Member
                     </th>
-                    <th scope="col" className="py-2 pr-4">
+                    <th scope="col" className="py-2 pl-3 pr-4">
                       PRs opened
                     </th>
                     <th scope="col" className="py-2 pr-4">
@@ -125,11 +129,14 @@ function ContributionMapContent({ slug }: { slug: string }): React.JSX.Element {
                     >
                       <th
                         scope="row"
-                        className="break-words py-2 pr-4 font-semibold [overflow-wrap:anywhere]"
+                        className={`${MEMBER_CELL} break-words font-semibold [overflow-wrap:anywhere]`}
                       >
-                        {member.login}
+                        {/* Narrow enough at 320 px to leave two number columns. */}
+                        <span className="block w-max max-w-[6.5rem] sm:max-w-[20rem]">
+                          {member.login}
+                        </span>
                       </th>
-                      <td className="py-2 pr-4">{member.prs_opened}</td>
+                      <td className="py-2 pl-3 pr-4">{member.prs_opened}</td>
                       <td className="py-2 pr-4">{member.reviews}</td>
                       <td className="py-2 pr-4">{member.issues_closed}</td>
                       {data.commits_reliable ? (
