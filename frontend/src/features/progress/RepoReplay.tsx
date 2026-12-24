@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronDown } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useApi } from "@/shared/api/useApi";
 import type { ProgressPayload } from "@/shared/api/types";
 import { Panel } from "@/shared/components/ui/Panel";
@@ -41,6 +41,15 @@ export function RepoReplay({
     ? buildRepoReplay(historical.data, current)
     : null;
   const selected = replay?.weeks[selectedIndex];
+  const retryButtonRef = useRef<HTMLButtonElement>(null);
+  const pendingRetryFocusRef = useRef(false);
+  useEffect(() => {
+    if (!pendingRetryFocusRef.current || historical.loading) return;
+    pendingRetryFocusRef.current = false;
+    // Only when focus was lost with the Retry history button.
+    if (document.activeElement !== document.body) return;
+    (retryButtonRef.current ?? radios.current[selectedIndex])?.focus();
+  }, [historical.loading, selectedIndex]);
   const move = (index: number) => {
     const target = (index + REPLAY_WEEKS) % REPLAY_WEEKS;
     setSelectedIndex(target);
@@ -112,8 +121,12 @@ export function RepoReplay({
                   </p>
                 )}
                 <button
+                  ref={retryButtonRef}
                   type="button"
-                  onClick={historical.reload}
+                  onClick={() => {
+                    pendingRetryFocusRef.current = true;
+                    historical.reload();
+                  }}
                   className="mt-3 rounded-lg border border-[var(--border)] px-3 py-2 font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)]"
                 >
                   Retry history
@@ -211,11 +224,11 @@ export function RepoReplay({
                   <div className="mt-4 flex flex-wrap items-center gap-3">
                     <button
                       type="button"
-                      disabled={selectedIndex === 0}
+                      aria-disabled={selectedIndex === 0}
                       onClick={() =>
                         setSelectedIndex((index) => Math.max(0, index - 1))
                       }
-                      className="rounded-lg border border-[var(--border)] px-3 py-2 font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)] disabled:cursor-not-allowed disabled:opacity-50"
+                      className="rounded-lg border border-[var(--border)] px-3 py-2 font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)] aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
                     >
                       Previous week
                     </button>
@@ -224,13 +237,13 @@ export function RepoReplay({
                     </p>
                     <button
                       type="button"
-                      disabled={selectedIndex === LAST_WEEK}
+                      aria-disabled={selectedIndex === LAST_WEEK}
                       onClick={() =>
                         setSelectedIndex((index) =>
                           Math.min(LAST_WEEK, index + 1),
                         )
                       }
-                      className="rounded-lg border border-[var(--border)] px-3 py-2 font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)] disabled:cursor-not-allowed disabled:opacity-50"
+                      className="rounded-lg border border-[var(--border)] px-3 py-2 font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)] aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
                     >
                       Next week
                     </button>

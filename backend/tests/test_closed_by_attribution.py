@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
 from app.auth.session import SessionData, create_session_token
+from app.consents.service import grant_consent
 from app.contributions.service import (
     CONSENT_VERSION,
     MAP_CONSENT_SCOPE,
@@ -64,6 +65,18 @@ def _seed(session: Session, slug: str = "closer-test") -> tuple[Tenant, Reposito
         full_name="acme/attribution",
     )
     session.add(repo)
+    session.flush()
+    for gh_id, login in ((9001, "alice"), (9002, "bob"), (9003, "carol")):
+        m = Member(
+            tenant_id=tenant.id,
+            github_id=gh_id,
+            login=login,
+            role="member",
+            active=True,
+        )
+        session.add(m)
+        session.flush()
+        grant_consent(session, tenant.id, m.id, "ingestion")
     session.commit()
     return tenant, repo
 

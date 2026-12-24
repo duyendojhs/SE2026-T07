@@ -1,5 +1,8 @@
+import type { Metadata } from "next";
 import { ContributionMapView } from "@/features/contribution-map/ContributionMapView";
 import { PageHeader } from "@/shared/components/layout/PageHeader";
+
+export const metadata: Metadata = { title: "Contribution map" };
 
 export default function ContributionMapPage(): React.JSX.Element {
   return (

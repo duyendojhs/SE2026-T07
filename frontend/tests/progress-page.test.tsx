@@ -220,7 +220,7 @@ describe("progress page", () => {
     expect(radios).toHaveLength(8);
     expect(radios[7]).toBeChecked();
     expect(selected()).toHaveTextContent("Dec 3, 2026 – Dec 10, 2026");
-    expect(next()).toBeDisabled();
+    expect(next()).toHaveAttribute("aria-disabled", "true");
     expectCounts([0, 4, 2]);
 
     await user.click(radios[1]);
@@ -229,7 +229,7 @@ describe("progress page", () => {
     await user.keyboard("{ArrowLeft}");
     expect(radios[0]).toBeChecked();
     expect(radios[0]).toHaveFocus();
-    expect(previous()).toBeDisabled();
+    expect(previous()).toHaveAttribute("aria-disabled", "true");
     expectCounts([1, 2, 3]);
     await user.click(next());
     expect(radios[1]).toBeChecked();
@@ -426,7 +426,12 @@ describe("progress page", () => {
     const scopeSection = screen
       .getByRole("heading", { name: "Scope change" })
       .closest("section")!;
-    expect(scopeSection).toHaveTextContent("8 (issues) n = 8");
+    expect(scopeSection).toHaveTextContent(
+      "8 issues were assigned to a milestone in the last 7 days.",
+    );
+    expect(scopeSection).toHaveTextContent(
+      "n = 8 issues with a recorded assignment time",
+    );
     const table = screen.getByTestId("weekly-progress-table");
     expect(table).toHaveAccessibleDescription(TABLE_NOTE);
     expect(
@@ -693,5 +698,235 @@ describe("progress page", () => {
         /fewer than 6 weeks of historical data \(3\/6 weeks\)/i,
       ),
     ).toBeVisible();
+  });
+});
+
+describe("progress forecasts without a finish estimate", () => {
+  const forecast = (
+    status: string,
+    estimate: number | null,
+    extra: Record<string, unknown> = {},
+  ) => ({
+    milestone: "Sprint 9",
+    status,
+    remaining: 4,
+    weeks_of_data: 8,
+    p50_weeks: estimate,
+    p80_weeks: estimate,
+    prob_finish_by_deadline: null,
+    median_weekly_closes: 0,
+    ...extra,
+  });
+
+  async function card(item: Record<string, unknown>) {
+    renderProgress({
+      ...backendPopulatedPayload,
+      milestone_forecasts: [item],
+    });
+    return (await screen.findByText("Sprint 9")).closest("li")!;
+  }
+
+  it("says why an ok forecast has no estimate, without a success badge", async () => {
+    const item = await card(forecast("ok", null));
+
+    expect(item).toHaveTextContent(
+      "Too few issues of this milestone were closed in the last 8 weeks to estimate a finish.",
+    );
+    expect(within(item).getByText("no estimate")).not.toHaveClass(
+      "bg-emerald-100",
+    );
+    expect(within(item).queryByText("ok")).not.toBeInTheDocument();
+  });
+
+  it("shows a completed milestone as completed only", async () => {
+    const item = await card(
+      forecast("complete", 0, {
+        remaining: 0,
+        weeks_of_data: 2,
+        prob_finish_by_deadline: 1,
+      }),
+    );
+
+    expect(item).toHaveTextContent("All issues in this milestone are closed.");
+    expect(item).not.toHaveTextContent(/weeks|probability|%|Weak signal/);
+  });
+});
+
+describe("progress scope change wording", () => {
+  it.each([
+    [
+      0,
+      { window_days: 7 },
+      "No issues were assigned to a milestone in the last 7 days.",
+    ],
+    [
+      1,
+      { window_days: 14 },
+      "1 issue was assigned to a milestone in the last 14 days.",
+    ],
+    [2, {}, "2 issues were assigned to a milestone."],
+  ])("describes %i with %o", async (value, meta, sentence) => {
+    renderProgress({
+      ...backendPopulatedPayload,
+      scope_change: {
+        ...backendPopulatedPayload.scope_change,
+        value,
+        meta: { ...meta, status: "known" },
+      },
+    });
+
+    expect(await screen.findByText(sentence)).toBeVisible();
+  });
+});
+
+describe("progress weekly table week column", () => {
+  it("keeps the week cells in place while the table scrolls sideways", async () => {
+    renderProgress(backendPopulatedPayload);
+
+    const table = await screen.findByTestId("weekly-progress-table");
+    const rows = within(table).getAllByRole("row");
+    const first = [
+      within(table).getByRole("columnheader", { name: "Week starting" }),
+      ...rows.slice(1).map((row) => within(row).getAllByRole("cell")[0]),
+    ];
+    first.forEach((cell) => {
+      expect(cell).toHaveClass("sticky", "left-0", "bg-[var(--surface)]");
+    });
+  });
+});
+
+describe("progress load errors and keyboard focus", () => {
+  const down = () => Response.json({ detail: "Down" }, { status: 500 });
+
+  function stubFetch(
+    handler: (url: URL) => Response | undefined | Promise<Response | undefined>,
+  ) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const url = new URL(input);
+        if (url.pathname === "/api/v1/me") return Response.json(ME_READY);
+        return (
+          (await handler(url)) ??
+          Response.json(url.search ? history : backendPopulatedPayload)
+        );
+      }),
+    );
+  }
+
+  it("announces a load error and returns focus after each retry", async () => {
+    let calls = 0;
+    stubFetch(() => (++calls < 3 ? down() : undefined));
+    const user = userEvent.setup();
+    render(<ProgressPage />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Down");
+    expect(document.body).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Retry" })).toHaveFocus(),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("Down");
+
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: /^Last 4 weeks/ }),
+      ).toHaveFocus(),
+    );
+  });
+
+  it.each([
+    ["success", () => new Response("# Report")],
+    ["server error", down],
+    [
+      "network error",
+      () => {
+        throw new TypeError("offline");
+      },
+    ],
+  ])(
+    "keeps focus on Export Markdown through a %s and sends one request",
+    async (_outcome, respond) => {
+      Object.defineProperty(URL, "createObjectURL", {
+        value: () => "blob:x",
+        configurable: true,
+      });
+      Object.defineProperty(URL, "revokeObjectURL", {
+        value: () => {},
+        configurable: true,
+      });
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
+        () => {},
+      );
+      let release: () => void = () => {};
+      let exports = 0;
+      stubFetch(async (url) => {
+        if (!url.pathname.endsWith("/progress.md")) return undefined;
+        exports += 1;
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return respond();
+      });
+      const user = userEvent.setup();
+      render(<ProgressPage />);
+      const button = await screen.findByRole("button", {
+        name: "Export Markdown",
+      });
+
+      await user.click(button);
+      expect(button).toHaveTextContent("Exporting…");
+      expect(button).toHaveAttribute("aria-disabled", "true");
+      expect(button).toHaveFocus();
+      await user.keyboard("{Enter}");
+      expect(exports).toBe(1);
+
+      await act(async () => release());
+      await waitFor(() => expect(button).toHaveTextContent("Export Markdown"));
+      expect(button).toHaveFocus();
+    },
+  );
+
+  it("keeps focus on the week buttons at both ends of Replay", async () => {
+    stubFetch(() => undefined);
+    const user = userEvent.setup();
+    render(<ProgressPage />);
+    await user.click(
+      await screen.findByRole("button", { name: "Repo Replay" }),
+    );
+    const radios = await weeks();
+
+    await user.click(radios[1]);
+    await user.click(previous());
+    expect(radios[0]).toBeChecked();
+    expect(previous()).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(radios[0]).toBeChecked();
+
+    await user.click(radios[6]);
+    await user.click(next());
+    expect(radios[7]).toBeChecked();
+    expect(next()).toHaveFocus();
+  });
+
+  it("returns focus after Retry history", async () => {
+    let calls = 0;
+    stubFetch((url) => (url.search && ++calls < 3 ? down() : undefined));
+    const user = userEvent.setup();
+    render(<ProgressPage />);
+    await user.click(
+      await screen.findByRole("button", { name: "Repo Replay" }),
+    );
+    const retry = () => screen.getByRole("button", { name: "Retry history" });
+    await screen.findByRole("alert");
+
+    await user.click(retry());
+    await waitFor(() => expect(retry()).toHaveFocus());
+
+    await user.keyboard("{Enter}");
+    const radios = await weeks();
+    await waitFor(() => expect(radios[7]).toHaveFocus());
   });
 });

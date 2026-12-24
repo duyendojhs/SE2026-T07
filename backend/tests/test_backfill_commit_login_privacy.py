@@ -130,7 +130,8 @@ def test_commit_login_only_github_actors_filtered_prospectively(
     assert by_sha[sha_auth_no_id].author_login is None
     assert by_sha[sha_auth_null_id].author_login is None
     assert by_sha[sha_committer_only].author_login == "bob"
-    assert by_sha[sha_external_same_login].author_login == "alice"
+    # External non-member (no active ingestion consent) is redacted under ADR-013 Option A.
+    assert by_sha[sha_external_same_login].author_login is None
     assert by_sha[sha_unlinked_git_name].author_login == "Alice Example"
     assert by_sha[sha_bob_display_name].author_login == "bob"
     assert by_sha[sha_email_only].author_login == "Unlinked Person"
@@ -157,15 +158,22 @@ def test_commit_login_only_github_actors_filtered_prospectively(
                 assert ev.payload_json["author"] == {"id": 9002, "login": "bob"}
                 assert ev.payload_json["committer"] is None
             if sha == sha_external_same_login:
-                assert ev.payload_json["author"] == {"id": 9100, "login": "alice"}
+                assert ev.payload_json["author"] is None
 
 
 def test_commit_login_fallback_does_not_clear_historical_attribution_and_respects_regrant(
     session: Session,
 ) -> None:
+    from app.models import Member
+
     tenant, repo, alice, _bob = _seed(
         session, slug="cmt-login-hist", install_id=6881, repo_gh_id=6981
     )
+    other = Member(tenant_id=tenant.id, github_id=9100, login="other", role="member", active=True)
+    session.add(other)
+    session.flush()
+    grant_consent(session, tenant.id, other.id, "ingestion")
+    session.commit()
     sha = "a" * 40
     # Seed established historical commit owned by distinct trusted actor "other".
     other_item = _commit_payload(

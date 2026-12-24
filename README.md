@@ -27,16 +27,28 @@ An AI-augmented engineering analytics platform designed to detect student collab
 - API: `https://ghcoach-api.duyendo.id.vn/health`
 - Deployed via Coolify using `compose.coolify.yml`.
 
-### 2. Offline / Self-Hosted (1 Command — Windows / macOS / Linux)
+### 2. Offline / Self-Hosted (Dual-Mode — Windows / macOS / Linux)
 
 Runs prebuilt multi-arch GHCR images (`linux/amd64`, `linux/arm64`) with no local Python or Node.js installation:
 
+- **Mode A — Zero-Config Offline Sandbox (`DEMO_MODE=true`, default without `.env`):**
+
 ```bash
-cp .env.example .env
 docker compose -f compose.release.yml up -d
 ```
 
-Open `http://localhost:3000` (API at `http://localhost:8000/health`). Latest release: `v1.0.1` (`ghcr.io/duyendojhs/se2026-t07-*` published by `.github/workflows/release.yml`). Online production (`compose.coolify.yml`) pulls the same immutable GHCR images on Coolify with runtime `API_ORIGIN`.
+Open `http://localhost:3000` and click **Enter Demo Workspace (Synthetic Data)**. Seeds a purely fictional tenant (`demo-team`) with pre-seeded consents, 150-day synthetic history, findings, forecasts, working agreement, measured 21-day intervention, pulse responses, and a verifiable audit hash chain. Never uses real student or repository data.
+
+- **Mode B — Self-Hosted Real Data (`DEMO_MODE=false` + GitHub App `.env`):**
+
+```bash
+cp .env.example .env   # sets DEMO_MODE=false; fill GitHub App credentials
+docker compose -f compose.release.yml up -d
+```
+
+Uses the same strict GitHub OAuth, per-member opt-in consents, and `BACKFILL_DAYS=150` as online production, with zero demo data seeded (`DEMO_MODE=true` is blocked fail-closed when `APP_ENV=production`).
+
+API health: `http://localhost:8000/health`. Latest release images (`ghcr.io/duyendojhs/se2026-t07-*`) are published by `.github/workflows/release.yml`. Online production (`compose.coolify.yml`) pulls the same immutable GHCR images on Coolify with runtime `API_ORIGIN`.
 
 ### 3. Contributor Local Dev
 

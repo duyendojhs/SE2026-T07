@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiUrl } from "@/shared/api/http";
 import { useApi } from "@/shared/api/useApi";
 import type {
@@ -19,6 +19,10 @@ import {
   metaNumber,
   metaString,
 } from "@/shared/lib/format";
+
+// Stays put while the table scrolls sideways; the inset shadow is its right edge.
+const WEEK_CELL =
+  "sticky left-0 bg-[var(--surface)] py-2 pr-2 shadow-[inset_-1px_0_0_var(--border)]";
 
 function formatWeekStart(value: string): string {
   const match = /^(\d{4}-\d{2}-\d{2})/.exec(value);
@@ -63,16 +67,20 @@ function ForecastCard({
 }): React.JSX.Element {
   const isWeak =
     forecast.status === "weak_signal" || forecast.weeks_of_data < 6;
-  const statusLabel = forecast.status.replace(/_/g, " ");
+  const hasRange = forecast.p50_weeks !== null && forecast.p80_weeks !== null;
+  // "ok" without a range: no simulated run finished the remaining issues.
+  const noEstimate = forecast.status === "ok" && !hasRange;
+  const statusLabel = noEstimate
+    ? "no estimate"
+    : forecast.status.replace(/_/g, " ");
   const badgeClass =
-    forecast.status === "ok"
+    forecast.status === "ok" && hasRange
       ? "bg-emerald-100 text-emerald-900"
       : forecast.status === "complete"
         ? "bg-sky-100 text-sky-900"
         : forecast.status === "weak_signal"
           ? "bg-amber-100 text-amber-900"
           : "bg-slate-200 text-slate-900";
-  const hasRange = forecast.p50_weeks !== null && forecast.p80_weeks !== null;
 
   return (
     <li className="surface shell-border rounded-lg border p-4">
@@ -84,39 +92,66 @@ function ForecastCard({
           {statusLabel}
         </span>
       </div>
-      <p className="muted mt-2 text-sm">
-        Remaining issues: <strong>{forecast.remaining}</strong>
-      </p>
-      {hasRange ? (
-        <p className="mt-1 text-sm">
-          Estimated finish:{" "}
-          <strong>
-            {forecast.p50_weeks}–{forecast.p80_weeks} weeks
-          </strong>{" "}
-          <span className="muted">(P50–P80)</span>
+      {forecast.status === "complete" ? (
+        <p className="muted mt-2 text-sm">
+          All issues in this milestone are closed.
         </p>
-      ) : null}
-      {forecast.prob_finish_by_deadline !== null ? (
-        <p className="mt-1 text-sm">
-          Finish-by-deadline probability:{" "}
-          <strong>
-            {(forecast.prob_finish_by_deadline * 100).toFixed(0)}%
-          </strong>
-        </p>
-      ) : null}
-      <p className="muted mt-1 text-xs">
-        Data window: {forecast.weeks_of_data}{" "}
-        {forecast.weeks_of_data === 1 ? "week" : "weeks"}
-      </p>
-      {isWeak ? (
-        <p className="mt-2 text-xs text-amber-900">
-          Weak signal: fewer than 6 weeks of historical data (
-          {forecast.weeks_of_data}/6 weeks). Treat this forecast as directional
-          only.
-        </p>
-      ) : null}
+      ) : (
+        <>
+          <p className="muted mt-2 text-sm">
+            Remaining issues: <strong>{forecast.remaining}</strong>
+          </p>
+          {hasRange ? (
+            <p className="mt-1 text-sm">
+              Estimated finish:{" "}
+              <strong>
+                {forecast.p50_weeks}–{forecast.p80_weeks} weeks
+              </strong>{" "}
+              <span className="muted">(P50–P80)</span>
+            </p>
+          ) : null}
+          {noEstimate ? (
+            <p className="mt-1 text-sm">
+              Too few issues of this milestone were closed in the last{" "}
+              {forecast.weeks_of_data} weeks to estimate a finish.
+            </p>
+          ) : null}
+          {forecast.prob_finish_by_deadline !== null ? (
+            <p className="mt-1 text-sm">
+              Finish-by-deadline probability:{" "}
+              <strong>
+                {(forecast.prob_finish_by_deadline * 100).toFixed(0)}%
+              </strong>
+            </p>
+          ) : null}
+          <p className="muted mt-1 text-xs">
+            Data window: {forecast.weeks_of_data}{" "}
+            {forecast.weeks_of_data === 1 ? "week" : "weeks"}
+          </p>
+          {isWeak ? (
+            <p className="mt-2 text-xs text-amber-900">
+              Weak signal: fewer than 6 weeks of historical data (
+              {forecast.weeks_of_data}/6 weeks). Treat this forecast as
+              directional only.
+            </p>
+          ) : null}
+        </>
+      )}
     </li>
   );
+}
+
+function describeScopeChange(scope: MetricKpi): string {
+  const count = scope.value ?? 0;
+  const days = metaNumber(scope, "window_days");
+  const subject =
+    count === 0
+      ? "No issues were"
+      : count === 1
+        ? "1 issue was"
+        : `${formatNumber(count)} issues were`;
+  const period = days === null ? "" : ` in the last ${days} days`;
+  return `${subject} assigned to a milestone${period}.`;
 }
 
 function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
@@ -125,6 +160,27 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
   );
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const retryButtonRef = useRef<HTMLButtonElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const pendingRetryFocusRef = useRef(false);
+
+  useEffect(() => {
+    pendingRetryFocusRef.current = false;
+  }, [slug]);
+
+  useEffect(() => {
+    if (!pendingRetryFocusRef.current || loading) return;
+    pendingRetryFocusRef.current = false;
+    // Only when focus was lost with the Retry button.
+    if (document.activeElement !== document.body) return;
+    if (error) retryButtonRef.current?.focus();
+    else headingRef.current?.focus();
+  }, [error, loading]);
+
+  function handleRetry(): void {
+    pendingRetryFocusRef.current = true;
+    reload();
+  }
 
   async function handleExportMarkdown(): Promise<void> {
     if (exporting) return;
@@ -168,10 +224,11 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
   if (error) {
     return (
       <Panel>
-        <p>{error}</p>
+        <p role="alert">{error}</p>
         <button
+          ref={retryButtonRef}
           type="button"
-          onClick={reload}
+          onClick={handleRetry}
           className="mt-4 rounded border border-[var(--border)] px-4 py-2"
         >
           Retry
@@ -220,16 +277,16 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
         ) : null}
         <button
           type="button"
-          disabled={exporting}
+          aria-disabled={exporting}
           onClick={() => void handleExportMarkdown()}
-          className="rounded border border-[#7c8aa0] px-4 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-60"
+          className="rounded border border-[#7c8aa0] px-4 py-2 text-sm font-medium aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
         >
           {exporting ? "Exporting…" : "Export Markdown"}
         </button>
       </div>
       <RepoReplay key={`${slug}:${data.as_of}`} slug={slug} current={data} />
       <Panel>
-        <h2 className="text-xl font-semibold">
+        <h2 ref={headingRef} tabIndex={-1} className="text-xl font-semibold">
           Last {data.weeks} weeks (issues and merged PRs)
         </h2>
         <p id="weekly-table-note" className="muted mt-2 text-sm">
@@ -250,7 +307,7 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
           >
             <thead>
               <tr className="border-b border-[var(--border)]">
-                <th scope="col" className="whitespace-nowrap py-2 pr-4">
+                <th scope="col" className={WEEK_CELL}>
                   Week starting
                 </th>
                 <th scope="col" className="py-2 pr-4">
@@ -274,7 +331,7 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
                     className="border-b border-[var(--border)]"
                   >
                     <td
-                      className={`py-2 pr-4 ${isIsoDate ? "whitespace-nowrap" : "break-all"}`}
+                      className={`${WEEK_CELL} ${isIsoDate ? "whitespace-nowrap" : "break-all"}`}
                     >
                       <time dateTime={week.week_start} title={week.week_start}>
                         {weekLabel}
@@ -353,11 +410,13 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
             scope change cannot be computed.
           </p>
         ) : (
-          <p className="mt-3">
-            <strong>{formatNumber(scope.value)}</strong>{" "}
-            {scope.unit ? <span className="muted">({scope.unit})</span> : null}{" "}
-            <span className="muted">n = {scope.n}</span>
-          </p>
+          <>
+            <p className="mt-3">{describeScopeChange(scope)}</p>
+            <p className="muted mt-1 text-sm">
+              n = {scope.n} {scope.n === 1 ? "issue" : "issues"} with a recorded
+              assignment time
+            </p>
+          </>
         )}
       </Panel>
     </div>
