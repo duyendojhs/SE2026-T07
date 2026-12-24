@@ -62,6 +62,18 @@ const CONTENT: Record<
   "/weekly-summary": ["Weekly summary", (p) => p.getByTestId("summary-text")],
 };
 
+function assertRouteContentCoverage(
+  routes: readonly string[],
+  content: Readonly<Record<string, unknown>>,
+): void {
+  const missing = routes.filter((route) => !Object.hasOwn(content, route));
+  if (missing.length > 0) {
+    throw new Error(
+      `Routes missing explicit content contracts: ${missing.join(", ")}`,
+    );
+  }
+}
+
 test("every page answers 200", async ({ request }) => {
   expect(ROUTES.length).toBeGreaterThan(0);
   for (const route of ROUTES) {
@@ -70,8 +82,15 @@ test("every page answers 200", async ({ request }) => {
   }
 });
 
-test("every page listed with content still exists", () => {
-  expect(ROUTES).toEqual(expect.arrayContaining(Object.keys(CONTENT)));
+test("every discovered page has an explicit content contract", () => {
+  expect(Object.keys(CONTENT).sort()).toEqual(ROUTES);
+  assertRouteContentCoverage(ROUTES, CONTENT);
+});
+
+test("a newly discovered route without a content contract fails", () => {
+  expect(() =>
+    assertRouteContentCoverage([...ROUTES, "/new-route"], CONTENT),
+  ).toThrow("/new-route");
 });
 
 for (const route of ROUTES) {
@@ -85,11 +104,11 @@ for (const route of ROUTES) {
     await page.goto(route);
 
     const main = page.getByRole("main");
-    const [heading, content] = CONTENT[route] ?? [];
+    const [heading, content] = CONTENT[route];
     await expect(
       main.getByRole("heading", { level: 1, name: heading, exact: true }),
     ).toBeVisible();
-    if (content) await expect(content(page)).toBeVisible();
+    await expect(content(page)).toBeVisible();
     await expect(main.getByText(/^(Loading|Checking|Verifying) /)).toHaveCount(
       0,
     );
