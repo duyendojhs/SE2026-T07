@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   build-and-push:
-    name: Build, Scan & Push GHCR (amd64 + arm64)
+    name: Build, Scan & Push GHCR (${{ matrix.name }})
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
@@ -28,7 +28,17 @@ jobs:
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: backend
+            context: ./backend
+            image: se2026-t07-backend
+          - name: web
+            context: ./frontend
+            image: se2026-t07-web
     permissions:
       contents: read
       packages: write
@@ -46,12 +56,27 @@ jobs:
         env:
           TARGET_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
           REPO_OWNER: ${{ github.repository_owner }}
+          COMPONENT: ${{ matrix.name }}
         run: |
           echo "sha=${TARGET_SHA}" >> "$GITHUB_OUTPUT"
           echo "short_sha=${TARGET_SHA::7}" >> "$GITHUB_OUTPUT"
           echo "owner=${REPO_OWNER,,}" >> "$GITHUB_OUTPUT"
+          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "platforms=linux/amd64,linux/arm64" >> "$GITHUB_OUTPUT"
+            echo "multi_arch=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "platforms=linux/amd64" >> "$GITHUB_OUTPUT"
+            echo "multi_arch=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "${COMPONENT}" = "backend" ]; then
+            echo "build_arg=APP_GIT_SHA=${TARGET_SHA}" >> "$GITHUB_OUTPUT"
+          else
+            # Runtime API_ORIGIN overrides this in Coolify; localhost default serves offline compose.release.yml.
+            echo "build_arg=NEXT_PUBLIC_API_ORIGIN=http://localhost:8000" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Set up QEMU
+      - name: Set up QEMU (Release Tags Only)
+        if: steps.vars.outputs.multi_arch == 'true'
         uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
 
       - name: Set up Docker Buildx
@@ -64,114 +89,59 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Backend Image Metadata
-        id: meta_backend
+      - name: Image Metadata
+        id: meta
         uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         with:
-          images: ghcr.io/${{ steps.vars.outputs.owner }}/se2026-t07-backend
+          images: ghcr.io/${{ steps.vars.outputs.owner }}/${{ matrix.image }}
           tags: |
             type=raw,value=sha-${{ steps.vars.outputs.short_sha }}
             type=raw,value=latest,enable=${{ github.event_name == 'workflow_run' || github.ref == 'refs/heads/main' }}
             type=ref,event=tag
             type=semver,pattern={{version}}
 
-      - name: Web Image Metadata
-        id: meta_web
-        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
-        with:
-          images: ghcr.io/${{ steps.vars.outputs.owner }}/se2026-t07-web
-          tags: |
-            type=raw,value=sha-${{ steps.vars.outputs.short_sha }}
-            type=raw,value=latest,enable=${{ github.event_name == 'workflow_run' || github.ref == 'refs/heads/main' }}
-            type=ref,event=tag
-            type=semver,pattern={{version}}
-
-      # Build single-arch locally first so Trivy gates publishing before multi-arch push.
-      - name: Build Backend (amd64) for Pre-Publish Scan
+      # Build single-arch locally first so Trivy gates publishing before registry push.
+      - name: Build (amd64) for Pre-Publish Scan
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
-          context: ./backend
+          context: ${{ matrix.context }}
           platforms: linux/amd64
           load: true
           push: false
-          tags: se2026-t07-backend:release-scan
-          build-args: APP_GIT_SHA=${{ steps.vars.outputs.sha }}
-          cache-from: type=gha,scope=backend
-          cache-to: type=gha,mode=max,scope=backend
+          tags: ${{ matrix.image }}:release-scan
+          build-args: ${{ steps.vars.outputs.build_arg }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
-      # Offline compose.release.yml targets localhost:8000; online Coolify builds its own origin.
-      - name: Build Web (amd64) for Pre-Publish Scan
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
-        with:
-          context: ./frontend
-          platforms: linux/amd64
-          load: true
-          push: false
-          tags: se2026-t07-web:release-scan
-          build-args: NEXT_PUBLIC_API_ORIGIN=http://localhost:8000
-          cache-from: type=gha,scope=web
-          cache-to: type=gha,mode=max,scope=web
-
-      - name: Trivy Scan Backend Image
+      - name: Trivy Scan Image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
-          image-ref: se2026-t07-backend:release-scan
+          image-ref: ${{ matrix.image }}:release-scan
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
 
-      - name: Trivy Scan Web Image
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          scan-type: image
-          image-ref: se2026-t07-web:release-scan
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: "1"
-
-      - name: Build & Push Backend (multi-arch + SBOM/provenance)
-        id: push_backend
+      - name: Build & Push (${{ steps.vars.outputs.platforms }} + SBOM/provenance)
+        id: push
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
-          context: ./backend
-          platforms: linux/amd64,linux/arm64
+          context: ${{ matrix.context }}
+          platforms: ${{ steps.vars.outputs.platforms }}
           push: true
-          tags: ${{ steps.meta_backend.outputs.tags }}
-          labels: ${{ steps.meta_backend.outputs.labels }}
-          build-args: APP_GIT_SHA=${{ steps.vars.outputs.sha }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: ${{ steps.vars.outputs.build_arg }}
           sbom: true
           provenance: mode=max
-          cache-from: type=gha,scope=backend
-          cache-to: type=gha,mode=max,scope=backend
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
-      - name: Build & Push Web (multi-arch + SBOM/provenance)
-        id: push_web
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
-        with:
-          context: ./frontend
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta_web.outputs.tags }}
-          labels: ${{ steps.meta_web.outputs.labels }}
-          build-args: NEXT_PUBLIC_API_ORIGIN=http://localhost:8000
-          sbom: true
-          provenance: mode=max
-          cache-from: type=gha,scope=web
-          cache-to: type=gha,mode=max,scope=web
-
-      - name: Attest Backend Image Provenance
+      - name: Attest Image Provenance
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
-          subject-name: ghcr.io/${{ steps.vars.outputs.owner }}/se2026-t07-backend
-          subject-digest: ${{ steps.push_backend.outputs.digest }}
-          push-to-registry: true
-
-      - name: Attest Web Image Provenance
-        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
-        with:
-          subject-name: ghcr.io/${{ steps.vars.outputs.owner }}/se2026-t07-web
-          subject-digest: ${{ steps.push_web.outputs.digest }}
+          subject-name: ghcr.io/${{ steps.vars.outputs.owner }}/${{ matrix.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
 
   github-release:
