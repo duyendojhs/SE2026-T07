@@ -62,3 +62,58 @@ test("the result of changing the last scope is on screen", async ({ page }) => {
   await expect(page.getByRole("checkbox", { name: /Pulse/ })).toBeFocused();
   expect(fixture.unexpectedRequests).toEqual([]);
 });
+
+test("a failed refresh keeps the saved state and offers Retry", async ({
+  page,
+}) => {
+  const fixture = await installApiFixture(page);
+  const cors = {
+    "access-control-allow-credentials": "true",
+    "access-control-allow-origin": APP_ORIGIN,
+  };
+  let loads = 0;
+  let posts = 0;
+  await page.route(`${API_ORIGIN}/api/v1/tenants/acme/me/consents`, (route) => {
+    loads += 1;
+    if (loads === 2) {
+      return route.fulfill({
+        status: 500,
+        headers: cors,
+        json: { detail: "down" },
+      });
+    }
+    return route.fulfill({
+      headers: cors,
+      json: granting(...(loads === 1 ? ["ai_signal"] : [])).body,
+    });
+  });
+  await page.route(
+    `${API_ORIGIN}/api/v1/tenants/acme/me/consents/ai_signal/withdraw`,
+    (route) => {
+      posts += 1;
+      return route.fulfill({
+        headers: cors,
+        json: { changed: true, rules_error: "boom" },
+      });
+    },
+  );
+  await page.goto("/settings/consents");
+
+  const box = page.getByRole("checkbox", { name: /AI signal/ });
+  await box.click();
+
+  const result = page.getByTestId("result-ai_signal");
+  const retry = page.getByRole("button", { name: "Retry" });
+  await expect(retry).toBeVisible();
+  await expect(box).not.toBeChecked();
+  await expect(result).toContainText("Rules could not be rerun");
+  await expect(result).toBeInViewport({ ratio: 1 });
+  expect(posts).toBe(1);
+
+  await retry.click();
+  await expect(retry).toBeHidden();
+  await expect(box).toBeFocused();
+  await expect(result).toContainText("Rules could not be rerun");
+  expect([loads, posts]).toEqual([3, 1]);
+  expect(fixture.unexpectedRequests).toEqual([]);
+});
