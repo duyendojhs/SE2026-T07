@@ -51,33 +51,40 @@ jobs:
             --tests-dir=tests \
             --runner="pytest tests/test_fixtures_privacy.py tests/test_privacy_retention.py tests/test_audit.py -x -q"
           mut_rc=$?
-          set -e
+          set -eo pipefail
           mutmut results > /tmp/mutmut-report.txt 2>&1 || true
           cat /tmp/mutmut-report.txt
           echo "mutmut exit code: $mut_rc" >> /tmp/mutmut-report.txt
-          python3 - <<'PY' | tee -a /tmp/mutmut-report.txt
+          python3 - <<'PY'
           import pathlib, sqlite3, sys
 
           MIN_KILL_RATE = 70.0
+          report = pathlib.Path("/tmp/mutmut-report.txt")
+
+          def emit(msg: str) -> None:
+              print(msg)
+              with report.open("a", encoding="utf-8") as fh:
+                  fh.write(msg + "\n")
+
           cache = pathlib.Path(".mutmut-cache")
           if not cache.exists():
-              print("ERROR: .mutmut-cache not found; mutmut did not execute.")
+              emit("ERROR: .mutmut-cache not found; mutmut did not execute.")
               sys.exit(1)
 
           with sqlite3.connect(cache) as conn:
               rows = conn.execute("SELECT status, COUNT(*) FROM Mutant GROUP BY status").fetchall()
           counts = dict(rows)
           killed = counts.get("ok_killed", 0)
-          survived = counts.get("bad_survived", 0)
+          survived = counts.get("bad_survived", 0) + counts.get("bad_timeout", 0)
           scored = killed + survived
-          print(f"Mutation counts: {counts}")
+          emit(f"Mutation counts: {counts}")
           if scored == 0:
-              print("ERROR: 0 scored mutants executed.")
+              emit("ERROR: 0 scored mutants executed.")
               sys.exit(1)
           kill_rate = (killed / scored) * 100.0
-          print(f"Mutation kill rate: {kill_rate:.1f}% ({killed}/{scored}), floor={MIN_KILL_RATE:.1f}%")
+          emit(f"Mutation kill rate: {kill_rate:.1f}% ({killed}/{scored}), floor={MIN_KILL_RATE:.1f}%")
           if kill_rate < MIN_KILL_RATE:
-              print(f"ERROR: kill rate {kill_rate:.1f}% is below floor {MIN_KILL_RATE:.1f}%.")
+              emit(f"ERROR: kill rate {kill_rate:.1f}% is below floor {MIN_KILL_RATE:.1f}%.")
               sys.exit(1)
           PY
 
