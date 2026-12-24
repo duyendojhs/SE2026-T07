@@ -85,10 +85,18 @@ function ContributionMapContent({ slug }: { slug: string }): React.JSX.Element {
     <div className="space-y-6">
       <Panel>
         {data.members.length === 0 ? (
-          <p ref={emptyStateRef} tabIndex={-1} className="muted">
-            No members have opted in to the contribution map yet. Each member
-            enables it under Consents.
-          </p>
+          <div>
+            <p ref={emptyStateRef} tabIndex={-1} className="muted">
+              No members have opted in to the contribution map yet. Each member
+              enables it under Consents.
+            </p>
+            <a
+              href="/settings/consents"
+              className="mt-3 inline-block font-semibold underline"
+            >
+              Open consent settings
+            </a>
+          </div>
         ) : (
           <div>
             {data.members.length < 6 ? (

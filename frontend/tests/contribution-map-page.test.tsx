@@ -117,6 +117,9 @@ describe("contribution map page", () => {
       ).toBeVisible(),
     );
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Open consent settings" }),
+    ).toHaveAttribute("href", "/settings/consents");
     expect(screen.queryByText("Weak signal")).not.toBeInTheDocument();
   });
 
