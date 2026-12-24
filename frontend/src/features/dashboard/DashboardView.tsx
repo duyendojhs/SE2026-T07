@@ -13,8 +13,8 @@ import type {
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
 import {
+  findingSubject,
   formatKpiValue,
-  formatNumber,
   isWeakSignal,
   metaBoolean,
   metaNumber,
@@ -28,6 +28,41 @@ const KPI_ORDER: Array<{ key: keyof DashboardPayload["kpis"]; label: string }> =
     { key: "milestone_completion", label: "Milestone completion" },
     { key: "review_concentration_hhi", label: "Review concentration (HHI)" },
   ];
+
+const timestamp = (value: string): string =>
+  new Intl.DateTimeFormat("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "UTC",
+    timeZoneName: "short",
+  }).format(new Date(value));
+
+// What the backend computes: app/metrics/service.py and snapshot.py.
+function kpiHelp(metric: MetricKpi): string | null {
+  switch (metric.key) {
+    case "prs_awaiting_review":
+      return "Open, non-draft pull requests that no person has reviewed yet. n counts all pull requests on record.";
+    case "stale_issue_count": {
+      const days = metaNumber(metric, "stale_after_days");
+      const span =
+        days === null
+          ? "no recent comment"
+          : `no comment for ${days} days or more`;
+      return `Open issues with ${span}, counting from when they were opened. n counts all issues on record.`;
+    }
+    case "milestone_completion": {
+      const name = metaString(metric, "milestone");
+      return `Closed issues out of all issues in ${name ? `the milestone ${name}` : "the milestone"}. n counts the issues in it.`;
+    }
+    case "review_concentration_hhi":
+      return "1 means one person did every review; the lower the value, the more evenly reviews are shared. n counts reviews by people.";
+    default:
+      return null;
+  }
+}
 
 function WeakSignalBadge({ metric }: { metric: MetricKpi }): React.JSX.Element {
   return (
@@ -75,12 +110,16 @@ function KpiCard({
       ) : (
         <p className="muted mt-2 text-xs">n = {metric.n}</p>
       )}
+      <p className="muted mt-2 text-xs [overflow-wrap:anywhere]">
+        {kpiHelp(metric)}
+      </p>
     </Panel>
   );
 }
 
 function FindingRow({ finding }: { finding: Finding }): React.JSX.Element {
   const action = finding.action?.trim();
+  const subject = findingSubject(finding.evidence);
   return (
     <li className="border-t border-[var(--border)] py-3 first:border-t-0">
       <Link
@@ -91,6 +130,11 @@ function FindingRow({ finding }: { finding: Finding }): React.JSX.Element {
         <span className={`block ${action ? "text-sm" : "font-semibold"}`}>
           {finding.title}
         </span>
+        {subject ? (
+          <span className="block text-sm [overflow-wrap:anywhere]">
+            {subject}
+          </span>
+        ) : null}
       </Link>
       {!action ? (
         <p className="muted mt-1 text-sm">No recommended action available.</p>
@@ -348,17 +392,6 @@ function RepositorySyncStatus({
     }
   }
 
-  const timestamp = (value: string): string =>
-    new Intl.DateTimeFormat("en-US", {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-      timeZone: "UTC",
-      timeZoneName: "short",
-    }).format(new Date(value));
-
   const failure = error ? (
     <div className="mt-3">
       <p role="alert" className="break-words [overflow-wrap:anywhere]">
@@ -556,13 +589,18 @@ function DashboardContent({
                       "No milestones found; showing weekly throughput instead."}
                   </p>
                   {data.milestone_fallback ? (
-                    <p className="mt-2 text-sm">
-                      Throughput:{" "}
-                      <strong>
-                        {formatKpiValue(data.milestone_fallback.metric)}{" "}
-                        {data.milestone_fallback.metric.unit}
-                      </strong>
-                    </p>
+                    <>
+                      <p className="mt-2 text-sm">
+                        Throughput:{" "}
+                        <strong>
+                          {formatKpiValue(data.milestone_fallback.metric)}{" "}
+                          {data.milestone_fallback.metric.unit}
+                        </strong>
+                      </p>
+                      <p className="muted mt-2 text-xs">
+                        Pull requests merged in the last 7 days.
+                      </p>
+                    </>
                   ) : null}
                 </Panel>
               </div>
@@ -597,8 +635,7 @@ function DashboardContent({
           </ul>
         )}
         <p className="muted mt-4 text-sm">
-          As of {data.as_of}. KPIs are team-level only; sample size is{" "}
-          {formatNumber(milestoneKpi.n)} for the milestone view.
+          As of {timestamp(data.as_of)}. KPIs are team-level only.
         </p>
       </Panel>
     </div>

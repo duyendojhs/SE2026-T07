@@ -808,3 +808,69 @@ describe("overview for new teams", () => {
     ).toHaveAttribute("href", "/install");
   });
 });
+
+describe("overview explanations", () => {
+  async function renderOverview(payload: DashboardShape): Promise<void> {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/dashboard": () => ({ body: payload }),
+      "GET /api/v1/tenants/acme/repos": () => ({ body: repositories }),
+    });
+    render(<HomePage />);
+    await screen.findByTestId("kpi-prs_awaiting_review");
+  }
+  const card = (key: string) =>
+    screen.getByTestId(`kpi-${key}`).parentElement as HTMLElement;
+
+  it("says what each KPI and its n count", async () => {
+    const payload = dashboardPayload();
+    payload.kpis.stale_issue_count = kpi("stale_issue_count", 2, "issues", 9, {
+      meta: { stale_after_days: 14 },
+    });
+    await renderOverview(payload);
+
+    expect(card("prs_awaiting_review")).toHaveTextContent(
+      "Open, non-draft pull requests that no person has reviewed yet. n counts all pull requests on record.",
+    );
+    expect(card("stale_issue_count")).toHaveTextContent(
+      "Open issues with no comment for 14 days or more, counting from when they were opened. n counts all issues on record.",
+    );
+    expect(card("milestone_completion")).toHaveTextContent(
+      "Closed issues out of all issues in the milestone Sprint 1. n counts the issues in it.",
+    );
+    expect(card("review_concentration_hhi")).toHaveTextContent(
+      "1 means one person did every review; the lower the value, the more evenly reviews are shared. n counts reviews by people.",
+    );
+  });
+
+  it("does not name a stale limit the API did not send", async () => {
+    await renderOverview(dashboardPayload());
+    expect(card("stale_issue_count")).toHaveTextContent(
+      "Open issues with no recent comment",
+    );
+    expect(card("stale_issue_count")).not.toHaveTextContent(/\d+ days/);
+  });
+
+  it("shows the As of time like Last synced, without a sample size", async () => {
+    await renderOverview(dashboardPayload());
+    expect(
+      screen.getByText(
+        "As of Dec 10, 2026, 12:00 PM UTC. KPIs are team-level only.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/sample size is/)).not.toBeInTheDocument();
+  });
+
+  it("names the module or pull request of a finding and no other evidence", async () => {
+    const payload = dashboardPayload();
+    payload.top_findings[0].evidence = {
+      module: "backend/app/api",
+      pr_number: 12,
+      login: "someone",
+    };
+    await renderOverview(payload);
+    const link = screen.getByRole("link", { name: /Stale open pull requests/ });
+    expect(link).toHaveTextContent("Module: backend/app/api · PR #12");
+    expect(link).not.toHaveTextContent("someone");
+  });
+});
