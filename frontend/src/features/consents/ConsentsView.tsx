@@ -70,7 +70,8 @@ const CONFIRMATIONS: Record<
   },
 };
 
-type Result = { text: string; failed?: boolean };
+// `granted` marks a message that only holds while the scope is granted.
+type Result = { text: string; failed?: boolean; granted?: boolean };
 
 const INGESTION_PURGE: Record<string, Result> = {
   scheduled: {
@@ -228,6 +229,17 @@ function ConsentsContent({
     apiGet<ConsentsPayload>(`/api/v1/tenants/${slug}/me/consents`)
       .then((payload) => {
         if (!active) return;
+        const ended = payload.scopes
+          .filter((state) => !state.granted)
+          .map((state) => state.scope);
+        // The ingestion purge withdraws other scopes: drop their grant messages.
+        setResults((all) =>
+          Object.fromEntries(
+            Object.entries(all).filter(
+              ([scope, result]) => !(result.granted && ended.includes(scope)),
+            ),
+          ),
+        );
         setScopes(payload.scopes);
         setError(null);
       })
@@ -266,6 +278,7 @@ function ConsentsContent({
       });
       report(scope, {
         text: "Consent granted. You can withdraw it at any time; every change is audited.",
+        granted: true,
       });
       reload();
     } catch (reason) {

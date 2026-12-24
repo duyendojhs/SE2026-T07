@@ -253,4 +253,37 @@ describe("consents page", () => {
     await withdrawWith("ai_signal", reply);
     expect(result("ai_signal")).toHaveTextContent(text);
   });
+
+  it("drops a grant message once a reload shows that consent withdrawn", async () => {
+    const granted: Record<string, boolean> = { ingestion: true };
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/me/consents": () => ({ body: state(granted) }),
+      "POST /api/v1/tenants/acme/me/consents": () => {
+        granted.pulse = true;
+        return { body: { scope: "pulse", granted: true } };
+      },
+      "POST /api/v1/tenants/acme/me/consents/ingestion/withdraw": () => {
+        granted.ingestion = false;
+        granted.pulse = false;
+        return { body: { purge: "completed" } };
+      },
+    });
+    const user = userEvent.setup();
+    render(<ConsentsPage />);
+    const pulse = await screen.findByRole("checkbox", { name: /Pulse survey/ });
+    await user.click(pulse);
+    await waitFor(() => expect(pulse).toBeChecked());
+    expect(result("pulse")).toHaveTextContent("Consent granted");
+
+    await user.click(
+      screen.getByRole("button", { name: "Withdraw ingestion" }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Confirm withdrawal" }),
+    );
+    await waitFor(() => expect(pulse).not.toBeChecked());
+    expect(result("pulse")).toBeEmptyDOMElement();
+    expect(result("ingestion")).toHaveTextContent("deleted or anonymized");
+  });
 });
