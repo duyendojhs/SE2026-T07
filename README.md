@@ -122,11 +122,11 @@ docker compose up -d --build
 docker compose ps   # backend/web should turn healthy
 ```
 
-The web image reads the backend origin at runtime from `API_ORIGIN` (falling back
-to `NEXT_PUBLIC_API_ORIGIN`, then `http://localhost:8000` in local dev) and
-renders it into `<meta name="gpc-api-origin">`. Set `API_ORIGIN` in `.env` (or
-the shell) if the API is served from another origin, and keep `CORS_ORIGINS` in
-sync with the web origin.
+Online production (`compose.coolify.yml`) injects runtime `API_ORIGIN` into
+`<meta name="gpc-api-origin">`. Local `compose.yml` passes
+`NEXT_PUBLIC_API_ORIGIN` as a build arg (default `http://localhost:8000`). Set
+`NEXT_PUBLIC_API_ORIGIN` in `.env` before rebuilding locally if the API runs on
+another origin, and keep `CORS_ORIGINS` in sync with the web origin.
 
 | Service | URL |
 |---|---|

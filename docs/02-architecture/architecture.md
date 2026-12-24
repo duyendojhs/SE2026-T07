@@ -76,7 +76,7 @@ by offline tests.
 | AI narration + fallback | Present - facts, prompt, validator, Mock/OpenAI/Gemini adapters, daily budget, 20-case eval; template default with LLM off, OpenRouter free-model eval passed 20/20; FR-21 Q&A uses fixed metric/findings lookups, safe facts, citations, and refusal | Keep eval report current; preserve the unverified S3–S4a gate caveat for Stretch FR-21 | `backend/app/ai/`, `backend/app/api/qa.py` |
 | Workspace frontend | Present — `/`, `/progress`, `/findings`, `/findings/[id]`, `/contribution-map`, `/weekly-summary`, `/settings/consents`, `/transparency`, `/privacy`, `/login`, `/install`, `/not-authorized`; offline tests | Browser/Docker runtime acceptance | `frontend/src/`, `frontend/tests/` |
 | ARQ worker service in compose | Present | Keep retry/backoff coverage | `compose.yml`, `backend/app/worker.py` |
-| Web service in compose | Present — runtime `API_ORIGIN` (`NEXT_PUBLIC_API_ORIGIN` fallback), Dockerfile | Runtime acceptance | `compose.yml`, `frontend/` |
+| Web service in compose | Present — runtime `API_ORIGIN` in `compose.coolify.yml`, build-arg `NEXT_PUBLIC_API_ORIGIN` in local `compose.yml` | Runtime acceptance | `compose.yml`, `compose.coolify.yml`, `frontend/` |
 
 ## 4. Components and responsibilities
 
@@ -195,12 +195,14 @@ Frontend checks include lint, typecheck, formatting, offline Vitest tests and
 production build after lockfile installation. Tooling uses Tailwind 3/PostCSS,
 Lucide, Prettier, Vitest 4 with Vite 6 (Node 20 and existing Node typings
 compatibility), jsdom and Testing Library. Next.js and eslint-config-next remain
-exactly 16.4.5. The web image reads `API_ORIGIN` at runtime (falling back to
-`NEXT_PUBLIC_API_ORIGIN`, then same-origin) and renders it into
-`<meta name="gpc-api-origin">`; keep `CORS_ORIGINS` aligned with the web origin.
-Local component tests do not prove native browser focus or responsive behavior;
-final browser/Docker runtime acceptance remains a manual step. Local checks and
-GitHub Actions are separate evidence; CI runs on main pushes and pull requests.
+exactly 16.4.5. The web image prefers runtime `API_ORIGIN` (rendered into
+`<meta name="gpc-api-origin">` and injected by `compose.coolify.yml`), falling
+back to `NEXT_PUBLIC_API_ORIGIN` (build arg in local `compose.yml`), then
+`NEXT_PUBLIC_FINDINGS_API_ORIGIN`, then `http://localhost:8000`; keep
+`CORS_ORIGINS` aligned with the web origin. Local component tests do not prove
+native browser focus or responsive behavior; final browser/Docker runtime
+acceptance remains a manual step. Local checks and GitHub Actions are separate
+evidence; CI runs on main pushes and pull requests.
 
 ## 8. Known deviations: design vs repo
 
