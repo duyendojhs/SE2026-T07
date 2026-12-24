@@ -90,7 +90,10 @@ describe("contribution map page", () => {
     expect(
       screen.getByRole("heading", { name: "Commit counts are hidden" }),
     ).toBeVisible();
-    expect(screen.getByText(/commits_without_author_login/)).toBeVisible();
+    expect(
+      screen.getByText(/Some stored commits have no recorded author/),
+    ).toBeVisible();
+    expect(screen.queryByText(/commits_without_author_login/)).toBeNull();
     expect(screen.getByText("Participating members shown: 1")).toBeVisible();
   });
 
@@ -114,6 +117,9 @@ describe("contribution map page", () => {
       ).toBeVisible(),
     );
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Open consent settings" }),
+    ).toHaveAttribute("href", "/settings/consents");
     expect(screen.queryByText("Weak signal")).not.toBeInTheDocument();
   });
 
@@ -449,5 +455,85 @@ describe("contribution map page", () => {
     const reasonText = screen.getByText(new RegExp(longReason));
     expect(reasonText).toHaveClass("break-words");
     expect(reasonText).toHaveClass("[overflow-wrap:anywhere]");
+  });
+
+  it("keeps the member column in place while the table scrolls", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/contribution-map": () => ({
+        body: {
+          members: [
+            {
+              login: "an-nguyen",
+              prs_opened: 1,
+              reviews: 2,
+              issues_closed: 3,
+              commits: 4,
+            },
+          ],
+          commits_reliable: true,
+          commits_unreliable_reasons: [],
+        },
+      }),
+    });
+    render(<ContributionMapPage />);
+
+    const rowHeader = await screen.findByRole("rowheader", {
+      name: "an-nguyen",
+    });
+    for (const cell of [
+      screen.getByRole("columnheader", { name: "Member" }),
+      rowHeader,
+    ]) {
+      expect(cell).toHaveClass("sticky", "left-0", "bg-[var(--surface)]");
+    }
+    expect(screen.getByText("an-nguyen")).toHaveClass("w-max");
+  });
+
+  it.each([
+    [
+      [
+        "commits_without_author_login",
+        "squash_merge_sha_not_in_stored_commits",
+      ],
+      [
+        "Some stored commits have no recorded author, so they cannot be credited to a member.",
+        "The merge commits of some merged pull requests are missing from the stored data, so commit counts would be incomplete.",
+      ],
+    ],
+    [
+      ["a_new_reason", "another_new_reason"],
+      ["a_new_reason", "another_new_reason"],
+    ],
+  ])("lists one sentence per reason for %j", async (reasons, sentences) => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/contribution-map": () => ({
+        body: {
+          members: [],
+          commits_reliable: false,
+          commits_unreliable_reasons: reasons,
+        },
+      }),
+    });
+    render(<ContributionMapPage />);
+
+    const items = await screen.findAllByRole("listitem");
+    expect(items.map((item) => item.textContent)).toEqual(sentences);
+  });
+
+  it("says the reason is unknown when none is sent", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/contribution-map": () => ({
+        body: {
+          members: [],
+          commits_reliable: false,
+          commits_unreliable_reasons: [],
+        },
+      }),
+    });
+    render(<ContributionMapPage />);
+    expect(await screen.findByText("Reason: unknown.")).toBeVisible();
   });
 });

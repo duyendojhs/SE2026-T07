@@ -379,6 +379,9 @@ describe("collaboration graph page", () => {
     expect(
       await screen.findByText(/No collaboration graph data is available yet/i),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Open consent settings" }),
+    ).toHaveAttribute("href", "/settings/consents");
     unmount();
 
     // Partial failure: graph loads, readiness fails -> graph remains visible + retry button.
@@ -852,5 +855,179 @@ describe("collaboration graph page", () => {
     expect(
       screen.getByRole("group", { name: "Graph legend" }),
     ).toBeInTheDocument();
+  });
+
+  it("pins the selection details to the viewport and keeps the pressed node clear of them", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/collaboration-graph": () => ({
+        body: fullFourMemberGraph(),
+      }),
+      "GET /api/v1/tenants/acme/readiness-map": () => ({
+        body: fullReadiness(),
+      }),
+    });
+    const user = userEvent.setup();
+    render(<CollaborationGraphPage />);
+    const alice = await screen.findByRole("button", { name: "alice" });
+    const rect = (top: number) => ({ top, bottom: top + 40 }) as DOMRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        return rect(this.getAttribute("role") === "status" ? 500 : 600);
+      },
+    );
+    const scrollIntoView = vi.fn();
+    alice.scrollIntoView = scrollIntoView;
+
+    await user.click(alice);
+    const details = screen.getByRole("region", { name: "Selection details" });
+    expect(details).toHaveAttribute("tabindex", "0");
+    expect(screen.getByRole("status")).toHaveClass("sticky", "bottom-0");
+    expect(document.documentElement.style.scrollPaddingBottom).not.toBe("");
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+
+    await user.click(screen.getByRole("button", { name: "Clear selection" }));
+    expect(screen.getByRole("status")).not.toHaveClass("sticky");
+    expect(document.documentElement.style.scrollPaddingBottom).toBe("");
+  });
+
+  it("updates the scroll padding when the panel changes size", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/collaboration-graph": () => ({
+        body: fullFourMemberGraph(),
+      }),
+      "GET /api/v1/tenants/acme/readiness-map": () => ({
+        body: fullReadiness(),
+      }),
+    });
+    let height = 156;
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(
+      () => height,
+    );
+    const observed = new Map<Element, () => void>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly callback: () => void) {}
+        observe(element: Element) {
+          observed.set(element, this.callback);
+        }
+        disconnect() {
+          observed.clear();
+        }
+      },
+    );
+    const user = userEvent.setup();
+    render(<CollaborationGraphPage />);
+    await user.click(await screen.findByRole("button", { name: "alice" }));
+
+    const root = document.documentElement;
+    expect(root.style.scrollPaddingBottom).toBe("164px");
+    height = 338;
+    act(() => observed.get(screen.getByRole("status"))?.());
+    expect(root.style.scrollPaddingBottom).toBe("346px");
+
+    // Window resize is the fallback where ResizeObserver does not exist.
+    height = 200;
+    act(() => void window.dispatchEvent(new Event("resize")));
+    expect(root.style.scrollPaddingBottom).toBe("208px");
+
+    await user.click(screen.getByRole("button", { name: "Clear selection" }));
+    expect(observed.size).toBe(0);
+    act(() => void window.dispatchEvent(new Event("resize")));
+    expect(root.style.scrollPaddingBottom).toBe("");
+  });
+
+  it("says who reviewed whom in the legend, table, cards, details and edge titles", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/collaboration-graph": () => ({
+        body: fullFourMemberGraph(),
+      }),
+      "GET /api/v1/tenants/acme/readiness-map": () => ({
+        body: fullReadiness(),
+      }),
+    });
+    const user = userEvent.setup();
+    render(<CollaborationGraphPage />);
+    await user.click(await screen.findByRole("button", { name: "alice" }));
+
+    const details = screen.getByRole("region", { name: "Selection details" });
+    expect(details).toHaveTextContent("bob reviewed alice (3 reviews)");
+    expect(details).toHaveTextContent("alice reviewed dave (1 review)");
+    expect(details).toHaveTextContent(
+      "Authored in module: alice → backend (5 file changes)",
+    );
+    expect(details).not.toHaveTextContent("bob → alice");
+
+    const legend = screen.getByRole("group", { name: "Graph legend" });
+    expect(legend).toHaveTextContent("Review (reviewer → PR author)");
+    const table = screen.getByRole("table", {
+      name: /Accessible list of collaboration graph relationships/i,
+    });
+    expect(
+      within(table).getAllByText("Review (reviewer → PR author)"),
+    ).toHaveLength(2);
+    const cards = document.querySelector("ul.sm\\:hidden");
+    expect(cards).toHaveTextContent("bob reviewed alice (3 reviews)");
+    const titles = Array.from(
+      document.querySelectorAll('svg g[aria-hidden="true"] title'),
+      (node) => node.textContent,
+    );
+    expect(titles).toContain("bob reviewed alice (3 reviews)");
+  });
+
+  it("keeps focus after Retry, Retry readiness and Clear selection", async () => {
+    let graphCalls = 0;
+    let readinessCalls = 0;
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/collaboration-graph": () => {
+        graphCalls += 1;
+        return graphCalls < 3
+          ? { status: 500, body: { detail: "graph boom" } }
+          : { body: fullFourMemberGraph() };
+      },
+      "GET /api/v1/tenants/acme/readiness-map": () => {
+        readinessCalls += 1;
+        return readinessCalls < 5
+          ? { status: 500, body: { detail: "readiness boom" } }
+          : { body: fullReadiness() };
+      },
+    });
+    const user = userEvent.setup();
+    render(<CollaborationGraphPage />);
+    const retry = () => screen.findByRole("button", { name: "Retry" });
+    await retry();
+    expect(document.body).toHaveFocus();
+
+    await user.click(await retry());
+    await waitFor(async () => expect(await retry()).toHaveFocus());
+
+    await user.click(await retry());
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: "Network view" }),
+      ).toHaveFocus(),
+    );
+
+    const retryReadiness = () =>
+      screen.findByRole("button", { name: "Retry readiness" });
+    await user.click(await retryReadiness());
+    await waitFor(async () => expect(await retryReadiness()).toHaveFocus());
+
+    await user.click(await retryReadiness());
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: "Module readiness" }),
+      ).toHaveFocus(),
+    );
+
+    const alice = screen.getByRole("button", { name: "alice" });
+    await user.click(alice);
+    await user.click(screen.getByRole("button", { name: "Clear selection" }));
+    expect(alice).toHaveFocus();
+    expect(alice).toHaveAttribute("aria-pressed", "false");
   });
 });

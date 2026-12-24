@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useApi } from "@/shared/api/useApi";
 import type {
   CollaborationGraphPayload,
@@ -13,7 +13,9 @@ import { CollaborationGraphSvg } from "./CollaborationGraphSvg";
 import {
   edgeCountText,
   edgeKindLabel,
+  edgeSummaryText,
   isSingleTouchModule,
+  REVIEW_KIND_LABEL,
   summarizeCollaborationGraph,
   type CollaborationSummary,
 } from "./model";
@@ -119,6 +121,65 @@ function CollaborationGraphContent({
     `/api/v1/tenants/${slug}/readiness-map`,
   );
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const detailsRef = useRef<HTMLDivElement>(null);
+  const pendingFocusRef = useRef<"graph" | "readiness" | null>(null);
+  const graphRetryRef = useRef<HTMLButtonElement>(null);
+  const readinessRetryRef = useRef<HTMLButtonElement>(null);
+  const networkHeadingRef = useRef<HTMLHeadingElement>(null);
+  const readinessHeadingRef = useRef<HTMLHeadingElement>(null);
+  const emptyStateRef = useRef<HTMLParagraphElement>(null);
+
+  // A retry button disappears while loading; put focus back when it ends.
+  useEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending || graphApi.loading) return;
+    if (pending === "readiness" && readinessApi.loading) return;
+    pendingFocusRef.current = null;
+    // Do not pull focus back if the user moved on while it was loading.
+    if (document.activeElement !== document.body) return;
+    const loaded = networkHeadingRef.current ?? emptyStateRef.current;
+    const target =
+      pending === "graph"
+        ? (graphRetryRef.current ?? loaded)
+        : (readinessRetryRef.current ?? readinessHeadingRef.current ?? loaded);
+    target?.focus();
+  }, [graphApi.loading, readinessApi.loading]);
+
+  const retryReadiness = (): void => {
+    pendingFocusRef.current = "readiness";
+    readinessApi.reload();
+  };
+
+  // The details stick to the bottom of the viewport, so keep focus above them.
+  useLayoutEffect(() => {
+    const panel = detailsRef.current;
+    if (!selectedNodeId || !panel) return;
+    const root = document.documentElement;
+    // The panel height follows the viewport and text wrapping, so keep measuring.
+    const updatePadding = (): void => {
+      root.style.scrollPaddingBottom = `${panel.offsetHeight + 8}px`;
+    };
+    updatePadding();
+    window.addEventListener("resize", updatePadding);
+    const observer =
+      typeof ResizeObserver === "function"
+        ? new ResizeObserver(updatePadding)
+        : null;
+    observer?.observe(panel);
+    const active = document.activeElement;
+    if (
+      active &&
+      !panel.contains(active) &&
+      active.getBoundingClientRect().bottom > panel.getBoundingClientRect().top
+    ) {
+      active.scrollIntoView?.({ block: "nearest" });
+    }
+    return () => {
+      window.removeEventListener("resize", updatePadding);
+      observer?.disconnect();
+      root.style.scrollPaddingBottom = "";
+    };
+  }, [selectedNodeId]);
 
   if (graphApi.loading) {
     return <p role="status">Loading collaboration graph…</p>;
@@ -129,8 +190,10 @@ function CollaborationGraphContent({
       <Panel>
         <p role="alert">{graphApi.error}</p>
         <button
+          ref={graphRetryRef}
           type="button"
           onClick={() => {
+            pendingFocusRef.current = "graph";
             graphApi.reload();
             readinessApi.reload();
           }}
@@ -172,11 +235,17 @@ function CollaborationGraphContent({
     return (
       <div className="space-y-6">
         <Panel>
-          <p className="muted">
+          <p ref={emptyStateRef} tabIndex={-1} className="muted">
             No collaboration graph data is available yet. Members appear after
             they opt in to contribution-map consent and repository metadata is
             synced.
           </p>
+          <a
+            href="/settings/consents"
+            className="mt-3 inline-block font-semibold underline"
+          >
+            Open consent settings
+          </a>
         </Panel>
         {readinessApi.error && (
           <Panel>
@@ -184,8 +253,9 @@ function CollaborationGraphContent({
               Module readiness unavailable: {readinessApi.error}
             </p>
             <button
+              ref={readinessRetryRef}
               type="button"
-              onClick={readinessApi.reload}
+              onClick={retryReadiness}
               className="mt-3 rounded border border-[var(--border)] px-3 py-1.5 text-sm"
             >
               Retry readiness
@@ -215,8 +285,9 @@ function CollaborationGraphContent({
               Single-touch highlighting is unavailable until readiness loads.
             </p>
             <button
+              ref={readinessRetryRef}
               type="button"
-              onClick={readinessApi.reload}
+              onClick={retryReadiness}
               className="rounded border border-[var(--border)] px-3 py-1.5 text-sm"
             >
               Retry readiness
@@ -252,7 +323,13 @@ function CollaborationGraphContent({
       <Panel>
         <div className="space-y-4">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-lg font-semibold">Network view</h2>
+            <h2
+              ref={networkHeadingRef}
+              tabIndex={-1}
+              className="text-lg font-semibold"
+            >
+              Network view
+            </h2>
             <span className="muted text-xs">
               {summary.visibleMemberCount} visible consented{" "}
               {summary.visibleMemberCount === 1 ? "member" : "members"} ·{" "}
@@ -311,7 +388,15 @@ function CollaborationGraphContent({
               {activeSelectedId && (
                 <button
                   type="button"
-                  onClick={() => setSelectedNodeId(null)}
+                  onClick={(event) => {
+                    // This button unmounts, so hand focus to the node's button.
+                    event.currentTarget.parentElement
+                      ?.querySelector<HTMLButtonElement>(
+                        '[aria-pressed="true"]',
+                      )
+                      ?.focus();
+                    setSelectedNodeId(null);
+                  }}
                   className="rounded border border-[var(--border)] px-3 py-1.5 text-xs"
                 >
                   Clear selection
@@ -320,9 +405,19 @@ function CollaborationGraphContent({
             </div>
           </div>
 
-          <div role="status" aria-live="polite">
+          <div
+            ref={detailsRef}
+            role="status"
+            aria-live="polite"
+            className={selectedNode ? "sticky bottom-0 z-10" : undefined}
+          >
             {selectedNode ? (
-              <div className="rounded-lg border border-[var(--border)] bg-[var(--primary-soft)] p-4 text-sm">
+              <div
+                role="region"
+                aria-label="Selection details"
+                tabIndex={0}
+                className="max-h-[40vh] overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--primary-soft)] p-4 text-sm shadow-lg focus-visible:outline-offset-[-3px]"
+              >
                 <p className="flex flex-wrap items-center gap-2 break-words font-semibold">
                   <span>
                     {selectedNode.kind === "module" ? "Module" : "Member"}:{" "}
@@ -346,12 +441,17 @@ function CollaborationGraphContent({
                         key={`${edge.kind}:${edge.source}->${edge.target}`}
                         className="break-words"
                       >
-                        <span className="font-medium">
-                          {edgeKindLabel(edge.kind)}:
-                        </span>{" "}
-                        {resolveNodeLabel(nodesById, edge.source)} →{" "}
-                        {resolveNodeLabel(nodesById, edge.target)} (
-                        {edgeCountText(edge.kind, edge.count)})
+                        {edge.kind !== "review" && (
+                          <span className="font-medium">
+                            {edgeKindLabel(edge.kind)}:{" "}
+                          </span>
+                        )}
+                        {edgeSummaryText(
+                          edge.kind,
+                          resolveNodeLabel(nodesById, edge.source),
+                          resolveNodeLabel(nodesById, edge.target),
+                          edge.count,
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -385,13 +485,26 @@ function CollaborationGraphContent({
                   className="rounded-lg border border-[var(--border)] p-3"
                 >
                   <p className="font-medium">{edgeKindLabel(edge.kind)}</p>
-                  <p className="mt-0.5 break-words text-[var(--foreground)]">
-                    {resolveNodeLabel(nodesById, edge.source)} →{" "}
-                    {resolveNodeLabel(nodesById, edge.target)}
-                  </p>
-                  <p className="muted mt-0.5 text-xs">
-                    {edgeCountText(edge.kind, edge.count)}
-                  </p>
+                  {edge.kind === "review" ? (
+                    <p className="mt-0.5 break-words text-[var(--foreground)]">
+                      {edgeSummaryText(
+                        edge.kind,
+                        resolveNodeLabel(nodesById, edge.source),
+                        resolveNodeLabel(nodesById, edge.target),
+                        edge.count,
+                      )}
+                    </p>
+                  ) : (
+                    <>
+                      <p className="mt-0.5 break-words text-[var(--foreground)]">
+                        {resolveNodeLabel(nodesById, edge.source)} →{" "}
+                        {resolveNodeLabel(nodesById, edge.target)}
+                      </p>
+                      <p className="muted mt-0.5 text-xs">
+                        {edgeCountText(edge.kind, edge.count)}
+                      </p>
+                    </>
+                  )}
                 </li>
               ))}
             </ul>
@@ -414,8 +527,10 @@ function CollaborationGraphContent({
                       key={`row-${edge.kind}:${edge.source}->${edge.target}`}
                       className="border-b border-[var(--border)]"
                     >
-                      <td className="whitespace-nowrap py-2 pr-4">
-                        {edgeKindLabel(edge.kind)}
+                      <td className="py-2 pr-4">
+                        {edge.kind === "review"
+                          ? REVIEW_KIND_LABEL
+                          : edgeKindLabel(edge.kind)}
                       </td>
                       <td className="break-words py-2 pr-4">
                         {resolveNodeLabel(nodesById, edge.source)}
@@ -438,7 +553,13 @@ function CollaborationGraphContent({
       {summary.sortedReadinessModules.length > 0 && (
         <Panel>
           <div className="mb-3 space-y-1">
-            <h2 className="text-lg font-semibold">Module readiness</h2>
+            <h2
+              ref={readinessHeadingRef}
+              tabIndex={-1}
+              className="text-lg font-semibold"
+            >
+              Module readiness
+            </h2>
             <p className="muted text-xs">
               Aggregate non-bot counts across PR files. Modules with 1 author
               and 0 reviews are highlighted as single-touch risk.

@@ -31,3 +31,17 @@ export function isWeakSignal(metric: MetricKpi): boolean {
   if (typeof metric.weak_signal === "boolean") return metric.weak_signal;
   return metric.n < 6;
 }
+
+/** What a finding is about. Only the module and PR number are ever shown. */
+export function findingSubject(
+  evidence: Record<string, unknown> | undefined,
+): string {
+  const parts: string[] = [];
+  const moduleName = evidence?.module;
+  if (typeof moduleName === "string" && moduleName) {
+    parts.push(`Module: ${moduleName}`);
+  }
+  const prNumber = evidence?.pr_number;
+  if (Number.isInteger(prNumber)) parts.push(`PR #${prNumber}`);
+  return parts.join(" · ");
+}
