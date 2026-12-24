@@ -1023,3 +1023,45 @@ describe("overview syncing two repositories", () => {
     await waitFor(() => expect(second).toHaveTextContent("Sync now"));
   });
 });
+
+describe("overview sync result position", () => {
+  afterEach(() => {
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
+  });
+
+  it("brings the result back into view when the refresh failure appears above it", async () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    let dashboardCalls = 0;
+    let release: () => void = () => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input)).pathname;
+        if (path === "/api/v1/me") return Response.json(ME_READY);
+        if (path.endsWith("/repos")) return Response.json([repositories[0]]);
+        if (path.endsWith("/sync"))
+          return Response.json({
+            status: "ready",
+            counts: {},
+            errors: [],
+            backfill_days: 90,
+          });
+        if (++dashboardCalls === 1) return Response.json(dashboardPayload());
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return Response.json({ detail: "Down" }, { status: 500 });
+      }),
+    );
+    const user = userEvent.setup();
+    render(<HomePage />);
+    await user.click(await screen.findByRole("button", { name: "Sync now" }));
+    await screen.findByText(/^Synced/);
+    expect(scrolled).toHaveBeenCalledTimes(1);
+
+    await act(async () => release());
+    await screen.findByRole("alert");
+    expect(scrolled).toHaveBeenCalledTimes(2);
+  });
+});

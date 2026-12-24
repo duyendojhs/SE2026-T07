@@ -280,13 +280,19 @@ function useKeptApi<T>(path: string) {
 
 function SyncFeedback({
   feedback,
+  pageFailed,
 }: {
   feedback: RepoSyncFeedback;
+  /** A failure panel above can push the result out of view. */
+  pageFailed: boolean;
 }): React.JSX.Element {
   const ref = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     ref.current?.scrollIntoView?.({ block: "nearest" });
   }, [feedback]);
+  useEffect(() => {
+    if (pageFailed) ref.current?.scrollIntoView?.({ block: "nearest" });
+  }, [pageFailed]);
   return (
     <p
       ref={ref}
@@ -342,12 +348,14 @@ function RepositorySyncStatus({
   feedbackByRepo,
   onFeedback,
   onSynced,
+  pageFailed,
 }: {
   slug: string;
   role: string | null;
   feedbackByRepo: Record<string, RepoSyncFeedback>;
   onFeedback: (repoId: string, feedback: RepoSyncFeedback | null) => void;
   onSynced: () => void;
+  pageFailed: boolean;
 }): React.JSX.Element {
   const canSync = role === "owner" || role === "member";
   const { data, error, loading, reloading, reload } = useKeptApi<
@@ -518,7 +526,9 @@ function RepositorySyncStatus({
                       </button>
                     ) : null}
                   </div>
-                  {feedback ? <SyncFeedback feedback={feedback} /> : null}
+                  {feedback ? (
+                    <SyncFeedback feedback={feedback} pageFailed={pageFailed} />
+                  ) : null}
                 </li>
               );
             })}
@@ -661,6 +671,7 @@ function DashboardContent({
         feedbackByRepo={feedbackByRepo}
         onFeedback={handleSyncFeedback}
         onSynced={reload}
+        pageFailed={error !== null}
       />
 
       <Panel>
