@@ -162,6 +162,37 @@ describe("coaching page", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("does not bring the loading message back when the list is retried", async () => {
+    let attempts = 0;
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/agreements/metrics": () =>
+        ++attempts === 1
+          ? { status: 500, body: {} }
+          : { body: METRICS_CATALOG },
+      "GET /api/v1/tenants/acme/agreements": () => ({ body: [] }),
+      "GET /api/v1/tenants/acme/interventions": () => ({ body: [] }),
+    });
+    const catalog = holdRequests("GET", "/agreements/metrics");
+    const user = userEvent.setup();
+    render(<CoachingPage />);
+
+    await user.type(
+      await screen.findByLabelText("Agreement name"),
+      "Review daily",
+    );
+    await user.click(screen.getByRole("button", { name: "Create agreement" }));
+    await catalog.release();
+    await screen.findByText("Could not load the metric list.");
+    expect(screen.queryByText("The metric list is still loading.")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(screen.queryByText("The metric list is still loading.")).toBeNull();
+    await catalog.release();
+    await screen.findByLabelText("Metric");
+    expect(screen.queryByText("The metric list is still loading.")).toBeNull();
+  });
+
   it.each([
     ["working agreement", "Agreement name", "Create agreement", "agreements"],
     ["intervention", "Action", "Record intervention", "interventions"],

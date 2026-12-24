@@ -319,11 +319,11 @@ function AgreementsSection({
     }
   }
 
-  // This one error stops being true when the catalog request settles.
-  const visibleError =
-    submitError === METRICS_LOADING_ERROR && !metricsApi.loading
-      ? null
-      : submitError;
+  // This one error stops being true when the catalog request settles. Dropping
+  // it, not just hiding it, keeps a later retry from bringing it back.
+  if (submitError === METRICS_LOADING_ERROR && !metricsApi.loading) {
+    setSubmitError(null);
+  }
 
   const agreements = agreementsApi.data ?? [];
   const today = localIsoDate();
@@ -462,9 +462,9 @@ function AgreementsSection({
             </label>
           </div>
 
-          {visibleError ? (
+          {submitError ? (
             <p role="alert" className="text-sm text-red-700">
-              {visibleError}
+              {submitError}
             </p>
           ) : null}
 
