@@ -125,17 +125,17 @@ function ContributionMapContent({ slug }: { slug: string }): React.JSX.Element {
                     <th scope="col" className={MEMBER_CELL}>
                       Member
                     </th>
-                    <th scope="col" className="py-2 pl-3 pr-4">
+                    <th scope="col" className="py-2 pl-1 pr-2 sm:pl-3 sm:pr-4">
                       PRs opened
                     </th>
-                    <th scope="col" className="py-2 pr-4">
+                    <th scope="col" className="py-2 pr-2 sm:pr-4">
                       Reviews
                     </th>
-                    <th scope="col" className="py-2 pr-4">
+                    <th scope="col" className="py-2 pr-2 sm:pr-4">
                       Issues closed
                     </th>
                     {data.commits_reliable ? (
-                      <th scope="col" className="py-2 pr-4">
+                      <th scope="col" className="py-2 pr-2 sm:pr-4">
                         Commits
                       </th>
                     ) : null}
@@ -152,15 +152,19 @@ function ContributionMapContent({ slug }: { slug: string }): React.JSX.Element {
                         className={`${MEMBER_CELL} break-words font-semibold [overflow-wrap:anywhere]`}
                       >
                         {/* Narrow enough at 320 px to leave two number columns. */}
-                        <span className="block w-max max-w-[6.5rem] sm:max-w-[20rem]">
+                        <span className="block w-max max-w-[5.25rem] sm:max-w-[20rem]">
                           {member.login}
                         </span>
                       </th>
-                      <td className="py-2 pl-3 pr-4">{member.prs_opened}</td>
-                      <td className="py-2 pr-4">{member.reviews}</td>
-                      <td className="py-2 pr-4">{member.issues_closed}</td>
+                      <td className="py-2 pl-1 pr-2 sm:pl-3 sm:pr-4">
+                        {member.prs_opened}
+                      </td>
+                      <td className="py-2 pr-2 sm:pr-4">{member.reviews}</td>
+                      <td className="py-2 pr-2 sm:pr-4">
+                        {member.issues_closed}
+                      </td>
                       {data.commits_reliable ? (
-                        <td className="py-2 pr-4">{member.commits}</td>
+                        <td className="py-2 pr-2 sm:pr-4">{member.commits}</td>
                       ) : null}
                     </tr>
                   ))}
