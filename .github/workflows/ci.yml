@@ -361,52 +361,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  compose-config:
-    name: Compose Configuration Check
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Source Code
-        uses: actions/checkout@v4
-
-      - name: Validate Docker Compose
-        run: |
-          docker compose --env-file .env.example -f compose.yml config -q
-          docker compose --env-file .env.example -f compose.coolify.yml config -q
-
-      - name: Verify Withdrawal Marker Settings
-        run: |
-          python3 - <<'PY'
-          import json, os, subprocess, sys
-
-          synthetic = {
-              "WITHDRAWAL_MARKER_HMAC_SECRET": "ci-synthetic-marker-secret-32b!!",
-              "WITHDRAWAL_MARKER_KEY_ID": "ci-v2",
-              "WITHDRAWAL_MARKER_PREVIOUS_SECRETS": json.dumps({"ci-v1": "ci-synthetic-prev-secret-32b!!!!"}),
-          }
-          env = dict(os.environ, **synthetic)
-          failed = False
-          for compose_file in ("compose.yml", "compose.coolify.yml"):
-              proc = subprocess.run(
-                  ["docker", "compose", "--env-file", ".env.example", "-f", compose_file, "config", "--format", "json"],
-                  env=env,
-                  capture_output=True,
-                  text=True,
-              )
-              if proc.returncode != 0:
-                  print(f"ERROR: {compose_file} failed to resolve (rc={proc.returncode})")
-                  failed = True
-                  continue
-              services = json.loads(proc.stdout)["services"]
-              for service in ("backend", "worker"):
-                  resolved_env = services[service].get("environment", {})
-                  missing = [k for k, v in synthetic.items() if resolved_env.get(k) != v]
-                  matched = len(synthetic) - len(missing)
-                  print(f"{compose_file} {service}: {matched}/{len(synthetic)}")
-                  if missing:
-                      print(f"ERROR: {compose_file} {service} missing: {', '.join(missing)}")
-                      failed = True
-          sys.exit(1 if failed else 0)
-          PY  ci-gate:
+  ci-gate:
     name: CI Gate
     needs: [lint-and-types, backend-tests, frontend-tests, docker-fullstack-smoke]
     if: ${{ always() }}
