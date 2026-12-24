@@ -105,7 +105,7 @@ def check_once(
         code, _, body = _fetch(f"{web}/privacy")
         if code != 200:
             errors.append(f"web /privacy returned HTTP {code}")
-        elif "Privacy statement" not in body.decode("utf-8", errors="replace"):
+        elif "Zero-Code Retention Policy" not in body.decode("utf-8", errors="replace"):
             errors.append("web /privacy is missing the privacy statement")
     except (OSError, urllib.error.URLError) as exc:
         errors.append(f"web /privacy failed: {exc}")
@@ -150,7 +150,7 @@ def _self_test() -> int:
     sha = "abc123"
     send_headers = True
     privacy_status = 200
-    valid_privacy_body = '<article aria-label="Privacy statement">ok</article>'
+    valid_privacy_body = "<h2>1. Zero-Code Retention Policy</h2>"
     privacy_body = valid_privacy_body
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -191,7 +191,7 @@ def _self_test() -> int:
         privacy_status = 500
         assert any("/privacy returned HTTP 500" in e for e in check_once(base, base))
         privacy_status = 200
-        privacy_body = "<!doctype html><html><body>ok</body></html>"
+        privacy_body = '<article aria-label="Privacy statement"></article>'
         assert any("missing the privacy statement" in e for e in check_once(base, base))
         privacy_body = valid_privacy_body
         assert any("git_sha" in e for e in check_once(base, base, expect_sha="deadbeef"))
