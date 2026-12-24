@@ -84,6 +84,8 @@ function EffectSummary({
 }: {
   effect: InterventionEffectPayload;
 }): React.JSX.Element {
+  // Read the clock once per result; rendering itself has to stay pure.
+  const [checkedAt] = useState(() => Date.now());
   if (effect.status === "not_scheduled") {
     return (
       <p className="muted mt-2 text-sm" data-testid="effect-result">
@@ -121,7 +123,7 @@ function EffectSummary({
         Delta:{" "}
         <span className="font-semibold text-slate-900">{signedDelta}</span>
       </p>
-      {windowEnd && Date.now() < windowEnd.getTime() ? (
+      {windowEnd && checkedAt < windowEnd.getTime() ? (
         <p className="mt-1 text-amber-900">
           Provisional: the {effect.window_days}-day window ends{" "}
           {localIsoDate(windowEnd)}.
