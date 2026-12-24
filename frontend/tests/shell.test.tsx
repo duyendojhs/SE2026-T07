@@ -32,6 +32,7 @@ describe("foundation shell", () => {
     ).toHaveAttribute("href", "#main-content");
     expect(navigation.map((item) => item.href)).toEqual([
       "/",
+      "/simulator",
       "/progress",
       "/findings",
       "/contribution-map",

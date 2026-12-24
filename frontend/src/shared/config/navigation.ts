@@ -1,5 +1,6 @@
 export const navigation = [
   { href: "/", label: "Overview" },
+  { href: "/simulator", label: "Scenario simulator" },
   { href: "/progress", label: "Progress" },
   { href: "/findings", label: "Findings" },
   { href: "/contribution-map", label: "Contribution map" },
