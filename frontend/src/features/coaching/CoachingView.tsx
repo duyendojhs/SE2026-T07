@@ -146,8 +146,10 @@ function AgreementRow({
     <li className="rounded border border-[var(--border)] p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="font-semibold break-words">{agreement.name}</p>
-          <p className="muted mt-1 text-sm">
+          <p className="font-semibold break-words [overflow-wrap:anywhere]">
+            {agreement.name}
+          </p>
+          <p className="muted mt-1 text-sm break-words [overflow-wrap:anywhere]">
             {metric ? (
               `${metric.label} ${agreement.comparator} ${agreement.target} ${metric.unit}`
             ) : (
@@ -527,7 +529,7 @@ function InterventionsSection({
             />
           </label>
           <div className="grid gap-3 md:grid-cols-3">
-            <label className="block text-sm">
+            <label className="block min-w-0 text-sm">
               <span className="font-medium">Linked finding ID (optional)</span>
               <input
                 type="text"
@@ -537,7 +539,7 @@ function InterventionsSection({
                 className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
               />
             </label>
-            <label className="block text-sm">
+            <label className="block min-w-0 text-sm">
               <span className="font-medium">Planned at (optional)</span>
               <input
                 type="datetime-local"
@@ -546,7 +548,7 @@ function InterventionsSection({
                 className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
               />
             </label>
-            <label className="block text-sm">
+            <label className="block min-w-0 text-sm">
               <span className="font-medium">Expected effect (optional)</span>
               <input
                 type="text"
@@ -601,9 +603,11 @@ function InterventionsSection({
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="font-semibold break-words">{item.action}</p>
+                    <p className="font-semibold break-words [overflow-wrap:anywhere]">
+                      {item.action}
+                    </p>
                     {item.expected_effect ? (
-                      <p className="muted mt-1 text-sm">
+                      <p className="muted mt-1 text-sm break-words [overflow-wrap:anywhere]">
                         Expected: {item.expected_effect}
                       </p>
                     ) : null}
