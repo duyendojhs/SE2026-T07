@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { installApiFixture } from "./fixtures/api";
+import { installPagesFixture } from "./fixtures/pages";
 import { loadRoute, ROUTES } from "./fixtures/routes";
 
 const VIEWPORTS = [
@@ -17,7 +17,7 @@ for (const route of ROUTES) {
         width: viewport.width,
         height: viewport.height,
       });
-      const fixture = await installApiFixture(page);
+      const fixture = await installPagesFixture(page);
       await loadRoute(page, route);
 
       const results = await new AxeBuilder({ page }).analyze();

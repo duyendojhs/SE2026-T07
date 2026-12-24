@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { installApiFixture } from "./fixtures/api";
+import { installPagesFixture } from "./fixtures/pages";
 import { loadRoute, ROUTES } from "./fixtures/routes";
 
 const VIEWPORTS = [
@@ -16,7 +16,7 @@ for (const route of ROUTES) {
         width: viewport.width,
         height: viewport.height,
       });
-      const fixture = await installApiFixture(page);
+      const fixture = await installPagesFixture(page);
       await loadRoute(page, route);
 
       const dimensions = await page.evaluate(() => {
@@ -90,7 +90,7 @@ test("the weekly progress table scrolls by keyboard at 390x844", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const fixture = await installApiFixture(page);
+  const fixture = await installPagesFixture(page);
   await page.goto("/progress");
   await expect(page.getByTestId("weekly-progress-table")).toBeVisible();
 
