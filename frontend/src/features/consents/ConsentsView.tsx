@@ -9,14 +9,16 @@ import { Panel } from "@/shared/components/ui/Panel";
 
 const SCOPE_INFO: Record<
   string,
-  { title: string; description: string; withdrawal?: string }
+  { name: string; title: string; description: string; withdrawal?: string }
 > = {
   ingestion: {
+    name: "ingestion",
     title: "Ingestion (a) — process my metadata",
     description:
       "Allows the coach to process your GitHub logins on issues, pull requests, reviews, comments, and commits.",
   },
   contribution_map: {
+    name: "contribution map",
     title: "Contribution map (b) — show my raw activity counts",
     description:
       "Shows your raw PR, review, closed-issue, and commit counts on the symmetric contribution map.",
@@ -24,6 +26,7 @@ const SCOPE_INFO: Record<
       "Your row is removed from the contribution map, graph, and readiness views immediately. Team dashboards, findings, and exports stay available.",
   },
   ai_signal: {
+    name: "AI signal",
     title: "AI signal annotation (c) — workspace flag",
     description:
       "Workspace-wide flag for self-declared AI annotations. It is on only when every active member holds this grant.",
@@ -31,6 +34,7 @@ const SCOPE_INFO: Record<
       "The workspace AI flag is off. Stored AI signals are cleared and rules rerun without annotations; review_too_fast still fires without an AI annotation. Re-granting does not backfill until the next sync.",
   },
   pulse: {
+    name: "pulse survey",
     title: "Pulse survey (d) — separate weekly check-in",
     description:
       "Allows you to submit the optional pseudonymous weekly pulse survey. Team aggregates are shown only when at least 3 teammates respond.",
@@ -154,6 +158,37 @@ function ResultLine({
   );
 }
 
+// The message is removed while a retry runs, so the same failure is announced
+// again when it comes back.
+function LoadFailure({
+  message,
+  onRetry,
+}: {
+  message: string;
+  onRetry: () => void;
+}): React.JSX.Element {
+  const retrying = message === "";
+  return (
+    <>
+      {retrying ? (
+        <p role="status">Retrying…</p>
+      ) : (
+        <p role="alert" className="break-words">
+          {message}
+        </p>
+      )}
+      <button
+        type="button"
+        aria-disabled={retrying || undefined}
+        onClick={retrying ? undefined : onRetry}
+        className="mt-3 rounded border border-[var(--border)] px-4 py-2 aria-disabled:opacity-50"
+      >
+        Retry
+      </button>
+    </>
+  );
+}
+
 function ConfirmWithdrawal({
   scope,
   onConfirm,
@@ -217,11 +252,15 @@ function ConsentsContent({
   const [scopes, setScopes] = useState<ConsentScopeState[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [results, setResults] = useState<Record<string, Result>>({});
-  const [busyScope, setBusyScope] = useState<string | null>(null);
+  const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [nonce, setNonce] = useState(0);
   const [confirming, setConfirming] = useState<string | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const toggleRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const retried = useRef(false);
+  // The row of the latest change: a failed refresh is reported there.
+  const [changed, setChanged] = useState<string | null>(null);
   const readOnly = role === "viewer";
 
   useEffect(() => {
@@ -265,8 +304,33 @@ function ConsentsContent({
     };
   }, [slug, nonce]);
 
+  // The Retry button is gone once the list loads; give focus a new place.
+  useEffect(() => {
+    if (error !== null || !retried.current) return;
+    retried.current = false;
+    if (document.activeElement !== document.body) return;
+    const row = changed ? toggleRefs.current[changed] : headingRef.current;
+    row?.focus();
+  }, [error, changed]);
+
+  // An empty error means that a load is running after a failed one.
   function reload(): void {
+    setError((current) => (current === null ? null : ""));
     setNonce((value) => value + 1);
+  }
+
+  function refreshAfter(scope: string): void {
+    setChanged(scope);
+    reload();
+  }
+
+  function retry(): void {
+    retried.current = true;
+    reload();
+  }
+
+  function markBusy(scope: string, value: boolean): void {
+    setBusy((all) => ({ ...all, [scope]: value }));
   }
 
   function report(scope: string, result: Result | undefined): void {
@@ -278,28 +342,40 @@ function ConsentsContent({
     });
   }
 
+  // A saved change shows at once: the reload may be slow or fail.
+  function save(scope: string, change: Partial<ConsentScopeState>): void {
+    setScopes(
+      (all) =>
+        all?.map((state) =>
+          state.scope === scope ? { ...state, ...change } : state,
+        ) ?? null,
+    );
+  }
+
   async function grant(scope: string): Promise<void> {
-    setBusyScope(scope);
+    markBusy(scope, true);
     report(scope, undefined);
     try {
-      await apiPost<ConsentScopeState>(`/api/v1/tenants/${slug}/me/consents`, {
-        scope,
-      });
+      const saved = await apiPost<ConsentScopeState>(
+        `/api/v1/tenants/${slug}/me/consents`,
+        { scope },
+      );
+      save(scope, saved);
       report(scope, {
         text: "Consent granted. You can withdraw it at any time; every change is audited.",
         granted: true,
       });
-      reload();
+      refreshAfter(scope);
     } catch (reason) {
       report(scope, failureResult(reason));
-      reload();
+      refreshAfter(scope);
     } finally {
-      setBusyScope(null);
+      markBusy(scope, false);
     }
   }
 
   async function withdraw(scope: string): Promise<void> {
-    setBusyScope(scope);
+    markBusy(scope, true);
     report(scope, undefined);
     // The Withdraw button goes away, so keep focus on the row's checkbox.
     toggleRefs.current[scope]?.focus();
@@ -307,13 +383,20 @@ function ConsentsContent({
       const body = await apiPost<Record<string, unknown>>(
         `/api/v1/tenants/${slug}/me/consents/${scope}/withdraw`,
       );
+      // "skipped_regranted" means the scope is granted again.
+      if (body.purge !== "skipped_regranted") {
+        save(scope, {
+          granted: false,
+          withdrawn_at: (body.withdrawn_at as string | null) ?? null,
+        });
+      }
       report(scope, withdrawalResult(scope, body));
-      reload();
+      refreshAfter(scope);
     } catch (reason) {
       report(scope, failureResult(reason));
-      reload();
+      refreshAfter(scope);
     } finally {
-      setBusyScope(null);
+      markBusy(scope, false);
     }
   }
 
@@ -326,31 +409,33 @@ function ConsentsContent({
     setConfirming(scope);
   }
 
-  if (error && scopes === null) {
+  if (error !== null && scopes === null) {
     return (
       <Panel>
-        <p>{error}</p>
-        <button
-          type="button"
-          onClick={reload}
-          className="mt-4 rounded border border-[var(--border)] px-4 py-2"
-        >
-          Retry
-        </button>
+        <LoadFailure message={error} onRetry={retry} />
       </Panel>
     );
   }
   if (scopes === null) return <p role="status">Loading consents…</p>;
 
+  const stale =
+    error === null ? null : (
+      <LoadFailure
+        message={
+          error &&
+          `The list could not be refreshed and may be out of date. ${error}`
+        }
+        onRetry={retry}
+      />
+    );
+
   return (
     <div className="space-y-6">
-      {error ? (
-        <Panel>
-          <p role="alert">{error}</p>
-        </Panel>
-      ) : null}
+      {changed === null && stale ? <Panel>{stale}</Panel> : null}
       <Panel>
-        <h2 className="text-xl font-semibold">My consent scopes</h2>
+        <h2 ref={headingRef} tabIndex={-1} className="text-xl font-semibold">
+          My consent scopes
+        </h2>
         <p className="muted mt-2 text-sm">
           Nothing is consented by default. Withdrawal is immediate for the
           contribution map and pulse responses. Deleting ingestion data has a
@@ -359,7 +444,7 @@ function ConsentsContent({
         <ul className="mt-5 space-y-5">
           {scopes.map((state) => {
             const info = SCOPE_INFO[state.scope];
-            const busy = busyScope === state.scope;
+            const running = busy[state.scope] === true;
             return (
               <li
                 key={state.scope}
@@ -371,13 +456,13 @@ function ConsentsContent({
                     className="mt-1 aria-disabled:opacity-50"
                     checked={state.granted}
                     disabled={readOnly}
-                    aria-disabled={busy || undefined}
+                    aria-disabled={running || undefined}
                     aria-label={info?.title ?? state.scope}
                     ref={(node) => {
                       toggleRefs.current[state.scope] = node;
                     }}
                     onChange={(event) => {
-                      if (busy) return;
+                      if (running) return;
                       if (event.target.checked) void grant(state.scope);
                       else askOrWithdraw(state.scope, event.target);
                     }}
@@ -403,15 +488,15 @@ function ConsentsContent({
                     <button
                       type="button"
                       disabled={readOnly}
-                      aria-disabled={busy || undefined}
+                      aria-disabled={running || undefined}
                       onClick={(event) => {
-                        if (!busy) {
+                        if (!running) {
                           askOrWithdraw(state.scope, event.currentTarget);
                         }
                       }}
                       className="rounded border border-[var(--border)] px-3 py-1 text-sm aria-disabled:opacity-50"
                     >
-                      Withdraw {state.scope}
+                      Withdraw {info?.name ?? state.scope}
                     </button>
                   ) : null}
                 </div>
@@ -429,6 +514,9 @@ function ConsentsContent({
                   />
                 ) : null}
                 <ResultLine scope={state.scope} result={results[state.scope]} />
+                {changed === state.scope && stale ? (
+                  <div className="mt-3 pl-7 text-sm">{stale}</div>
+                ) : null}
               </li>
             );
           })}
