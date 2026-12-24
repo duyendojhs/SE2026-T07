@@ -926,4 +926,57 @@ describe("collaboration graph page", () => {
     );
     expect(titles).toContain("bob reviewed alice (3 reviews)");
   });
+
+  it("keeps focus after Retry, Retry readiness and Clear selection", async () => {
+    let graphCalls = 0;
+    let readinessCalls = 0;
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/collaboration-graph": () => {
+        graphCalls += 1;
+        return graphCalls < 3
+          ? { status: 500, body: { detail: "graph boom" } }
+          : { body: fullFourMemberGraph() };
+      },
+      "GET /api/v1/tenants/acme/readiness-map": () => {
+        readinessCalls += 1;
+        return readinessCalls < 5
+          ? { status: 500, body: { detail: "readiness boom" } }
+          : { body: fullReadiness() };
+      },
+    });
+    const user = userEvent.setup();
+    render(<CollaborationGraphPage />);
+    const retry = () => screen.findByRole("button", { name: "Retry" });
+    await retry();
+    expect(document.body).toHaveFocus();
+
+    await user.click(await retry());
+    await waitFor(async () => expect(await retry()).toHaveFocus());
+
+    await user.click(await retry());
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: "Network view" }),
+      ).toHaveFocus(),
+    );
+
+    const retryReadiness = () =>
+      screen.findByRole("button", { name: "Retry readiness" });
+    await user.click(await retryReadiness());
+    await waitFor(async () => expect(await retryReadiness()).toHaveFocus());
+
+    await user.click(await retryReadiness());
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: "Module readiness" }),
+      ).toHaveFocus(),
+    );
+
+    const alice = screen.getByRole("button", { name: "alice" });
+    await user.click(alice);
+    await user.click(screen.getByRole("button", { name: "Clear selection" }));
+    expect(alice).toHaveFocus();
+    expect(alice).toHaveAttribute("aria-pressed", "false");
+  });
 });

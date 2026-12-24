@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useApi } from "@/shared/api/useApi";
 import type {
   CollaborationGraphPayload,
@@ -122,6 +122,33 @@ function CollaborationGraphContent({
   );
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const detailsRef = useRef<HTMLDivElement>(null);
+  const pendingFocusRef = useRef<"graph" | "readiness" | null>(null);
+  const graphRetryRef = useRef<HTMLButtonElement>(null);
+  const readinessRetryRef = useRef<HTMLButtonElement>(null);
+  const networkHeadingRef = useRef<HTMLHeadingElement>(null);
+  const readinessHeadingRef = useRef<HTMLHeadingElement>(null);
+  const emptyStateRef = useRef<HTMLParagraphElement>(null);
+
+  // A retry button disappears while loading; put focus back when it ends.
+  useEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending || graphApi.loading) return;
+    if (pending === "readiness" && readinessApi.loading) return;
+    pendingFocusRef.current = null;
+    // Do not pull focus back if the user moved on while it was loading.
+    if (document.activeElement !== document.body) return;
+    const loaded = networkHeadingRef.current ?? emptyStateRef.current;
+    const target =
+      pending === "graph"
+        ? (graphRetryRef.current ?? loaded)
+        : (readinessRetryRef.current ?? readinessHeadingRef.current ?? loaded);
+    target?.focus();
+  }, [graphApi.loading, readinessApi.loading]);
+
+  const retryReadiness = (): void => {
+    pendingFocusRef.current = "readiness";
+    readinessApi.reload();
+  };
 
   // The details stick to the bottom of the viewport, so keep focus above them.
   useLayoutEffect(() => {
@@ -151,8 +178,10 @@ function CollaborationGraphContent({
       <Panel>
         <p role="alert">{graphApi.error}</p>
         <button
+          ref={graphRetryRef}
           type="button"
           onClick={() => {
+            pendingFocusRef.current = "graph";
             graphApi.reload();
             readinessApi.reload();
           }}
@@ -194,7 +223,7 @@ function CollaborationGraphContent({
     return (
       <div className="space-y-6">
         <Panel>
-          <p className="muted">
+          <p ref={emptyStateRef} tabIndex={-1} className="muted">
             No collaboration graph data is available yet. Members appear after
             they opt in to contribution-map consent and repository metadata is
             synced.
@@ -206,8 +235,9 @@ function CollaborationGraphContent({
               Module readiness unavailable: {readinessApi.error}
             </p>
             <button
+              ref={readinessRetryRef}
               type="button"
-              onClick={readinessApi.reload}
+              onClick={retryReadiness}
               className="mt-3 rounded border border-[var(--border)] px-3 py-1.5 text-sm"
             >
               Retry readiness
@@ -237,8 +267,9 @@ function CollaborationGraphContent({
               Single-touch highlighting is unavailable until readiness loads.
             </p>
             <button
+              ref={readinessRetryRef}
               type="button"
-              onClick={readinessApi.reload}
+              onClick={retryReadiness}
               className="rounded border border-[var(--border)] px-3 py-1.5 text-sm"
             >
               Retry readiness
@@ -274,7 +305,13 @@ function CollaborationGraphContent({
       <Panel>
         <div className="space-y-4">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-lg font-semibold">Network view</h2>
+            <h2
+              ref={networkHeadingRef}
+              tabIndex={-1}
+              className="text-lg font-semibold"
+            >
+              Network view
+            </h2>
             <span className="muted text-xs">
               {summary.visibleMemberCount} visible consented{" "}
               {summary.visibleMemberCount === 1 ? "member" : "members"} ·{" "}
@@ -333,7 +370,15 @@ function CollaborationGraphContent({
               {activeSelectedId && (
                 <button
                   type="button"
-                  onClick={() => setSelectedNodeId(null)}
+                  onClick={(event) => {
+                    // This button unmounts, so hand focus to the node's button.
+                    event.currentTarget.parentElement
+                      ?.querySelector<HTMLButtonElement>(
+                        '[aria-pressed="true"]',
+                      )
+                      ?.focus();
+                    setSelectedNodeId(null);
+                  }}
                   className="rounded border border-[var(--border)] px-3 py-1.5 text-xs"
                 >
                   Clear selection
@@ -490,7 +535,13 @@ function CollaborationGraphContent({
       {summary.sortedReadinessModules.length > 0 && (
         <Panel>
           <div className="mb-3 space-y-1">
-            <h2 className="text-lg font-semibold">Module readiness</h2>
+            <h2
+              ref={readinessHeadingRef}
+              tabIndex={-1}
+              className="text-lg font-semibold"
+            >
+              Module readiness
+            </h2>
             <p className="muted text-xs">
               Aggregate non-bot counts across PR files. Modules with 1 author
               and 0 reviews are highlighted as single-touch risk.
