@@ -13,7 +13,9 @@ import { CollaborationGraphSvg } from "./CollaborationGraphSvg";
 import {
   edgeCountText,
   edgeKindLabel,
+  edgeSummaryText,
   isSingleTouchModule,
+  REVIEW_KIND_LABEL,
   summarizeCollaborationGraph,
   type CollaborationSummary,
 } from "./model";
@@ -376,12 +378,17 @@ function CollaborationGraphContent({
                         key={`${edge.kind}:${edge.source}->${edge.target}`}
                         className="break-words"
                       >
-                        <span className="font-medium">
-                          {edgeKindLabel(edge.kind)}:
-                        </span>{" "}
-                        {resolveNodeLabel(nodesById, edge.source)} →{" "}
-                        {resolveNodeLabel(nodesById, edge.target)} (
-                        {edgeCountText(edge.kind, edge.count)})
+                        {edge.kind !== "review" && (
+                          <span className="font-medium">
+                            {edgeKindLabel(edge.kind)}:{" "}
+                          </span>
+                        )}
+                        {edgeSummaryText(
+                          edge.kind,
+                          resolveNodeLabel(nodesById, edge.source),
+                          resolveNodeLabel(nodesById, edge.target),
+                          edge.count,
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -415,13 +422,26 @@ function CollaborationGraphContent({
                   className="rounded-lg border border-[var(--border)] p-3"
                 >
                   <p className="font-medium">{edgeKindLabel(edge.kind)}</p>
-                  <p className="mt-0.5 break-words text-[var(--foreground)]">
-                    {resolveNodeLabel(nodesById, edge.source)} →{" "}
-                    {resolveNodeLabel(nodesById, edge.target)}
-                  </p>
-                  <p className="muted mt-0.5 text-xs">
-                    {edgeCountText(edge.kind, edge.count)}
-                  </p>
+                  {edge.kind === "review" ? (
+                    <p className="mt-0.5 break-words text-[var(--foreground)]">
+                      {edgeSummaryText(
+                        edge.kind,
+                        resolveNodeLabel(nodesById, edge.source),
+                        resolveNodeLabel(nodesById, edge.target),
+                        edge.count,
+                      )}
+                    </p>
+                  ) : (
+                    <>
+                      <p className="mt-0.5 break-words text-[var(--foreground)]">
+                        {resolveNodeLabel(nodesById, edge.source)} →{" "}
+                        {resolveNodeLabel(nodesById, edge.target)}
+                      </p>
+                      <p className="muted mt-0.5 text-xs">
+                        {edgeCountText(edge.kind, edge.count)}
+                      </p>
+                    </>
+                  )}
                 </li>
               ))}
             </ul>
@@ -444,8 +464,10 @@ function CollaborationGraphContent({
                       key={`row-${edge.kind}:${edge.source}->${edge.target}`}
                       className="border-b border-[var(--border)]"
                     >
-                      <td className="whitespace-nowrap py-2 pr-4">
-                        {edgeKindLabel(edge.kind)}
+                      <td className="py-2 pr-4">
+                        {edge.kind === "review"
+                          ? REVIEW_KIND_LABEL
+                          : edgeKindLabel(edge.kind)}
                       </td>
                       <td className="break-words py-2 pr-4">
                         {resolveNodeLabel(nodesById, edge.source)}

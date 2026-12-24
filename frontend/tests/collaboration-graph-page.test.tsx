@@ -887,4 +887,43 @@ describe("collaboration graph page", () => {
     expect(screen.getByRole("status")).not.toHaveClass("sticky");
     expect(document.documentElement.style.scrollPaddingBottom).toBe("");
   });
+
+  it("says who reviewed whom in the legend, table, cards, details and edge titles", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/collaboration-graph": () => ({
+        body: fullFourMemberGraph(),
+      }),
+      "GET /api/v1/tenants/acme/readiness-map": () => ({
+        body: fullReadiness(),
+      }),
+    });
+    const user = userEvent.setup();
+    render(<CollaborationGraphPage />);
+    await user.click(await screen.findByRole("button", { name: "alice" }));
+
+    const details = screen.getByRole("region", { name: "Selection details" });
+    expect(details).toHaveTextContent("bob reviewed alice (3 reviews)");
+    expect(details).toHaveTextContent("alice reviewed dave (1 review)");
+    expect(details).toHaveTextContent(
+      "Authored in module: alice → backend (5 file changes)",
+    );
+    expect(details).not.toHaveTextContent("bob → alice");
+
+    const legend = screen.getByRole("group", { name: "Graph legend" });
+    expect(legend).toHaveTextContent("Review (reviewer → PR author)");
+    const table = screen.getByRole("table", {
+      name: /Accessible list of collaboration graph relationships/i,
+    });
+    expect(
+      within(table).getAllByText("Review (reviewer → PR author)"),
+    ).toHaveLength(2);
+    const cards = document.querySelector("ul.sm\\:hidden");
+    expect(cards).toHaveTextContent("bob reviewed alice (3 reviews)");
+    const titles = Array.from(
+      document.querySelectorAll('svg g[aria-hidden="true"] title'),
+      (node) => node.textContent,
+    );
+    expect(titles).toContain("bob reviewed alice (3 reviews)");
+  });
 });

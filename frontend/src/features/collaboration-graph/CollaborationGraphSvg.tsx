@@ -5,9 +5,10 @@ import type { KeyboardEvent } from "react";
 import type { CollaborationEdgeKind } from "@/shared/api/types";
 import {
   buildBipartiteLayout,
-  edgeCountText,
+  edgeSummaryText,
   getEdgeBadgeRect,
   resolveVisibleBadges,
+  REVIEW_KIND_LABEL,
   type CollaborationSummary,
   type PositionedNode,
 } from "./model";
@@ -186,7 +187,7 @@ export function CollaborationGraphSvg({
             />
             <polygon points="19,2.5 25,6 19,9.5" fill="#244fba" />
           </svg>
-          Review (member → member)
+          {REVIEW_KIND_LABEL}
         </span>
         <span className="inline-flex items-center gap-1.5">
           <svg width="26" height="12" viewBox="0 0 26 12" aria-hidden="true">
@@ -327,7 +328,14 @@ export function CollaborationGraphSvg({
                     markerEnd={style.markerEnd}
                   />
                   <title>
-                    {`${layout.nodesById.get(pos.edge.source)?.node.label ?? pos.edge.source} → ${layout.nodesById.get(pos.edge.target)?.node.label ?? pos.edge.target}: ${edgeCountText(pos.edge.kind, pos.edge.count)}`}
+                    {edgeSummaryText(
+                      pos.edge.kind,
+                      layout.nodesById.get(pos.edge.source)?.node.label ??
+                        pos.edge.source,
+                      layout.nodesById.get(pos.edge.target)?.node.label ??
+                        pos.edge.target,
+                      pos.edge.count,
+                    )}
                   </title>
                 </g>
               );
