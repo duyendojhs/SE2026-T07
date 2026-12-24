@@ -102,6 +102,40 @@ const INITIAL_INTERVENTIONS = [
 ];
 
 describe("coaching page", () => {
+  it.each([
+    ["working agreement", "Agreement name", "Create agreement", "agreements"],
+    ["intervention", "Action", "Record intervention", "interventions"],
+  ])("confirms a saved %s and keeps focus", async (_, field, submit, path) => {
+    let posts = 0;
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/agreements/metrics": () => ({
+        body: METRICS_CATALOG,
+      }),
+      "GET /api/v1/tenants/acme/agreements": () => ({ body: [] }),
+      "GET /api/v1/tenants/acme/interventions": () => ({ body: [] }),
+      [`POST /api/v1/tenants/acme/${path}`]: () =>
+        ++posts === 1 ? { status: 500, body: {} } : { status: 201, body: {} },
+    });
+    const user = userEvent.setup();
+    render(<CoachingPage />);
+
+    await screen.findByLabelText("Metric");
+    await user.type(screen.getByLabelText(field), "Review daily");
+    const button = screen.getByRole("button", { name: submit });
+    button.focus();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("alert");
+    expect(button).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    const saved = await screen.findByText(/"Review daily" saved\.$/);
+    expect(saved).toHaveAttribute("role", "status");
+    expect(button).toHaveFocus();
+    await user.type(screen.getByLabelText(field), "x");
+    expect(saved).toHaveTextContent("");
+  });
+
   it("offers Retry when a list fails and keeps focus", async () => {
     let attempts = 0;
     stubApi({

@@ -258,6 +258,8 @@ function AgreementsSection({
   const [activeFrom, setActiveFrom] = useState(() => localIsoDate());
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [saved, setSaved] = useState("");
+  const inFlightRef = useRef(false);
 
   const catalog = metricsApi.data ?? [];
   const effectiveSelection =
@@ -287,10 +289,13 @@ function AgreementsSection({
     }
     const metricKey = isCustom ? customMetricKey.trim() : effectiveSelection;
     const parsedTarget = Number(target);
+    if (inFlightRef.current) return;
+    setSaved("");
     if (!name.trim() || !metricKey || Number.isNaN(parsedTarget)) {
       setSubmitError("Enter a name, metric key, and numeric target.");
       return;
     }
+    inFlightRef.current = true;
     setSubmitting(true);
     setSubmitError(null);
     try {
@@ -301,12 +306,14 @@ function AgreementsSection({
         target: parsedTarget,
         active_from: activeFrom,
       });
+      setSaved(`Agreement "${name.trim()}" saved.`);
       setName("");
       if (isCustom) setCustomMetricKey("");
       agreementsApi.reload();
     } catch (reason: unknown) {
       setSubmitError(errorMessage(reason));
     } finally {
+      inFlightRef.current = false;
       setSubmitting(false);
     }
   }
@@ -333,6 +340,7 @@ function AgreementsSection({
         <form
           onSubmit={handleSubmit}
           onChange={() => {
+            setSaved("");
             // A later successful retry must not switch what is being filled in.
             if (metricsApi.error) setSelectedMetric(CUSTOM_METRIC_VALUE);
           }}
@@ -455,11 +463,14 @@ function AgreementsSection({
 
           <button
             type="submit"
-            disabled={submitting}
-            className="rounded bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+            aria-disabled={submitting}
+            className="rounded bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-white aria-disabled:opacity-60"
           >
             {submitting ? "Saving…" : "Create agreement"}
           </button>
+          <p role="status" className="text-sm text-emerald-800">
+            {saved}
+          </p>
         </form>
       ) : (
         <p className="muted mt-3 text-sm">
@@ -539,6 +550,8 @@ function InterventionsSection({
   const [plannedAt, setPlannedAt] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [saved, setSaved] = useState("");
+  const inFlightRef = useRef(false);
 
   const [effects, setEffects] = useState<
     Record<string, { payload: InterventionEffectPayload; checkedAt: number }>
@@ -550,10 +563,13 @@ function InterventionsSection({
 
   async function handleSubmit(event: FormEvent): Promise<void> {
     event.preventDefault();
+    if (inFlightRef.current) return;
+    setSaved("");
     if (!action.trim()) {
       setSubmitError("Describe the team intervention action.");
       return;
     }
+    inFlightRef.current = true;
     setSubmitting(true);
     setSubmitError(null);
     try {
@@ -563,6 +579,7 @@ function InterventionsSection({
         expected_effect: expectedEffect.trim() || null,
         planned_at: plannedAt ? new Date(plannedAt).toISOString() : null,
       });
+      setSaved(`Intervention "${action.trim()}" saved.`);
       setAction("");
       setFindingId("");
       setExpectedEffect("");
@@ -571,6 +588,7 @@ function InterventionsSection({
     } catch (reason: unknown) {
       setSubmitError(errorMessage(reason));
     } finally {
+      inFlightRef.current = false;
       setSubmitting(false);
     }
   }
@@ -610,6 +628,7 @@ function InterventionsSection({
       {canCreate ? (
         <form
           onSubmit={handleSubmit}
+          onChange={() => setSaved("")}
           className="mt-4 space-y-3 rounded border border-[var(--border)] bg-slate-50 p-4"
           aria-label="Record intervention"
         >
@@ -664,11 +683,14 @@ function InterventionsSection({
           ) : null}
           <button
             type="submit"
-            disabled={submitting}
-            className="rounded bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+            aria-disabled={submitting}
+            className="rounded bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-white aria-disabled:opacity-60"
           >
             {submitting ? "Saving…" : "Record intervention"}
           </button>
+          <p role="status" className="text-sm text-emerald-800">
+            {saved}
+          </p>
         </form>
       ) : (
         <p className="muted mt-3 text-sm">
