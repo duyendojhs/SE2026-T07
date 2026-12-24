@@ -7,6 +7,7 @@ import socket
 import subprocess
 import sys
 from collections import Counter
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -14,12 +15,16 @@ import pytest
 from app.benchmark.generator import (
     ARCHETYPES,
     EDGE_TYPES,
+    EXTENSION_SCENARIO_TYPES,
     MASTER_SEED,
     _reject_forbidden,
     build_artifacts,
+    build_extended_artifacts,
     validate_artifacts,
     write_dataset,
+    write_extended_dataset,
 )
+from app.benchmark.runner import evaluate_benchmark
 
 
 def test_composition_and_scenario_labels() -> None:
@@ -189,7 +194,7 @@ def test_ground_truth_independent_of_rule_engine() -> None:
 @pytest.mark.parametrize(
     "mutation,expected",
     [
-        ("team_count", "exactly 60"),
+        ("team_count", "manifest team count"),
         ("duplicate_id", "duplicate entity id"),
         ("foreign_tenant", "tenant mismatch"),
         ("corrupt_file", "file integrity mismatch"),
@@ -280,3 +285,106 @@ def test_generation_succeeds_with_socket_access_blocked(monkeypatch: pytest.Monk
     monkeypatch.setattr(socket, "socket", blocked)
     artifacts = build_artifacts(MASTER_SEED + 2)
     validate_artifacts(artifacts)
+
+
+def test_extended_dataset_preserves_all_historical_baseline_rows() -> None:
+    baseline = build_artifacts()
+    extended = build_extended_artifacts()
+    validate_artifacts(extended)
+    assert extended["teams.jsonl"].splitlines()[:60] == baseline["teams.jsonl"].splitlines()
+    assert (
+        extended["ground_truth.jsonl"].splitlines()[:60]
+        == baseline["ground_truth.jsonl"].splitlines()
+    )
+    manifest = json.loads(extended["manifest.json"])
+    assert manifest["baseline_team_count"] == 60
+    assert manifest["team_count"] == 70
+    assert manifest["extended_scenario_type_count"] == 6
+    assert manifest["extended_instance_count"] == 10
+    assert set(manifest["extended_scenario_types"]) == set(EXTENSION_SCENARIO_TYPES)
+    assert manifest["ground_truth_approval_status"] == "proposed_pending_human_review"
+
+
+def test_extended_scenario_expectations_are_hand_authored_and_observable() -> None:
+    artifacts = build_extended_artifacts()
+    teams = {row["team_id"]: row for row in map(json.loads, artifacts["teams.jsonl"].splitlines())}
+    truths = {
+        row["team_id"]: row for row in map(json.loads, artifacts["ground_truth.jsonl"].splitlines())
+    }
+    entries = {
+        row["team_id"]: row for row in json.loads(artifacts["manifest.json"])["team_entries"][60:]
+    }
+
+    def team_label(team_id: str, rule_id: str) -> str:
+        return next(row["label"] for row in truths[team_id]["labels"] if row["rule_id"] == rule_id)
+
+    latency_expectations = {
+        "team-061": (47.5, "negative"),
+        "team-062": (48.0, "negative"),
+        "team-063": (49.0, "positive"),
+    }
+    for team_id, (median, label) in latency_expectations.items():
+        delays = entries[team_id]["injected_anomalies"][0]["expected_value"]
+        assert delays == median
+        assert team_label(team_id, "review_latency") == label
+        assert len([row for row in teams[team_id]["reviews"] if row["submitted_at"]]) == 8
+
+    for team_id, count, label in (
+        ("team-064", 5, "negative"),
+        ("team-065", 6, "positive"),
+        ("team-066", 7, "positive"),
+    ):
+        observed_open = sum(
+            row["state"] == "open" and not row["is_draft"]
+            for row in teams[team_id]["pull_requests"]
+        )
+        assert observed_open == count
+        assert team_label(team_id, "wip_limit") == label
+
+    burst = teams["team-067"]
+    burst_dates = [datetime.fromisoformat(row["created_at"]) for row in burst["pull_requests"]]
+    assert len(burst_dates) == 8
+    assert max(burst_dates) - min(burst_dates) == timedelta(days=7)
+    as_of = datetime(2025, 3, 26, tzinfo=UTC)
+    assert all(created_at <= as_of for created_at in burst_dates)
+    assert all(
+        datetime.fromisoformat(row["merged_at"]) <= as_of
+        for row in burst["pull_requests"]
+        if row["merged_at"]
+    )
+    assert all(
+        team_label("team-067", rule) == "negative"
+        for rule in ("stale_pr", "wip_limit", "review_latency")
+    )
+
+    partial = teams["team-068"]
+    assert sum(row["submitted_at"] is None for row in partial["reviews"]) == 2
+    assert sum(row["submitted_at"] is not None for row in partial["reviews"]) == 6
+    assert team_label("team-068", "review_latency") == "positive"
+    sparse = teams["team-069"]
+    assert len(sparse["pull_requests"]) == 2
+    assert team_label("team-069", "review_latency") == "unobservable"
+    assert team_label("team-069", "review_concentration") == "unobservable"
+    mixed = teams["team-070"]
+    stale = [
+        row
+        for row in mixed["pull_requests"]
+        if row["state"] == "open"
+        and datetime.fromisoformat(row["last_activity_at"]) <= datetime(2025, 3, 12, tzinfo=UTC)
+    ]
+    assert len(stale) == 1
+    assert team_label("team-070", "stale_pr") == "positive"
+
+
+def test_extended_dataset_is_deterministic_and_runner_compatible(tmp_path: Path) -> None:
+    first = tmp_path / "extended-first"
+    second = tmp_path / "extended-second"
+    for output in (first, second):
+        write_extended_dataset(output)
+    names = ("teams.jsonl", "ground_truth.jsonl", "manifest.json")
+    assert all((first / name).read_bytes() == (second / name).read_bytes() for name in names)
+    artifacts = {name: (first / name).read_bytes() for name in names}
+    validate_artifacts(artifacts)
+    result = evaluate_benchmark(first, expected_seed=MASTER_SEED)
+    assert result["team_count"] == 70
+    assert result["generator_version"] == "1.3.0-proposed"

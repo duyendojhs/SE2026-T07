@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 GENERATOR_VERSION = "1.2.0-proposed"
+EXTENDED_GENERATOR_VERSION = "1.3.0-proposed"
 SCHEMA_VERSION = "1.0"
 MASTER_SEED = 20261001
 WINDOW_START = datetime(2025, 1, 1, tzinfo=UTC)
@@ -44,6 +45,14 @@ ARCHETYPES = (
     ("module_coverage_risk", "Modules with narrow authorship and missing review activity."),
 )
 EDGE_TYPES = ("noisy", "missing_data", "bot_heavy", "revert_heavy")
+EXTENSION_SCENARIO_TYPES = (
+    "review_latency_jitter",
+    "wip_boundary_triplet",
+    "deadline_week_burst",
+    "partial_missing_review_timestamps",
+    "sparse_low_volume_noisy",
+    "mixed_signal_stale_pr",
+)
 ARCHETYPE_RULES = {
     "healthy_collaboration": (),
     "stale_work": ("stale_pr", "stale_issue"),
@@ -610,6 +619,458 @@ def build_artifacts(seed: int = MASTER_SEED) -> dict[str, bytes]:
     return artifacts
 
 
+def _extension_anomaly(
+    rule_id: str,
+    label: str,
+    *,
+    threshold: float,
+    expected_value: float,
+    operator: str,
+    rationale: str,
+) -> dict[str, Any]:
+    return {
+        "injection_id": f"extension:{rule_id}:{expected_value}",
+        "type": rule_id,
+        "unit": "team",
+        "severity_profile": "boundary_regression",
+        "start": _stamp(WINDOW_START),
+        "end": _stamp(AS_OF),
+        "intended_label": label,
+        "expected_observability": "sufficient",
+        "threshold": threshold,
+        "operator": operator,
+        "expected_value": expected_value,
+        "ground_truth_rationale": rationale,
+    }
+
+
+def _replace_reviews(
+    data: dict[str, Any],
+    delays_hours: list[float | None],
+    *,
+    reviewer_logins: list[str] | None = None,
+) -> None:
+    team_id = str(data["team_id"])
+    tenant_id = data["tenant"]["id"]
+    repo_id = data["repository"]["id"]
+    members = [
+        member["login"] for member in data["members"] if not member["login"].endswith("[bot]")
+    ]
+    if reviewer_logins is None:
+        reviewer_logins = [members[index % len(members)] for index in range(len(delays_hours))]
+    if len(reviewer_logins) != len(delays_hours):
+        raise ValueError("reviewer count must match deterministic delay observations")
+    reviews: list[dict[str, Any]] = []
+    comments: list[dict[str, Any]] = []
+    for index, (pr, delay, login) in enumerate(
+        zip(data["pull_requests"], delays_hours, reviewer_logins, strict=True), start=1
+    ):
+        created_at = datetime.fromisoformat(pr["created_at"])
+        submitted_at = created_at + timedelta(hours=delay) if delay is not None else None
+        reviews.append(
+            {
+                "id": _uid(f"{team_id}:extension-review:{index}"),
+                "tenant_id": tenant_id,
+                "pr_id": pr["id"],
+                "github_id": 80000 + int(team_id[-3:]) * 20 + index,
+                "reviewer_login": login,
+                "state": "APPROVED" if delay is not None else "COMMENTED",
+                "submitted_at": _stamp(submitted_at),
+            }
+        )
+        if submitted_at is not None:
+            comments.append(
+                {
+                    "id": _uid(f"{team_id}:extension-comment:{index}"),
+                    "tenant_id": tenant_id,
+                    "repo_id": repo_id,
+                    "github_id": 90000 + int(team_id[-3:]) * 20 + index,
+                    "parent_type": "pull_request",
+                    "parent_id": pr["number"],
+                    "author_login": login,
+                    "created_at": _stamp(submitted_at),
+                    "updated_at": _stamp(submitted_at),
+                    "body_length": 48 + index,
+                    "has_code_block": bool(index % 2),
+                }
+            )
+    data["reviews"] = sorted(
+        reviews, key=lambda row: (row["pr_id"], row["submitted_at"] or "", row["id"])
+    )
+    data["comments"] = sorted(comments, key=lambda row: row["id"])
+
+
+def _retain_prs(data: dict[str, Any], count: int) -> None:
+    kept = data["pull_requests"][:count]
+    kept_ids = {pr["id"] for pr in kept}
+    kept_numbers = {pr["number"] for pr in kept}
+    data["pull_requests"] = kept
+    data["reviews"] = [row for row in data["reviews"] if row["pr_id"] in kept_ids]
+    data["pr_files"] = [row for row in data["pr_files"] if row["pr_id"] in kept_ids]
+    data["commits"] = [row for row in data["commits"] if row["pr_id"] in kept_ids]
+    data["comments"] = [
+        row
+        for row in data["comments"]
+        if row["parent_type"] != "pull_request" or row["parent_id"] in kept_numbers
+    ]
+
+
+def _extension_specs() -> list[dict[str, Any]]:
+    """Human-authored expectations, fixed before running the rule evaluator."""
+    specs: list[dict[str, Any]] = []
+    latency_cases = (
+        ("team-061", "below_48h", [42, 45, 46, 47, 48, 48, 49, 50], "negative", 47.5),
+        ("team-062", "exactly_48h", [45, 46, 47, 48, 48, 49, 50, 51], "negative", 48.0),
+        ("team-063", "above_48h", [46, 47, 48, 49, 49, 50, 51, 52], "positive", 49.0),
+    )
+    for team_id, variant, delays, label, median in latency_cases:
+        specs.append(
+            {
+                "team_id": team_id,
+                "scenario_type": "review_latency_jitter",
+                "variant": variant,
+                "delays": delays,
+                "expected_label": label,
+                "threshold": 48,
+                "expected_value": median,
+                "operator": ">",
+                "purpose": (
+                    "Test deterministic observations immediately below, at, and above the shipped "
+                    "median latency threshold."
+                ),
+                "rationale": (
+                    f"The hand-calculated median of eight scheduled delays is {median} hours; "
+                    "review_latency fires only when the median is greater than 48 hours."
+                ),
+            }
+        )
+    for team_id, variant, open_count, label in (
+        ("team-064", "five_open_below_limit", 5, "negative"),
+        ("team-065", "six_open_above_limit", 6, "positive"),
+        ("team-066", "seven_open_above_limit", 7, "positive"),
+    ):
+        specs.append(
+            {
+                "team_id": team_id,
+                "scenario_type": "wip_boundary_triplet",
+                "variant": variant,
+                "open_count": open_count,
+                "expected_label": label,
+                "threshold": 5,
+                "expected_value": open_count,
+                "operator": ">",
+                "purpose": (
+                    "Check below, at, and above the configured maximum of five open non-draft PRs."
+                ),
+                "rationale": (
+                    f"The fixture has exactly {open_count} open non-draft PRs; "
+                    "the rule is defined as wip_count > 5."
+                ),
+            }
+        )
+    specs.extend(
+        [
+            {
+                "team_id": "team-067",
+                "scenario_type": "deadline_week_burst",
+                "variant": "eight_prs_in_final_week",
+                "purpose": (
+                    "Concentrate otherwise ordinary completed work into the final observation week "
+                    "while preserving healthy rule signals."
+                ),
+                "rationale": (
+                    "A burst is an event-time shape, not itself a shipped rule; "
+                    "shipped rule labels remain negative because the hand-authored fixture has "
+                    "no stale PR, excess WIP, "
+                    "delayed median review, concentrated reviewers, or risky module."
+                ),
+            },
+            {
+                "team_id": "team-068",
+                "scenario_type": "partial_missing_review_timestamps",
+                "variant": "six_observed_two_missing",
+                "delays": [52, 54, 55, 56, 57, 58, None, None],
+                "expected_label": "positive",
+                "threshold": 48,
+                "expected_value": 55.5,
+                "operator": ">",
+                "purpose": (
+                    "Test partial timestamp loss while retaining exactly six observable human "
+                    "review latencies, the shipped minimum sample."
+                ),
+                "rationale": (
+                    "Two of eight review timestamps are absent; six valid delays have "
+                    "hand-calculated median 55.5 hours, so the declared latency label is positive "
+                    "and observable at n=6."
+                ),
+            },
+            {
+                "team_id": "team-069",
+                "scenario_type": "sparse_low_volume_noisy",
+                "variant": "two_reviews_with_wide_spread",
+                "delays": [6, 90],
+                "expected_latency_label": "unobservable",
+                "expected_concentration_label": "unobservable",
+                "purpose": (
+                    "Exercise a wide latency spread with only two observed reviews, below the "
+                    "six-observation suppression floor."
+                ),
+                "rationale": (
+                    "Two observations cannot satisfy the shipped minimum n=6 for review_latency or "
+                    "review_concentration; both labels are unobservable regardless of the "
+                    "numeric spread."
+                ),
+            },
+            {
+                "team_id": "team-070",
+                "scenario_type": "mixed_signal_stale_pr",
+                "variant": "one_stale_among_active_prs",
+                "expected_label": "positive",
+                "threshold": 14,
+                "expected_value": 15,
+                "operator": ">=",
+                "purpose": (
+                    "Isolate one stale open PR among otherwise recently active or merged work."
+                ),
+                "rationale": (
+                    "Exactly one open PR has 15 days since last activity, exceeding the "
+                    "14-day stale window; other PRs remain recent or merged."
+                ),
+            },
+        ]
+    )
+    return specs
+
+
+def build_extended_artifacts(seed: int = MASTER_SEED) -> dict[str, bytes]:
+    """Append a versioned regression extension without changing baseline rows."""
+    artifacts = build_artifacts(seed)
+    baseline_teams = [json.loads(line) for line in artifacts["teams.jsonl"].splitlines()]
+    manifest = json.loads(artifacts["manifest.json"])
+    baseline_manifest = json.loads(artifacts["manifest.json"])
+    extension_teams: list[dict[str, Any]] = []
+    extension_truth: list[dict[str, Any]] = []
+    extension_entries: list[dict[str, Any]] = []
+    for spec in _extension_specs():
+        team_id = spec["team_id"]
+        data, _ = _generate_team(
+            seed,
+            team_id,
+            "healthy_collaboration",
+            0,
+            None,
+            _scenario(team_id, "healthy_collaboration", None, 0),
+        )
+        _retain_prs(data, 2 if spec["scenario_type"] == "sparse_low_volume_noisy" else 8)
+        prs = data["pull_requests"]
+        scenario_type = str(spec["scenario_type"])
+        if scenario_type == "review_latency_jitter":
+            _replace_reviews(data, spec["delays"])
+            anomaly = _extension_anomaly(
+                "review_latency",
+                str(spec["expected_label"]),
+                threshold=spec["threshold"],
+                expected_value=spec["expected_value"],
+                operator=str(spec["operator"]),
+                rationale=str(spec["rationale"]),
+            )
+            anomalies = [anomaly]
+            overrides: list[dict[str, Any]] = []
+        elif scenario_type == "wip_boundary_triplet":
+            open_count = int(spec["open_count"])
+            for index, pr in enumerate(prs):
+                if index < open_count:
+                    pr.update(state="open", merged_at=None, closed_at=None, merge_commit_sha=None)
+                    pr["last_activity_at"] = _stamp(AS_OF - timedelta(days=1))
+                else:
+                    merged_at = datetime.fromisoformat(pr["created_at"]) + timedelta(days=2)
+                    pr.update(state="merged", merged_at=_stamp(merged_at), closed_at=None)
+            anomaly = _extension_anomaly(
+                "wip_limit",
+                str(spec["expected_label"]),
+                threshold=spec["threshold"],
+                expected_value=spec["expected_value"],
+                operator=str(spec["operator"]),
+                rationale=str(spec["rationale"]),
+            )
+            anomalies = [anomaly]
+            overrides = []
+        elif scenario_type == "deadline_week_burst":
+            first_day = AS_OF - timedelta(days=8)
+            for index, pr in enumerate(prs):
+                created = (first_day + timedelta(days=index)).replace(hour=9, minute=0, second=0)
+                if index < 2:
+                    pr.update(state="open", merged_at=None, closed_at=None, merge_commit_sha=None)
+                    pr["last_activity_at"] = _stamp(AS_OF - timedelta(hours=6))
+                else:
+                    pr.update(
+                        state="merged",
+                        merged_at=_stamp(created + timedelta(hours=14)),
+                        closed_at=None,
+                    )
+                    pr["last_activity_at"] = _stamp(created + timedelta(hours=14))
+                pr["created_at"] = _stamp(created)
+                pr["updated_at"] = _stamp(AS_OF)
+                if pr["merged_at"]:
+                    pr["merge_commit_sha"] = hashlib.sha256(
+                        f"{team_id}:deadline-merge:{index}".encode()
+                    ).hexdigest()
+            _replace_reviews(data, [12] * len(prs))
+            pr_by_id = {pr["id"]: pr for pr in prs}
+            for commit in data["commits"]:
+                created = datetime.fromisoformat(pr_by_id[commit["pr_id"]]["created_at"])
+                commit["committed_at"] = _stamp(created + timedelta(hours=2))
+            anomalies = [
+                {
+                    "injection_id": f"{team_id}:deadline_week_burst:context",
+                    "type": "deadline_week_burst_activity",
+                    "unit": "team",
+                    "intended_label": "contextual_only",
+                    "expected_observability": "not_a_shipped_rule",
+                    "purpose": spec["purpose"],
+                    "ground_truth_rationale": spec["rationale"],
+                }
+            ]
+            overrides = []
+        elif scenario_type == "partial_missing_review_timestamps":
+            _replace_reviews(data, spec["delays"])
+            anomaly = _extension_anomaly(
+                "review_latency",
+                str(spec["expected_label"]),
+                threshold=spec["threshold"],
+                expected_value=spec["expected_value"],
+                operator=str(spec["operator"]),
+                rationale=str(spec["rationale"]),
+            )
+            anomaly["missing_review_timestamps"] = 2
+            anomaly["observed_review_count"] = 6
+            anomalies = [anomaly]
+            overrides = []
+        elif scenario_type == "sparse_low_volume_noisy":
+            kept_prs = prs[:2]
+            kept_ids = {pr["id"] for pr in kept_prs}
+            data["pull_requests"] = kept_prs
+            data["pr_files"] = [row for row in data["pr_files"] if row["pr_id"] in kept_ids]
+            data["commits"] = [row for row in data["commits"] if row["pr_id"] in kept_ids]
+            _replace_reviews(data, spec["delays"])
+            anomaly = {
+                "injection_id": f"{team_id}:sparse_low_volume_noisy:context",
+                "type": "sparse_low_volume_noisy_activity",
+                "unit": "team",
+                "intended_label": "contextual_only",
+                "expected_observability": "limited",
+                "purpose": spec["purpose"],
+                "ground_truth_rationale": spec["rationale"],
+            }
+            anomalies = [anomaly]
+            overrides = [
+                {
+                    "rule_id": "review_latency",
+                    "evaluation_unit": "team",
+                    "intended_label": "unobservable",
+                    "reason": "two observations are below the shipped six-review suppression floor",
+                },
+                {
+                    "rule_id": "review_concentration",
+                    "evaluation_unit": "team",
+                    "intended_label": "unobservable",
+                    "reason": (
+                        "two human reviews are below the shipped six-review suppression floor"
+                    ),
+                },
+            ]
+        elif scenario_type == "mixed_signal_stale_pr":
+            for index, pr in enumerate(prs):
+                if index == 0:
+                    pr.update(state="open", merged_at=None, closed_at=None, merge_commit_sha=None)
+                    pr["last_activity_at"] = _stamp(AS_OF - timedelta(days=15))
+                elif index < 2:
+                    pr.update(state="open", merged_at=None, closed_at=None, merge_commit_sha=None)
+                    pr["last_activity_at"] = _stamp(AS_OF - timedelta(days=1))
+                else:
+                    created = datetime.fromisoformat(pr["created_at"])
+                    merged_at_stamp = pr["merged_at"] or _stamp(created + timedelta(days=2))
+                    pr.update(state="merged", merged_at=merged_at_stamp, closed_at=None)
+                    pr["last_activity_at"] = merged_at_stamp
+                    pr["merge_commit_sha"] = (
+                        pr["merge_commit_sha"]
+                        or hashlib.sha256(f"{team_id}:mixed-merge:{index}".encode()).hexdigest()
+                    )
+            anomalies = [
+                {
+                    "injection_id": f"{team_id}:stale_pr:single_stale",
+                    "type": "stale_pr",
+                    "unit": "team",
+                    "severity_profile": "mixed_signal",
+                    "start": _stamp(AS_OF - timedelta(days=15)),
+                    "end": _stamp(AS_OF),
+                    "intended_label": str(spec["expected_label"]),
+                    "expected_observability": "sufficient",
+                    "threshold": spec["threshold"],
+                    "operator": str(spec["operator"]),
+                    "expected_value": spec["expected_value"],
+                    "ground_truth_rationale": str(spec["rationale"]),
+                }
+            ]
+            overrides = []
+        else:
+            raise ValueError(f"unsupported extension scenario type: {scenario_type}")
+
+        data["scenario_type"] = scenario_type
+        data["scenario_variant"] = spec["variant"]
+        scenario = {"anomalies": anomalies, "observation_overrides": overrides}
+        truth = _ground_truth(data, scenario)
+        for label in truth["labels"]:
+            label["scenario_source"] = "extension_protocol_v1"
+        extension_teams.append(data)
+        extension_truth.append(truth)
+        extension_entries.append(
+            {
+                "team_id": team_id,
+                "team_seed": data["team_seed"],
+                "archetype": "healthy_collaboration",
+                "edge_type": None,
+                "scenario_type": scenario_type,
+                "scenario_variant": spec["variant"],
+                "purpose": spec["purpose"],
+                "injected_anomalies": anomalies,
+                "observation_overrides": overrides,
+                "ground_truth_rationale": spec["rationale"],
+                "ground_truth_ref": f"ground_truth.jsonl:{team_id}",
+            }
+        )
+
+    team_rows = artifacts["teams.jsonl"].splitlines(keepends=True) + [
+        _line(team) for team in extension_teams
+    ]
+    truth_rows = artifacts["ground_truth.jsonl"].splitlines(keepends=True) + [
+        _line(truth) for truth in extension_truth
+    ]
+    artifacts["teams.jsonl"] = b"".join(team_rows)
+    artifacts["ground_truth.jsonl"] = b"".join(truth_rows)
+    manifest["generator_version"] = EXTENDED_GENERATOR_VERSION
+    manifest["baseline_team_count"] = len(baseline_teams)
+    manifest["baseline_dataset"] = {
+        "generator_version": baseline_manifest["generator_version"],
+        "team_count": len(baseline_teams),
+        "dataset_sha256": baseline_manifest["dataset_sha256"],
+        "files": baseline_manifest["files"],
+    }
+    manifest["team_count"] = len(baseline_teams) + len(extension_teams)
+    manifest["extended_scenario_types"] = list(EXTENSION_SCENARIO_TYPES)
+    manifest["extended_scenario_type_count"] = len(EXTENSION_SCENARIO_TYPES)
+    manifest["extended_instance_count"] = len(extension_teams)
+    manifest["team_entries"].extend(extension_entries)
+    files = {name: artifacts[name] for name in ("teams.jsonl", "ground_truth.jsonl")}
+    manifest["files"] = {
+        name: {"sha256": hashlib.sha256(content).hexdigest(), "bytes": len(content)}
+        for name, content in sorted(files.items())
+    }
+    manifest["dataset_sha256"] = _inventory_hash(files)
+    artifacts["manifest.json"] = _line(manifest)
+    return artifacts
+
+
 def validate_artifacts(artifacts: dict[str, bytes]) -> None:
     required = {"teams.jsonl", "ground_truth.jsonl", "manifest.json"}
     if set(artifacts) != required:
@@ -629,22 +1090,68 @@ def validate_artifacts(artifacts: dict[str, bytes]) -> None:
         raise ValueError("dataset hash mismatch")
     teams = [json.loads(line) for line in artifacts["teams.jsonl"].splitlines()]
     truths = [json.loads(line) for line in artifacts["ground_truth.jsonl"].splitlines()]
-    if len(teams) != 60 or len({team["team_id"] for team in teams}) != 60:
-        raise ValueError("dataset must contain exactly 60 unique teams")
-    archetypes = Counter(
-        entry["archetype"] for entry in manifest["team_entries"] if entry["edge_type"] is None
-    )
+    team_count = manifest.get("team_count")
+    if (
+        not isinstance(team_count, int)
+        or isinstance(team_count, bool)
+        or len(teams) != team_count
+        or len({team["team_id"] for team in teams}) != team_count
+    ):
+        raise ValueError("manifest team count must match unique dataset teams")
+    baseline_count = manifest.get("baseline_team_count", 60)
+    if baseline_count != 60 or team_count < baseline_count:
+        raise ValueError("dataset must preserve the original 60-team baseline")
+    base_entries = manifest["team_entries"][:baseline_count]
+    if len(manifest["team_entries"]) != team_count:
+        raise ValueError("manifest team entries must match dataset teams")
+    archetypes = Counter(entry["archetype"] for entry in base_entries if entry["edge_type"] is None)
     if len(archetypes) != 7 or set(archetypes.values()) != {8}:
         raise ValueError("archetype composition must be seven groups of eight")
-    edge_counts = Counter(
-        entry["edge_type"] for entry in manifest["team_entries"] if entry["edge_type"]
-    )
+    edge_counts = Counter(entry["edge_type"] for entry in base_entries if entry["edge_type"])
     if edge_counts != Counter({key: 1 for key in EDGE_TYPES}):
         raise ValueError("edge composition must contain one of each required edge type")
-    if len(truths) != 60 or {row["team_id"] for row in truths} != {
+    if len(truths) != team_count or {row["team_id"] for row in truths} != {
         team["team_id"] for team in teams
     }:
         raise ValueError("ground truth teams do not match dataset")
+    extension_entries = manifest["team_entries"][baseline_count:]
+    if extension_entries:
+        baseline_files = {
+            "teams.jsonl": b"".join(
+                artifacts["teams.jsonl"].splitlines(keepends=True)[:baseline_count]
+            ),
+            "ground_truth.jsonl": b"".join(
+                artifacts["ground_truth.jsonl"].splitlines(keepends=True)[:baseline_count]
+            ),
+        }
+        baseline_record = manifest.get("baseline_dataset", {})
+        expected_baseline_files = baseline_record.get("files", {})
+        if (
+            baseline_record.get("team_count") != baseline_count
+            or baseline_record.get("dataset_sha256") != _inventory_hash(baseline_files)
+            or any(
+                name not in expected_baseline_files
+                or expected_baseline_files[name].get("bytes") != len(content)
+                or expected_baseline_files[name].get("sha256")
+                != hashlib.sha256(content).hexdigest()
+                for name, content in baseline_files.items()
+            )
+        ):
+            raise ValueError("extended dataset does not preserve the original baseline")
+        extension_types = {entry.get("scenario_type") for entry in extension_entries}
+        if extension_types != set(EXTENSION_SCENARIO_TYPES):
+            raise ValueError("extended scenario types do not match the versioned protocol")
+        if manifest.get("extended_scenario_type_count") != len(EXTENSION_SCENARIO_TYPES):
+            raise ValueError("extended scenario type count mismatch")
+        if manifest.get("extended_instance_count") != len(extension_entries):
+            raise ValueError("extended scenario instance count mismatch")
+        if any(
+            team.get("scenario_type") != entry.get("scenario_type")
+            for team, entry in zip(teams[baseline_count:], extension_entries, strict=True)
+        ):
+            raise ValueError("extended scenario metadata does not match manifest")
+    elif team_count != 60:
+        raise ValueError("non-baseline dataset is missing its extension scenario entries")
     truth_by_team = {row["team_id"]: row["labels"] for row in truths}
     data_by_team = {row["team_id"]: row for row in teams}
     for entry in manifest["team_entries"]:
@@ -798,13 +1305,28 @@ def write_dataset(output: Path, seed: int = MASTER_SEED) -> dict[str, Any]:
     return json.loads(artifacts["manifest.json"])
 
 
+def write_extended_dataset(output: Path, seed: int = MASTER_SEED) -> dict[str, Any]:
+    artifacts = build_extended_artifacts(seed)
+    validate_artifacts(artifacts)
+    output.mkdir(parents=True, exist_ok=True)
+    for name, content in artifacts.items():
+        (output / name).write_bytes(content)
+    return json.loads(artifacts["manifest.json"])
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate the offline synthetic benchmark dataset")
     parser.add_argument("--seed", type=int, default=MASTER_SEED)
     parser.add_argument("--output", type=Path, default=Path("benchmark"))
+    parser.add_argument(
+        "--extended",
+        action="store_true",
+        help="append the versioned boundary/noisy regression scenarios to the 60-team baseline",
+    )
     args = parser.parse_args(argv)
     try:
-        manifest = write_dataset(args.output, args.seed)
+        writer = write_extended_dataset if args.extended else write_dataset
+        manifest = writer(args.output, args.seed)
     except (OSError, ValueError) as exc:
         print(f"generation failed: {exc}", file=sys.stderr)
         return 2

@@ -24,17 +24,39 @@ The versioned scenario plan in `backend/app/benchmark/generator.py` declares the
 | `review_too_fast@v1` | Pull request | One per PR |
 | `module_coverage_risk@v1` | Observed module within team | One per observed module |
 
-There are 60 teams: seven proposed archetypes with eight teams each, and one team in each noisy, missing-data, bot-heavy, and revert-heavy edge category. Near-boundary controls include exactly five open PRs, a 48-hour review delay, a 399-line fast-reviewed PR, and a scenario with no sufficient review sample. The noisy `edge-057` declares only `stale_pr`; noise that incidentally crosses review-latency thresholds stays labeled negative. Edge-only contextual injections are not assigned to a nonexistent production rule.
+`baseline-v1.2.0/` preserves the original 60-team dataset byte-for-byte: seven proposed archetypes with eight teams each, plus one noisy, missing-data, bot-heavy, and revert-heavy edge team. Its manifest retains the original seed and SHA-256 values.
+
+The root dataset is the additive `1.3.0-proposed` regression extension: those same 60 baseline teams followed by ten deterministic instances across six scenario types:
+
+| Scenario type | Instances | Purpose |
+|---|---:|---|
+| `review_latency_jitter` | 3 | Hand-calculated medians at 47.5, 48.0, and 49.0 hours against the shipped `> 48h` rule. |
+| `wip_boundary_triplet` | 3 | Five, six, and seven open non-draft PRs against the shipped `> 5` rule. |
+| `deadline_week_burst` | 1 | Eight PR arrivals in the final seven-day span, with otherwise healthy rule signals. |
+| `partial_missing_review_timestamps` | 1 | Two missing timestamps and six observed reviews, exactly the shipped minimum sample. |
+| `sparse_low_volume_noisy` | 1 | Two widely spread review observations; latency and concentration are unobservable below n=6. |
+| `mixed_signal_stale_pr` | 1 | One stale open PR among otherwise recently active or merged work. |
+
+Scenario expectations are declared in the generator before evaluation and remain proposed, pending human review. Context-only patterns do not receive invented labels for rules the product does not ship. The runner's scores are synthetic regression results, not real-world validity or effectiveness evidence.
 
 ## Generate and validate
 
 Run from `backend/` with Python 3.12:
 
 ```powershell
-py -3.12 -m app.benchmark.generator --seed 20261001 --output ..\benchmark
-py -3.12 -m app.benchmark.runner --seed 20261001
+py -3.12 -m app.benchmark.generator --seed 20261001 --output ..\benchmark\baseline-v1.2.0
+py -3.12 -m app.benchmark.runner --seed 20261001 --dataset-dir ..\benchmark\baseline-v1.2.0
 py -3.12 -m pytest tests/benchmark -q
 ```
+
+To regenerate the additive root dataset, use `--extended`:
+
+```powershell
+py -3.12 -m app.benchmark.generator --seed 20261001 --extended --output ..\benchmark
+py -3.12 -m app.benchmark.runner --seed 20261001 --dataset-dir ..\benchmark
+```
+
+To evaluate the preserved comparison baseline, point the runner at `..\benchmark\baseline-v1.2.0`. Do not overwrite that directory when regenerating the extension.
 
 Generation is offline and uses only the Python standard library. Output paths do not enter artifact bytes. Repeated runs with the same generator version, integer seed, and same Python runtime produce byte-identical UTF-8/LF artifacts. This implementation was exercised locally on CPython 3.12; CI uses CPython 3.12 and runs the same subprocess repeatability test. Cross-version and cross-operating-system byte identity are not claimed.
 
