@@ -90,7 +90,10 @@ describe("contribution map page", () => {
     expect(
       screen.getByRole("heading", { name: "Commit counts are hidden" }),
     ).toBeVisible();
-    expect(screen.getByText(/commits_without_author_login/)).toBeVisible();
+    expect(
+      screen.getByText(/Some stored commits have no recorded author/),
+    ).toBeVisible();
+    expect(screen.queryByText(/commits_without_author_login/)).toBeNull();
     expect(screen.getByText("Participating members shown: 1")).toBeVisible();
   });
 
@@ -482,5 +485,52 @@ describe("contribution map page", () => {
       expect(cell).toHaveClass("sticky", "left-0", "bg-[var(--surface)]");
     }
     expect(screen.getByText("an-nguyen")).toHaveClass("w-max");
+  });
+
+  it.each([
+    [
+      [
+        "commits_without_author_login",
+        "squash_merge_sha_not_in_stored_commits",
+      ],
+      [
+        "Some stored commits have no recorded author, so they cannot be credited to a member.",
+        "The merge commits of some merged pull requests are missing from the stored data, so commit counts would be incomplete.",
+      ],
+    ],
+    [
+      ["a_new_reason", "another_new_reason"],
+      ["a_new_reason", "another_new_reason"],
+    ],
+  ])("lists one sentence per reason for %j", async (reasons, sentences) => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/contribution-map": () => ({
+        body: {
+          members: [],
+          commits_reliable: false,
+          commits_unreliable_reasons: reasons,
+        },
+      }),
+    });
+    render(<ContributionMapPage />);
+
+    const items = await screen.findAllByRole("listitem");
+    expect(items.map((item) => item.textContent)).toEqual(sentences);
+  });
+
+  it("says the reason is unknown when none is sent", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/contribution-map": () => ({
+        body: {
+          members: [],
+          commits_reliable: false,
+          commits_unreliable_reasons: [],
+        },
+      }),
+    });
+    render(<ContributionMapPage />);
+    expect(await screen.findByText("Reason: unknown.")).toBeVisible();
   });
 });

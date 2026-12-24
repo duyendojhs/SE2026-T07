@@ -10,6 +10,14 @@ import { Panel } from "@/shared/components/ui/Panel";
 const MEMBER_CELL =
   "sticky left-0 bg-[var(--surface)] py-2 pr-2 shadow-[inset_-1px_0_0_var(--border)]";
 
+// Codes from _commit_reliability in the API; an unknown one is shown as it is.
+const REASON_TEXT: Record<string, string> = {
+  commits_without_author_login:
+    "Some stored commits have no recorded author, so they cannot be credited to a member.",
+  squash_merge_sha_not_in_stored_commits:
+    "The merge commits of some merged pull requests are missing from the stored data, so commit counts would be incomplete.",
+};
+
 function ContributionMapContent({ slug }: { slug: string }): React.JSX.Element {
   const { data, error, loading, reload } = useApi<ContributionMapPayload>(
     `/api/v1/tenants/${slug}/contribution-map`,
@@ -68,6 +76,10 @@ function ContributionMapContent({ slug }: { slug: string }): React.JSX.Element {
       </Panel>
     );
   }
+
+  const reasons = data.commits_unreliable_reasons.map(
+    (code) => REASON_TEXT[code] ?? code,
+  );
 
   return (
     <div className="space-y-6">
@@ -157,10 +169,21 @@ function ContributionMapContent({ slug }: { slug: string }): React.JSX.Element {
       {!data.commits_reliable ? (
         <Panel>
           <h2 className="text-lg font-semibold">Commit counts are hidden</h2>
-          <p className="muted mt-2 break-words text-sm [overflow-wrap:anywhere]">
+          <p className="muted mt-2 text-sm">
             Stored commit data is not reliable enough to show per-member commit
-            counts: {data.commits_unreliable_reasons.join(", ") || "unknown"}.
+            counts.
           </p>
+          {reasons.length > 1 ? (
+            <ul className="muted mt-2 list-disc break-words pl-5 text-sm [overflow-wrap:anywhere]">
+              {reasons.map((reason) => (
+                <li key={reason}>{reason}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted mt-2 break-words text-sm [overflow-wrap:anywhere]">
+              Reason: {reasons[0] ?? "unknown."}
+            </p>
+          )}
         </Panel>
       ) : null}
     </div>
