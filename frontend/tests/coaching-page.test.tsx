@@ -1,4 +1,11 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CoachingPage from "@/app/(workspace)/coaching/page";
@@ -626,5 +633,123 @@ describe("coaching page", () => {
     // The live region was there before the result, so it is announced.
     expect(region).toHaveTextContent(/Insufficient data/);
     expect(buttons[1]).toHaveFocus();
+  });
+});
+
+describe("replacing an agreement", () => {
+  const notice = () => screen.queryByText(/Fast review SLA" /)?.textContent;
+  const startOn = (date: string) =>
+    fireEvent.change(screen.getByLabelText("Active from"), {
+      target: { value: date },
+    });
+
+  it("says which open agreement ends, following the metric and date", async () => {
+    stubCoaching(INITIAL_AGREEMENTS);
+    const user = userEvent.setup();
+    render(<CoachingPage />);
+
+    const metric = await screen.findByLabelText("Metric");
+    await screen.findByTestId("active-agreements");
+    startOn("2026-12-24");
+    expect(notice()).toBeUndefined();
+
+    await user.selectOptions(metric, "review_latency_hours");
+    expect(notice()).toBe(
+      'Saving ends "Fast review SLA" (from 2026-11-01) on 2026-12-23.',
+    );
+    startOn("2027-01-01");
+    expect(notice()).toContain("on 2026-12-31.");
+    startOn("2026-11-01");
+    expect(notice()).toBe(
+      '"Fast review SLA" for this metric starts on 2026-11-01. Pick a later start date to replace it.',
+    );
+
+    await user.selectOptions(metric, "__custom__");
+    const key = screen.getByLabelText(/^Custom metric key/);
+    await user.type(key, "docs_freshness_days"); // its agreement has an end date
+    expect(notice()).toBeUndefined();
+    await user.clear(key);
+    await user.type(key, " review_latency_hours ");
+    expect(notice()).toContain("Pick a later start date");
+  });
+
+  it("says so when the list cannot be checked", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/agreements/metrics": () => ({
+        body: METRICS_CATALOG,
+      }),
+      "GET /api/v1/tenants/acme/agreements": () => ({ status: 500, body: {} }),
+      "GET /api/v1/tenants/acme/interventions": () => ({ body: [] }),
+    });
+    const list = holdRequests("GET", "/agreements");
+    render(<CoachingPage />);
+
+    await screen.findByLabelText("Metric");
+    screen.getByText("Checking for an agreement this would replace…");
+    await list.release();
+    await screen.findByText(
+      "Could not check whether this replaces an agreement.",
+    );
+  });
+
+  it("explains a refused start date and reloads the list", async () => {
+    let lists = 0;
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/agreements/metrics": () => ({
+        body: METRICS_CATALOG,
+      }),
+      "GET /api/v1/tenants/acme/agreements": () => {
+        lists += 1;
+        return { body: [] };
+      },
+      "GET /api/v1/tenants/acme/interventions": () => ({ body: [] }),
+      "POST /api/v1/tenants/acme/agreements": () => ({
+        status: 409,
+        body: { detail: "new version must start after the current one" },
+      }),
+    });
+    const user = userEvent.setup();
+    render(<CoachingPage />);
+
+    await screen.findByLabelText("Metric");
+    await user.type(screen.getByLabelText("Agreement name"), "Review daily");
+    await user.click(screen.getByRole("button", { name: "Create agreement" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This metric already has an agreement that starts on or after this date. Pick a later start date.",
+    );
+    await waitFor(() => expect(lists).toBe(2));
+  });
+
+  it("does not warn about the agreement that was just saved", async () => {
+    const saved: unknown[] = [];
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/agreements/metrics": () => ({
+        body: METRICS_CATALOG,
+      }),
+      "GET /api/v1/tenants/acme/agreements": () => ({ body: [...saved] }),
+      "GET /api/v1/tenants/acme/interventions": () => ({ body: [] }),
+      "POST /api/v1/tenants/acme/agreements": () => {
+        saved.push({
+          ...INITIAL_AGREEMENTS[0],
+          metric_key: "target_cycle_hours",
+          active_from: "2026-12-24",
+        });
+        return { status: 201, body: {} };
+      },
+    });
+    const user = userEvent.setup();
+    render(<CoachingPage />);
+
+    await screen.findByLabelText("Metric");
+    startOn("2026-12-24");
+    await user.type(screen.getByLabelText("Agreement name"), "Fast review SLA");
+    await user.click(screen.getByRole("button", { name: "Create agreement" }));
+    await screen.findByTestId("active-agreements");
+    expect(screen.queryByText(/Pick a later start date/)).toBeNull();
+    await user.type(screen.getByLabelText("Agreement name"), "x");
+    screen.getByText(/Pick a later start date/);
   });
 });

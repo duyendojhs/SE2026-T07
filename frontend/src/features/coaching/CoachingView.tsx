@@ -38,6 +38,12 @@ const PERIOD_HEADINGS: Record<Period, string> = {
   historical: "Historical",
 };
 
+function dayBefore(date: string): string {
+  const day = new Date(`${date}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() - 1);
+  return day.toISOString().slice(0, 10);
+}
+
 function agreementPeriod(agreement: AgreementItem, today: string): Period {
   if (agreement.active_from > today) return "upcoming";
   if (agreement.active_to !== null && agreement.active_to < today)
@@ -282,13 +288,32 @@ function AgreementsSection({
     }
   }
 
+  const metricKey = isCustom ? customMetricKey.trim() : effectiveSelection;
+
+  // Mirrors create_agreement: only an agreement with the same metric key and no
+  // end date is closed, and only by a later start date.
+  function replacementNotice(): string {
+    // Right after a save the form still shows the metric that was just saved.
+    if (!metricKey || metricKey === CUSTOM_METRIC_VALUE || saved) return "";
+    if (agreementsApi.loading)
+      return "Checking for an agreement this would replace…";
+    if (agreementsApi.error)
+      return "Could not check whether this replaces an agreement.";
+    const open = agreementsApi.data?.find(
+      (item) => item.metric_key === metricKey && item.active_to === null,
+    );
+    if (!open || !activeFrom) return "";
+    return activeFrom > open.active_from
+      ? `Saving ends "${open.name}" (from ${open.active_from}) on ${dayBefore(activeFrom)}.`
+      : `"${open.name}" for this metric starts on ${open.active_from}. Pick a later start date to replace it.`;
+  }
+
   async function handleSubmit(event: FormEvent): Promise<void> {
     event.preventDefault();
     if (metricsApi.loading && !selectedMetric) {
       setSubmitError(METRICS_LOADING_ERROR);
       return;
     }
-    const metricKey = isCustom ? customMetricKey.trim() : effectiveSelection;
     const parsedTarget = Number(target);
     if (inFlightRef.current) return;
     setSaved("");
@@ -312,7 +337,14 @@ function AgreementsSection({
       if (isCustom) setCustomMetricKey("");
       agreementsApi.reload();
     } catch (reason: unknown) {
-      setSubmitError(errorMessage(reason));
+      if (reason instanceof ApiError && reason.status === 409) {
+        setSubmitError(
+          "This metric already has an agreement that starts on or after this date. Pick a later start date.",
+        );
+        agreementsApi.reload(); // the list on screen was out of date
+      } else {
+        setSubmitError(errorMessage(reason));
+      }
     } finally {
       inFlightRef.current = false;
       setSubmitting(false);
@@ -456,11 +488,19 @@ function AgreementsSection({
                 type="date"
                 required
                 value={activeFrom}
+                aria-describedby="replacement-notice"
                 onChange={(e) => setActiveFrom(e.target.value)}
                 className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
               />
             </label>
           </div>
+          <p
+            id="replacement-notice"
+            aria-live="polite"
+            className="text-sm text-amber-900 break-words [overflow-wrap:anywhere]"
+          >
+            {replacementNotice()}
+          </p>
 
           {submitError ? (
             <p role="alert" className="text-sm text-red-700">
