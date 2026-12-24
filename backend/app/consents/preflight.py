@@ -43,6 +43,8 @@ def check_production_config(app_settings: Settings) -> dict[str, Any]:
             errors.append(f"short_{field_name}")
     if not app_settings.cookie_secure:
         errors.append("insecure_cookie_in_production")
+    if app_settings.demo_mode:
+        errors.append("demo_mode_in_production")
     return {"status": "blocked" if errors else "pass", "errors": errors}
 
 
