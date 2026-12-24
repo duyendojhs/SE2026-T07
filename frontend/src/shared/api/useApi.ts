@@ -6,6 +6,8 @@ import { apiGet, ApiError } from "./http";
 export interface ApiState<T> {
   data: T | null;
   error: string | null;
+  /** HTTP status of the failed request, when the server answered. */
+  errorStatus?: number;
   loading: boolean;
   reload: () => void;
 }
@@ -15,6 +17,7 @@ interface Loaded<T> {
   nonce: number;
   data: T | null;
   error: string | null;
+  errorStatus?: number;
 }
 
 /** GET a tenant path when `path` is non-null; null stays idle. */
@@ -36,7 +39,13 @@ export function useApi<T>(path: string | null): ApiState<T> {
           reason instanceof ApiError
             ? reason.message
             : "Request failed unexpectedly.";
-        setLoaded({ path, nonce, data: null, error: message });
+        setLoaded({
+          path,
+          nonce,
+          data: null,
+          error: message,
+          errorStatus: reason instanceof ApiError ? reason.status : undefined,
+        });
       });
     return () => {
       active = false;
@@ -49,6 +58,7 @@ export function useApi<T>(path: string | null): ApiState<T> {
   return {
     data: fresh ? loaded.data : null,
     error: fresh ? loaded.error : null,
+    errorStatus: fresh ? loaded.errorStatus : undefined,
     loading: path !== null && !fresh,
     reload,
   };

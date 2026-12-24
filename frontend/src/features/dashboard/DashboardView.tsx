@@ -299,8 +299,8 @@ function RepositorySyncStatus({
                     role={feedback.kind === "error" ? "alert" : "status"}
                     className={`mt-2 break-words text-sm [overflow-wrap:anywhere] ${
                       feedback.kind === "error"
-                        ? "text-red-700 dark:text-red-400"
-                        : "text-emerald-700 dark:text-emerald-400"
+                        ? "text-red-700"
+                        : "text-emerald-700"
                     }`}
                   >
                     {feedback.message}

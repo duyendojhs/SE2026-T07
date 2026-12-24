@@ -1,10 +1,32 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CoachingPage from "@/app/(workspace)/coaching/page";
 import { jsonBody, ME_READY, stubApi } from "./mockApi";
 
-afterEach(() => vi.unstubAllGlobals());
+// Agreement groups depend on today's local date, so pin both clock and zone.
+beforeEach(() => {
+  vi.stubEnv("TZ", "Asia/Ho_Chi_Minh");
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-24T03:00:00Z"));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+function stubCoaching(agreements: unknown[], interventions: unknown[] = []) {
+  stubApi({
+    "GET /api/v1/me": () => ({ body: ME_READY }),
+    "GET /api/v1/tenants/acme/agreements/metrics": () => ({
+      body: METRICS_CATALOG,
+    }),
+    "GET /api/v1/tenants/acme/agreements": () => ({ body: agreements }),
+    "GET /api/v1/tenants/acme/interventions": () => ({ body: interventions }),
+  });
+}
 
 const METRICS_CATALOG = [
   {
@@ -80,6 +102,88 @@ const INITIAL_INTERVENTIONS = [
 ];
 
 describe("coaching page", () => {
+  it("groups agreements by today's date, not by having an end date", async () => {
+    const rule = INITIAL_AGREEMENTS[0];
+    stubCoaching([
+      { ...rule, id: "a", name: "Next version", active_from: "2027-02-01" },
+      { ...rule, id: "b", name: "In force", active_to: "2027-01-31" },
+      { ...rule, id: "c", name: "Last day today", active_to: "2026-12-24" },
+      { ...rule, id: "d", name: "Ended yesterday", active_to: "2026-12-23" },
+    ]);
+    render(<CoachingPage />);
+
+    const active = await screen.findByTestId("active-agreements");
+    expect(within(active).getByText("In force")).toBeVisible();
+    expect(within(active).getByText("Last day today")).toBeVisible();
+    expect(within(active).queryByText(/historical/)).toBeNull();
+    const upcoming = screen.getByTestId("upcoming-agreements");
+    expect(within(upcoming).getByText("Next version")).toBeVisible();
+    expect(within(upcoming).getByText("Starts 2027-02-01")).toBeVisible();
+    const historical = screen.getByTestId("historical-agreements");
+    expect(within(historical).getByText("Ended yesterday")).toBeVisible();
+    expect(within(historical).getAllByRole("listitem")).toHaveLength(1);
+  });
+
+  it.each([
+    ["2026-12-24T03:00:00Z", true],
+    ["2027-01-05T03:00:00Z", false],
+  ])("labels a measured effect at %s as provisional: %s", async (now, open) => {
+    vi.setSystemTime(new Date(now));
+    const planned_at = "2026-12-14T03:00:00+00:00";
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/agreements/metrics": () => ({ body: [] }),
+      "GET /api/v1/tenants/acme/agreements": () => ({ body: [] }),
+      "GET /api/v1/tenants/acme/interventions": () => ({
+        body: [{ ...INITIAL_INTERVENTIONS[0], planned_at }],
+      }),
+      "GET /api/v1/tenants/acme/interventions/int-1/effect": () => ({
+        body: {
+          intervention_id: "int-1",
+          planned_at,
+          window_days: 21,
+          min_n: 5,
+          status: "measured",
+          baseline: { n: 6, median_cycle_hours: 41.2 },
+          post: { n: 5, median_cycle_hours: 12 },
+          delta_median_hours: -29.2,
+        },
+      }),
+    });
+    const user = userEvent.setup();
+    render(<CoachingPage />);
+
+    await user.click(
+      await screen.findByRole("button", { name: "Check 21-day effect" }),
+    );
+    expect(await screen.findByText(/-29\.2 h/)).toBeVisible();
+    expect(
+      screen.queryByText("Provisional: the 21-day window ends 2027-01-04.") !==
+        null,
+    ).toBe(open);
+    if (!open) return;
+
+    // Checking again after the window has ended must not keep the old label.
+    vi.setSystemTime(new Date("2027-01-10T03:00:00Z"));
+    await user.click(
+      screen.getByRole("button", { name: "Check 21-day effect" }),
+    );
+    await waitFor(() => expect(screen.queryByText(/^Provisional:/)).toBeNull());
+    expect(screen.getByText(/-29\.2 h/)).toBeVisible();
+  });
+
+  it("uses the local calendar date shortly after midnight", async () => {
+    // 02:00 on 25 December in Vietnam, still 24 December in UTC.
+    vi.setSystemTime(new Date("2026-12-24T19:00:00Z"));
+    stubCoaching([{ ...INITIAL_AGREEMENTS[0], active_from: "2026-12-25" }]);
+    render(<CoachingPage />);
+
+    const active = await screen.findByTestId("active-agreements");
+    expect(within(active).getByText("Fast review SLA")).toBeVisible();
+    expect(screen.getByLabelText("Active from")).toHaveValue("2026-12-25");
+    expect(screen.queryByTestId("upcoming-agreements")).toBeNull();
+  });
+
   it("renders active and historical agreements with enforced_by badges", async () => {
     stubApi({
       "GET /api/v1/me": () => ({ body: ME_READY }),
@@ -97,13 +201,16 @@ describe("coaching page", () => {
 
     const active = await screen.findByTestId("active-agreements");
     expect(within(active).getByText("Fast review SLA")).toBeVisible();
+    expect(within(active).getByText("Checked automatically")).toBeVisible();
     expect(
-      within(active).getByText("Auto-enforced by rule:review_latency"),
+      await within(active).findByText("Median review latency <= 48 hours"),
     ).toBeVisible();
 
     const historical = screen.getByTestId("historical-agreements");
     expect(within(historical).getByText("Legacy docs freshness")).toBeVisible();
     expect(within(historical).getByText("Recorded only")).toBeVisible();
+    // A custom metric is not in the catalog, so its key is shown.
+    expect(within(historical).getByText("docs_freshness_days")).toBeVisible();
   });
 
   it("binds metric dropdown defaults and creates an agreement for owners", async () => {
@@ -281,7 +388,12 @@ describe("coaching page", () => {
     render(<CoachingPage />);
 
     const list = await screen.findByTestId("interventions-list");
-    expect(within(list).getByText("Finding: finding-123")).toBeVisible();
+    expect(
+      within(list).getByRole("link", { name: "View linked finding" }),
+    ).toHaveAttribute("href", "/findings/finding-123");
+    const planned = list.querySelector("time")!;
+    expect(planned).toHaveAttribute("dateTime", "2026-11-10T10:00:00+00:00");
+    expect(planned).toHaveTextContent("Nov 10, 2026, 5:00 PM GMT+7");
 
     const buttons = within(list).getAllByRole("button", {
       name: "Check 21-day effect",

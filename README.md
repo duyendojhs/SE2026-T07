@@ -77,6 +77,23 @@ layout boundary, not access control. Source and module rules are documented in
 browser responsive layout and native modal focus require separate real-browser
 checks.
 
+#### Browser tests
+
+The Chromium suite runs against the production standalone build with synthetic
+API data; no backend or environment variables are needed. From `frontend/`:
+
+```bash
+npx playwright install --only-shell chromium
+npm run build
+npm run test:ui
+```
+
+It starts its own server on `127.0.0.1:4173` with a fixture API origin of
+`127.0.0.1:4174`. After a failure, open the report with
+`npx playwright show-report`, or a trace with
+`npx playwright show-trace test-results/<test-name>/trace.zip`. CI keeps both for
+seven days. The `scripts/verify` scripts below do not run this suite.
+
 #### Full-stack local verification
 
 Run from the repository root (mirrors CI):

@@ -3,6 +3,7 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
 
@@ -178,6 +179,30 @@ def test_acknowledge_is_idempotent_and_audited_once(client: TestClient, session:
     assert second.json()["status"] == "acknowledged"
     audits = session.exec(select(AuditLog).where(AuditLog.action == "finding.acknowledged")).all()
     assert len(audits) == 1
+
+
+def test_resolved_finding_cannot_be_acknowledged(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant, repo = _seed(session, SLUG_A, 9101)
+    finding = _finding(session, tenant, repo, status="resolved")
+    finding.resolved_at = datetime(2026, 12, 12, tzinfo=UTC)
+    session.add(finding)
+    session.commit()
+    session.refresh(finding)
+    resolved_at = finding.resolved_at
+    invalidated: list[uuid.UUID] = []
+    monkeypatch.setattr("app.api.findings.invalidate_dashboard_cache", invalidated.append)
+    _login(client, SLUG_A, 9001)
+
+    response = client.post(f"/api/v1/tenants/{SLUG_A}/findings/{finding.id}/acknowledge")
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "This finding is already resolved."}
+    session.refresh(finding)
+    assert (finding.status, finding.resolved_at) == ("resolved", resolved_at)
+    assert session.exec(select(AuditLog)).all() == []
+    assert invalidated == []
 
 
 def test_viewer_cannot_acknowledge(client: TestClient, session: Session) -> None:

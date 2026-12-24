@@ -6,6 +6,18 @@ import type { ContributionMapPayload } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
 
+// Stays put while the table scrolls sideways; the inset shadow is its right edge.
+const MEMBER_CELL =
+  "sticky left-0 bg-[var(--surface)] py-2 pr-2 shadow-[inset_-1px_0_0_var(--border)]";
+
+// Codes from _commit_reliability in the API; an unknown one is shown as it is.
+const REASON_TEXT: Record<string, string> = {
+  commits_without_author_login:
+    "Some stored commits have no recorded author, so they cannot be credited to a member.",
+  squash_merge_sha_not_in_stored_commits:
+    "The merge commits of some merged pull requests are missing from the stored data, so commit counts would be incomplete.",
+};
+
 function ContributionMapContent({ slug }: { slug: string }): React.JSX.Element {
   const { data, error, loading, reload } = useApi<ContributionMapPayload>(
     `/api/v1/tenants/${slug}/contribution-map`,
@@ -65,14 +77,26 @@ function ContributionMapContent({ slug }: { slug: string }): React.JSX.Element {
     );
   }
 
+  const reasons = data.commits_unreliable_reasons.map(
+    (code) => REASON_TEXT[code] ?? code,
+  );
+
   return (
     <div className="space-y-6">
       <Panel>
         {data.members.length === 0 ? (
-          <p ref={emptyStateRef} tabIndex={-1} className="muted">
-            No members have opted in to the contribution map yet. Each member
-            enables it under Consents.
-          </p>
+          <div>
+            <p ref={emptyStateRef} tabIndex={-1} className="muted">
+              No members have opted in to the contribution map yet. Each member
+              enables it under Consents.
+            </p>
+            <a
+              href="/settings/consents"
+              className="mt-3 inline-block font-semibold underline"
+            >
+              Open consent settings
+            </a>
+          </div>
         ) : (
           <div>
             {data.members.length < 6 ? (
@@ -98,20 +122,20 @@ function ContributionMapContent({ slug }: { slug: string }): React.JSX.Element {
                 </caption>
                 <thead>
                   <tr className="border-b border-[var(--border)]">
-                    <th scope="col" className="py-2 pr-4">
+                    <th scope="col" className={MEMBER_CELL}>
                       Member
                     </th>
-                    <th scope="col" className="py-2 pr-4">
+                    <th scope="col" className="py-2 pl-1 pr-2 sm:pl-3 sm:pr-4">
                       PRs opened
                     </th>
-                    <th scope="col" className="py-2 pr-4">
+                    <th scope="col" className="py-2 pr-2 sm:pr-4">
                       Reviews
                     </th>
-                    <th scope="col" className="py-2 pr-4">
+                    <th scope="col" className="py-2 pr-2 sm:pr-4">
                       Issues closed
                     </th>
                     {data.commits_reliable ? (
-                      <th scope="col" className="py-2 pr-4">
+                      <th scope="col" className="py-2 pr-2 sm:pr-4">
                         Commits
                       </th>
                     ) : null}
@@ -125,15 +149,22 @@ function ContributionMapContent({ slug }: { slug: string }): React.JSX.Element {
                     >
                       <th
                         scope="row"
-                        className="break-words py-2 pr-4 font-semibold [overflow-wrap:anywhere]"
+                        className={`${MEMBER_CELL} break-words font-semibold [overflow-wrap:anywhere]`}
                       >
-                        {member.login}
+                        {/* Narrow enough at 320 px to leave two number columns. */}
+                        <span className="block w-max max-w-[5.25rem] sm:max-w-[20rem]">
+                          {member.login}
+                        </span>
                       </th>
-                      <td className="py-2 pr-4">{member.prs_opened}</td>
-                      <td className="py-2 pr-4">{member.reviews}</td>
-                      <td className="py-2 pr-4">{member.issues_closed}</td>
+                      <td className="py-2 pl-1 pr-2 sm:pl-3 sm:pr-4">
+                        {member.prs_opened}
+                      </td>
+                      <td className="py-2 pr-2 sm:pr-4">{member.reviews}</td>
+                      <td className="py-2 pr-2 sm:pr-4">
+                        {member.issues_closed}
+                      </td>
                       {data.commits_reliable ? (
-                        <td className="py-2 pr-4">{member.commits}</td>
+                        <td className="py-2 pr-2 sm:pr-4">{member.commits}</td>
                       ) : null}
                     </tr>
                   ))}
@@ -150,10 +181,21 @@ function ContributionMapContent({ slug }: { slug: string }): React.JSX.Element {
       {!data.commits_reliable ? (
         <Panel>
           <h2 className="text-lg font-semibold">Commit counts are hidden</h2>
-          <p className="muted mt-2 break-words text-sm [overflow-wrap:anywhere]">
+          <p className="muted mt-2 text-sm">
             Stored commit data is not reliable enough to show per-member commit
-            counts: {data.commits_unreliable_reasons.join(", ") || "unknown"}.
+            counts.
           </p>
+          {reasons.length > 1 ? (
+            <ul className="muted mt-2 list-disc break-words pl-5 text-sm [overflow-wrap:anywhere]">
+              {reasons.map((reason) => (
+                <li key={reason}>{reason}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted mt-2 break-words text-sm [overflow-wrap:anywhere]">
+              Reason: {reasons[0] ?? "unknown."}
+            </p>
+          )}
         </Panel>
       ) : null}
     </div>

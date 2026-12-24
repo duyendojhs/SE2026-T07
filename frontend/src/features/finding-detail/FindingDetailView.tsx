@@ -7,7 +7,7 @@ import { useApi } from "@/shared/api/useApi";
 import type { Finding } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
-import { isWeakSignal, metaNumber } from "@/shared/lib/format";
+import { findingSubject, isWeakSignal, metaNumber } from "@/shared/lib/format";
 
 function isFindingPayload(value: unknown): value is Finding {
   if (typeof value !== "object" || value === null) return false;
@@ -20,6 +20,16 @@ function isFindingPayload(value: unknown): value is Finding {
     candidate.metrics !== null &&
     Array.isArray(candidate.evidence_links)
   );
+}
+
+function resolvedSentence(resolvedAt: string | null): string {
+  if (!resolvedAt) return "This finding is resolved.";
+  const date = new Intl.DateTimeFormat("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  }).format(new Date(resolvedAt));
+  return `This finding was resolved on ${date}.`;
 }
 
 function MetricList({ finding }: { finding: Finding }): React.JSX.Element {
@@ -85,7 +95,7 @@ function FindingDetailContent({
   findingId: string;
   role: string | null;
 }): React.JSX.Element {
-  const { data, error, loading, reload } = useApi<Finding>(
+  const { data, error, errorStatus, loading, reload } = useApi<Finding>(
     `/api/v1/tenants/${slug}/findings/${findingId}`,
   );
   const [actionError, setActionError] = useState<string | null>(null);
@@ -94,7 +104,9 @@ function FindingDetailContent({
   const [busy, setBusy] = useState(false);
   const inFlightRef = useRef(false);
   const activeRef = useRef(true);
-  const pendingFocusRef = useRef<"acknowledged" | "retry" | null>(null);
+  const pendingFocusRef = useRef<"acknowledged" | "resolved" | "retry" | null>(
+    null,
+  );
   const headingRef = useRef<HTMLHeadingElement>(null);
   const retryButtonRef = useRef<HTMLButtonElement>(null);
   const notFoundRef = useRef<HTMLParagraphElement>(null);
@@ -117,10 +129,16 @@ function FindingDetailContent({
       headingRef.current?.focus();
       return;
     }
+    if (pending === "resolved" && activeData?.status === "resolved") {
+      pendingFocusRef.current = null;
+      // The button is gone; move focus only if nothing else has taken it.
+      if (document.activeElement === document.body) headingRef.current?.focus();
+      return;
+    }
     if (pending === "retry" && !loading) {
       pendingFocusRef.current = null;
       if (error) {
-        retryButtonRef.current?.focus();
+        (retryButtonRef.current ?? notFoundRef.current)?.focus();
       } else if (activeData) {
         headingRef.current?.focus();
       } else {
@@ -139,7 +157,7 @@ function FindingDetailContent({
       inFlightRef.current ||
       busy ||
       !canAcknowledge ||
-      activeData?.status === "acknowledged"
+      activeData?.status !== "open"
     ) {
       return;
     }
@@ -169,27 +187,54 @@ function FindingDetailContent({
           ? reason.message
           : "Could not acknowledge finding.",
       );
+      if (reason instanceof ApiError && reason.status === 409) {
+        // Keep the finding on screen while it reloads.
+        setAckOverride(activeData);
+        pendingFocusRef.current = "resolved";
+        reload();
+      }
     } finally {
       inFlightRef.current = false;
       if (activeRef.current) setBusy(false);
     }
   }
 
+  const backLink = (
+    <Link
+      href="/findings"
+      className="mt-5 inline-flex min-h-[24px] items-center text-sm text-[var(--primary)] underline"
+    >
+      Back to findings
+    </Link>
+  );
+
   if (loading && !activeData) return <p role="status">Loading finding…</p>;
   if (error && !activeData) {
+    // 422 is a malformed id: retrying cannot help either.
+    const missing = errorStatus === 404 || errorStatus === 422;
     return (
       <Panel>
-        <p role="alert" className="break-words [overflow-wrap:anywhere]">
-          {error}
-        </p>
-        <button
-          ref={retryButtonRef}
-          type="button"
-          onClick={handleRetry}
-          className="mt-4 rounded border border-[var(--border)] px-4 py-2"
+        <p
+          ref={notFoundRef}
+          tabIndex={-1}
+          role="alert"
+          className="break-words [overflow-wrap:anywhere]"
         >
-          Retry
-        </button>
+          {missing
+            ? "This finding does not exist or is no longer available."
+            : error}
+        </p>
+        {missing ? null : (
+          <button
+            ref={retryButtonRef}
+            type="button"
+            onClick={handleRetry}
+            className="mr-4 mt-4 rounded border border-[var(--border)] px-4 py-2"
+          >
+            Retry
+          </button>
+        )}
+        {backLink}
       </Panel>
     );
   }
@@ -203,6 +248,8 @@ function FindingDetailContent({
     );
   }
 
+  const subject = findingSubject(activeData.evidence);
+
   return (
     <div className="space-y-6">
       <Panel>
@@ -213,16 +260,28 @@ function FindingDetailContent({
         >
           {activeData.title}
         </h2>
+        {subject ? (
+          <p className="mt-2 font-semibold break-words [overflow-wrap:anywhere]">
+            {subject}
+          </p>
+        ) : null}
         <p className="muted mt-2 break-words text-sm [overflow-wrap:anywhere]">
           {activeData.severity} · {activeData.status} · {activeData.rule_id}@v
           {activeData.rule_version} · scope: {activeData.scope ?? "n/a"} ·
           confidence: {activeData.confidence}
         </p>
-        <p className="mt-4 break-words leading-relaxed [overflow-wrap:anywhere]">
-          {activeData.description}
-        </p>
+        {activeData.description !== activeData.action ? (
+          <p className="mt-4 break-words leading-relaxed [overflow-wrap:anywhere]">
+            {activeData.description}
+          </p>
+        ) : null}
         <MetricList finding={activeData} />
-        {activeData.status !== "acknowledged" && canAcknowledge ? (
+        {activeData.status === "resolved" ? (
+          <p className="mt-4 text-sm">
+            {resolvedSentence(activeData.resolved_at)}
+          </p>
+        ) : null}
+        {activeData.status === "open" && canAcknowledge ? (
           <button
             type="button"
             aria-disabled={busy}
@@ -298,12 +357,7 @@ function FindingDetailContent({
             </dd>
           </div>
         </dl>
-        <Link
-          href="/findings"
-          className="mt-5 inline-flex min-h-[24px] items-center text-sm text-[var(--primary)] underline"
-        >
-          Back to findings
-        </Link>
+        {backLink}
       </Panel>
     </div>
   );
