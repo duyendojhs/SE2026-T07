@@ -124,9 +124,16 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
     `/api/v1/tenants/${slug}/audit/verify`,
   );
   const log = useApi<AuditEntry[]>(`/api/v1/tenants/${slug}/audit?limit=20`);
-  const verifyRetry = useRetryFocus(verify);
-  const logRetry = useRetryFocus(log);
-  const verifyHeadingRef = verifyRetry.headingRef;
+  const {
+    buttonRef: verifyButtonRef,
+    headingRef: verifyHeadingRef,
+    retry: retryVerify,
+  } = useRetryFocus(verify);
+  const {
+    buttonRef: logButtonRef,
+    headingRef: logHeadingRef,
+    retry: retryLog,
+  } = useRetryFocus(log);
   const result = verify.data ? verdict(verify.data) : null;
 
   useEffect(() => {
@@ -156,9 +163,9 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
           <div role="alert" className="mt-3 space-y-3">
             <p>{verify.error}</p>
             <button
-              ref={verifyRetry.buttonRef}
+              ref={verifyButtonRef}
               type="button"
-              onClick={verifyRetry.retry}
+              onClick={retryVerify}
               className="rounded border border-[var(--border)] px-4 py-2 text-sm"
             >
               Retry
@@ -199,11 +206,7 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
         ) : null}
       </Panel>
       <Panel>
-        <h2
-          ref={logRetry.headingRef}
-          tabIndex={-1}
-          className="text-xl font-semibold"
-        >
+        <h2 ref={logHeadingRef} tabIndex={-1} className="text-xl font-semibold">
           Recent audit entries
         </h2>
         {log.loading ? (
@@ -214,9 +217,9 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
           <div role="alert" className="mt-3 space-y-3">
             <p>{log.error}</p>
             <button
-              ref={logRetry.buttonRef}
+              ref={logButtonRef}
               type="button"
-              onClick={logRetry.retry}
+              onClick={retryLog}
               className="rounded border border-[var(--border)] px-4 py-2 text-sm"
             >
               Retry
