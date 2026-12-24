@@ -413,8 +413,9 @@ function RepositorySyncStatus({
       } catch {
         detail = "";
       }
-      // A server error without a detail comes from a proxy or a crash, so the
-      // sync itself may have run.
+      // A gateway timeout can arrive after the sync request reached the app,
+      // even when the response includes a detail, so its outcome is unknown.
+      // Other detail-less 5xx responses may also come from a proxy or crash.
       if (response.status === 504 || (response.status >= 500 && !detail)) {
         onFeedback(repoId, UNKNOWN_RESULT);
         reload();
