@@ -1,6 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: "standalone",
+  outputFileTracingIncludes: { "/privacy": ["./content/PRIVACY.md"] },
   async headers() {
     return [
       {
