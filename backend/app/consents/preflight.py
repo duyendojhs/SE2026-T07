@@ -17,6 +17,7 @@ from sqlalchemy import inspect
 from sqlmodel import Session
 
 from app.core.config import (
+    INSECURE_DEV_MARKER_SECRET,
     INSECURE_DEV_SECRET,
     MIN_PROD_SECRET_LENGTH,
     Settings,
@@ -41,6 +42,8 @@ def check_production_config(app_settings: Settings) -> dict[str, Any]:
             errors.append(f"default_{field_name}")
         elif len(trimmed) < MIN_PROD_SECRET_LENGTH:
             errors.append(f"short_{field_name}")
+    if (app_settings.withdrawal_marker_hmac_secret or "").strip() == INSECURE_DEV_MARKER_SECRET:
+        errors.append("default_withdrawal_marker_hmac_secret")
     if not app_settings.cookie_secure:
         errors.append("insecure_cookie_in_production")
     if app_settings.demo_mode:

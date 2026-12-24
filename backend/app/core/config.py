@@ -5,6 +5,7 @@ from functools import lru_cache
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 INSECURE_DEV_SECRET = "dev-only-change-me-32-bytes-minimum"
+INSECURE_DEV_MARKER_SECRET = "dev-only-marker-secret-change-me-32b"
 MIN_PROD_SECRET_LENGTH = 32
 
 

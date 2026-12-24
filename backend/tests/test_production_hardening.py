@@ -251,6 +251,29 @@ def test_preflight_rejects_demo_mode_in_production(
     assert "demo_mode_in_production" in report["production_config"]["errors"]
 
 
+def test_preflight_rejects_default_marker_secret_in_production(
+    migrated_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(preflight, "engine", migrated_engine)
+    _configure_prod(monkeypatch)
+    monkeypatch.setattr(
+        preflight.settings,
+        "withdrawal_marker_hmac_secret",
+        "dev-only-marker-secret-change-me-32b",
+    )
+
+    rc = preflight.main(["--require-migrated", "--require-marker-key"])
+    out = capsys.readouterr().out
+    report = json.loads(out)
+
+    assert rc == 2
+    assert report["status"] == "blocked"
+    assert "default_withdrawal_marker_hmac_secret" in report["production_config"]["errors"]
+    assert "dev-only-marker-secret-change-me-32b" not in out
+
+
 def test_create_app_fails_closed_when_demo_mode_in_production() -> None:
     from app.main import create_app
 
