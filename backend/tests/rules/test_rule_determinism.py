@@ -57,15 +57,16 @@ def test_complete_shipped_rule_findings_are_repeatable_and_sorted() -> None:
     assert first == second == reversed_input
     assert [item["rule_id"] for item in first] == [
         "wip_limit",
+        "stale_pr",
+        "review_latency",
         "module_coverage_risk",
         "review_concentration",
-        "review_latency",
-        "stale_pr",
         "review_too_fast",
         "stale_issue",
     ]
     for item in first:
         assert item["evidence"]
+        assert item["evidence"].get("threshold_source") in {None, "default"}
         assert item["priority_score"] > 0
         assert item["dedupe_key"].startswith(f"{item['rule_id']}@v{item['rule_version']}:")
         assert item["scope"] in {"team", "module"}

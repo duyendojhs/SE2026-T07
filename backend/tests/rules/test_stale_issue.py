@@ -24,6 +24,8 @@ def test_stale_issue_fires_with_count_and_threshold_evidence() -> None:
         "stale_issue_count": 1.0,
         "stale_issue_count.n": 1,
         "stale_issue_count.meta.stale_after_days": 14,
+        "threshold_value": 0.0,
+        "threshold_source": "default",
     }
 
 

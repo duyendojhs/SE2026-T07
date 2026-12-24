@@ -9,7 +9,12 @@ def test_slow_review_latency_matches_with_evidence() -> None:
     finding = evaluate_rule(rule, facts(prs=prs, reviews=reviews))
     assert finding is not None
     assert_finding_contract(finding, rule)
-    assert finding.evidence == {"review_latency_hours": 72.0, "review_latency_hours.n": 6}
+    assert finding.evidence == {
+        "review_latency_hours": 72.0,
+        "review_latency_hours.n": 6,
+        "threshold_value": 48.0,
+        "threshold_source": "default",
+    }
 
 
 def test_fast_latency_does_not_match() -> None:

@@ -13,6 +13,8 @@ def test_concentrated_reviews_match_with_anonymous_evidence() -> None:
         "review_concentration_hhi": 1.0,
         "review_concentration_hhi.n": 6,
         "review_concentration_hhi.meta.bot_reviews_excluded": 0,
+        "threshold_value": 0.5,
+        "threshold_source": "default",
     }
     assert "synthetic-a" not in repr(finding.to_dict())
 
