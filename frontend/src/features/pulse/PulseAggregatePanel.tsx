@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { Panel } from "@/shared/components/ui/Panel";
 import {
   evaluatePulseAggregate,
@@ -19,11 +20,35 @@ export function PulseAggregatePanel({
   error: string | null;
   onRetry: () => void;
 }): React.JSX.Element {
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const pendingFocusRef = useRef(false);
+
+  // The pressed button unmounts while loading. Take focus back afterwards,
+  // unless something else (such as the submit result) already has it.
+  useEffect(() => {
+    if (!pendingFocusRef.current || loading) return;
+    pendingFocusRef.current = false;
+    if (document.activeElement !== document.body) return;
+    (error ? retryRef : headingRef).current?.focus();
+  }, [error, loading]);
+
+  function handleRetry(): void {
+    pendingFocusRef.current = true;
+    onRetry();
+  }
+
+  const heading = (
+    <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold">
+      Team results
+    </h2>
+  );
+
   if (loading) {
     return (
       <Panel>
         <div className="space-y-2">
-          <h2 className="text-lg font-semibold">Team results</h2>
+          {heading}
           <p role="status" className="muted text-sm">
             Loading team pulse results…
           </p>
@@ -36,13 +61,14 @@ export function PulseAggregatePanel({
     return (
       <Panel>
         <div className="space-y-3">
-          <h2 className="text-lg font-semibold">Team results</h2>
+          {heading}
           <p role="alert" className="text-sm text-red-900">
             Could not load team pulse results right now. Please try again.
           </p>
           <button
+            ref={retryRef}
             type="button"
-            onClick={onRetry}
+            onClick={handleRetry}
             className="rounded border border-[var(--border)] px-4 py-2 text-sm"
           >
             Retry
@@ -58,14 +84,14 @@ export function PulseAggregatePanel({
     return (
       <Panel>
         <div className="space-y-3">
-          <h2 className="text-lg font-semibold">Team results</h2>
+          {heading}
           <p role="alert" className="text-sm text-amber-900">
             Team averages cannot be displayed right now because the aggregate
             response failed privacy or format checks.
           </p>
           <button
             type="button"
-            onClick={onRetry}
+            onClick={handleRetry}
             className="rounded border border-[var(--border)] px-4 py-2 text-sm"
           >
             Retry
@@ -80,7 +106,7 @@ export function PulseAggregatePanel({
       <div className="space-y-5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div className="space-y-1">
-            <h2 className="text-lg font-semibold">Team results</h2>
+            {heading}
             <p className="muted text-xs">
               Week of {evaluated.weekStart} (assigned by server) · Aggregate
               only
@@ -88,7 +114,7 @@ export function PulseAggregatePanel({
           </div>
           <button
             type="button"
-            onClick={onRetry}
+            onClick={handleRetry}
             className="rounded border border-[var(--border)] px-3 py-1.5 text-xs"
           >
             Refresh results

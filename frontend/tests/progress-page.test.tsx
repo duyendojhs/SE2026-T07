@@ -445,6 +445,18 @@ describe("progress page", () => {
     });
   });
 
+  it("exposes the weekly table scroll container as a focusable named region", async () => {
+    renderProgress(backendPopulatedPayload);
+
+    const region = await screen.findByRole("region", {
+      name: "Weekly progress table",
+    });
+    expect(region).toHaveAttribute("tabindex", "0");
+    expect(region).toContainElement(
+      screen.getByTestId("weekly-progress-table"),
+    );
+  });
+
   it("renders the backend dash-none payload without milestones and with throughput fallback", async () => {
     renderProgress(backendNoMilestonesPayload);
 
