@@ -2,10 +2,11 @@
 
 Secret-free IaC contract for the Coolify VPS deployment. **Never commit `.env` values, tokens, webhook URLs, PEM contents, or private VPS IPs here.**
 
-## 1. Resource Configuration
+## 1. Resource Configuration & Immutable GHCR Architecture
 - **Compose file:** `compose.coolify.yml` (internal ports `3000`/`8000`; Traefik handles TLS).
 - **Domains:** Web `https://ghcoach.duyendo.id.vn`, API `https://ghcoach-api.duyendo.id.vn`.
-- **Commit SHA parity:** `compose.coolify.yml` passes `APP_GIT_SHA: ${SOURCE_COMMIT:-dev}` to `backend` and `worker` so `/health` exposes the exact deployed commit SHA.
+- **Prebuilt GHCR pull (zero VPS builds):** `backend`, `worker`, and `web` pull public, Trivy-scanned multi-arch images (`ghcr.io/duyendojhs/se2026-t07-backend:${IMAGE_TAG:-latest}` and `ghcr.io/duyendojhs/se2026-t07-web:${IMAGE_TAG:-latest}`). Strict linear CD chain: `Continuous Integration` → `Release & Multi-Arch Images` (build, scan, attest, push `sha-<7>`) → `Deploy Production` (updates `IMAGE_TAG=sha-<7>` on Coolify and triggers pull).
+- **Commit SHA parity:** `Release & Multi-Arch Images` bakes `APP_GIT_SHA` into the backend image at CI build time so `/health` reports the exact deployed commit SHA without rebuilding on the VPS.
 - **Log rotation:** All 5 services use `json-file` (`max-size: "10m"`, `max-file: "3"`).
 
 ## 2. GitHub App Private Key Mount (Non-Root `appuser`)
@@ -34,7 +35,9 @@ Mark these **Runtime-only** in Coolify so secret rotations do not invalidate Doc
 
 Fail-closed startup (`app/consents/preflight.py`) aborts boot when `APP_ENV=production` if `SESSION_SECRET` or `AUDIT_HMAC_SECRET` is the dev default or shorter than 32 chars, or if `COOKIE_SECURE` is `false`.
 
-**Build-time only arg:** `NEXT_PUBLIC_API_ORIGIN=https://ghcoach-api.duyendo.id.vn` (baked into the web bundle). Offline `compose.release.yml` images use `http://localhost:8000` so online and offline builds never clash.
+**Runtime web origin & image tag (Runtime-only):**
+- `IMAGE_TAG`: Managed automatically by `.github/workflows/deploy.yml` (`sha-<7>`). Defaults to `latest`.
+- `API_ORIGIN=https://ghcoach-api.duyendo.id.vn`: Injected into the `web` container at runtime and rendered by `frontend/src/app/layout.tsx` into `<meta name="gpc-api-origin" content="..." />`. One immutable `se2026-t07-web` image serves both online Coolify (`API_ORIGIN=https://ghcoach-api.duyendo.id.vn`) and offline `compose.release.yml` (fallback `http://localhost:8000`).
 
 ## 4. Recommended Cloudflare WAF / Rate-Limit Rules
 - `/api/v1/auth/*` — strict per-IP rate limit (e.g., 20 req/min, block/challenge on burst).
@@ -54,9 +57,10 @@ Run in order so the 2-vCPU VPS never triggers two parallel builds:
    - `git tag v1.0.0 && git push origin v1.0.0`
 
 ## 6. Automated Backups & Restore Drill
-Run `scripts/ops/backup_postgres.sh` daily via VPS cron (set `R2_REMOTE` or `R2_BUCKET_URI` + `R2_ENDPOINT` in a root-only env file for offsite Cloudflare R2 copies; local backups keep 14 days):
-```cron
-15 3 * * * /opt/se2026-scripts/backup_postgres.sh >> /var/log/se2026-backup.log 2>&1
+`scripts/ops/backup_postgres.sh` runs daily via the VPS `systemd` timer `se2026-backup.timer` (invoking `se2026-backup.service` with root-only `/opt/se2026-secrets/backup.env` for optional offsite Cloudflare R2 copies; local backups keep 14 days):
+```bash
+systemctl status se2026-backup.timer
+sudo systemctl start se2026-backup.service   # manual backup run
 ```
 Restore drill (test into a scratch DB before touching prod):
 ```bash
@@ -65,6 +69,6 @@ gunzip -c /var/backups/se2026-t07/db_<timestamp>.sql.gz | \
 ```
 
 ## 7. Rollback Procedure
-1. **Fast rollback:** Re-trigger the previous known-good deployment in Coolify UI.
-2. **Git rollback:** `git revert <bad-sha> && git push origin main` (flows through `CI Gate` -> `deploy.yml`).
+1. **Instant rollback (~30s, no rebuild):** Set `IMAGE_TAG=sha-<good-7>` in Coolify Environment Variables and click **Redeploy** (pulls the previously scanned immutable GHCR image directly).
+2. **Git rollback:** `git revert <bad-sha> && git push origin main` (flows through `Continuous Integration` → `Release & Multi-Arch Images` → `Deploy Production`).
 3. **Verify:** `python3 scripts/ci/docker_smoke.py --api-url https://ghcoach-api.duyendo.id.vn --web-url https://ghcoach.duyendo.id.vn --expect-sha <good-sha> --check-security-headers`
