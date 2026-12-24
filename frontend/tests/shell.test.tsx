@@ -1,9 +1,11 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { usePathname } from "next/navigation";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "@/shared/components/layout/AppShell";
 import { navigation } from "@/shared/config/navigation";
+import { RequireTenant } from "@/shared/components/layout/RequireTenant";
+import { ME_READY, type MockResult } from "./mockApi";
 import { setDesktop } from "./setup";
 
 vi.mock("next/navigation", () => ({ usePathname: vi.fn(() => "/") }));
@@ -212,5 +214,79 @@ describe("foundation shell", () => {
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     expect(trigger).toHaveFocus();
     expect(document.body.style.overflow).toBe("");
+  });
+});
+
+describe("session check", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const failure = { status: 500, body: { detail: "Database unavailable" } };
+
+  /** Every session request waits until the test answers it. */
+  function session() {
+    const answers: Array<(response: Response) => void> = [];
+    const calls = vi.fn(
+      () => new Promise<Response>((resolve) => answers.push(resolve)),
+    );
+    vi.stubGlobal("fetch", calls);
+    render(
+      <main id="main-content" tabIndex={-1}>
+        <RequireTenant>{() => <p>Page content</p>}</RequireTenant>
+      </main>,
+    );
+    return {
+      calls,
+      answer: ({ status = 200, body }: MockResult) =>
+        act(async () => answers.shift()!(Response.json(body, { status }))),
+    };
+  }
+
+  it("announces a failure each time and keeps focus on Retry", async () => {
+    const { answer, calls } = session();
+    await answer(failure);
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("Workspace unavailable");
+    expect(alert).toHaveTextContent("Database unavailable");
+    expect(document.body).toHaveFocus();
+
+    const user = userEvent.setup();
+    const retry = screen.getByRole("button", { name: "Retry" });
+    await user.click(retry);
+    expect(screen.getByRole("status")).toHaveTextContent("Retrying…");
+    expect(retry).toHaveAttribute("aria-disabled", "true");
+    await user.click(retry);
+    expect(calls.mock.calls).toHaveLength(2);
+
+    await answer(failure);
+    expect(screen.getByRole("alert")).not.toBe(alert);
+    expect(retry).toHaveFocus();
+  });
+
+  it.each([
+    ["success", { body: ME_READY }, "main"],
+    ["a missing sign-in", { status: 401, body: {} }, "Sign in required"],
+    [
+      "no workspace",
+      { body: { ...ME_READY, authorized: false, tenant_slug: null } },
+      "No workspace authorized",
+    ],
+  ])("moves focus on after Retry ends in %s", async (_name, reply, target) => {
+    const { answer } = session();
+    await answer(failure);
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Retry" }));
+    await answer(reply);
+    expect(
+      target === "main"
+        ? screen.getByRole("main")
+        : screen.getByRole("heading", { name: target }),
+    ).toHaveFocus();
+  });
+
+  it("does not take focus on the first load", async () => {
+    const { answer } = session();
+    await answer({ status: 401, body: {} });
+    expect(document.body).toHaveFocus();
   });
 });
