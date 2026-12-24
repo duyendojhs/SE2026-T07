@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import math
 import uuid
+from datetime import UTC, datetime
 from typing import Any, cast
 
 from fastapi import APIRouter, HTTPException, Request
@@ -69,6 +71,18 @@ def sync_repo(
     ).first()
     if repo is None:
         raise HTTPException(status_code=404, detail="repository not found")
+    if repo.sync_status == "syncing":
+        raise HTTPException(status_code=409, detail="sync already in progress")
+    if settings.sync_cooldown_seconds > 0 and repo.last_synced_at is not None:
+        last = repo.last_synced_at
+        last = last.replace(tzinfo=UTC) if last.tzinfo is None else last
+        remaining = settings.sync_cooldown_seconds - (datetime.now(UTC) - last).total_seconds()
+        if remaining > 0:
+            raise HTTPException(
+                status_code=429,
+                detail="sync cooldown active",
+                headers={"Retry-After": str(math.ceil(remaining))},
+            )
     if repo.installation_id is None:
         raise HTTPException(status_code=400, detail="repository has no installation")
     installation = session.get(Installation, repo.installation_id)
