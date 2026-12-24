@@ -40,6 +40,23 @@ test("keeps the consent table within a tablet-width panel", async ({
   expect(fixture.unexpectedRequests).toEqual([]);
 });
 
+test("stacks the consent table while its panel is under 768px", async ({
+  page,
+}) => {
+  // At 860px the panel is wider than the table's 44rem minimum, but with some
+  // fonts the content needs more. Checking the layout does not depend on fonts.
+  await page.setViewportSize({ width: 860, height: 900 });
+  const fixture = await installApiFixture(page);
+  await page.goto("/privacy");
+
+  const region = page.getByRole("region", { name: /Consent scopes/ });
+  await expect(region.getByRole("table")).toHaveCSS("display", "block");
+  expect(
+    await region.evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(0);
+  expect(fixture.unexpectedRequests).toEqual([]);
+});
+
 test("explains an invalid audit chain", async ({ page }) => {
   const fixture = await installApiFixture(page);
   const answers: Record<string, unknown> = {

@@ -225,11 +225,11 @@ export function PrivacyDocument({
               explicit roles keep it a table. */}
           <table
             role="table"
-            className="w-full border-collapse text-left text-sm [@container(max-width:705.9px)]:block [@container(min-width:706px)]:min-w-[44rem]"
+            className="w-full border-collapse text-left text-sm [@container(max-width:767.9px)]:block [@container(min-width:768px)]:min-w-[44rem]"
           >
             <thead
               role="rowgroup"
-              className="[@container(max-width:705.9px)]:sr-only"
+              className="[@container(max-width:767.9px)]:sr-only"
             >
               <tr
                 role="row"
@@ -249,24 +249,24 @@ export function PrivacyDocument({
             </thead>
             <tbody
               role="rowgroup"
-              className="[@container(max-width:705.9px)]:block"
+              className="[@container(max-width:767.9px)]:block"
             >
               {rows.map((row, rIndex) => (
                 <tr
                   key={rIndex}
                   role="row"
-                  className="border-b border-[var(--border)] last:border-b-0 [@container(max-width:705.9px)]:block [@container(max-width:705.9px)]:py-2"
+                  className="border-b border-[var(--border)] last:border-b-0 [@container(max-width:767.9px)]:block [@container(max-width:767.9px)]:py-2"
                 >
                   {headers.map((header, cellIndex) => (
                     <td
                       key={cellIndex}
                       role="cell"
-                      className={`px-3 py-2 align-top leading-relaxed [@container(max-width:705.9px)]:block [@container(max-width:705.9px)]:py-1 [@container(max-width:705.9px)]:[overflow-wrap:anywhere] [@container(max-width:705.9px)]:[&_code]:[overflow-wrap:anywhere] ${cellIndex <= 1 ? "[@container(min-width:706px)]:whitespace-nowrap" : ""}`}
+                      className={`px-3 py-2 align-top leading-relaxed [@container(max-width:767.9px)]:block [@container(max-width:767.9px)]:py-1 [@container(max-width:767.9px)]:[overflow-wrap:anywhere] [@container(max-width:767.9px)]:[&_code]:[overflow-wrap:anywhere] ${cellIndex <= 1 ? "[@container(min-width:768px)]:whitespace-nowrap" : ""}`}
                     >
                       {/* The column header already names the cell for screen readers. */}
                       <span
                         aria-hidden="true"
-                        className="block text-xs font-semibold [@container(min-width:706px)]:hidden"
+                        className="block text-xs font-semibold [@container(min-width:768px)]:hidden"
                       >
                         {renderInline(header, true)}
                       </span>
