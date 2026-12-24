@@ -71,12 +71,62 @@ function verdict(data: AuditVerifyPayload & { anchor?: string }): {
   };
 }
 
+const TIME_FORMAT = new Intl.DateTimeFormat("en-US", {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  timeZone: "UTC",
+  timeZoneName: "short",
+});
+
+function AuditTime({ value }: { value: string }): React.ReactNode {
+  // The server stores UTC; a value without a zone must not be read as local.
+  const date = new Date(
+    /(Z|[+-]\d\d:?\d\d)$/.test(value) ? value : `${value}Z`,
+  );
+  if (Number.isNaN(date.getTime())) return value;
+  return <time dateTime={value}>{TIME_FORMAT.format(date)}</time>;
+}
+
+/** Retry that keeps focus on failure and moves it to the heading on success. */
+function useRetryFocus(state: {
+  loading: boolean;
+  error: string | null;
+  reload: () => void;
+}) {
+  const { loading, error, reload } = state;
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const pendingRef = useRef(false);
+
+  useEffect(() => {
+    if (!pendingRef.current || loading) return;
+    pendingRef.current = false;
+    if (error) {
+      buttonRef.current?.focus();
+    } else {
+      headingRef.current?.focus();
+    }
+  }, [error, loading]);
+
+  function retry(): void {
+    pendingRef.current = true;
+    reload();
+  }
+
+  return { buttonRef, headingRef, retry };
+}
+
 function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
   const verify = useApi<AuditVerifyPayload>(
     `/api/v1/tenants/${slug}/audit/verify`,
   );
   const log = useApi<AuditEntry[]>(`/api/v1/tenants/${slug}/audit?limit=20`);
-  const verifyHeadingRef = useRef<HTMLHeadingElement>(null);
+  const verifyRetry = useRetryFocus(verify);
+  const logRetry = useRetryFocus(log);
+  const verifyHeadingRef = verifyRetry.headingRef;
   const result = verify.data ? verdict(verify.data) : null;
 
   useEffect(() => {
@@ -85,7 +135,7 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
     if (!heading) return;
     heading.scrollIntoView?.({ block: "start" });
     heading.focus({ preventScroll: true });
-  }, []);
+  }, [verifyHeadingRef]);
 
   return (
     <div className="space-y-6">
@@ -106,8 +156,9 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
           <div role="alert" className="mt-3 space-y-3">
             <p>{verify.error}</p>
             <button
+              ref={verifyRetry.buttonRef}
               type="button"
-              onClick={verify.reload}
+              onClick={verifyRetry.retry}
               className="rounded border border-[var(--border)] px-4 py-2 text-sm"
             >
               Retry
@@ -148,7 +199,13 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
         ) : null}
       </Panel>
       <Panel>
-        <h2 className="text-xl font-semibold">Recent audit entries</h2>
+        <h2
+          ref={logRetry.headingRef}
+          tabIndex={-1}
+          className="text-xl font-semibold"
+        >
+          Recent audit entries
+        </h2>
         {log.loading ? (
           <p role="status" className="mt-3">
             Loading audit entries…
@@ -157,8 +214,9 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
           <div role="alert" className="mt-3 space-y-3">
             <p>{log.error}</p>
             <button
+              ref={logRetry.buttonRef}
               type="button"
-              onClick={log.reload}
+              onClick={logRetry.retry}
               className="rounded border border-[var(--border)] px-4 py-2 text-sm"
             >
               Retry
@@ -194,7 +252,9 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
                     key={entry.id}
                     className="border-b border-[var(--border)]"
                   >
-                    <td className="py-2 pr-4">{entry.created_at}</td>
+                    <td className="py-2 pr-4">
+                      <AuditTime value={entry.created_at} />
+                    </td>
                     <td className="py-2 pr-4">{entry.action}</td>
                     <td className="py-2 pr-4">{entry.resource}</td>
                     <td className="py-2 pr-4 font-mono text-xs">

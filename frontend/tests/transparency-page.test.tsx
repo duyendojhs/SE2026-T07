@@ -190,6 +190,89 @@ describe("transparency page", () => {
     expect(screen.queryByText(/Checked entries/)).toBeNull();
   });
 
+  it("shows readable audit times and keeps the exact value", async () => {
+    const entry = (id: string, created_at: string) => ({
+      id,
+      actor_hash: "abc",
+      action: `action.${id}`,
+      resource: "tenant:acme",
+      created_at,
+    });
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/audit/verify": () => ({
+        body: { valid: true, checked_entries: 3, checkpoint_id: "cp-1" },
+      }),
+      "GET /api/v1/tenants/acme/audit": () => ({
+        body: [
+          entry("offset", "2026-12-20T15:30:11.482913+07:00"),
+          // The server stores UTC; a value without a zone must not be read as local.
+          entry("naive", "2026-12-20T08:30:11.482913"),
+          entry("broken", "not a time"),
+        ],
+      }),
+    });
+    render(<TransparencyPage />);
+
+    const table = await screen.findByRole("table");
+    const times = table.querySelectorAll("time");
+    expect([...times].map((time) => time.textContent)).toEqual([
+      "Dec 20, 2026, 8:30 AM UTC",
+      "Dec 20, 2026, 8:30 AM UTC",
+    ]);
+    expect(times[0]).toHaveAttribute(
+      "datetime",
+      "2026-12-20T15:30:11.482913+07:00",
+    );
+    expect(within(table).getByText("not a time")).toBeVisible();
+    expect(table).not.toHaveTextContent("Invalid Date");
+  });
+
+  it.each([
+    ["verify", "Audit chain verification"],
+    ["log", "Recent audit entries"],
+  ])(
+    "keeps focus through a failed %s retry and moves it to the heading on success",
+    async (failing, headingName) => {
+      let attempts = 0;
+      const answer = (which: string, body: unknown) => () => {
+        if (which !== failing) return { body };
+        attempts += 1;
+        return attempts < 3
+          ? { status: 500, body: { detail: "outage" } }
+          : { body };
+      };
+      stubApi({
+        "GET /api/v1/me": () => ({ body: ME_READY }),
+        "GET /api/v1/tenants/acme/audit/verify": answer("verify", {
+          valid: true,
+          checked_entries: 1,
+          checkpoint_id: "cp-1",
+        }),
+        "GET /api/v1/tenants/acme/audit": answer("log", []),
+      });
+      const user = userEvent.setup();
+      render(<TransparencyPage />);
+
+      const first = await screen.findByRole("alert");
+      await user.click(within(first).getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(attempts).toBe(2));
+      const second = await screen.findByRole("alert");
+      // A new alert element, so the repeated failure is announced again.
+      expect(second).not.toBe(first);
+      const retry = within(second).getByRole("button", { name: "Retry" });
+      await waitFor(() => expect(retry).toHaveFocus());
+
+      await user.click(retry);
+      await waitFor(() =>
+        expect(
+          screen.getByRole("heading", { name: headingName }),
+        ).toHaveFocus(),
+      );
+      expect(screen.queryByRole("alert")).toBeNull();
+    },
+  );
+
   it("renders audit verification errors as alerts with retry", async () => {
     let attempts = 0;
     stubApi({
