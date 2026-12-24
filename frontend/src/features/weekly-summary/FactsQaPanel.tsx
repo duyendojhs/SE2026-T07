@@ -14,6 +14,8 @@ const STARTER_CHIPS = [
 
 export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
   const [question, setQuestion] = useState("");
+  // What was last sent. The field stays editable, so it may differ from it.
+  const [sent, setSent] = useState("");
   const [answer, setAnswer] = useState<QAResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -22,6 +24,8 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
     const trimmed = text.trim();
     if (!trimmed) return;
     setLoading(true);
+    setSent(trimmed);
+    setAnswer(null);
     setError(null);
     try {
       const response = await apiPost<QAResponse>(
@@ -37,7 +41,6 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
           ? reason.message
           : "Request failed unexpectedly.",
       );
-      setAnswer(null);
     } finally {
       setLoading(false);
     }
@@ -94,9 +97,18 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
         </button>
       </form>
 
+      {loading ? (
+        <p className="muted mt-3 break-words text-sm [overflow-wrap:anywhere]">
+          Asking: {sent}
+        </p>
+      ) : null}
+
       {error ? (
-        <p role="alert" className="mt-3 text-sm text-red-700">
-          {error}
+        <p
+          role="alert"
+          className="mt-3 break-words text-sm text-red-700 [overflow-wrap:anywhere]"
+        >
+          No answer for: {sent}. {error}
         </p>
       ) : null}
 
@@ -109,6 +121,9 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
           }`}
           data-testid="qa-answer"
         >
+          <p className="mb-2 break-words text-sm font-semibold [overflow-wrap:anywhere]">
+            Question: {sent}
+          </p>
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span
               className={`rounded px-2 py-0.5 font-semibold ${
