@@ -155,7 +155,17 @@ function CollaborationGraphContent({
     const panel = detailsRef.current;
     if (!selectedNodeId || !panel) return;
     const root = document.documentElement;
-    root.style.scrollPaddingBottom = `${panel.offsetHeight + 8}px`;
+    // The panel height follows the viewport and text wrapping, so keep measuring.
+    const updatePadding = (): void => {
+      root.style.scrollPaddingBottom = `${panel.offsetHeight + 8}px`;
+    };
+    updatePadding();
+    window.addEventListener("resize", updatePadding);
+    const observer =
+      typeof ResizeObserver === "function"
+        ? new ResizeObserver(updatePadding)
+        : null;
+    observer?.observe(panel);
     const active = document.activeElement;
     if (
       active &&
@@ -165,6 +175,8 @@ function CollaborationGraphContent({
       active.scrollIntoView?.({ block: "nearest" });
     }
     return () => {
+      window.removeEventListener("resize", updatePadding);
+      observer?.disconnect();
       root.style.scrollPaddingBottom = "";
     };
   }, [selectedNodeId]);

@@ -891,6 +891,54 @@ describe("collaboration graph page", () => {
     expect(document.documentElement.style.scrollPaddingBottom).toBe("");
   });
 
+  it("updates the scroll padding when the panel changes size", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/collaboration-graph": () => ({
+        body: fullFourMemberGraph(),
+      }),
+      "GET /api/v1/tenants/acme/readiness-map": () => ({
+        body: fullReadiness(),
+      }),
+    });
+    let height = 156;
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(
+      () => height,
+    );
+    const observed = new Map<Element, () => void>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly callback: () => void) {}
+        observe(element: Element) {
+          observed.set(element, this.callback);
+        }
+        disconnect() {
+          observed.clear();
+        }
+      },
+    );
+    const user = userEvent.setup();
+    render(<CollaborationGraphPage />);
+    await user.click(await screen.findByRole("button", { name: "alice" }));
+
+    const root = document.documentElement;
+    expect(root.style.scrollPaddingBottom).toBe("164px");
+    height = 338;
+    act(() => observed.get(screen.getByRole("status"))?.());
+    expect(root.style.scrollPaddingBottom).toBe("346px");
+
+    // Window resize is the fallback where ResizeObserver does not exist.
+    height = 200;
+    act(() => void window.dispatchEvent(new Event("resize")));
+    expect(root.style.scrollPaddingBottom).toBe("208px");
+
+    await user.click(screen.getByRole("button", { name: "Clear selection" }));
+    expect(observed.size).toBe(0);
+    act(() => void window.dispatchEvent(new Event("resize")));
+    expect(root.style.scrollPaddingBottom).toBe("");
+  });
+
   it("says who reviewed whom in the legend, table, cards, details and edge titles", async () => {
     stubApi({
       "GET /api/v1/me": () => ({ body: ME_READY }),
