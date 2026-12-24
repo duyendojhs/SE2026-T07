@@ -353,7 +353,9 @@ function RepositorySyncStatus({
   const { data, error, loading, reloading, reload } = useKeptApi<
     RepositorySync[]
   >(`/api/v1/tenants/${slug}/repos`);
-  const [syncingRepoId, setSyncingRepoId] = useState<string | null>(null);
+  const [syncingRepoIds, setSyncingRepoIds] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
   const retryButtonRef = useRef<HTMLButtonElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const pendingRetryFocusRef = useRef(false);
@@ -378,8 +380,8 @@ function RepositorySyncStatus({
   }
 
   async function handleSync(repoId: string): Promise<void> {
-    if (syncingRepoId === repoId) return;
-    setSyncingRepoId(repoId);
+    if (syncingRepoIds.has(repoId)) return;
+    setSyncingRepoIds((current) => new Set(current).add(repoId));
     onFeedback(repoId, null);
     try {
       const response = await fetch(
@@ -426,7 +428,11 @@ function RepositorySyncStatus({
       onFeedback(repoId, UNKNOWN_RESULT);
       reload();
     } finally {
-      setSyncingRepoId((current) => (current === repoId ? null : current));
+      setSyncingRepoIds((current) => {
+        const next = new Set(current);
+        next.delete(repoId);
+        return next;
+      });
     }
   }
 
@@ -475,7 +481,7 @@ function RepositorySyncStatus({
           <ul className="mt-3">
             {data.map((repo) => {
               const feedback = feedbackByRepo[repo.id];
-              const isSyncing = syncingRepoId === repo.id;
+              const isSyncing = syncingRepoIds.has(repo.id);
               return (
                 <li
                   key={repo.id}

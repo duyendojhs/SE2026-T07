@@ -977,3 +977,49 @@ describe("overview retry with kept data", () => {
     },
   );
 });
+
+describe("overview syncing two repositories", () => {
+  it("keeps each button busy until its own answer", async () => {
+    const release: Record<string, () => void> = {};
+    let posts = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input)).pathname;
+        if (path === "/api/v1/me") return Response.json(ME_READY);
+        if (path.endsWith("/repos")) return Response.json(repositories);
+        if (path.endsWith("/dashboard"))
+          return Response.json(dashboardPayload());
+        posts += 1;
+        const repo = path.split("/").at(-2) as string;
+        await new Promise<void>((resolve) => {
+          release[repo] = resolve;
+        });
+        return Response.json({
+          status: "ready",
+          counts: {},
+          errors: [],
+          backfill_days: 90,
+        });
+      }),
+    );
+    const user = userEvent.setup();
+    render(<HomePage />);
+    const [first, second] = await screen.findAllByRole("button", {
+      name: "Sync now",
+    });
+
+    await user.click(first);
+    await user.click(second);
+    await user.click(first);
+    expect(posts).toBe(2);
+
+    await act(async () => release["repo-1"]());
+    await waitFor(() => expect(first).toHaveTextContent("Sync now"));
+    expect(second).toHaveTextContent("Syncing…");
+    expect(second).toHaveAttribute("aria-disabled", "true");
+
+    await act(async () => release["repo-2"]());
+    await waitFor(() => expect(second).toHaveTextContent("Sync now"));
+  });
+});
