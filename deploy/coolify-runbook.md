@@ -43,18 +43,17 @@ Fail-closed startup (`app/consents/preflight.py`) aborts boot when `APP_ENV=prod
 - `/api/v1/auth/*` — strict per-IP rate limit (e.g., 20 req/min, block/challenge on burst).
 - `/api/v1/tenants/*/ask` — tighter per-IP rate limit (e.g., 10 req/min) to protect daily LLM budget.
 
-## 5. Safe Cutover Checklist (Avoid Double-Deploy Race)
-Run in order so the 2-vCPU VPS never triggers two parallel builds:
-1. Set GitHub repository secrets (read from Coolify UI/password store without echoing):
+## 5. Cutover Status (Completed at `v1.0.1`)
+Live production runs the immutable GHCR pull chain (`CI Gate` → `Release & Multi-Arch Images` → `Deploy Production`), currently released at `v1.0.1`. Reference steps retained for disaster recovery or repo recreation:
+1. Repository secrets configured (`COOLIFY_DEPLOY_WEBHOOK_URL`, `COOLIFY_API_TOKEN`) without echoing values:
    - `gh secret set COOLIFY_DEPLOY_WEBHOOK_URL --repo duyendojhs/SE2026-T07`
    - `gh secret set COOLIFY_API_TOKEN --repo duyendojhs/SE2026-T07`
-2. Merge the Wave 4 PR after `CI Gate`, `Security Gate`, and review approval.
-3. Trigger a manual deploy check and confirm `docker_smoke.py` passes (`live_sha == deployed_sha`, `401` on `/api/v1/me`, security headers):
+2. Trigger a manual deploy check and confirm `docker_smoke.py` passes (`live_sha == deployed_sha`, `401` on `/api/v1/me`, security headers):
    - `gh workflow run deploy.yml --repo duyendojhs/SE2026-T07`
-4. Disable the legacy raw GitHub `push` auto-deploy webhook (`id: 728243163`):
+3. Keep the legacy raw GitHub `push` auto-deploy webhook (`id: 728243163`) disabled so deploys stay strictly gated:
    - `gh api -X PATCH repos/duyendojhs/SE2026-T07/hooks/728243163 -F active=false`
-5. Tag the first offline release and verify GitHub Release + multi-arch GHCR images:
-   - `git tag v1.0.0 && git push origin v1.0.0`
+4. Tag offline releases and verify GitHub Release + multi-arch GHCR images (latest: `v1.0.1`):
+   - `git tag v1.0.1 && git push origin v1.0.1`
 
 ## 6. Automated Backups & Restore Drill
 `scripts/ops/backup_postgres.sh` runs daily via the VPS `systemd` timer `se2026-backup.timer` (invoking `se2026-backup.service` with root-only `/opt/se2026-secrets/backup.env` for optional offsite Cloudflare R2 copies; local backups keep 14 days):

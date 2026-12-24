@@ -36,7 +36,7 @@ cp .env.example .env
 docker compose -f compose.release.yml up -d
 ```
 
-Open `http://localhost:3000` (API at `http://localhost:8000/health`). Publishing of the `ghcr.io/duyendojhs/se2026-t07-*` release images is scheduled in Wave 4 (`.github/workflows/release.yml`).
+Open `http://localhost:3000` (API at `http://localhost:8000/health`). Latest release: `v1.0.1` (`ghcr.io/duyendojhs/se2026-t07-*` published by `.github/workflows/release.yml`). Online production (`compose.coolify.yml`) pulls the same immutable GHCR images on Coolify with runtime `API_ORIGIN`.
 
 ### 3. Contributor Local Dev
 
@@ -122,17 +122,11 @@ docker compose up -d --build
 docker compose ps   # backend/web should turn healthy
 ```
 
-The web image bakes the backend origin at build time. It defaults to
-`http://localhost:8000`; set `NEXT_PUBLIC_API_ORIGIN` in `.env` (or the
-shell) before building if the API is served from another origin:
-
-```bash
-NEXT_PUBLIC_API_ORIGIN=http://localhost:8000 docker compose up -d --build web
-```
-
-`compose.yml` passes that value as the `NEXT_PUBLIC_API_ORIGIN` build arg
-of `frontend/Dockerfile`, which also exports `NEXT_PUBLIC_FINDINGS_API_ORIGIN`
-from the same value. Keep `CORS_ORIGINS` in sync with the web origin.
+The web image reads the backend origin at runtime from `API_ORIGIN` (falling back
+to `NEXT_PUBLIC_API_ORIGIN`, then `http://localhost:8000` in local dev) and
+renders it into `<meta name="gpc-api-origin">`. Set `API_ORIGIN` in `.env` (or
+the shell) if the API is served from another origin, and keep `CORS_ORIGINS` in
+sync with the web origin.
 
 | Service | URL |
 |---|---|
