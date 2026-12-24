@@ -19,7 +19,7 @@ from app.models import PullRequest, Review
 from app.simulator.models import PRRecord
 from app.simulator.observation import truncate_to_observation
 
-QUALIFYING_REVIEW_STATES = frozenset({"APPROVED", "CHANGES_REQUESTED"})
+QUALIFYING_REVIEW_STATES = frozenset({"APPROVED", "CHANGES_REQUESTED", "COMMENTED"})
 
 
 def _utc(value: datetime | None) -> datetime | None:
@@ -106,13 +106,13 @@ def extract_repository_records(
         assert created_utc is not None
         matching = reviews_by_pr.get(pr_id, [])
         first_human: datetime | None = None
-        if matching:
-            login, _, submitted_at = matching[0]
-            if login and login.casefold().endswith("[bot]"):
-                bot_n += 1
-            else:
+        for login, _, submitted_at in matching:
+            if login and not login.casefold().endswith("[bot]"):
                 first_human = _utc(submitted_at)
                 human_n += 1
+                break
+        if matching and first_human is None:
+            bot_n += 1
         raw = PRRecord(
             tenant_id=str(tenant_id),
             repo_id=str(repository_id),

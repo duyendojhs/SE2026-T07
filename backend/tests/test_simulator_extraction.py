@@ -46,23 +46,32 @@ def test_extraction_is_scoped_and_truncates_post_cutoff_events(session) -> None:
     session.add(hidden)
     session.commit()
     session.refresh(pr)
-    review = Review(
+    bot_review = Review(
         tenant_id=tenant.id,
         pr_id=pr.id,
         github_id=501,
-        reviewer_login="person",
+        reviewer_login="automation[bot]",
         state="APPROVED",
+        submitted_at=cutoff - timedelta(days=3),
+    )
+    human_review = Review(
+        tenant_id=tenant.id,
+        pr_id=pr.id,
+        github_id=502,
+        reviewer_login="person",
+        state="COMMENTED",
         submitted_at=cutoff - timedelta(days=2),
     )
     later_review = Review(
         tenant_id=tenant.id,
         pr_id=pr.id,
-        github_id=502,
+        github_id=503,
         reviewer_login="person",
         state="APPROVED",
         submitted_at=cutoff + timedelta(days=2),
     )
-    session.add(review)
+    session.add(bot_review)
+    session.add(human_review)
     session.add(later_review)
     session.commit()
     summary = extract_repository_records(
