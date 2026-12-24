@@ -16,6 +16,7 @@ Blinding guarantees:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sqlite3
 import sys
@@ -96,11 +97,24 @@ PROMPTS_BY_CATEGORY = {
 
 
 class LoginAnonymizer:
-    """Deterministically maps real logins to neutral ``member-N`` tokens."""
+    """Deterministically maps real logins to neutral ``member-N`` tokens.
 
-    def __init__(self, logins: Iterable[str | None] = ()) -> None:
+    Ordering uses a seeded SHA-256 digest (not alphabetical order) so small
+    teams cannot trivially invert ``member-1..N`` back to teammate handles.
+    """
+
+    def __init__(
+        self,
+        logins: Iterable[str | None] = (),
+        *,
+        seed: str = "blind-eval-v1",
+    ) -> None:
+        self._seed = seed
         self._mapping: dict[str, str] = {}
-        unique = sorted({login.strip() for login in logins if login and login.strip()})
+        unique = sorted(
+            {login.strip() for login in logins if login and login.strip()},
+            key=lambda login: hashlib.sha256(f"{seed}:{login}".encode()).hexdigest(),
+        )
         for idx, login in enumerate(unique, start=1):
             self._mapping[login] = f"member-{idx}"
 
@@ -389,8 +403,13 @@ def build_blind_snapshots(
         str(pr.get("id", "")): anonymizer.token(pr.get("author_login")) for pr in prs
     }
 
-    cases: list[dict[str, Any]] = []
-    rule_labels: list[dict[str, str]] = []
+    buckets: dict[str, list[dict[str, Any]]] = {
+        "review_depth": [],
+        "module_coverage": [],
+        "issue_staleness": [],
+        "wip_load": [],
+    }
+    rule_label_by_id: dict[str, str] = {}
 
     def _add_case(
         item_id: str,
@@ -407,9 +426,9 @@ def build_blind_snapshots(
             "metrics": metrics,
         }
         _assert_no_forbidden_keys(record)
-        cases.append(record)
+        buckets[category].append(record)
         if rule_label is not None:
-            rule_labels.append({"item_id": item_id, "label": rule_label})
+            rule_label_by_id[item_id] = rule_label
 
     # 1. Review-depth PR cases (sorted by created_at, id for determinism)
     sorted_prs = sorted(
@@ -519,7 +538,28 @@ def build_blind_snapshots(
             rule_label=str(payload["wip_rule_label"]) if "wip_rule_label" in payload else None,
         )
 
-    return cases[:limit], rule_labels[:limit]
+    # Round-robin interleave across populated categories so large PR histories
+    # do not starve module_coverage, issue_staleness, or wip_load cases.
+    selected_cases: list[dict[str, Any]] = []
+    order = ("review_depth", "module_coverage", "issue_staleness", "wip_load")
+    cursor = 0
+    while len(selected_cases) < limit:
+        added_this_round = False
+        for cat in order:
+            if cursor < len(buckets[cat]) and len(selected_cases) < limit:
+                selected_cases.append(buckets[cat][cursor])
+                added_this_round = True
+        if not added_this_round:
+            break
+        cursor += 1
+
+    selected_ids = {c["item_id"] for c in selected_cases}
+    selected_rule_labels = [
+        {"item_id": c["item_id"], "label": rule_label_by_id[c["item_id"]]}
+        for c in selected_cases
+        if c["item_id"] in rule_label_by_id and c["item_id"] in selected_ids
+    ]
+    return selected_cases, selected_rule_labels
 
 
 def _write_jsonl(path: Path, records: list[dict[str, Any]]) -> None:

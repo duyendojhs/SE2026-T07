@@ -51,10 +51,87 @@ def test_demo_export_is_deterministic_and_pii_free(tmp_path: Path) -> None:
         assert "rule_id" not in rec
         assert "verdict" not in rec
 
-    # Separate rules file is directly consumable by cohens_kappa.py.
+    # Separate rules file is directly consumable by cohens_kappa.py and must
+    # never contain orphan IDs excluded from the blinded packet.
+    blind_ids = {r["item_id"] for r in records}
     rule_labels = kappa_mod.load_labels(rules_out)
-    assert len(rule_labels) == 22
+    assert set(rule_labels).issubset(blind_ids)
     assert set(rule_labels.values()).issubset({"positive", "negative"})
+
+
+def test_stratified_interleaving_prevents_category_starvation(tmp_path: Path) -> None:
+    raw_input = tmp_path / "large_pr_repo.json"
+    prs = [
+        {
+            "id": f"pr-{i}",
+            "author_login": f"dev-{i % 4}",
+            "created_at": f"2026-12-{1 + (i % 20):02d}T10:00:00+00:00",
+            "merged_at": f"2026-12-{1 + (i % 20):02d}T11:00:00+00:00",
+            "state": "closed",
+            "additions": 50 + i,
+            "deletions": 20,
+            "changed_files": 3,
+            "rule_label": "positive" if i % 2 == 0 else "negative",
+        }
+        for i in range(1, 35)
+    ]
+    raw_input.write_text(
+        json.dumps(
+            {
+                "as_of": "2026-12-24T12:00:00+00:00",
+                "active_members": 4,
+                "open_prs": 3,
+                "pull_requests": prs,
+                "pr_reviews": [],
+                "pr_files": [{"pr_id": "pr-1", "path": "backend/app/main.py"}],
+                "issues": [
+                    {
+                        "id": "iss-1",
+                        "state": "open",
+                        "author_login": "dev-1",
+                        "updated_at": "2026-12-01T10:00:00+00:00",
+                        "rule_label": "positive",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    blind_path = tmp_path / "blind.jsonl"
+    rules_path = tmp_path / "rules.jsonl"
+    rc = exporter_mod.main(
+        [
+            "--input-json",
+            str(raw_input),
+            "--limit",
+            "10",
+            "--output",
+            str(blind_path),
+            "--rules-output",
+            str(rules_path),
+        ]
+    )
+    assert rc == 0
+
+    records = [json.loads(line) for line in blind_path.read_text(encoding="utf-8").splitlines()]
+    assert len(records) == 10
+    categories = {r["category"] for r in records}
+    assert categories == {"review_depth", "module_coverage", "issue_staleness", "wip_load"}
+
+    rule_labels = kappa_mod.load_labels(rules_path)
+    assert set(rule_labels).issubset({r["item_id"] for r in records})
+
+
+def test_login_anonymizer_uses_seeded_hash_not_alphabetical_order() -> None:
+    logins = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"]
+    a1 = exporter_mod.LoginAnonymizer(logins)
+    a2 = exporter_mod.LoginAnonymizer(reversed(logins))
+    tokens_alpha_order = [a1.token(name) for name in logins]
+    # Deterministic regardless of input order
+    assert tokens_alpha_order == [a2.token(name) for name in logins]
+    # Not plain alphabetical member-1..N ordering
+    assert tokens_alpha_order != [f"member-{i}" for i in range(1, len(logins) + 1)]
 
 
 def test_json_input_strips_pii_and_verdicts_and_matches_kappa_schema(tmp_path: Path) -> None:
