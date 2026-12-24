@@ -7,7 +7,7 @@ import { useApi } from "@/shared/api/useApi";
 import type { Finding } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
-import { isWeakSignal, metaNumber } from "@/shared/lib/format";
+import { findingSubject, isWeakSignal, metaNumber } from "@/shared/lib/format";
 
 function isFindingPayload(value: unknown): value is Finding {
   if (typeof value !== "object" || value === null) return false;
@@ -203,6 +203,8 @@ function FindingDetailContent({
     );
   }
 
+  const subject = findingSubject(activeData.evidence);
+
   return (
     <div className="space-y-6">
       <Panel>
@@ -213,6 +215,11 @@ function FindingDetailContent({
         >
           {activeData.title}
         </h2>
+        {subject ? (
+          <p className="mt-2 font-semibold break-words [overflow-wrap:anywhere]">
+            {subject}
+          </p>
+        ) : null}
         <p className="muted mt-2 break-words text-sm [overflow-wrap:anywhere]">
           {activeData.severity} · {activeData.status} · {activeData.rule_id}@v
           {activeData.rule_version} · scope: {activeData.scope ?? "n/a"} ·

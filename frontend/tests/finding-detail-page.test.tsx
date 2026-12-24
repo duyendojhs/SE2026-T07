@@ -47,6 +47,27 @@ const finding = {
 };
 
 describe("finding detail page", () => {
+  it.each([
+    [
+      { module: "src/payments", module_author_count: 1 },
+      "Module: src/payments",
+    ],
+    [{ pr_number: 128 }, "PR #128"],
+  ])("names what the finding is about", async (evidence, label) => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/findings/f-1": () => ({
+        body: { ...finding, evidence },
+      }),
+    });
+    render(<FindingDetailView findingId="f-1" />);
+
+    expect(await screen.findByText(label)).toHaveClass(
+      "[overflow-wrap:anywhere]",
+    );
+    expect(screen.queryByText(/module_author_count/)).not.toBeInTheDocument();
+  });
+
   it("shows explainability fields and acknowledges the finding", async () => {
     let status = "open";
     stubApi({
