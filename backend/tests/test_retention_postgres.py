@@ -43,9 +43,7 @@ from app.models import (
 
 def _drop_disposable_database(parent_url: URL, db_name: str) -> None:
     """Terminate stray connections and drop only the test-owned disposable DB."""
-    admin_engine = create_engine(
-        parent_url, isolation_level="AUTOCOMMIT", poolclass=NullPool
-    )
+    admin_engine = create_engine(parent_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
     try:
         with admin_engine.connect() as conn:
             conn.execute(
@@ -61,9 +59,7 @@ def _drop_disposable_database(parent_url: URL, db_name: str) -> None:
 
 
 @pytest.fixture
-def pg_engine(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> Generator[Engine, None, None]:
+def pg_engine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[Engine, None, None]:
     """Provide an isolated, freshly migrated disposable PostgreSQL database per test.
 
     Never connects tests to application tables or runs global cleanup against
@@ -88,9 +84,7 @@ def pg_engine(
     created_db = False
     engine: Engine | None = None
 
-    admin_engine = create_engine(
-        parent_url, isolation_level="AUTOCOMMIT", poolclass=NullPool
-    )
+    admin_engine = create_engine(parent_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
     try:
         with admin_engine.connect() as conn:
             conn.execute(text(f'CREATE DATABASE "{db_name}"'))
@@ -108,13 +102,9 @@ def pg_engine(
         cfg.set_main_option("script_location", str(alembic_dir))
         command.upgrade(cfg, "head")
 
-        engine = create_engine(
-            isolated_url_str, pool_size=6, max_overflow=0, pool_pre_ping=True
-        )
+        engine = create_engine(isolated_url_str, pool_size=6, max_overflow=0, pool_pre_ping=True)
         with engine.connect() as check_conn:
-            active_db = str(
-                check_conn.execute(text("SELECT current_database()")).scalar_one()
-            )
+            active_db = str(check_conn.execute(text("SELECT current_database()")).scalar_one())
         if active_db != db_name:
             raise RuntimeError(
                 f"expected isolated database {db_name!r}, connected to {active_db!r}"
@@ -210,9 +200,7 @@ def test_pg_retention_sweep_and_concurrent_regrant_do_not_deadlock(
 
     with Session(pg_engine) as grant_session, ThreadPoolExecutor(max_workers=1) as pool:
         grant_session.execute(text("SET LOCAL lock_timeout = '6s'"))
-        grant_pid = int(
-            grant_session.execute(text("SELECT pg_backend_pid()")).scalar_one()
-        )
+        grant_pid = int(grant_session.execute(text("SELECT pg_backend_pid()")).scalar_one())
         _consent, created = grant_consent(
             grant_session, tenant_id, second_member_id, SCOPE_INGESTION
         )
@@ -305,9 +293,7 @@ def test_pg_retention_sweep_and_regrant_reversed_member_order(
 
     with Session(pg_engine) as grant_session, ThreadPoolExecutor(max_workers=1) as pool:
         grant_session.execute(text("SET LOCAL lock_timeout = '6s'"))
-        grant_pid = int(
-            grant_session.execute(text("SELECT pg_backend_pid()")).scalar_one()
-        )
+        grant_pid = int(grant_session.execute(text("SELECT pg_backend_pid()")).scalar_one())
         _consent, created = grant_consent(
             grant_session, tenant_id, first_member_id, SCOPE_INGESTION
         )
@@ -440,9 +426,7 @@ def test_pg_retention_sweep_multiple_tenants_concurrent_regrant(
 
     with Session(pg_engine) as grant_session, ThreadPoolExecutor(max_workers=1) as pool:
         grant_session.execute(text("SET LOCAL lock_timeout = '6s'"))
-        grant_pid = int(
-            grant_session.execute(text("SELECT pg_backend_pid()")).scalar_one()
-        )
+        grant_pid = int(grant_session.execute(text("SELECT pg_backend_pid()")).scalar_one())
         _consent, created = grant_consent(
             grant_session, target_tenant, target_regrant, SCOPE_INGESTION
         )
@@ -521,9 +505,7 @@ def test_pg_retention_sweep_multiple_tenants_concurrent_regrant(
             "member.personal_data_purged",
         ]
         assert [row.seq for row in other_audits] == [1, 2]
-        assert {row.resource for row in other_audits} == {
-            f"member:{mid}" for mid in other_purged
-        }
+        assert {row.resource for row in other_audits} == {f"member:{mid}" for mid in other_purged}
         _assert_no_login_in_audit(
             other_audits, "pg-mt-a-one", "pg-mt-a-two", "pg-mt-b-one", "pg-mt-b-two"
         )
@@ -546,9 +528,7 @@ def test_pg_retention_sweep_multiple_tenants_concurrent_regrant(
         assert AuditService().verify(check, tenant_id=other_tenant)["valid"] is True
         assert AuditService().verify(check, tenant_id=target_tenant)["valid"] is True
         assert (
-            check.exec(
-                select(AuditLog).where(AuditLog.tenant_id == untouched_tenant_id)
-            ).all()
+            check.exec(select(AuditLog).where(AuditLog.tenant_id == untouched_tenant_id)).all()
             == []
         )
 
@@ -584,9 +564,7 @@ def test_pg_concurrent_purge_job_preserves_regrant(pg_engine: Engine) -> None:
 
     with Session(pg_engine) as grant_session, ThreadPoolExecutor(max_workers=1) as pool:
         grant_session.execute(text("SET LOCAL lock_timeout = '6s'"))
-        grant_pid = int(
-            grant_session.execute(text("SELECT pg_backend_pid()")).scalar_one()
-        )
+        grant_pid = int(grant_session.execute(text("SELECT pg_backend_pid()")).scalar_one())
         _consent, created = grant_consent(
             grant_session, tenant_id, first_member_id, SCOPE_INGESTION
         )
@@ -690,9 +668,7 @@ def test_pg_retention_sweep_rollback_after_first_purge_and_retry(
     real_purge = retention_module.execute_member_purge
     calls = 0
 
-    def fail_on_second(
-        session: Session, **kwargs: object
-    ) -> tuple[str, dict[str, int]]:
+    def fail_on_second(session: Session, **kwargs: object) -> tuple[str, dict[str, int]]:
         nonlocal calls
         result = real_purge(session, **kwargs)  # type: ignore[arg-type]
         if kwargs.get("tenant_id") == tenant_id:
@@ -726,10 +702,7 @@ def test_pg_retention_sweep_rollback_after_first_purge_and_retry(
                 )
             ).one()
             assert consent.purged_at is None
-        assert (
-            check.exec(select(AuditLog).where(AuditLog.tenant_id == tenant_id)).all()
-            == []
-        )
+        assert check.exec(select(AuditLog).where(AuditLog.tenant_id == tenant_id)).all() == []
 
     # Restore normal purge execution and retry; duplicate execution must be a no-op.
     monkeypatch.setattr(retention_module, "execute_member_purge", real_purge)
@@ -839,9 +812,7 @@ def test_pg_retention_sweep_rollback_after_audit_append_drops_anchor(
 
     real_append = AuditService.append
 
-    def fail_on_retention_run(
-        self: AuditService, *args: object, **kwargs: object
-    ) -> object:
+    def fail_on_retention_run(self: AuditService, *args: object, **kwargs: object) -> object:
         if kwargs.get("tenant_id") == tenant_id and kwargs.get("action") == "retention.run":
             raise RuntimeError("injected failure during retention audit")
         return real_append(self, *args, **kwargs)  # type: ignore[arg-type]
@@ -869,14 +840,9 @@ def test_pg_retention_sweep_rollback_after_audit_append_drops_anchor(
             )
         ).one()
         assert consent.purged_at is None
+        assert check.exec(select(AuditLog).where(AuditLog.tenant_id == tenant_id)).all() == []
         assert (
-            check.exec(select(AuditLog).where(AuditLog.tenant_id == tenant_id)).all()
-            == []
-        )
-        assert (
-            check.exec(
-                select(AuditCheckpoint).where(AuditCheckpoint.tenant_id == tenant_id)
-            ).all()
+            check.exec(select(AuditCheckpoint).where(AuditCheckpoint.tenant_id == tenant_id)).all()
             == []
         )
 

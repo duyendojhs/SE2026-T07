@@ -90,9 +90,7 @@ def _seed(
     tenant = Tenant(slug=slug, name=slug)
     session.add(tenant)
     session.flush()
-    install = Installation(
-        tenant_id=tenant.id, installation_id=install_id, account_login="acme"
-    )
+    install = Installation(tenant_id=tenant.id, installation_id=install_id, account_login="acme")
     session.add(install)
     session.flush()
     repo = Repository(
@@ -165,7 +163,9 @@ def test_backfill_redacts_withdrawn_commit_author_on_repo_and_pr_paths(
     session: Session, stage: str, role: str, withdrawn_actor: dict[str, Any]
 ) -> None:
     tenant, repo, alice, bob = _seed(
-        session, slug=f"bf-{stage}", install_id=7100 if stage == "pending" else 7101,
+        session,
+        slug=f"bf-{stage}",
+        install_id=7100 if stage == "pending" else 7101,
         repo_gh_id=8100 if stage == "pending" else 8101,
     )
     # Grant AI signal to everyone so we verify AI gate stays intact.
@@ -189,10 +189,34 @@ def test_backfill_redacts_withdrawn_commit_author_on_repo_and_pr_paths(
     }
     commits = [
         _commit_payload("a" * 40, {"id": 9001, "login": "alice"}),
-        _commit_payload("b" * 40, {"id": 9002, "login": "bob"}, name="Bob Real", email="bob@example.invalid", message="fix: bob"),
-        _commit_payload("c" * 40, {"id": 9100, "login": "alice"}, name="External Alice", email="ext@example.invalid", message="fix: ext"),
-        _commit_payload("d" * 40, None, name="Alice Example", email="unlinked@example.invalid", message="fix: unlinked"),
-        _commit_payload("e" * 40, {}, name="Bob", email="unlinked-bob@example.invalid", message="fix: unlinked-bob"),
+        _commit_payload(
+            "b" * 40,
+            {"id": 9002, "login": "bob"},
+            name="Bob Real",
+            email="bob@example.invalid",
+            message="fix: bob",
+        ),
+        _commit_payload(
+            "c" * 40,
+            {"id": 9100, "login": "alice"},
+            name="External Alice",
+            email="ext@example.invalid",
+            message="fix: ext",
+        ),
+        _commit_payload(
+            "d" * 40,
+            None,
+            name="Alice Example",
+            email="unlinked@example.invalid",
+            message="fix: unlinked",
+        ),
+        _commit_payload(
+            "e" * 40,
+            {},
+            name="Bob",
+            email="unlinked-bob@example.invalid",
+            message="fix: unlinked-bob",
+        ),
         bad_commit,
     ]
     withdraw_consent(session, tenant.id, alice.id, "ingestion")
@@ -205,7 +229,11 @@ def test_backfill_redacts_withdrawn_commit_author_on_repo_and_pr_paths(
 
     pr_commits = [
         *commits,
-        _commit_payload("0" * 40, {"id": 9001, "login": "alice"}, message="feat: pr-only\n\nCo-authored-by: Tool <t@example.invalid>"),
+        _commit_payload(
+            "0" * 40,
+            {"id": 9001, "login": "alice"},
+            message="feat: pr-only\n\nCo-authored-by: Tool <t@example.invalid>",
+        ),
     ]
     client = _CommitFakeClient(commits, pr_commits=pr_commits)
     # Repeated backfill must never restore the withdrawn login or raw payload.
@@ -249,7 +277,9 @@ def test_backfill_redacts_withdrawn_commit_author_on_repo_and_pr_paths(
             assert "email" not in ev.payload_json["commit"]["author"]
             assert "alice" not in json.dumps(ev.payload_json).lower()
             expected_hash = hashlib.sha256(
-                json.dumps(ev.payload_json, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+                json.dumps(
+                    ev.payload_json, sort_keys=True, separators=(",", ":"), default=str
+                ).encode("utf-8")
             ).hexdigest()
             assert ev.payload_hash == expected_hash
         elif ev.payload_json["sha"] == "f" * 40:
@@ -314,9 +344,7 @@ def test_pg_backfill_rechecks_concurrent_withdrawal_without_holding_locks_on_fet
         monkeypatch.setattr(settings, "database_url", isolated_url_str)
         monkeypatch.setenv("DATABASE_URL", isolated_url_str)
         cfg = Config()
-        cfg.set_main_option(
-            "script_location", str(Path(__file__).resolve().parents[1] / "alembic")
-        )
+        cfg.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
         command.upgrade(cfg, "head")
         eng = create_engine(isolated_url_str, poolclass=NullPool)
         slug = f"race-{uuid.uuid4().hex[:8]}"
@@ -389,9 +417,9 @@ def test_pg_backfill_rechecks_concurrent_withdrawal_without_holding_locks_on_fet
 
 def _assert_payload_hash_matches(ev: RawEvent) -> None:
     expected = hashlib.sha256(
-        json.dumps(
-            ev.payload_json, sort_keys=True, separators=(",", ":"), default=str
-        ).encode("utf-8")
+        json.dumps(ev.payload_json, sort_keys=True, separators=(",", ":"), default=str).encode(
+            "utf-8"
+        )
     ).hexdigest()
     assert ev.payload_hash == expected
 
@@ -401,7 +429,9 @@ def _assert_payload_hash_matches(ev: RawEvent) -> None:
 def test_backfill_redacts_withdrawn_committers_independently(
     session: Session, stage: str, mode: str
 ) -> None:
-    id_offset = (0 if stage == "pending" else 10) + {"same": 0, "other": 1, "committer_only": 2}[mode]
+    id_offset = (0 if stage == "pending" else 10) + {"same": 0, "other": 1, "committer_only": 2}[
+        mode
+    ]
     tenant, repo, alice, _bob = _seed(
         session,
         slug=f"committer-{stage}-{mode}",
@@ -556,9 +586,12 @@ def test_backfill_reconciles_partial_commit_payloads_across_repo_and_pr(
     )
     withdraw_consent(session, tenant.id, alice.id, "ingestion")
     session.commit()
-    assert execute_member_purge(
-        session, tenant_id=tenant.id, member_id=alice.id, require_withdrawn_ingestion=True
-    )[0] == "purged"
+    assert (
+        execute_member_purge(
+            session, tenant_id=tenant.id, member_id=alice.id, require_withdrawn_ingestion=True
+        )[0]
+        == "purged"
+    )
 
     alice_actor = {"id": 9001, "login": "alice"}
     repo_item = _commit_payload("a" * 40, None if mode == "repo_null" else alice_actor)
@@ -575,7 +608,9 @@ def test_backfill_reconciles_partial_commit_payloads_across_repo_and_pr(
     assert by_sha["e" * 40].author_login == "Alice Example"
 
     raw_rows = session.exec(
-        select(RawEvent).where(RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit")
+        select(RawEvent).where(
+            RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit"
+        )
     ).all()
     raw_by_sha = {ev.payload_json["sha"]: ev for ev in raw_rows}
     assert "Alice Example" not in str(raw_by_sha["a" * 40].payload_json)
@@ -609,7 +644,9 @@ def test_backfill_reconciles_same_sha_across_multiple_prs_and_repeat_sync(
 
     row = session.exec(select(Commit).where(Commit.repo_id == repo.id)).one()
     raw_ev = session.exec(
-        select(RawEvent).where(RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit")
+        select(RawEvent).where(
+            RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit"
+        )
     ).one()
     assert row.author_login is None
     assert "Alice Example" not in str(raw_ev.payload_json)
@@ -619,7 +656,10 @@ def test_backfill_reconciles_same_sha_across_multiple_prs_and_repeat_sync(
     # Repeated sync with a fresh BackfillService receiving only partial data
     # must not restore the withdrawn author_login on the Commit row.
     partial_only = _MultiPrCommitClient([partial], {12: [partial], 13: [partial]})
-    assert BackfillService(session, partial_only, tenant_id=tenant.id, repo=repo).run().status == "ready"
+    assert (
+        BackfillService(session, partial_only, tenant_id=tenant.id, repo=repo).run().status
+        == "ready"
+    )
     session.expire_all()
     row_after = session.exec(select(Commit).where(Commit.repo_id == repo.id)).one()
     assert row_after.author_login is None
@@ -672,17 +712,26 @@ def test_pg_withdrawal_racing_between_repo_and_pr_commits_reconciles_raw(
 
         partial_repo = _commit_payload("7" * 40, None)
         linked_pr = _commit_payload("7" * 40, {"id": 9001, "login": "alice"})
-        client = _MultiPrCommitClient([partial_repo], {12: [linked_pr]}, on_paginate=_withdraw_on_pr_commits)
+        client = _MultiPrCommitClient(
+            [partial_repo], {12: [linked_pr]}, on_paginate=_withdraw_on_pr_commits
+        )
         with Session(eng) as s_bf:
             repo_row = s_bf.get(Repository, repo_id)
             assert repo_row is not None
-            assert BackfillService(s_bf, client, tenant_id=tenant_id, repo=repo_row).run().status == "ready"
+            assert (
+                BackfillService(s_bf, client, tenant_id=tenant_id, repo=repo_row).run().status
+                == "ready"
+            )
 
         assert withdrawn_now.is_set()
         with Session(eng) as s_check:
-            row = s_check.exec(select(Commit).where(Commit.repo_id == repo_id, Commit.sha == "7" * 40)).one()
+            row = s_check.exec(
+                select(Commit).where(Commit.repo_id == repo_id, Commit.sha == "7" * 40)
+            ).one()
             raw_ev = s_check.exec(
-                select(RawEvent).where(RawEvent.repo_id == repo_id, RawEvent.event_type == "backfill.commit")
+                select(RawEvent).where(
+                    RawEvent.repo_id == repo_id, RawEvent.event_type == "backfill.commit"
+                )
             ).one()
             assert row.author_login is None
             assert "Alice Example" not in str(raw_ev.payload_json)
@@ -722,7 +771,11 @@ def test_backfill_strips_signed_commit_verification_payload_and_signature(
         "sha": "a" * 40,
         "author": {"id": 9001, "login": "alice"},
         "commit": {
-            "author": {"name": "Alice Example", "email": "alice@example.invalid", "date": "2026-10-02T00:00:00Z"},
+            "author": {
+                "name": "Alice Example",
+                "email": "alice@example.invalid",
+                "date": "2026-10-02T00:00:00Z",
+            },
             "verification": {
                 "verified": True,
                 "reason": "valid",
@@ -763,7 +816,9 @@ def test_backfill_strips_signed_commit_verification_payload_and_signature(
     assert commit.committed_at is not None
 
     raw_rows = session.exec(
-        select(RawEvent).where(RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit")
+        select(RawEvent).where(
+            RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit"
+        )
     ).all()
     assert len(raw_rows) == 2
     for ev in raw_rows:
@@ -798,12 +853,15 @@ def test_partial_sync_never_restores_raw_nested_identities_across_runs(
     )
     withdraw_consent(session, tenant.id, alice.id, "ingestion")
     session.commit()
-    assert execute_member_purge(
-        session,
-        tenant_id=tenant.id,
-        member_id=alice.id,
-        require_withdrawn_ingestion=True,
-    )[0] == "purged"
+    assert (
+        execute_member_purge(
+            session,
+            tenant_id=tenant.id,
+            member_id=alice.id,
+            require_withdrawn_ingestion=True,
+        )[0]
+        == "purged"
+    )
 
     sha = "a" * 40
     alice_item = _commit_payload(sha, {"id": 9001, "login": "alice"})
@@ -822,7 +880,10 @@ def test_partial_sync_never_restores_raw_nested_identities_across_runs(
     }
 
     first_client = _CommitFakeClient([alice_item], [alice_item])
-    assert BackfillService(session, first_client, tenant_id=tenant.id, repo=repo).run().status == "ready"
+    assert (
+        BackfillService(session, first_client, tenant_id=tenant.id, repo=repo).run().status
+        == "ready"
+    )
     session.expire_all()
 
     seen_before_pr_fetch: list[dict[str, Any]] = []
@@ -863,7 +924,9 @@ def test_partial_sync_never_restores_raw_nested_identities_across_runs(
     row = session.exec(select(Commit).where(Commit.repo_id == repo.id, Commit.sha == sha)).one()
     assert row.author_login is None
     raw_rows = session.exec(
-        select(RawEvent).where(RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit")
+        select(RawEvent).where(
+            RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit"
+        )
     ).all()
     for ev in raw_rows:
         assert "Alice Example" not in str(ev.payload_json)
@@ -891,11 +954,18 @@ def test_raw_commit_omits_nested_git_identity_while_keeping_unlinked_normalized_
         "email": "bob@example.invalid",
         "date": "2026-10-02T01:00:00Z",
     }
-    assert BackfillService(session, _CommitFakeClient([item]), tenant_id=tenant.id, repo=repo).run().status == "ready"
+    assert (
+        BackfillService(session, _CommitFakeClient([item]), tenant_id=tenant.id, repo=repo)
+        .run()
+        .status
+        == "ready"
+    )
     session.expire_all()
     commit = session.exec(select(Commit).where(Commit.repo_id == repo.id)).one()
     ev = session.exec(
-        select(RawEvent).where(RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit")
+        select(RawEvent).where(
+            RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit"
+        )
     ).one()
     # Normalized attribution for genuine unlinked author preserved.
     assert commit.author_login == "Free Text"
@@ -922,16 +992,21 @@ def test_reconciliation_preserves_distinct_trusted_actor_id_in_both_orders(
     )
     withdraw_consent(session, tenant.id, alice.id, "ingestion")
     session.commit()
-    assert execute_member_purge(
-        session,
-        tenant_id=tenant.id,
-        member_id=alice.id,
-        require_withdrawn_ingestion=True,
-    )[0] == "purged"
+    assert (
+        execute_member_purge(
+            session,
+            tenant_id=tenant.id,
+            member_id=alice.id,
+            require_withdrawn_ingestion=True,
+        )[0]
+        == "purged"
+    )
 
     sha = "a" * 40
     alice_item = _commit_payload(sha, {"id": 9001, "login": "alice"})
-    other_item = _commit_payload(sha, {"id": 9100, "login": "other"}, name="Other", email="other@example.invalid")
+    other_item = _commit_payload(
+        sha, {"id": 9100, "login": "other"}, name="Other", email="other@example.invalid"
+    )
     first = other_item if repo_is_other else alice_item
     second = alice_item if repo_is_other else other_item
 
@@ -941,7 +1016,9 @@ def test_reconciliation_preserves_distinct_trusted_actor_id_in_both_orders(
 
     row = session.exec(select(Commit).where(Commit.repo_id == repo.id, Commit.sha == sha)).one()
     raw_rows = session.exec(
-        select(RawEvent).where(RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit")
+        select(RawEvent).where(
+            RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit"
+        )
     ).all()
     assert row.author_login == "other"
     assert len(raw_rows) == 1
@@ -955,15 +1032,27 @@ def test_reconciliation_preserves_distinct_trusted_actor_id_in_both_orders(
     # Repeated run with fresh BackfillService seeing only alice(9001) must not
     # erase the previously proven distinct trusted account other(9100).
     if repo_is_other:
-        assert BackfillService(
-            session, _CommitFakeClient([alice_item], [alice_item]), tenant_id=tenant.id, repo=repo
-        ).run().status == "ready"
+        assert (
+            BackfillService(
+                session,
+                _CommitFakeClient([alice_item], [alice_item]),
+                tenant_id=tenant.id,
+                repo=repo,
+            )
+            .run()
+            .status
+            == "ready"
+        )
         session.expire_all()
-        row2 = session.exec(select(Commit).where(Commit.repo_id == repo.id, Commit.sha == sha)).one()
+        row2 = session.exec(
+            select(Commit).where(Commit.repo_id == repo.id, Commit.sha == sha)
+        ).one()
         raw2 = [
             ev.payload_json
             for ev in session.exec(
-                select(RawEvent).where(RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit")
+                select(RawEvent).where(
+                    RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit"
+                )
             ).all()
         ]
         assert row2.author_login == "other"
@@ -974,9 +1063,7 @@ def test_reconciliation_preserves_distinct_trusted_actor_id_in_both_orders(
 def test_reconciliation_handles_author_and_committer_roles_separately(
     session: Session,
 ) -> None:
-    tenant, repo, alice, _bob = _seed(
-        session, slug="cf3-roles", install_id=8603, repo_gh_id=9603
-    )
+    tenant, repo, alice, _bob = _seed(session, slug="cf3-roles", install_id=8603, repo_gh_id=9603)
     withdraw_consent(session, tenant.id, alice.id, "ingestion")
     session.commit()
 
@@ -994,7 +1081,9 @@ def test_reconciliation_handles_author_and_committer_roles_separately(
 
     row = session.exec(select(Commit).where(Commit.repo_id == repo.id, Commit.sha == sha)).one()
     ev = session.exec(
-        select(RawEvent).where(RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit")
+        select(RawEvent).where(
+            RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit"
+        )
     ).one()
     assert row.author_login == "other"
     assert ev.payload_json["author"] == {"id": 9100, "login": "other"}
@@ -1007,17 +1096,18 @@ def test_reconciliation_handles_author_and_committer_roles_separately(
 def test_reconciliation_bounds_sql_reads_and_chunks_sha_batches(
     session: Session,
 ) -> None:
-    tenant, repo, alice, _bob = _seed(
-        session, slug="cf4-scan", install_id=8701, repo_gh_id=9701
-    )
+    tenant, repo, alice, _bob = _seed(session, slug="cf4-scan", install_id=8701, repo_gh_id=9701)
     withdraw_consent(session, tenant.id, alice.id, "ingestion")
     session.commit()
-    assert execute_member_purge(
-        session,
-        tenant_id=tenant.id,
-        member_id=alice.id,
-        require_withdrawn_ingestion=True,
-    )[0] == "purged"
+    assert (
+        execute_member_purge(
+            session,
+            tenant_id=tenant.id,
+            member_id=alice.id,
+            require_withdrawn_ingestion=True,
+        )[0]
+        == "purged"
+    )
 
     for i in range(200):
         session.add(
@@ -1042,10 +1132,7 @@ def test_reconciliation_bounds_sql_reads_and_chunks_sha_batches(
 
     @event.listens_for(session, "loaded_as_persistent")
     def _track_loads(_s: Any, obj: Any) -> None:
-        if (
-            isinstance(obj, RawEvent)
-            and obj.payload_json.get("sha") not in affected_set
-        ):
+        if isinstance(obj, RawEvent) and obj.payload_json.get("sha") not in affected_set:
             unrelated_reads.append(obj.id)
 
     client = _CommitFakeClient(alice_items, alice_items[:1])
@@ -1108,7 +1195,14 @@ def test_pg_reconciliation_loads_zero_unrelated_raw_events(
                     unrelated_reads.append(obj.id)
 
             item = _commit_payload(sha, {"id": 9001, "login": "alice"})
-            assert BackfillService(s, _CommitFakeClient([item], [item]), tenant_id=tenant.id, repo=repo).run().status == "ready"
+            assert (
+                BackfillService(
+                    s, _CommitFakeClient([item], [item]), tenant_id=tenant.id, repo=repo
+                )
+                .run()
+                .status
+                == "ready"
+            )
             assert unrelated_reads == []
     finally:
         if eng is not None:
@@ -1127,10 +1221,10 @@ def test_pg_reconciliation_loads_zero_unrelated_raw_events(
 
 
 @pytest.mark.parametrize("mode", ["conflicting", "control", "same_run", "repeat", "reverse_order"])
-def test_trusted_commit_author_preserved_across_partial_syncs(
-    session: Session, mode: str
-) -> None:
-    id_offset = {"conflicting": 1, "control": 2, "same_run": 3, "repeat": 4, "reverse_order": 5}[mode]
+def test_trusted_commit_author_preserved_across_partial_syncs(session: Session, mode: str) -> None:
+    id_offset = {"conflicting": 1, "control": 2, "same_run": 3, "repeat": 4, "reverse_order": 5}[
+        mode
+    ]
     tenant, repo, alice, _bob = _seed(
         session,
         slug=f"cf3-partial-{mode}",
@@ -1139,12 +1233,15 @@ def test_trusted_commit_author_preserved_across_partial_syncs(
     )
     withdraw_consent(session, tenant.id, alice.id, "ingestion")
     session.commit()
-    assert execute_member_purge(
-        session,
-        tenant_id=tenant.id,
-        member_id=alice.id,
-        require_withdrawn_ingestion=True,
-    )[0] == "purged"
+    assert (
+        execute_member_purge(
+            session,
+            tenant_id=tenant.id,
+            member_id=alice.id,
+            require_withdrawn_ingestion=True,
+        )[0]
+        == "purged"
+    )
 
     sha = "a" * 40
     alice_item = _commit_payload(sha, {"id": 9001, "login": "alice"})
@@ -1174,11 +1271,15 @@ def test_trusted_commit_author_preserved_across_partial_syncs(
 
     row = session.exec(select(Commit).where(Commit.repo_id == repo.id, Commit.sha == sha)).one()
     raw_rows = session.exec(
-        select(RawEvent).where(RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit")
+        select(RawEvent).where(
+            RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit"
+        )
     ).all()
     assert row.author_login == "other"
     if mode in ("control", "conflicting"):
-        assert any(ev.payload_json.get("author") == {"id": 9100, "login": "other"} for ev in raw_rows)
+        assert any(
+            ev.payload_json.get("author") == {"id": 9100, "login": "other"} for ev in raw_rows
+        )
     else:
         assert all("Alice Example" not in str(ev.payload_json) for ev in raw_rows)
     for ev in raw_rows:
@@ -1191,7 +1292,14 @@ def test_first_time_unlinked_commit_keeps_git_author_name(session: Session) -> N
     )
     sha = "b" * 40
     partial = _commit_payload(sha, None, name="Unlinked Author")
-    assert BackfillService(session, _CommitFakeClient([partial], [partial]), tenant_id=tenant.id, repo=repo).run().status == "ready"
+    assert (
+        BackfillService(
+            session, _CommitFakeClient([partial], [partial]), tenant_id=tenant.id, repo=repo
+        )
+        .run()
+        .status
+        == "ready"
+    )
     session.expire_all()
     row = session.exec(select(Commit).where(Commit.repo_id == repo.id, Commit.sha == sha)).one()
     assert row.author_login == "Unlinked Author"
@@ -1210,12 +1318,15 @@ def test_existing_commit_author_preserved_when_author_id_missing(
     )
     withdraw_consent(session, tenant.id, alice.id, "ingestion")
     session.commit()
-    assert execute_member_purge(
-        session,
-        tenant_id=tenant.id,
-        member_id=alice.id,
-        require_withdrawn_ingestion=True,
-    )[0] == "purged"
+    assert (
+        execute_member_purge(
+            session,
+            tenant_id=tenant.id,
+            member_id=alice.id,
+            require_withdrawn_ingestion=True,
+        )[0]
+        == "purged"
+    )
 
     sha = "a" * 40
     other = _commit_payload(sha, {"id": 9100, "login": "other"}, name="Other", message="feat: init")
@@ -1252,7 +1363,9 @@ def test_existing_commit_author_preserved_when_author_id_missing(
     assert row.message_subject == "feat: updated"
     assert row.pr_id == pr.id
     raw_rows = session.exec(
-        select(RawEvent).where(RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit")
+        select(RawEvent).where(
+            RawEvent.repo_id == repo.id, RawEvent.event_type == "backfill.commit"
+        )
     ).all()
     for ev in raw_rows:
         assert "Alice Example" not in str(ev.payload_json)

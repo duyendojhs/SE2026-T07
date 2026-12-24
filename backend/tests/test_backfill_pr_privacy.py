@@ -70,9 +70,7 @@ def _seed(
     tenant = Tenant(slug=slug, name=slug)
     session.add(tenant)
     session.flush()
-    install = Installation(
-        tenant_id=tenant.id, installation_id=install_id, account_login="acme"
-    )
+    install = Installation(tenant_id=tenant.id, installation_id=install_id, account_login="acme")
     session.add(install)
     session.flush()
     repo = Repository(
@@ -169,9 +167,9 @@ def _pr_item(
 
 def _assert_payload_hash_matches(ev: RawEvent) -> None:
     expected = hashlib.sha256(
-        json.dumps(
-            ev.payload_json, sort_keys=True, separators=(",", ":"), default=str
-        ).encode("utf-8")
+        json.dumps(ev.payload_json, sort_keys=True, separators=(",", ":"), default=str).encode(
+            "utf-8"
+        )
     ).hexdigest()
     assert ev.payload_hash == expected
 
@@ -315,9 +313,9 @@ def test_pr_backfill_id_precedence_regrant_tenant_isolation_and_ai_gate_off(
         _pr_item(3003, 3, user={"login": "alice"}, merged_by={"login": "alice"}),
     ]
     assert (
-        BackfillService(
-            session, _PullRequestFakeClient([items]), tenant_id=t1.id, repo=r1
-        ).run().status
+        BackfillService(session, _PullRequestFakeClient([items]), tenant_id=t1.id, repo=r1)
+        .run()
+        .status
         == "ready"
     )
     t2_item = _pr_item(
@@ -327,9 +325,9 @@ def test_pr_backfill_id_precedence_regrant_tenant_isolation_and_ai_gate_off(
         requested_reviewers=[{"login": "alice"}],
     )
     assert (
-        BackfillService(
-            session, _PullRequestFakeClient([[t2_item]]), tenant_id=t2.id, repo=r2
-        ).run().status
+        BackfillService(session, _PullRequestFakeClient([[t2_item]]), tenant_id=t2.id, repo=r2)
+        .run()
+        .status
         == "ready"
     )
     session.expire_all()
@@ -363,15 +361,20 @@ def test_pr_backfill_id_precedence_regrant_tenant_isolation_and_ai_gate_off(
     # Legitimate re-grant in T1 restores eligibility for future PR backfills.
     grant_consent(session, t1.id, alice1.id, "ingestion")
     session.commit()
-    regrant_pr = _pr_item(3005, 5, user={"login": "alice"}, requested_reviewers=[{"login": "alice"}])
+    regrant_pr = _pr_item(
+        3005, 5, user={"login": "alice"}, requested_reviewers=[{"login": "alice"}]
+    )
     assert (
-        BackfillService(
-            session, _PullRequestFakeClient([[regrant_pr]]), tenant_id=t1.id, repo=r1
-        ).run().status
+        BackfillService(session, _PullRequestFakeClient([[regrant_pr]]), tenant_id=t1.id, repo=r1)
+        .run()
+        .status
         == "ready"
     )
     session.expire_all()
-    assert session.exec(select(PullRequest).where(PullRequest.github_id == 3005)).one().author_login == "alice"
+    assert (
+        session.exec(select(PullRequest).where(PullRequest.github_id == 3005)).one().author_login
+        == "alice"
+    )
 
 
 def test_pr_backfill_key_rotation_fail_closed_and_pagination_retry(
@@ -398,7 +401,14 @@ def test_pr_backfill_key_rotation_fail_closed_and_pagination_retry(
     monkeypatch.setattr(
         settings, "withdrawal_marker_previous_secrets", json.dumps({"v1": v1_secret})
     )
-    p0 = [_pr_item(4001, 1, user={"login": "alice"}, requested_reviewers=[{"login": "alice"}, {"login": "bob"}])]
+    p0 = [
+        _pr_item(
+            4001,
+            1,
+            user={"login": "alice"},
+            requested_reviewers=[{"login": "alice"}, {"login": "bob"}],
+        )
+    ]
     p1 = [_pr_item(4002, 2, user={"login": "bob"})]
 
     # Failure on page 2 leaves page 1 safely sanitized and committed.
@@ -411,7 +421,10 @@ def test_pr_backfill_key_rotation_fail_closed_and_pagination_retry(
     assert partial_res.status == "partial"
     assert any("pull_requests: RuntimeError" in err for err in partial_res.errors)
     session.expire_all()
-    assert session.exec(select(PullRequest).where(PullRequest.github_id == 4001)).one().author_login is None
+    assert (
+        session.exec(select(PullRequest).where(PullRequest.github_id == 4001)).one().author_login
+        is None
+    )
     assert session.exec(select(PullRequest).where(PullRequest.github_id == 4002)).first() is None
 
     # Retry succeeds and finishes page 2 without restoring Alice.
@@ -423,8 +436,14 @@ def test_pr_backfill_key_rotation_fail_closed_and_pagination_retry(
     ).run()
     assert retry_res.status == "ready"
     session.expire_all()
-    assert session.exec(select(PullRequest).where(PullRequest.github_id == 4001)).one().author_login is None
-    assert session.exec(select(PullRequest).where(PullRequest.github_id == 4002)).one().author_login == "bob"
+    assert (
+        session.exec(select(PullRequest).where(PullRequest.github_id == 4001)).one().author_login
+        is None
+    )
+    assert (
+        session.exec(select(PullRequest).where(PullRequest.github_id == 4002)).one().author_login
+        == "bob"
+    )
 
     # Drop v1 while active v1 marker exists -> must fail closed.
     monkeypatch.setattr(settings, "withdrawal_marker_previous_secrets", None)
@@ -473,7 +492,9 @@ def test_pg_pr_backfill_withdrawal_race_releases_locks_between_pages(
         command.upgrade(cfg, "head")
         eng = create_engine(isolated_url, poolclass=NullPool)
         with Session(eng) as s:
-            tenant, repo, alice, _bob = _seed(s, slug="pr-pg-race", install_id=7401, repo_gh_id=8401)
+            tenant, repo, alice, _bob = _seed(
+                s, slug="pr-pg-race", install_id=7401, repo_gh_id=8401
+            )
             tenant_id, repo_id, alice_id = tenant.id, repo.id, alice.id
 
         withdrawn_now = threading.Event()

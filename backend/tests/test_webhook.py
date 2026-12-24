@@ -76,9 +76,7 @@ def test_webhook_deduplicates_and_strips_content(
     assert "token" not in events[0].payload_json["issue"]
 
 
-def test_webhook_rejects_bad_signature(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_webhook_rejects_bad_signature(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "github_webhook_secret", "test-secret")
     response = client.post(
         "/api/v1/webhooks/github",
@@ -174,13 +172,13 @@ async def _true() -> bool:
     return True
 
 
-def _seed_webhook_repo(session: Session, slug: str = "partial-actor-test") -> tuple[Tenant, Repository]:
+def _seed_webhook_repo(
+    session: Session, slug: str = "partial-actor-test"
+) -> tuple[Tenant, Repository]:
     tenant = Tenant(slug=slug, name=slug)
     session.add(tenant)
     session.commit()
-    install = Installation(
-        tenant_id=tenant.id, installation_id=9801, account_login="acme"
-    )
+    install = Installation(tenant_id=tenant.id, installation_id=9801, account_login="acme")
     session.add(install)
     session.commit()
     repo = Repository(
@@ -522,5 +520,3 @@ def test_partial_pull_request_update_preserves_existing_author(session: Session)
     session.expire_all()
     pr = session.exec(select(PullRequest).where(PullRequest.github_id == 555)).one()
     assert pr.author_login is None
-
-

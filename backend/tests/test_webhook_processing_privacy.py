@@ -48,9 +48,7 @@ def _sign(raw: bytes, secret: str = _SECRET) -> str:
 
 def _payload_hash(payload: dict[str, Any]) -> str:
     return hashlib.sha256(
-        json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode(
-            "utf-8"
-        )
+        json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
     ).hexdigest()
 
 
@@ -62,9 +60,7 @@ _REMAINING_ACTOR_LOCATIONS = (
 )
 
 
-def _set_actor_location(
-    payload: dict[str, Any], location: str, actor: dict[str, Any]
-) -> None:
+def _set_actor_location(payload: dict[str, Any], location: str, actor: dict[str, Any]) -> None:
     if location == "member":
         payload["member"] = actor
     elif location == "review.dismissed_by":
@@ -95,9 +91,7 @@ def _seed(
     tenant = Tenant(slug=slug, name=slug)
     session.add(tenant)
     session.flush()
-    install = Installation(
-        tenant_id=tenant.id, installation_id=install_id, account_login="acme"
-    )
+    install = Installation(tenant_id=tenant.id, installation_id=install_id, account_login="acme")
     session.add(install)
     session.flush()
     repo = Repository(
@@ -260,9 +254,7 @@ def test_worker_replay_redacts_each_remaining_actor_location(
     monkeypatch.setattr(worker, "enqueue_tenant_rules", _noop_rules)
 
     actor: dict[str, Any] = (
-        {"id": 9001, "login": "alice"}
-        if identity == "github-id"
-        else {"login": "alice"}
+        {"id": 9001, "login": "alice"} if identity == "github-id" else {"login": "alice"}
     )
     if location == "installation.account":
         actor["type"] = "User"
@@ -306,9 +298,7 @@ def test_worker_replay_redacts_each_remaining_actor_location(
     )
     assert accepted.status_code == 202
 
-    ev = session.exec(
-        select(RawEvent).where(RawEvent.delivery_id == delivery_id)
-    ).one()
+    ev = session.exec(select(RawEvent).where(RawEvent.delivery_id == delivery_id)).one()
     assert _actor_at_location(ev.payload_json, location) == actor
     assert ev.payload_json["sender"] == {"id": 9002, "login": "bob"}
     assert ev.payload_json["installation"]["id"] == 8700
@@ -338,9 +328,7 @@ def test_worker_replay_redacts_each_remaining_actor_location(
 
     assert asyncio.run(worker.process_webhook_event({}, delivery_id)) == "issue_upserted"
     session.expire_all()
-    ev = session.exec(
-        select(RawEvent).where(RawEvent.delivery_id == delivery_id)
-    ).one()
+    ev = session.exec(select(RawEvent).where(RawEvent.delivery_id == delivery_id)).one()
     assert _actor_at_location(ev.payload_json, location) is None
     assert ev.payload_json["sender"] == {"id": 9002, "login": "bob"}
     assert ev.payload_json["installation"]["id"] == 8700

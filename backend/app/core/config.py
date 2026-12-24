@@ -27,9 +27,7 @@ class Settings(BaseSettings):
     github_webhook_secret: str | None = None
     github_api_url: str = "https://api.github.com"
     github_oauth_url: str = "https://github.com/login/oauth"
-    github_oauth_redirect_uri: str = (
-        "http://localhost:8000/api/v1/auth/github/callback"
-    )
+    github_oauth_redirect_uri: str = "http://localhost:8000/api/v1/auth/github/callback"
     github_app_slug: str | None = None
 
     session_secret: str = INSECURE_DEV_SECRET

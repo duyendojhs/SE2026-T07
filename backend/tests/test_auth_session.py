@@ -109,10 +109,7 @@ def test_session_data_has_no_email_field() -> None:
     assert datetime.now(UTC).year >= 2026
 
 
-
-def test_login_sets_oauth_state_cookie(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_login_sets_oauth_state_cookie(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "github_client_id", "client-id")
     monkeypatch.setattr(settings, "github_client_secret", "client-secret")
 
@@ -121,4 +118,3 @@ def test_login_sets_oauth_state_cookie(
     assert response.status_code in {302, 307}
     assert "github.com/login/oauth/authorize" in response.headers["location"]
     assert response.cookies.get(settings.oauth_state_cookie_name)
-

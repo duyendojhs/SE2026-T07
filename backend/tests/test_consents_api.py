@@ -48,9 +48,7 @@ def _login(client: TestClient, github_id: int, role: str, slug: str = SLUG) -> N
 
 
 def _seed_member(session: Session, tenant: Tenant, github_id: int, login: str) -> Member:
-    member = Member(
-        tenant_id=tenant.id, github_id=github_id, login=login, role="member"
-    )
+    member = Member(tenant_id=tenant.id, github_id=github_id, login=login, role="member")
     session.add(member)
     session.commit()
     session.refresh(member)
@@ -77,9 +75,7 @@ def _seed_tenant(session: Session, slug: str = SLUG) -> tuple[Tenant, Repository
     return tenant, repo
 
 
-def _seed_activity(
-    session: Session, tenant: Tenant, repo: Repository, now: datetime
-) -> None:
+def _seed_activity(session: Session, tenant: Tenant, repo: Repository, now: datetime) -> None:
     pr = PullRequest(
         tenant_id=tenant.id,
         repo_id=repo.id,
@@ -151,16 +147,13 @@ def test_new_member_has_no_opt_in_and_withdrawing_b_hides_map_row(
     ]
     assert all(scope["granted"] is False for scope in state["scopes"])
     assert all(
-        scope["granted_at"] is None and scope["withdrawn_at"] is None
-        for scope in state["scopes"]
+        scope["granted_at"] is None and scope["withdrawn_at"] is None for scope in state["scopes"]
     )
     # No default opt-in: nobody appears on the map yet.
     assert client.get(f"/api/v1/tenants/{SLUG}/contribution-map").json()["members"] == []
 
     # Explicit opt-in using the brief alias "b".
-    granted = client.post(
-        f"/api/v1/tenants/{SLUG}/me/consents", json={"scope": "b"}
-    )
+    granted = client.post(f"/api/v1/tenants/{SLUG}/me/consents", json={"scope": "b"})
     assert granted.status_code == 200
     body = granted.json()
     assert body["scope"] == SCOPE_CONTRIBUTION_MAP
@@ -219,22 +212,14 @@ def test_consents_are_scoped_per_member_tenant_and_scope(
     # Unknown scope is rejected on both grant and withdraw.
     _login(client, 9001, "owner")
     assert (
-        client.post(
-            f"/api/v1/tenants/{SLUG}/me/consents", json={"scope": "marketing"}
-        ).status_code
+        client.post(f"/api/v1/tenants/{SLUG}/me/consents", json={"scope": "marketing"}).status_code
         == 422
     )
-    assert (
-        client.post(f"/api/v1/tenants/{SLUG}/me/consents/marketing/withdraw").status_code
-        == 422
-    )
+    assert client.post(f"/api/v1/tenants/{SLUG}/me/consents/marketing/withdraw").status_code == 422
     # Viewer cannot change consents.
     _login(client, 9001, "viewer")
     assert (
-        client.post(
-            f"/api/v1/tenants/{SLUG}/me/consents", json={"scope": "b"}
-        ).status_code
-        == 403
+        client.post(f"/api/v1/tenants/{SLUG}/me/consents", json={"scope": "b"}).status_code == 403
     )
     # Another tenant slug is denied.
     _login(client, 9001, "owner", slug="other-tenant")
@@ -316,15 +301,11 @@ def test_withdrawing_c_clears_ai_signals_and_reruns_rules_without_annotation(
 
     run_rules_for_tenant(session, tenant.id, as_of=now)
     session.commit()
-    finding = session.exec(
-        select(Finding).where(Finding.rule_id == "review_too_fast")
-    ).one()
+    finding = session.exec(select(Finding).where(Finding.rule_id == "review_too_fast")).one()
     assert finding.evidence_json.get("ai_annotation") == "branch_prefix"
 
     _login(client, 9001, "owner", slug="consent-ai")
-    response = client.post(
-        f"/api/v1/tenants/{'consent-ai'}/me/consents/c/withdraw"
-    )
+    response = client.post(f"/api/v1/tenants/{'consent-ai'}/me/consents/c/withdraw")
     assert response.status_code == 200
     body = response.json()
     assert body["scope"] == SCOPE_AI_SIGNAL
@@ -365,17 +346,13 @@ def test_withdrawing_a_schedules_purge_and_sweep_is_backstop(
     session.commit()
     scheduled: list[tuple[str, str, str]] = []
 
-    async def fake_enqueue(
-        tenant_id: str, member_id: str, withdrawn_consent_id: str
-    ) -> bool:
+    async def fake_enqueue(tenant_id: str, member_id: str, withdrawn_consent_id: str) -> bool:
         scheduled.append((tenant_id, member_id, withdrawn_consent_id))
         return True
 
     monkeypatch.setattr("app.api.consents.enqueue_member_purge", fake_enqueue)
     _login(client, 9001, "owner", slug="consent-ingest")
-    response = client.post(
-        f"/api/v1/tenants/{'consent-ingest'}/me/consents/ingestion/withdraw"
-    )
+    response = client.post(f"/api/v1/tenants/{'consent-ingest'}/me/consents/ingestion/withdraw")
     assert response.status_code == 200
     body = response.json()
     assert body["scope"] == SCOPE_INGESTION
@@ -441,16 +418,12 @@ def test_withdrawing_a_purges_inline_when_worker_unavailable(
     )
     session.commit()
 
-    async def failing_enqueue(
-        tenant_id: str, member_id: str, withdrawn_consent_id: str
-    ) -> bool:
+    async def failing_enqueue(tenant_id: str, member_id: str, withdrawn_consent_id: str) -> bool:
         return False
 
     monkeypatch.setattr("app.api.consents.enqueue_member_purge", failing_enqueue)
     _login(client, 9001, "owner", slug="consent-inline")
-    body = client.post(
-        f"/api/v1/tenants/{'consent-inline'}/me/consents/a/withdraw"
-    ).json()
+    body = client.post(f"/api/v1/tenants/{'consent-inline'}/me/consents/a/withdraw").json()
     assert body["scope"] == SCOPE_INGESTION
     assert body["purge"] == "completed"
 
@@ -477,9 +450,7 @@ def test_stale_purge_preserves_explicit_regrant_and_subsequent_withdrawal(
     _seed_activity(session, tenant, repo, now)
     scheduled: list[tuple[str, str, str]] = []
 
-    async def capture_enqueue(
-        tenant_id: str, member_id: str, withdrawn_consent_id: str
-    ) -> bool:
+    async def capture_enqueue(tenant_id: str, member_id: str, withdrawn_consent_id: str) -> bool:
         scheduled.append((tenant_id, member_id, withdrawn_consent_id))
         return True
 
@@ -487,8 +458,12 @@ def test_stale_purge_preserves_explicit_regrant_and_subsequent_withdrawal(
     monkeypatch.setattr(worker_module, "engine", engine)
     _login(client, 9001, "owner", slug="consent-regrant-race")
 
-    assert client.post("/api/v1/tenants/consent-regrant-race/me/consents", json={"scope": "a"}).is_success
-    assert client.post("/api/v1/tenants/consent-regrant-race/me/consents", json={"scope": "b"}).is_success
+    assert client.post(
+        "/api/v1/tenants/consent-regrant-race/me/consents", json={"scope": "a"}
+    ).is_success
+    assert client.post(
+        "/api/v1/tenants/consent-regrant-race/me/consents", json={"scope": "b"}
+    ).is_success
     first_withdraw = client.post("/api/v1/tenants/consent-regrant-race/me/consents/a/withdraw")
     assert first_withdraw.json()["purge"] == "scheduled"
     assert len(scheduled) == 1
@@ -503,9 +478,7 @@ def test_stale_purge_preserves_explicit_regrant_and_subsequent_withdrawal(
         worker_module.purge_member_job({}, str(tenant.id), str(alice.id), first_consent_id)
     )
     assert stale_result["status"] == "skipped_regranted"
-    legacy_result = asyncio.run(
-        worker_module.purge_member_job({}, str(tenant.id), str(alice.id))
-    )
+    legacy_result = asyncio.run(worker_module.purge_member_job({}, str(tenant.id), str(alice.id)))
     assert legacy_result["status"] == "skipped_regranted"
 
     session.expire_all()
@@ -550,11 +523,11 @@ def test_inline_fallback_skips_purge_if_regranted_during_enqueue(
     alice = _seed_member(session, tenant, 9001, "alice")
     _seed_activity(session, tenant, repo, now)
     _login(client, 9001, "owner", slug="consent-inline-race")
-    assert client.post("/api/v1/tenants/consent-inline-race/me/consents", json={"scope": "a"}).is_success
+    assert client.post(
+        "/api/v1/tenants/consent-inline-race/me/consents", json={"scope": "a"}
+    ).is_success
 
-    async def regrant_then_fail(
-        tenant_id: str, member_id: str, withdrawn_consent_id: str
-    ) -> bool:
+    async def regrant_then_fail(tenant_id: str, member_id: str, withdrawn_consent_id: str) -> bool:
         from sqlalchemy.engine import Engine
 
         from app.consents.service import grant_consent
@@ -574,7 +547,9 @@ def test_inline_fallback_skips_purge_if_regranted_during_enqueue(
     assert still_alice is not None and still_alice.login == "alice" and still_alice.active is True
 
 
-@pytest.mark.parametrize("scenario", ["sweep", "retry", "control", "old_retry_vs_new_pending", "empty_cycle2"])
+@pytest.mark.parametrize(
+    "scenario", ["sweep", "retry", "control", "old_retry_vs_new_pending", "empty_cycle2"]
+)
 def test_second_cycle_and_completed_replay_use_purged_at(
     client: TestClient,
     session: Session,
@@ -594,9 +569,7 @@ def test_second_cycle_and_completed_replay_use_purged_at(
     _login(client, 9001, "owner", slug=f"consent-c5-{scenario}")
     jobs: list[tuple[str, str, str]] = []
 
-    async def capture(
-        tenant_id: str, member_id: str, withdrawn_consent_id: str
-    ) -> bool:
+    async def capture(tenant_id: str, member_id: str, withdrawn_consent_id: str) -> bool:
         jobs.append((tenant_id, member_id, withdrawn_consent_id))
         return True
 
@@ -632,9 +605,18 @@ def test_second_cycle_and_completed_replay_use_purged_at(
         session.expire_all()
         c1_after = session.get(Consent, c1.id)
         assert c1_after is not None and c1_after.purged_at == c1_purged_at
-        pulse_count = len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all())
+        pulse_count = len(
+            session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all()
+        )
         active_b = has_active_consent(session, alice.id, SCOPE_CONTRIBUTION_MAP)
-        audit_count = len(session.exec(select(AuditLog).where(AuditLog.tenant_id == tenant.id, AuditLog.action == "member.personal_data_purged")).all())
+        audit_count = len(
+            session.exec(
+                select(AuditLog).where(
+                    AuditLog.tenant_id == tenant.id,
+                    AuditLog.action == "member.personal_data_purged",
+                )
+            ).all()
+        )
         assert (pulse_count, active_b, audit_count) == (1, True, 1)
         return
 
@@ -648,21 +630,36 @@ def test_second_cycle_and_completed_replay_use_purged_at(
         c2_still = session.get(Consent, __import__("uuid").UUID(jobs[1][2]))
         assert c2_still is not None and c2_still.purged_at is None
         assert has_active_consent(session, alice.id, SCOPE_CONTRIBUTION_MAP) is True
-        assert len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all()) == 1
+        assert (
+            len(
+                session.exec(
+                    select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)
+                ).all()
+            )
+            == 1
+        )
         second_run = asyncio.run(worker_module.purge_member_job({}, *jobs[1]))
         assert second_run["status"] == "purged"
     elif scenario == "control":
         second_run = asyncio.run(worker_module.purge_member_job({}, *jobs[1]))
         assert second_run["status"] == "purged"
     else:
-        swept = run_retention(session, now=datetime.now(UTC) + timedelta(hours=25))["members_purged"]
+        swept = run_retention(session, now=datetime.now(UTC) + timedelta(hours=25))[
+            "members_purged"
+        ]
         assert swept == 1
-        assert run_retention(session, now=datetime.now(UTC) + timedelta(hours=49))["members_purged"] == 0
+        assert (
+            run_retention(session, now=datetime.now(UTC) + timedelta(hours=49))["members_purged"]
+            == 0
+        )
 
     session.expire_all()
     c2_done = session.get(Consent, __import__("uuid").UUID(jobs[1][2]))
     assert c2_done is not None and c2_done.purged_at is not None
-    assert len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all()) == 0
+    assert (
+        len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all())
+        == 0
+    )
     assert has_active_consent(session, alice.id, SCOPE_CONTRIBUTION_MAP) is False
     audits = session.exec(
         select(AuditLog).where(
@@ -689,23 +686,33 @@ def test_audit_failure_rolls_back_purge_and_retry_succeeds(
     _login(client, 9001, "owner", slug="consent-rollback")
     jobs: list[tuple[str, str, str]] = []
 
-    async def capture(
-        tenant_id: str, member_id: str, withdrawn_consent_id: str
-    ) -> bool:
+    async def capture(tenant_id: str, member_id: str, withdrawn_consent_id: str) -> bool:
         jobs.append((tenant_id, member_id, withdrawn_consent_id))
         return True
 
     monkeypatch.setattr("app.api.consents.enqueue_member_purge", capture)
     monkeypatch.setattr(worker_module, "engine", engine)
 
-    assert client.post("/api/v1/tenants/consent-rollback/me/consents", json={"scope": "a"}).is_success
-    assert client.post("/api/v1/tenants/consent-rollback/me/consents", json={"scope": "b"}).is_success
-    assert client.post("/api/v1/tenants/consent-rollback/me/consents", json={"scope": "d"}).is_success
     assert client.post(
-        "/api/v1/tenants/consent-rollback/pulse/responses",
-        json={"satisfaction": 5, "learning": 5, "support": 5},
-    ).status_code == 201
-    assert client.post("/api/v1/tenants/consent-rollback/me/consents/a/withdraw").json()["purge"] == "scheduled"
+        "/api/v1/tenants/consent-rollback/me/consents", json={"scope": "a"}
+    ).is_success
+    assert client.post(
+        "/api/v1/tenants/consent-rollback/me/consents", json={"scope": "b"}
+    ).is_success
+    assert client.post(
+        "/api/v1/tenants/consent-rollback/me/consents", json={"scope": "d"}
+    ).is_success
+    assert (
+        client.post(
+            "/api/v1/tenants/consent-rollback/pulse/responses",
+            json={"satisfaction": 5, "learning": 5, "support": 5},
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post("/api/v1/tenants/consent-rollback/me/consents/a/withdraw").json()["purge"]
+        == "scheduled"
+    )
 
     original_append = AuditService.append
 
@@ -721,7 +728,10 @@ def test_audit_failure_rolls_back_purge_and_retry_succeeds(
     session.expire_all()
     still = session.get(Member, alice.id)
     assert still is not None and still.login == "alice" and still.active is True
-    assert len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all()) == 1
+    assert (
+        len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all())
+        == 1
+    )
     assert has_active_consent(session, alice.id, SCOPE_CONTRIBUTION_MAP) is True
     consent_row = session.get(Consent, __import__("uuid").UUID(jobs[0][2]))
     assert consent_row is not None and consent_row.purged_at is None
@@ -730,7 +740,17 @@ def test_audit_failure_rolls_back_purge_and_retry_succeeds(
     retry = asyncio.run(worker_module.purge_member_job({}, *jobs[0]))
     assert retry["status"] == "purged"
     session.expire_all()
-    assert len(session.exec(select(AuditLog).where(AuditLog.tenant_id == tenant.id, AuditLog.action == "member.personal_data_purged")).all()) == 1
+    assert (
+        len(
+            session.exec(
+                select(AuditLog).where(
+                    AuditLog.tenant_id == tenant.id,
+                    AuditLog.action == "member.personal_data_purged",
+                )
+            ).all()
+        )
+        == 1
+    )
     done_row = session.get(Consent, __import__("uuid").UUID(jobs[0][2]))
     assert done_row is not None and done_row.purged_at is not None
 
@@ -759,9 +779,7 @@ def test_f07_ambiguous_legacy_withdrawal_is_never_replayed_destructively(
     jobs: list[tuple[str, str, str]] = []
     use_inline = False
 
-    async def capture_or_fail(
-        tenant_id: str, member_id: str, withdrawn_consent_id: str
-    ) -> bool:
+    async def capture_or_fail(tenant_id: str, member_id: str, withdrawn_consent_id: str) -> bool:
         jobs.append((tenant_id, member_id, withdrawn_consent_id))
         return not use_inline
 
@@ -791,10 +809,13 @@ def test_f07_ambiguous_legacy_withdrawal_is_never_replayed_destructively(
         assert client.post(f"{base}/me/consents", json={"scope": "a"}).json()["changed"] is True
     assert client.post(f"{base}/me/consents", json={"scope": "b"}).json()["changed"] is True
     assert client.post(f"{base}/me/consents", json={"scope": "d"}).json()["changed"] is True
-    assert client.post(
-        f"{base}/pulse/responses",
-        json={"satisfaction": 4, "learning": 4, "support": 4},
-    ).status_code == 201
+    assert (
+        client.post(
+            f"{base}/pulse/responses",
+            json={"satisfaction": 4, "learning": 4, "support": 4},
+        ).status_code
+        == 201
+    )
 
     if mode == "legacy2":
         res = asyncio.run(worker_module.purge_member_job({}, jobs[0][0], jobs[0][1]))
@@ -803,7 +824,10 @@ def test_f07_ambiguous_legacy_withdrawal_is_never_replayed_destructively(
         res = asyncio.run(worker_module.purge_member_job({}, *jobs[0]))
         assert res["status"] == "skipped_ambiguous_legacy"
     elif mode == "legacy_sweep":
-        assert run_retention(session, now=datetime.now(UTC) + timedelta(hours=25))["members_purged"] == 0
+        assert (
+            run_retention(session, now=datetime.now(UTC) + timedelta(hours=25))["members_purged"]
+            == 0
+        )
     else:
         use_inline = True
         inline_resp = client.post(f"{base}/me/consents/a/withdraw").json()
@@ -818,7 +842,9 @@ def test_f07_ambiguous_legacy_withdrawal_is_never_replayed_destructively(
         return
 
     session.expire_all()
-    pulse_count = len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all())
+    pulse_count = len(
+        session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all()
+    )
     assert pulse_count == 1
     assert has_active_consent(session, alice.id, SCOPE_CONTRIBUTION_MAP) is True
     audits = session.exec(
@@ -859,9 +885,7 @@ def test_f08_reconciled_legacy_history_allows_fresh_cycle2_exactly_once(
     jobs: list[tuple[str, str, str]] = []
     use_inline = False
 
-    async def capture_or_fail(
-        tenant_id: str, member_id: str, withdrawn_consent_id: str
-    ) -> bool:
+    async def capture_or_fail(tenant_id: str, member_id: str, withdrawn_consent_id: str) -> bool:
         jobs.append((tenant_id, member_id, withdrawn_consent_id))
         return not use_inline
 
@@ -898,16 +922,22 @@ def test_f08_reconciled_legacy_history_allows_fresh_cycle2_exactly_once(
     assert check_legacy_withdrawal_rollout(session, require_migrated=True)["status"] == "pass"
 
     # Replaying reconciled legacy job is now a clean no-op.
-    assert asyncio.run(worker_module.purge_member_job({}, *jobs[0]))["status"] == "skipped_already_purged"
+    assert (
+        asyncio.run(worker_module.purge_member_job({}, *jobs[0]))["status"]
+        == "skipped_already_purged"
+    )
 
     # Fresh cycle-2 grant, scope b, Pulse, and withdrawal execute exactly once.
     assert client.post(f"{base}/me/consents", json={"scope": "a"}).json()["changed"] is True
     assert client.post(f"{base}/me/consents", json={"scope": "b"}).json()["changed"] is True
     assert client.post(f"{base}/me/consents", json={"scope": "d"}).json()["changed"] is True
-    assert client.post(
-        f"{base}/pulse/responses",
-        json={"satisfaction": 5, "learning": 4, "support": 5},
-    ).status_code == 201
+    assert (
+        client.post(
+            f"{base}/pulse/responses",
+            json={"satisfaction": 5, "learning": 4, "support": 5},
+        ).status_code
+        == 201
+    )
 
     if trigger == "inline":
         use_inline = True
@@ -917,11 +947,24 @@ def test_f08_reconciled_legacy_history_allows_fresh_cycle2_exactly_once(
         if trigger == "worker":
             assert asyncio.run(worker_module.purge_member_job({}, *jobs[1]))["status"] == "purged"
         else:
-            assert run_retention(session, now=datetime.now(UTC) + timedelta(hours=25))["members_purged"] == 1
-            assert run_retention(session, now=datetime.now(UTC) + timedelta(hours=49))["members_purged"] == 0
+            assert (
+                run_retention(session, now=datetime.now(UTC) + timedelta(hours=25))[
+                    "members_purged"
+                ]
+                == 1
+            )
+            assert (
+                run_retention(session, now=datetime.now(UTC) + timedelta(hours=49))[
+                    "members_purged"
+                ]
+                == 0
+            )
 
     session.expire_all()
-    assert len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all()) == 0
+    assert (
+        len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all())
+        == 0
+    )
     assert has_active_consent(session, alice.id, SCOPE_CONTRIBUTION_MAP) is False
     purge_audits = session.exec(
         select(AuditLog).where(
@@ -965,9 +1008,7 @@ def test_f10_partial_reconciliation_isolates_three_legacy_rows(
     _login(client, 9001, "owner", slug=slug)
     jobs: list[tuple[str, str, str]] = []
 
-    async def capture(
-        tenant_id: str, member_id: str, withdrawn_consent_id: str
-    ) -> bool:
+    async def capture(tenant_id: str, member_id: str, withdrawn_consent_id: str) -> bool:
         jobs.append((tenant_id, member_id, withdrawn_consent_id))
         return True
 
@@ -995,10 +1036,13 @@ def test_f10_partial_reconciliation_isolates_three_legacy_rows(
     # Fresh scope b and Pulse must survive partial reconciliation & replays.
     assert client.post(f"{base}/me/consents", json={"scope": "b"}).json()["changed"] is True
     assert client.post(f"{base}/me/consents", json={"scope": "d"}).json()["changed"] is True
-    assert client.post(
-        f"{base}/pulse/responses",
-        json={"satisfaction": 4, "learning": 5, "support": 4},
-    ).status_code == 201
+    assert (
+        client.post(
+            f"{base}/pulse/responses",
+            json={"satisfaction": 4, "learning": 5, "support": 4},
+        ).status_code
+        == 201
+    )
 
     seq = list(c_ids) if order == "forward" else list(reversed(c_ids))
     # Reconcile first row -> other 2 remain unresolved and blocked.
@@ -1016,9 +1060,19 @@ def test_f10_partial_reconciliation_isolates_three_legacy_rows(
     assert gate1["blockers"]["legacy_unreconciled_rows"] == 2
 
     # Replaying unresolved sibling (3-arg & 2-arg) or running sweep MUST NOT delete data.
-    assert asyncio.run(worker_module.purge_member_job({}, str(tenant.id), jobs[0][1], str(seq[1])))["status"] == "skipped_ambiguous_legacy"
-    assert asyncio.run(worker_module.purge_member_job({}, str(tenant.id), jobs[0][1]))["status"] == "skipped_ambiguous_legacy"
-    assert run_retention(session, now=datetime.now(UTC) + timedelta(hours=25))["members_purged"] == 0
+    assert (
+        asyncio.run(worker_module.purge_member_job({}, str(tenant.id), jobs[0][1], str(seq[1])))[
+            "status"
+        ]
+        == "skipped_ambiguous_legacy"
+    )
+    assert (
+        asyncio.run(worker_module.purge_member_job({}, str(tenant.id), jobs[0][1]))["status"]
+        == "skipped_ambiguous_legacy"
+    )
+    assert (
+        run_retention(session, now=datetime.now(UTC) + timedelta(hours=25))["members_purged"] == 0
+    )
 
     # Reconcile second row -> 1 remains unresolved and blocked.
     reconcile_legacy_withdrawal(
@@ -1029,12 +1083,27 @@ def test_f10_partial_reconciliation_isolates_three_legacy_rows(
         evidence_ref="F10-EVID-2",
         operator_id="op:dpo",
     )
-    assert check_legacy_withdrawal_rollout(session, require_migrated=True)["blockers"]["legacy_unreconciled_rows"] == 1
-    assert asyncio.run(worker_module.purge_member_job({}, str(tenant.id), jobs[0][1], str(seq[2])))["status"] == "skipped_ambiguous_legacy"
-    assert run_retention(session, now=datetime.now(UTC) + timedelta(hours=49))["members_purged"] == 0
+    assert (
+        check_legacy_withdrawal_rollout(session, require_migrated=True)["blockers"][
+            "legacy_unreconciled_rows"
+        ]
+        == 1
+    )
+    assert (
+        asyncio.run(worker_module.purge_member_job({}, str(tenant.id), jobs[0][1], str(seq[2])))[
+            "status"
+        ]
+        == "skipped_ambiguous_legacy"
+    )
+    assert (
+        run_retention(session, now=datetime.now(UTC) + timedelta(hours=49))["members_purged"] == 0
+    )
 
     session.expire_all()
-    assert len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all()) == 1
+    assert (
+        len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all())
+        == 1
+    )
     alice_id = uuid.UUID(jobs[0][1])
     assert has_active_consent(session, alice_id, SCOPE_CONTRIBUTION_MAP) is True
 
@@ -1075,9 +1144,7 @@ def test_f11_mark_purged_succeeds_with_active_regrant_and_f12_restart_passes(
     _login(client, 9001, "owner", slug=slug)
     jobs: list[tuple[str, str, str]] = []
 
-    async def capture(
-        tenant_id: str, member_id: str, withdrawn_consent_id: str
-    ) -> bool:
+    async def capture(tenant_id: str, member_id: str, withdrawn_consent_id: str) -> bool:
         jobs.append((tenant_id, member_id, withdrawn_consent_id))
         return True
 
@@ -1104,10 +1171,13 @@ def test_f11_mark_purged_succeeds_with_active_regrant_and_f12_restart_passes(
     assert client.post(f"{base}/me/consents", json={"scope": "b"}).json()["changed"] is True
     assert client.post(f"{base}/me/consents", json={"scope": "c"}).json()["changed"] is True
     assert client.post(f"{base}/me/consents", json={"scope": "d"}).json()["changed"] is True
-    assert client.post(
-        f"{base}/pulse/responses",
-        json={"satisfaction": 5, "learning": 5, "support": 5},
-    ).status_code == 201
+    assert (
+        client.post(
+            f"{base}/pulse/responses",
+            json={"satisfaction": 5, "learning": 5, "support": 5},
+        ).status_code
+        == 201
+    )
     assert check_legacy_withdrawal_rollout(session, require_migrated=True)["status"] == "blocked"
 
     # Destructive execute_purge MUST remain blocked while re-granted.
@@ -1150,7 +1220,10 @@ def test_f11_mark_purged_succeeds_with_active_regrant_and_f12_restart_passes(
     assert has_active_consent(session, alice.id, SCOPE_INGESTION) is True
     assert has_active_consent(session, alice.id, SCOPE_CONTRIBUTION_MAP) is True
     assert has_active_consent(session, alice.id, SCOPE_AI_SIGNAL) is True
-    assert len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all()) == 1
+    assert (
+        len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all())
+        == 1
+    )
 
     # F12: Ordinary multiple post-migration pending rows MUST NOT block startup/restart.
     assert client.post(f"{base}/me/consents/a/withdraw").json()["purge"] == "scheduled"
@@ -1189,9 +1262,7 @@ def test_f13_reconcile_rejects_ordinary_pending_and_worker_completes_once(
     _login(client, 9001, "owner", slug=slug)
     jobs: list[tuple[str, str, str]] = []
 
-    async def capture(
-        tenant_id: str, member_id: str, withdrawn_consent_id: str
-    ) -> bool:
+    async def capture(tenant_id: str, member_id: str, withdrawn_consent_id: str) -> bool:
         jobs.append((tenant_id, member_id, withdrawn_consent_id))
         return True
 
@@ -1203,14 +1274,15 @@ def test_f13_reconcile_rejects_ordinary_pending_and_worker_completes_once(
     assert client.post(f"{base}/me/consents", json={"scope": "a"}).json()["changed"] is True
     assert client.post(f"{base}/me/consents", json={"scope": "b"}).json()["changed"] is True
     assert client.post(f"{base}/me/consents", json={"scope": "d"}).json()["changed"] is True
-    assert client.post(
-        f"{base}/pulse/responses",
-        json={"satisfaction": 4, "learning": 4, "support": 4},
-    ).status_code == 201
+    assert (
+        client.post(
+            f"{base}/pulse/responses",
+            json={"satisfaction": 4, "learning": 4, "support": 4},
+        ).status_code
+        == 201
+    )
     active_a = session.exec(
-        select(Consent).where(
-            Consent.tenant_id == tenant.id, Consent.scope_item == SCOPE_INGESTION
-        )
+        select(Consent).where(Consent.tenant_id == tenant.id, Consent.scope_item == SCOPE_INGESTION)
     ).one()
     scope_b = session.exec(
         select(Consent).where(
@@ -1260,16 +1332,25 @@ def test_f13_reconcile_rejects_ordinary_pending_and_worker_completes_once(
     session.expire_all()
     row = session.get(Consent, cid)
     assert row is not None and row.purged_at is None and row.legacy_unreconciled is False
-    assert len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all()) == 1
+    assert (
+        len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all())
+        == 1
+    )
     assert has_active_consent(session, alice.id, SCOPE_CONTRIBUTION_MAP) is True
-    assert session.exec(select(AuditLog).where(AuditLog.action == "consent.purge_reconciled")).all() == []
+    assert (
+        session.exec(select(AuditLog).where(AuditLog.action == "consent.purge_reconciled")).all()
+        == []
+    )
 
     # The scheduled worker subsequently completes the ordinary withdrawal exactly once.
     assert asyncio.run(worker_module.purge_member_job({}, *jobs[0]))["status"] == "purged"
     session.expire_all()
     done = session.get(Consent, cid)
     assert done is not None and done.purged_at is not None
-    assert len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all()) == 0
+    assert (
+        len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all())
+        == 0
+    )
     assert has_active_consent(session, alice.id, SCOPE_CONTRIBUTION_MAP) is False
     purge_audits = session.exec(
         select(AuditLog).where(
@@ -1310,9 +1391,7 @@ def test_f14_confirm_superseded_recovery_and_edge_cases(
     _login(client, 9001, "owner", slug=slug)
     jobs: list[tuple[str, str, str]] = []
 
-    async def capture(
-        tenant_id: str, member_id: str, withdrawn_consent_id: str
-    ) -> bool:
+    async def capture(tenant_id: str, member_id: str, withdrawn_consent_id: str) -> bool:
         jobs.append((tenant_id, member_id, withdrawn_consent_id))
         return True
 
@@ -1326,13 +1405,18 @@ def test_f14_confirm_superseded_recovery_and_edge_cases(
     assert client.post(f"{base}/me/consents", json={"scope": "b"}).json()["changed"] is True
     assert client.post(f"{base}/me/consents", json={"scope": "c"}).json()["changed"] is True
     assert client.post(f"{base}/me/consents", json={"scope": "d"}).json()["changed"] is True
-    assert client.post(
-        f"{base}/pulse/responses",
-        json={"satisfaction": 5, "learning": 4, "support": 5},
-    ).status_code == 201
+    assert (
+        client.post(
+            f"{base}/pulse/responses",
+            json={"satisfaction": 5, "learning": 4, "support": 5},
+        ).status_code
+        == 201
+    )
     assert client.post(f"{base}/me/consents/a/withdraw").json()["purge"] == "scheduled"
     assert client.post(f"{base}/me/consents", json={"scope": "a"}).json()["changed"] is True
-    assert asyncio.run(worker_module.purge_member_job({}, *jobs[0]))["status"] == "skipped_regranted"
+    assert (
+        asyncio.run(worker_module.purge_member_job({}, *jobs[0]))["status"] == "skipped_regranted"
+    )
 
     c1_id = uuid.UUID(jobs[0][2])
     session.expire_all()
@@ -1360,23 +1444,39 @@ def test_f14_confirm_superseded_recovery_and_edge_cases(
     # Missing evidence_ref / operator_id / wrong tenant / no active re-grant (bob) rejected.
     with pytest.raises(ValueError, match="evidence_ref"):
         reconcile_legacy_withdrawal(
-            session, tenant_id=tenant.id, consent_id=c1_id,
-            disposition="confirm_superseded", evidence_ref="", operator_id="op:dpo",
+            session,
+            tenant_id=tenant.id,
+            consent_id=c1_id,
+            disposition="confirm_superseded",
+            evidence_ref="",
+            operator_id="op:dpo",
         )
     with pytest.raises(ValueError, match="operator_id"):
         reconcile_legacy_withdrawal(
-            session, tenant_id=tenant.id, consent_id=c1_id,
-            disposition="confirm_superseded", evidence_ref="E1", operator_id=" ",
+            session,
+            tenant_id=tenant.id,
+            consent_id=c1_id,
+            disposition="confirm_superseded",
+            evidence_ref="E1",
+            operator_id=" ",
         )
     with pytest.raises(ValueError, match="not found"):
         reconcile_legacy_withdrawal(
-            session, tenant_id=other_tenant.id, consent_id=c1_id,
-            disposition="confirm_superseded", evidence_ref="E1", operator_id="op:dpo",
+            session,
+            tenant_id=other_tenant.id,
+            consent_id=c1_id,
+            disposition="confirm_superseded",
+            evidence_ref="E1",
+            operator_id="op:dpo",
         )
     with pytest.raises(ValueError, match="active ingestion re-grant"):
         reconcile_legacy_withdrawal(
-            session, tenant_id=tenant.id, consent_id=bob_legacy.id,
-            disposition="confirm_superseded", evidence_ref="E1", operator_id="op:dpo",
+            session,
+            tenant_id=tenant.id,
+            consent_id=bob_legacy.id,
+            disposition="confirm_superseded",
+            evidence_ref="E1",
+            operator_id="op:dpo",
         )
 
     # Audit failure rolls back confirm_superseded completely.
@@ -1390,24 +1490,40 @@ def test_f14_confirm_superseded_recovery_and_edge_cases(
     monkeypatch.setattr(AuditService, "append", boom)
     with pytest.raises(RuntimeError, match="superseded audit boom"):
         reconcile_legacy_withdrawal(
-            session, tenant_id=tenant.id, consent_id=c1_id,
-            disposition="confirm_superseded", evidence_ref="F14-EVID", operator_id="op:dpo",
+            session,
+            tenant_id=tenant.id,
+            consent_id=c1_id,
+            disposition="confirm_superseded",
+            evidence_ref="F14-EVID",
+            operator_id="op:dpo",
         )
     monkeypatch.setattr(AuditService, "append", orig_append)
     session.expire_all()
     still_leg = session.get(Consent, c1_id)
-    assert still_leg is not None and still_leg.legacy_unreconciled is True and still_leg.purged_at is None
+    assert (
+        still_leg is not None
+        and still_leg.legacy_unreconciled is True
+        and still_leg.purged_at is None
+    )
 
     # Successful confirm_superseded preserves withdrawn_at, purged_at=NULL, active grants, Pulse, bob's row.
     res = reconcile_legacy_withdrawal(
-        session, tenant_id=tenant.id, consent_id=c1_id,
-        disposition="confirm_superseded", evidence_ref="F14-EVID", operator_id="op:dpo",
+        session,
+        tenant_id=tenant.id,
+        consent_id=c1_id,
+        disposition="confirm_superseded",
+        evidence_ref="F14-EVID",
+        operator_id="op:dpo",
     )
     assert res["status"] == "confirmed_superseded"
     # Retry is safely idempotent even with a different evidence_ref.
     retry = reconcile_legacy_withdrawal(
-        session, tenant_id=tenant.id, consent_id=c1_id,
-        disposition="confirm_superseded", evidence_ref="F14-EVID-RETRY", operator_id="op:dpo2",
+        session,
+        tenant_id=tenant.id,
+        consent_id=c1_id,
+        disposition="confirm_superseded",
+        evidence_ref="F14-EVID-RETRY",
+        operator_id="op:dpo2",
     )
     assert retry["status"] == "skipped_already_confirmed"
     session.expire_all()
@@ -1419,28 +1535,64 @@ def test_f14_confirm_superseded_recovery_and_edge_cases(
     assert has_active_consent(session, alice.id, SCOPE_INGESTION) is True
     assert has_active_consent(session, alice.id, SCOPE_CONTRIBUTION_MAP) is True
     assert has_active_consent(session, alice.id, SCOPE_AI_SIGNAL) is True
-    assert len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all()) == 1
-    assert len(session.exec(select(AuditLog).where(AuditLog.action == "consent.purge_reconciled", AuditLog.resource == f"consent:{c1_id}")).all()) == 1
+    assert (
+        len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all())
+        == 1
+    )
+    assert (
+        len(
+            session.exec(
+                select(AuditLog).where(
+                    AuditLog.action == "consent.purge_reconciled",
+                    AuditLog.resource == f"consent:{c1_id}",
+                )
+            ).all()
+        )
+        == 1
+    )
     # Bob's unresolved legacy sibling keeps preflight blocked!
     gate_bob = check_legacy_withdrawal_rollout(session, require_migrated=True)
     assert gate_bob["status"] == "blocked"
     assert gate_bob["blockers"]["legacy_unreconciled_rows"] == 1
     # Replaying old c1 worker job while re-grant is active skips cleanly.
-    assert asyncio.run(worker_module.purge_member_job({}, *jobs[0]))["status"] == "skipped_regranted"
+    assert (
+        asyncio.run(worker_module.purge_member_job({}, *jobs[0]))["status"] == "skipped_regranted"
+    )
 
     # Subsequent withdrawal of active grant with queue loss: sweep purges once and leaves bob untouched.
     assert client.post(f"{base}/me/consents/a/withdraw").json()["purge"] == "scheduled"
-    assert run_retention(session, now=datetime.now(UTC) + timedelta(hours=25))["members_purged"] == 1
-    assert run_retention(session, now=datetime.now(UTC) + timedelta(hours=49))["members_purged"] == 0
+    assert (
+        run_retention(session, now=datetime.now(UTC) + timedelta(hours=25))["members_purged"] == 1
+    )
+    assert (
+        run_retention(session, now=datetime.now(UTC) + timedelta(hours=49))["members_purged"] == 0
+    )
     session.expire_all()
     c1_done = session.get(Consent, c1_id)
     c2_done = session.get(Consent, uuid.UUID(jobs[1][2]))
     assert c1_done is not None and c1_done.purged_at is not None
     assert c2_done is not None and c2_done.purged_at is not None
     bob_still = session.get(Consent, bob_legacy.id)
-    assert bob_still is not None and bob_still.legacy_unreconciled is True and bob_still.purged_at is None
-    assert len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all()) == 0
-    assert len(session.exec(select(AuditLog).where(AuditLog.tenant_id == tenant.id, AuditLog.action == "member.personal_data_purged")).all()) == 1
+    assert (
+        bob_still is not None
+        and bob_still.legacy_unreconciled is True
+        and bob_still.purged_at is None
+    )
+    assert (
+        len(session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all())
+        == 0
+    )
+    assert (
+        len(
+            session.exec(
+                select(AuditLog).where(
+                    AuditLog.tenant_id == tenant.id,
+                    AuditLog.action == "member.personal_data_purged",
+                )
+            ).all()
+        )
+        == 1
+    )
 
 
 def test_withdrawing_ingestion_still_deletes_pulse_rows_inline(
@@ -1469,16 +1621,12 @@ def test_withdrawing_ingestion_still_deletes_pulse_rows_inline(
     )
     session.commit()
 
-    async def failing_enqueue(
-        tenant_id: str, member_id: str, withdrawn_consent_id: str
-    ) -> bool:
+    async def failing_enqueue(tenant_id: str, member_id: str, withdrawn_consent_id: str) -> bool:
         return False
 
     monkeypatch.setattr("app.api.consents.enqueue_member_purge", failing_enqueue)
     _login(client, 9001, "owner", slug="consent-ingest-pulse")
-    body = client.post(
-        "/api/v1/tenants/consent-ingest-pulse/me/consents/ingestion/withdraw"
-    ).json()
+    body = client.post("/api/v1/tenants/consent-ingest-pulse/me/consents/ingestion/withdraw").json()
     assert body["scope"] == SCOPE_INGESTION
     assert body["purge"] == "completed"
     assert session.exec(select(PulseResponse)).all() == []

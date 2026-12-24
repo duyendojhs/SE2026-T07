@@ -39,9 +39,7 @@ def _canonical_json(value: Any) -> str:
     The same logical payload must hash identically regardless of key
     insertion order or producer, so request hashes stay verifiable.
     """
-    return json.dumps(
-        value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str
-    )
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str)
 
 
 def entry_digest(
@@ -101,9 +99,7 @@ class AuditService:
             },
         )
 
-    def _write_anchor_payload(
-        self, tenant_id: uuid.UUID, payload: dict[str, str]
-    ) -> None:
+    def _write_anchor_payload(self, tenant_id: uuid.UUID, payload: dict[str, str]) -> None:
         """Atomically write one anchor payload with a unique temp file."""
         path = self._anchor_file(tenant_id)
         if path is None:
@@ -137,9 +133,7 @@ class AuditService:
             )
         )
 
-    def _acquire_tenant_write_lock(
-        self, session: Session, tenant_id: uuid.UUID
-    ) -> None:
+    def _acquire_tenant_write_lock(self, session: Session, tenant_id: uuid.UUID) -> None:
         """Serialize same-tenant appends on PostgreSQL.
 
         A transaction-scoped advisory lock is released automatically on
@@ -151,9 +145,7 @@ class AuditService:
         if bind.dialect.name != "postgresql":
             return
         key = int.from_bytes(tenant_id.bytes[:8], "big", signed=True)
-        session.execute(
-            text("SELECT pg_advisory_xact_lock(:key)"), {"key": key}
-        )
+        session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
 
     def _ensure_outer_transaction(self, session: Session) -> None:
         """Make sure a SAVEPOINT is nested inside a real transaction.
@@ -236,13 +228,9 @@ class AuditService:
                 self.create_checkpoint(session, tenant_id=tenant_id)
             return entry
 
-        raise AuditIntegrityError(
-            "audit chain append conflicted"
-        ) from last_error
+        raise AuditIntegrityError("audit chain append conflicted") from last_error
 
-    def create_checkpoint(
-        self, session: Session, *, tenant_id: uuid.UUID
-    ) -> AuditCheckpoint:
+    def create_checkpoint(self, session: Session, *, tenant_id: uuid.UUID) -> AuditCheckpoint:
         latest = self._tip(session, tenant_id)
         if latest is None:
             raise AuditIntegrityError("cannot checkpoint an empty audit chain")
@@ -443,6 +431,3 @@ def _drop_pending_audit_anchors(session: Session) -> None:
     if session.get_nested_transaction() is not None:
         return
     session.info.pop(PENDING_ANCHORS_KEY, None)
-
-
-

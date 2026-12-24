@@ -447,9 +447,7 @@ def test_dashboard_cache_hit_and_invalidation(
     assert stale["kpis"]["prs_awaiting_review"]["value"] == 1.0
 
     # Acknowledging a finding invalidates the cache; next call is fresh.
-    ack = client.post(
-        f"/api/v1/tenants/{SLUG}/findings/{findings['top'].id}/acknowledge"
-    )
+    ack = client.post(f"/api/v1/tenants/{SLUG}/findings/{findings['top'].id}/acknowledge")
     assert ack.status_code == 200
     assert dkey not in fake.store and pkey not in fake.store
     fresh = client.get(f"/api/v1/tenants/{SLUG}/dashboard").json()
@@ -502,7 +500,10 @@ def test_other_tenant_gets_403(
     _login(client, SLUG)
     assert client.get("/api/v1/tenants/dash-other/dashboard").status_code == 403
     assert client.get("/api/v1/tenants/dash-other/progress").status_code == 403
-    assert client.get("/api/v1/tenants/dash-other/dashboard?as_of=2026-12-10T12:00:00Z").status_code == 403
+    assert (
+        client.get("/api/v1/tenants/dash-other/dashboard?as_of=2026-12-10T12:00:00Z").status_code
+        == 403
+    )
 
 
 def test_warm_dashboard_latency_p95_under_1_5s_on_seeded_dataset(

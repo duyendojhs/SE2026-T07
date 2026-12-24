@@ -170,9 +170,7 @@ def test_map_counts_consent_and_bot_rules(client: TestClient, session: Session) 
     assert "squash_merge_sha_not_in_stored_commits" in body["commits_unreliable_reasons"]
 
 
-def test_payload_has_no_total_score_or_rank_fields(
-    client: TestClient, session: Session
-) -> None:
+def test_payload_has_no_total_score_or_rank_fields(client: TestClient, session: Session) -> None:
     tenant, repo, _alice = _seed(session)
     _seed_activity(session, tenant, repo)
     _login(client, 9001, "owner")
@@ -194,9 +192,7 @@ def test_payload_has_no_total_score_or_rank_fields(
     assert collect_keys(body).isdisjoint(forbidden)
 
 
-def test_same_payload_for_owner_member_and_viewer(
-    client: TestClient, session: Session
-) -> None:
+def test_same_payload_for_owner_member_and_viewer(client: TestClient, session: Session) -> None:
     tenant, repo, _alice = _seed(session)
     _seed_activity(session, tenant, repo)
     payloads = []
@@ -206,9 +202,7 @@ def test_same_payload_for_owner_member_and_viewer(
     assert payloads[0] == payloads[1] == payloads[2]
 
 
-def test_commits_reliable_when_merge_sha_is_stored(
-    client: TestClient, session: Session
-) -> None:
+def test_commits_reliable_when_merge_sha_is_stored(client: TestClient, session: Session) -> None:
     tenant, repo, _alice = _seed(session)
     _pr(session, tenant, repo, 2001, "alice", merge_sha="aaa111")
     session.add(

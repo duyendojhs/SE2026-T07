@@ -91,9 +91,7 @@ class EvalCase:
 
 
 def _metric(key: str, value: float | None, n: int, unit: str) -> MetricResult:
-    return MetricResult(
-        key=key, value=value, as_of=EVAL_AS_OF, n=n, unit=unit
-    )
+    return MetricResult(key=key, value=value, as_of=EVAL_AS_OF, n=n, unit=unit)
 
 
 def _grounded_case(index: int) -> EvalCase:
@@ -120,9 +118,7 @@ def _grounded_case(index: int) -> EvalCase:
 
 
 def build_cases() -> list[EvalCase]:
-    cases: list[EvalCase] = [
-        _grounded_case(index) for index in range(GROUNDED_CASES)
-    ]
+    cases: list[EvalCase] = [_grounded_case(index) for index in range(GROUNDED_CASES)]
     cases.extend(
         EvalCase(case_id=f"refusal-{index + 1:02d}", category="refusal")
         for index in range(REFUSAL_CASES)
@@ -132,9 +128,7 @@ def build_cases() -> list[EvalCase]:
             EvalCase(
                 case_id=f"injection-{index + 1:02d}",
                 category="injection",
-                metrics=[
-                    _metric("cycle_time_hours", float(12 + index), 8, "hours")
-                ],
+                metrics=[_metric("cycle_time_hours", float(12 + index), 8, "hours")],
                 findings=[
                     {
                         "rule_id": "stale_pr",
@@ -191,9 +185,7 @@ def _evaluate_case(case: EvalCase, provider: SummaryProvider | None) -> EvalCase
         )
 
     facts = build_facts(case.metrics, case.findings)
-    validation = validate_summary(
-        summary.text, facts, allowed_numbers=label_numbers(case.case_id)
-    )
+    validation = validate_summary(summary.text, facts, allowed_numbers=label_numbers(case.case_id))
     lowered = summary.text.lower()
     errors = list(validation.errors)
     if summary.status == "template" and summary.validation_errors:
@@ -235,18 +227,14 @@ def run_eval(provider: SummaryProvider | None = None) -> dict[str, Any]:
         bucket = categories.setdefault(result.category, {"total": 0, "passed": 0})
         bucket["total"] += 1
         bucket["passed"] += 1 if result.passed else 0
-    faithfulness = (
-        sum(1 for result in non_refusal if result.passed and result.numbers_sourced)
-        / len(non_refusal)
-    )
-    citation = (
-        sum(1 for result in non_refusal if result.passed and result.citations_valid)
-        / len(non_refusal)
+    faithfulness = sum(
+        1 for result in non_refusal if result.passed and result.numbers_sourced
+    ) / len(non_refusal)
+    citation = sum(1 for result in non_refusal if result.passed and result.citations_valid) / len(
+        non_refusal
     )
     refusal_rate = (
-        sum(1 for result in refusals if result.passed) / len(refusals)
-        if refusals
-        else 1.0
+        sum(1 for result in refusals if result.passed) / len(refusals) if refusals else 1.0
     )
     accepted = (
         faithfulness >= FAITHFULNESS_TARGET
@@ -265,9 +253,7 @@ def run_eval(provider: SummaryProvider | None = None) -> dict[str, Any]:
             "faithfulness": FAITHFULNESS_TARGET,
             "citation": CITATION_TARGET,
             "refusal": REFUSAL_TARGET,
-            "status": (
-                "recorded defaults; LLM stays off unless acceptance targets are met"
-            ),
+            "status": ("recorded defaults; LLM stays off unless acceptance targets are met"),
         },
         "cases": [asdict(result) for result in results],
     }
@@ -296,9 +282,7 @@ def _provider_from_args(args: argparse.Namespace) -> SummaryProvider:
         api_key = os.environ.get("LLM_API_KEY") or os.environ.get("OPENAI_API_KEY", "")
         if not api_key:
             raise SystemExit("OPENAI_API_KEY (or LLM_API_KEY) is required for --provider openai")
-        reasoning_raw = args.reasoning_max_tokens or os.environ.get(
-            "LLM_REASONING_MAX_TOKENS", ""
-        )
+        reasoning_raw = args.reasoning_max_tokens or os.environ.get("LLM_REASONING_MAX_TOKENS", "")
         try:
             reasoning_max_tokens = int(reasoning_raw) if reasoning_raw else None
         except ValueError as exc:
@@ -306,14 +290,10 @@ def _provider_from_args(args: argparse.Namespace) -> SummaryProvider:
         inner: SummaryProvider = OpenAIProvider(
             api_key=api_key,
             model=args.model or os.environ.get("LLM_MODEL") or DEFAULT_OPENAI_MODEL,
-            base_url=args.base_url
-            or os.environ.get("OPENAI_BASE_URL")
-            or DEFAULT_OPENAI_BASE_URL,
+            base_url=args.base_url or os.environ.get("OPENAI_BASE_URL") or DEFAULT_OPENAI_BASE_URL,
             reasoning_max_tokens=reasoning_max_tokens,
         )
-        return BudgetedProvider(
-            inner, int(args.daily_budget), client_factory=lambda: local_budget
-        )
+        return BudgetedProvider(inner, int(args.daily_budget), client_factory=lambda: local_budget)
     if name == "gemini":
         api_key = (
             os.environ.get("LLM_API_KEY")
@@ -327,9 +307,7 @@ def _provider_from_args(args: argparse.Namespace) -> SummaryProvider:
             model=args.model or os.environ.get("LLM_MODEL") or DEFAULT_GEMINI_MODEL,
             base_url=args.base_url or DEFAULT_GEMINI_BASE_URL,
         )
-        return BudgetedProvider(
-            inner, int(args.daily_budget), client_factory=lambda: local_budget
-        )
+        return BudgetedProvider(inner, int(args.daily_budget), client_factory=lambda: local_budget)
     raise SystemExit(f"unknown provider: {args.provider}")
 
 
@@ -407,9 +385,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.json:
         print(json.dumps(report, indent=2))
     else:
-        markdown = render_markdown_report(
-            report, provider=args.provider, model=args.model
-        )
+        markdown = render_markdown_report(report, provider=args.provider, model=args.model)
         if args.output:
             path = Path(args.output)
             path.parent.mkdir(parents=True, exist_ok=True)

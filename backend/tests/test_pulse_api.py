@@ -58,8 +58,12 @@ def _login(client: TestClient, slug: str, github_id: int, login: str, role: str)
 
 
 def _seed_pr(
-    session: Session, tenant: Tenant, repo: Repository, github_id: int,
-    merged_at: datetime, cycle_hours: float,
+    session: Session,
+    tenant: Tenant,
+    repo: Repository,
+    github_id: int,
+    merged_at: datetime,
+    cycle_hours: float,
 ) -> PullRequest:
     pr = PullRequest(
         tenant_id=tenant.id,
@@ -91,9 +95,7 @@ def _grant_pulse(session: Session, tenant: Tenant, member: Member) -> None:
     session.commit()
 
 
-def test_submit_hides_respondent_key_and_dedupes(
-    client: TestClient, session: Session
-) -> None:
+def test_submit_hides_respondent_key_and_dedupes(client: TestClient, session: Session) -> None:
     tenant, _repo, members = _seed(session)
     _grant_pulse(session, tenant, members[1])
     _login(client, "pulse-test", 9102, "member1", "member")
@@ -114,9 +116,7 @@ def test_submit_hides_respondent_key_and_dedupes(
     assert second.status_code == 409
 
 
-def test_submit_requires_separate_pulse_consent(
-    client: TestClient, session: Session
-) -> None:
+def test_submit_requires_separate_pulse_consent(client: TestClient, session: Session) -> None:
     tenant, _repo, _members = _seed(session, slug="pulse-consent")
     _login(client, "pulse-consent", 9102, "member1", "member")
     payload = {"satisfaction": 4, "learning": 5, "support": 3}
@@ -126,14 +126,10 @@ def test_submit_requires_separate_pulse_consent(
     assert denied.status_code == 403
     assert session.exec(select(PulseResponse)).all() == []
     # Aggregates stay readable without pulse consent (team-level, n>=3 floor).
-    assert (
-        client.get("/api/v1/tenants/pulse-consent/pulse/aggregate").status_code == 200
-    )
+    assert client.get("/api/v1/tenants/pulse-consent/pulse/aggregate").status_code == 200
 
     # Explicit opt-in via brief alias "d" enables submission.
-    granted = client.post(
-        "/api/v1/tenants/pulse-consent/me/consents", json={"scope": "d"}
-    )
+    granted = client.post("/api/v1/tenants/pulse-consent/me/consents", json={"scope": "d"})
     assert granted.status_code == 200
     assert granted.json()["scope"] == SCOPE_PULSE
     assert granted.json()["alias"] == "d"
@@ -153,9 +149,7 @@ def test_withdrawal_deletes_pulse_rows_and_drops_below_floor(
     _grant_pulse(session, tenant, members[1])
     _grant_pulse(session, tenant, members[2])
     week = _current_week_start(tenant)
-    for member, answers in zip(
-        members, [(5, 5, 5), (4, 4, 4), (3, 3, 3)], strict=True
-    ):
+    for member, answers in zip(members, [(5, 5, 5), (4, 4, 4), (3, 3, 3)], strict=True):
         session.add(
             PulseResponse(
                 tenant_id=tenant.id,
@@ -172,9 +166,7 @@ def test_withdrawal_deletes_pulse_rows_and_drops_below_floor(
     before = _aggregate(client, "pulse-withdraw-consent", week)
     assert before["respondents"] == 3 and before["suppressed"] is False
 
-    withdrawn = client.post(
-        "/api/v1/tenants/pulse-withdraw-consent/me/consents/pulse/withdraw"
-    )
+    withdrawn = client.post("/api/v1/tenants/pulse-withdraw-consent/me/consents/pulse/withdraw")
     assert withdrawn.status_code == 200
     body = withdrawn.json()
     assert body["scope"] == SCOPE_PULSE
@@ -183,20 +175,14 @@ def test_withdrawal_deletes_pulse_rows_and_drops_below_floor(
 
     remaining = session.exec(select(PulseResponse)).all()
     assert len(remaining) == 2
-    assert all(
-        row.respondent_key
-        != respondent_key_for(members[1].id, week)
-        for row in remaining
-    )
+    assert all(row.respondent_key != respondent_key_for(members[1].id, week) for row in remaining)
     after = _aggregate(client, "pulse-withdraw-consent", week)
     assert after["respondents"] is None
     assert after["suppressed"] is True
     assert after["questions"]["satisfaction"]["mean"] is None
 
     # Withdrawing again is a no-op; re-granting does not backfill pulse rows.
-    again = client.post(
-        "/api/v1/tenants/pulse-withdraw-consent/me/consents/pulse/withdraw"
-    )
+    again = client.post("/api/v1/tenants/pulse-withdraw-consent/me/consents/pulse/withdraw")
     assert again.json()["changed"] is False
     regranted = client.post(
         "/api/v1/tenants/pulse-withdraw-consent/me/consents",
@@ -241,9 +227,7 @@ def _aggregate(client: TestClient, slug: str, week: date) -> dict[str, Any]:
     return response.json()
 
 
-def test_aggregate_withholds_counts_below_three(
-    client: TestClient, session: Session
-) -> None:
+def test_aggregate_withholds_counts_below_three(client: TestClient, session: Session) -> None:
     """ADR-011: n = 1 and n = 2 must never be disclosed as exact counts."""
     tenant, _repo, _members = _seed(session, slug="pulse-agg")
     week = datetime(2026, 10, 5, tzinfo=UTC).date()
@@ -276,9 +260,7 @@ def test_aggregate_withholds_counts_below_three(
     assert measured["questions"]["support"]["mean"] == 4.0
 
 
-def test_aggregate_drops_below_floor_after_withdrawal(
-    client: TestClient, session: Session
-) -> None:
+def test_aggregate_drops_below_floor_after_withdrawal(client: TestClient, session: Session) -> None:
     tenant, _repo, _members = _seed(session, slug="pulse-withdraw")
     week = datetime(2026, 10, 12, tzinfo=UTC).date()
     week = week - timedelta(days=week.weekday())
@@ -303,9 +285,7 @@ def test_aggregate_drops_below_floor_after_withdrawal(
     assert after["questions"]["satisfaction"]["mean"] is None
 
 
-def test_perception_gap_insufficient_then_measured(
-    client: TestClient, session: Session
-) -> None:
+def test_perception_gap_insufficient_then_measured(client: TestClient, session: Session) -> None:
     tenant, repo, _members = _seed(session, slug="pulse-gap")
     _login(client, "pulse-gap", 9101, "owner1", "owner")
 
@@ -326,10 +306,7 @@ def test_perception_gap_insufficient_then_measured(
     session.commit()
 
     now = datetime.now(UTC)
-    prs = [
-        _seed_pr(session, tenant, repo, 8001 + i, now - timedelta(days=2), 48)
-        for i in range(5)
-    ]
+    prs = [_seed_pr(session, tenant, repo, 8001 + i, now - timedelta(days=2), 48) for i in range(5)]
     for pr, reviewer, count in ((prs[0], "alice", 3), (prs[1], "bob", 2)):
         for j in range(count):
             session.add(

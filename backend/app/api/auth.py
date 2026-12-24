@@ -191,12 +191,8 @@ def github_callback(
             clear_state=True,
         )
 
-    installation_ids = [
-        int(item["id"]) for item in installations if item.get("id") is not None
-    ]
-    workspace = resolve_login_workspace(
-        session, user=user, installation_ids=installation_ids
-    )
+    installation_ids = [int(item["id"]) for item in installations if item.get("id") is not None]
+    workspace = resolve_login_workspace(session, user=user, installation_ids=installation_ids)
     if workspace is None:
         data = _tenantless_session(user)
         response = RedirectResponse(f"{settings.frontend_url}/not-authorized")
@@ -224,8 +220,7 @@ def github_install() -> RedirectResponse:
         )
     state = create_oauth_state()
     response = RedirectResponse(
-        f"https://github.com/apps/{settings.github_app_slug}/installations/new"
-        f"?state={state}"
+        f"https://github.com/apps/{settings.github_app_slug}/installations/new?state={state}"
     )
     set_oauth_state_cookie(response, state)
     return response

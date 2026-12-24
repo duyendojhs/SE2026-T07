@@ -17,9 +17,7 @@ def _seed(session: Session) -> tuple[Tenant, Repository, Repository]:
     tenant = Tenant(slug="snapshot-test", name="Snapshot")
     session.add(tenant)
     session.commit()
-    installation = Installation(
-        tenant_id=tenant.id, installation_id=9701, account_login="acme"
-    )
+    installation = Installation(tenant_id=tenant.id, installation_id=9701, account_login="acme")
     session.add(installation)
     session.commit()
     repo_a = Repository(
@@ -84,9 +82,10 @@ def test_pr_number_one_in_two_repos_does_not_collide(session: Session) -> None:
     assert latency.n == 1
     assert len(facts.pr_facts) == 2
     assert len({pr.repo_id for pr in facts.pr_facts}) == 2
-    snapshot = {r.key: r for r in team_snapshot(
-        facts.pr_facts, facts.issue_facts, facts.review_facts, AS_OF
-    )}
+    snapshot = {
+        r.key: r
+        for r in team_snapshot(facts.pr_facts, facts.issue_facts, facts.review_facts, AS_OF)
+    }
     assert snapshot["review_latency_hours"].value == 6.0
     # Repo B's PR #1 has no review of its own, even though repo A's PR #1 does.
     awaiting = prs_awaiting_review(facts.pr_facts, facts.review_facts, AS_OF)

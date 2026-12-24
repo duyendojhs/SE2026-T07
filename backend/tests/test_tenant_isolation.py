@@ -303,17 +303,19 @@ def test_two_tenant_exports_isolate_issues_prs_reviews_and_comments(
         assert f"# Progress report: {slug}" in body
         assert _metric_line(body, "cycle_time_hours").split("|")[2].strip() == "47 hours"
         assert _metric_line(body, "cycle_time_hours").split("|")[3].strip() == str(expected_count)
-        assert _metric_line(body, "throughput_per_week").split("|")[2].strip() == str(
-            expected_count
-        ) + " prs/week"
+        assert (
+            _metric_line(body, "throughput_per_week").split("|")[2].strip()
+            == str(expected_count) + " prs/week"
+        )
         assert _metric_line(body, "review_latency_hours").split("|")[2].strip() == "47.5 hours"
         assert _metric_line(body, "review_latency_hours").split("|")[3].strip() == str(
             expected_count
         )
         expected_stale_issues = 1 if slug == SLUG_A else 0
-        assert _metric_line(body, "stale_issue_count").split("|")[2].strip() == str(
-            expected_stale_issues
-        ) + " count"
+        assert (
+            _metric_line(body, "stale_issue_count").split("|")[2].strip()
+            == str(expected_stale_issues) + " count"
+        )
         assert f"Finding sentinel {SLUG_A if slug == SLUG_B else SLUG_B}" not in body
 
 
@@ -332,7 +334,13 @@ def test_contribution_aggregates_are_exact_in_both_tenant_directions(
                 "issues_closed": count,
                 "commits": count,
             },
-            {"login": "reviewer", "prs_opened": 0, "reviews": count, "issues_closed": 0, "commits": 0},
+            {
+                "login": "reviewer",
+                "prs_opened": 0,
+                "reviews": count,
+                "issues_closed": 0,
+                "commits": 0,
+            },
         ]
 
 
@@ -348,15 +356,13 @@ def test_findings_list_and_foreign_acknowledgment_are_isolated(
     assert [row["id"] for row in rows.json()] == [str(two_tenants[SLUG_A]["finding"].id)]
     assert client.get(f"/api/v1/tenants/{SLUG_A}/findings/{foreign.id}").status_code == 404
 
-    rejected = client.post(
-        f"/api/v1/tenants/{SLUG_A}/findings/{foreign.id}/acknowledge"
-    )
+    rejected = client.post(f"/api/v1/tenants/{SLUG_A}/findings/{foreign.id}/acknowledge")
     assert rejected.status_code == 404
     session.refresh(foreign)
     assert foreign.status == "open"
-    assert session.exec(
-        select(AuditLog).where(AuditLog.action == "finding.acknowledged")
-    ).all() == []
+    assert (
+        session.exec(select(AuditLog).where(AuditLog.action == "finding.acknowledged")).all() == []
+    )
 
 
 def test_audit_listing_and_hash_chain_are_tenant_scoped(
@@ -382,9 +388,9 @@ def test_graph_readiness_coaching_and_pulse_are_tenant_scoped(
         _login(client, slug, 8102 if slug == SLUG_A else 8202)
         graph = client.get(f"/api/v1/tenants/{slug}/collaboration-graph")
         assert graph.status_code == 200
-        assert [
-            node["id"] for node in graph.json()["nodes"] if node["kind"] == "module"
-        ] == [f"module:{slug}"]
+        assert [node["id"] for node in graph.json()["nodes"] if node["kind"] == "module"] == [
+            f"module:{slug}"
+        ]
 
         readiness = client.get(f"/api/v1/tenants/{slug}/readiness-map")
         assert readiness.status_code == 200
@@ -425,9 +431,7 @@ def test_session_authorization_rejects_other_workspace_and_invalid_auth(
     assert client.get(f"/api/v1/tenants/{SLUG_B}/repos").status_code == 403
     assert client.get(f"/api/v1/tenants/{SLUG_B}/findings").status_code == 403
     foreign_repo = two_tenants[SLUG_B]["repo"]
-    rejected_sync = client.post(
-        f"/api/v1/tenants/{SLUG_A}/repos/{foreign_repo.id}/sync"
-    )
+    rejected_sync = client.post(f"/api/v1/tenants/{SLUG_A}/repos/{foreign_repo.id}/sync")
     assert rejected_sync.status_code == 404
     foreign_intervention = two_tenants[SLUG_B]["intervention"]
     response = client.get(

@@ -30,7 +30,9 @@ def create_session_token(data: SessionData, *, ttl_seconds: int | None = None) -
         **data.model_dump(),
         "purpose": "session",
         "iat": int(now.timestamp()),
-        "exp": int((now + timedelta(seconds=ttl_seconds or settings.session_ttl_seconds)).timestamp()),
+        "exp": int(
+            (now + timedelta(seconds=ttl_seconds or settings.session_ttl_seconds)).timestamp()
+        ),
     }
     return jwt.encode(payload, settings.session_secret, algorithm="HS256")
 

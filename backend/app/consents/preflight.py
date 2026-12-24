@@ -68,18 +68,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     with Session(engine) as session:
-        report = check_legacy_withdrawal_rollout(
-            session, require_migrated=args.require_migrated
-        )
+        report = check_legacy_withdrawal_rollout(session, require_migrated=args.require_migrated)
         inspector = inspect(session.connection())
         tables = set(inspector.get_table_names())
         if "withdrawal_login_markers" in tables:
-            marker_cols = {
-                col["name"] for col in inspector.get_columns("withdrawal_login_markers")
-            }
-            missing_cols = sorted(
-                {"key_id", "key_fingerprint", "retired_at"} - marker_cols
-            )
+            marker_cols = {col["name"] for col in inspector.get_columns("withdrawal_login_markers")}
+            missing_cols = sorted({"key_id", "key_fingerprint", "retired_at"} - marker_cols)
             if missing_cols:
                 report["withdrawal_markers"] = {
                     "status": "blocked",

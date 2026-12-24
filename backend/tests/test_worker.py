@@ -93,9 +93,7 @@ def _raw_event(
 
 def test_process_issues_event_upserts_and_marks_processed(session: Session) -> None:
     tenant, repo = _seed(session)
-    event = _raw_event(
-        tenant.id, repo.id, "issues", {"issue": _issue_payload()}, "d-issues"
-    )
+    event = _raw_event(tenant.id, repo.id, "issues", {"issue": _issue_payload()}, "d-issues")
     session.add(event)
     session.commit()
 
@@ -116,9 +114,7 @@ def test_process_issues_event_upserts_and_marks_processed(session: Session) -> N
 
 def test_process_pull_request_event_upserts(session: Session) -> None:
     tenant, repo = _seed(session)
-    event = _raw_event(
-        tenant.id, repo.id, "pull_request", {"pull_request": _pr_payload()}, "d-pr"
-    )
+    event = _raw_event(tenant.id, repo.id, "pull_request", {"pull_request": _pr_payload()}, "d-pr")
     session.add(event)
     session.commit()
 
@@ -157,9 +153,7 @@ def _signature(body: bytes, secret: str) -> str:
     return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
 
 
-def _post_issue_event(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch, delivery: str
-) -> None:
+def _post_issue_event(client: TestClient, monkeypatch: pytest.MonkeyPatch, delivery: str) -> None:
     body = json.dumps(
         {
             "action": "opened",
@@ -228,9 +222,7 @@ def test_webhook_enqueue_failure_falls_back_inline(
 
 
 def _pending_event(session: Session, tenant: Tenant, repo: Repository, delivery: str) -> None:
-    event = _raw_event(
-        tenant.id, repo.id, "issues", {"issue": _issue_payload()}, delivery
-    )
+    event = _raw_event(tenant.id, repo.id, "issues", {"issue": _issue_payload()}, delivery)
     session.add(event)
     session.commit()
 
@@ -329,9 +321,7 @@ def test_worker_purge_member_job_anonymizes_member(
 
     monkeypatch.setattr(worker_module, "engine", engine)
     payload = asyncio.run(
-        worker_module.purge_member_job(
-            {}, str(tenant.id), str(member.id), str(withdrawn.id)
-        )
+        worker_module.purge_member_job({}, str(tenant.id), str(member.id), str(withdrawn.id))
     )
     assert payload["status"] == "purged"
     session.expire_all()
@@ -339,9 +329,7 @@ def test_worker_purge_member_job_anonymizes_member(
     assert refreshed is not None and refreshed.login.startswith("withdrawn-")
     # Duplicate/retry of the same job is idempotent and writes no second audit row.
     retry = asyncio.run(
-        worker_module.purge_member_job(
-            {}, str(tenant.id), str(member.id), str(withdrawn.id)
-        )
+        worker_module.purge_member_job({}, str(tenant.id), str(member.id), str(withdrawn.id))
     )
     assert retry["status"] == "skipped_already_purged"
     audits = session.exec(
@@ -374,14 +362,10 @@ def test_worker_purge_member_job_skips_wrong_tenant_and_missing_withdrawal(
 
     monkeypatch.setattr(worker_module, "engine", engine)
     # Wrong tenant cannot purge alice.
-    wrong_tenant = asyncio.run(
-        worker_module.purge_member_job({}, str(tenant_b.id), str(alice.id))
-    )
+    wrong_tenant = asyncio.run(worker_module.purge_member_job({}, str(tenant_b.id), str(alice.id)))
     assert wrong_tenant == {"status": "not_found"}
     # No consent history does not trigger a purge via the worker job.
-    no_history = asyncio.run(
-        worker_module.purge_member_job({}, str(tenant_a.id), str(alice.id))
-    )
+    no_history = asyncio.run(worker_module.purge_member_job({}, str(tenant_a.id), str(alice.id)))
     assert no_history["status"] == "skipped_stale"
     # Malformed consent id is safely treated as stale.
     bad_id = asyncio.run(
@@ -399,9 +383,7 @@ def test_worker_purge_member_job_skips_wrong_tenant_and_missing_withdrawal(
     session.add(unrelated)
     session.commit()
     session.refresh(unrelated)
-    wrong_scope = asyncio.run(
-        worker_module.purge_member_job({}, str(tenant_a.id), str(alice.id))
-    )
+    wrong_scope = asyncio.run(worker_module.purge_member_job({}, str(tenant_a.id), str(alice.id)))
     assert wrong_scope["status"] == "skipped_stale"
     # Even when alice IS withdrawn on ingestion, a valid non-matching consent UUID is stale.
     session.add(
@@ -415,9 +397,7 @@ def test_worker_purge_member_job_skips_wrong_tenant_and_missing_withdrawal(
     )
     session.commit()
     mismatched_uuid = asyncio.run(
-        worker_module.purge_member_job(
-            {}, str(tenant_a.id), str(alice.id), str(unrelated.id)
-        )
+        worker_module.purge_member_job({}, str(tenant_a.id), str(alice.id), str(unrelated.id))
     )
     assert mismatched_uuid["status"] == "skipped_stale"
     session.expire_all()
@@ -476,7 +456,9 @@ def test_cycle2_purge_without_relogin_cleans_new_pulse_and_consents(
     )
     assert retry["status"] == "skipped_already_purged"
     session.expire_all()
-    assert session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all() == []
+    assert (
+        session.exec(select(PulseResponse).where(PulseResponse.tenant_id == tenant.id)).all() == []
+    )
     active_b = session.exec(
         select(Consent).where(
             Consent.tenant_id == tenant.id,
@@ -518,9 +500,7 @@ def test_legacy_two_arg_job_rejects_ambiguous_pending_and_skips_completed(
     session.commit()
     session.refresh(c2)
 
-    ambiguous = asyncio.run(
-        worker_module.purge_member_job({}, str(tenant.id), str(alice.id))
-    )
+    ambiguous = asyncio.run(worker_module.purge_member_job({}, str(tenant.id), str(alice.id)))
     assert ambiguous["status"] == "skipped_ambiguous"
     session.expire_all()
     assert session.get(Member, alice.id).login == "alice"  # type: ignore[union-attr]
@@ -535,9 +515,7 @@ def test_legacy_two_arg_job_rejects_ambiguous_pending_and_skips_completed(
     assert session.get(Consent, c2.id).purged_at is not None  # type: ignore[union-attr]
 
     # Subsequent legacy 2-arg job sees all rows completed -> no-op.
-    completed = asyncio.run(
-        worker_module.purge_member_job({}, str(tenant.id), str(alice.id))
-    )
+    completed = asyncio.run(worker_module.purge_member_job({}, str(tenant.id), str(alice.id)))
     assert completed["status"] == "skipped_already_purged"
 
 
@@ -635,6 +613,7 @@ def test_invalid_consent_state_fails_closed(session: Session) -> None:
         purged_at=utcnow(),
     )
     with pytest.MonkeyPatch.context() as mp:
+
         class _FakeResult:
             def all(self) -> list[Consent]:
                 return [bad]

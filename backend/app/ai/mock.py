@@ -46,7 +46,5 @@ class MockProvider:
         timeout_seconds: float,
         max_tokens: int,
     ) -> str:
-        sentences = [
-            f"{fact.text} [{fact.fact_id}]" for fact in facts[:MOCK_MAX_SENTENCES]
-        ]
+        sentences = [f"{fact.text} [{fact.fact_id}]" for fact in facts[:MOCK_MAX_SENTENCES]]
         return "Weekly summary: " + " ".join(sentences)

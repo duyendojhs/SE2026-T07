@@ -61,16 +61,14 @@ def normalize_issue(
     payload: dict[str, Any], *, tenant_id: uuid.UUID, repo_id: uuid.UUID
 ) -> dict[str, Any]:
     if is_pull_request_payload(payload):
-        raise ValueError("pull request payload must use normalize_pull_request, not normalize_issue")
+        raise ValueError(
+            "pull request payload must use normalize_pull_request, not normalize_issue"
+        )
     milestone_raw = payload.get("milestone")
     milestone: dict[str, Any] = milestone_raw if isinstance(milestone_raw, dict) else {}
     milestone_number_raw = milestone.get("number")
-    milestone_number = (
-        int(milestone_number_raw) if milestone_number_raw is not None else None
-    )
-    milestone_title = (
-        str(milestone["title"])[:300] if milestone.get("title") else None
-    )
+    milestone_number = int(milestone_number_raw) if milestone_number_raw is not None else None
+    milestone_title = str(milestone["title"])[:300] if milestone.get("title") else None
     has_milestone = milestone_number is not None or milestone_title is not None
     normalized: dict[str, Any] = {
         "tenant_id": tenant_id,
@@ -80,9 +78,7 @@ def normalize_issue(
         "state": str(payload.get("state") or "open")[:20],
         "author_login": _login(payload.get("user")),
         "assignee_logins": [
-            login
-            for item in payload.get("assignees") or []
-            if (login := _login(item)) is not None
+            login for item in payload.get("assignees") or [] if (login := _login(item)) is not None
         ],
         "labels": [
             str(item.get("name"))
@@ -91,15 +87,11 @@ def normalize_issue(
         ],
         "created_at": parse_timestamp(payload.get("created_at")),
         "updated_at": parse_timestamp(payload.get("updated_at")),
-        "closed_at": (
-            parse_timestamp(payload["closed_at"]) if payload.get("closed_at") else None
-        ),
+        "closed_at": (parse_timestamp(payload["closed_at"]) if payload.get("closed_at") else None),
         "closed_by_login": _login(payload.get("closed_by")),
         "milestone_number": milestone_number,
         "milestone_title": milestone_title,
-        "milestone_due_on": (
-            _parse_date(milestone.get("due_on")) if has_milestone else None
-        ),
+        "milestone_due_on": (_parse_date(milestone.get("due_on")) if has_milestone else None),
     }
     title = payload.get("title")
     if isinstance(title, str) and title.strip() and len(title) <= 500:
@@ -126,9 +118,7 @@ def normalize_pull_request(
         "created_at": parse_timestamp(payload.get("created_at")),
         "updated_at": parse_timestamp(payload.get("updated_at")),
         "merged_at": merged_at,
-        "closed_at": (
-            parse_timestamp(payload["closed_at"]) if payload.get("closed_at") else None
-        ),
+        "closed_at": (parse_timestamp(payload["closed_at"]) if payload.get("closed_at") else None),
         "is_draft": bool(payload.get("draft")),
         "additions": int(payload.get("additions") or 0),
         "deletions": int(payload.get("deletions") or 0),
@@ -156,9 +146,7 @@ def normalize_review(
         "reviewer_login": _login(payload.get("user")),
         "state": str(payload.get("state") or "UNKNOWN")[:50],
         "submitted_at": (
-            parse_timestamp(payload["submitted_at"])
-            if payload.get("submitted_at")
-            else None
+            parse_timestamp(payload["submitted_at"]) if payload.get("submitted_at") else None
         ),
     }
 
@@ -199,12 +187,9 @@ def normalize_commit(
         "tenant_id": tenant_id,
         "repo_id": repo_id,
         "sha": str(payload["sha"])[:64],
-        "author_login": _login(author) or (
-            str(commit_author.get("name")) if commit_author.get("name") else None
-        ),
-        "committed_at": parse_timestamp(
-            commit_author.get("date") or payload.get("created_at")
-        ),
+        "author_login": _login(author)
+        or (str(commit_author.get("name")) if commit_author.get("name") else None),
+        "committed_at": parse_timestamp(commit_author.get("date") or payload.get("created_at")),
         "message_subject": commit_subject(payload),
         "ai_coauthored": derive_commit_ai_coauthored(payload),
     }

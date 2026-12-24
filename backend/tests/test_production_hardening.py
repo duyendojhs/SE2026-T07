@@ -203,20 +203,15 @@ def test_security_headers_present_on_responses() -> None:
     dev_response = TestClient(create_app(Settings(app_env="development"))).get("/health")
     assert dev_response.headers["x-content-type-options"] == "nosniff"
     assert dev_response.headers["x-frame-options"] == "DENY"
-    assert (
-        dev_response.headers["referrer-policy"] == "strict-origin-when-cross-origin"
-    )
+    assert dev_response.headers["referrer-policy"] == "strict-origin-when-cross-origin"
     assert "strict-transport-security" not in dev_response.headers
 
     prod_response = TestClient(create_app(Settings(app_env="production"))).get("/health")
     assert prod_response.headers["x-content-type-options"] == "nosniff"
     assert prod_response.headers["x-frame-options"] == "DENY"
+    assert prod_response.headers["referrer-policy"] == "strict-origin-when-cross-origin"
     assert (
-        prod_response.headers["referrer-policy"] == "strict-origin-when-cross-origin"
-    )
-    assert (
-        prod_response.headers["strict-transport-security"]
-        == "max-age=31536000; includeSubDomains"
+        prod_response.headers["strict-transport-security"] == "max-age=31536000; includeSubDomains"
     )
 
 

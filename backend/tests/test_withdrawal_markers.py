@@ -40,9 +40,7 @@ def _alembic_config() -> Config:
 
 
 def _drop_disposable_database(parent_url: URL, db_name: str) -> None:
-    admin_engine = create_engine(
-        parent_url, isolation_level="AUTOCOMMIT", poolclass=NullPool
-    )
+    admin_engine = create_engine(parent_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
     try:
         with admin_engine.connect() as conn:
             conn.execute(
@@ -81,9 +79,7 @@ def pg_disposable_db(
     created_db = False
     db_engine: Engine | None = None
 
-    admin_engine = create_engine(
-        parent_url, isolation_level="AUTOCOMMIT", poolclass=NullPool
-    )
+    admin_engine = create_engine(parent_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
     try:
         with admin_engine.connect() as conn:
             conn.execute(text(f'CREATE DATABASE "{db_name}"'))
@@ -176,9 +172,36 @@ def _assert_marker_constraints(db_engine: Engine) -> None:
             ("dup_with_consent", t1.id, m1.id, c1_ing.id, "ingestion", "v1", VALID_FP, VALID_HMAC),
             ("dup_no_consent", t1.id, m1.id, None, None, "v1", VALID_FP, "c" * 64),
             ("cross_tenant_member", t1.id, m2.id, None, None, "v1", VALID_FP, "e" * 64),
-            ("cross_tenant_consent", t1.id, m1.id, c2_ing.id, "ingestion", "v1", VALID_FP, "e" * 64),
-            ("wrong_member_consent", t1.id, m1.id, c1b_ing.id, "ingestion", "v1", VALID_FP, "e" * 64),
-            ("wrong_scope_actual", t1.id, m1.id, c1_map.id, "contribution_map", "v1", VALID_FP, "e" * 64),
+            (
+                "cross_tenant_consent",
+                t1.id,
+                m1.id,
+                c2_ing.id,
+                "ingestion",
+                "v1",
+                VALID_FP,
+                "e" * 64,
+            ),
+            (
+                "wrong_member_consent",
+                t1.id,
+                m1.id,
+                c1b_ing.id,
+                "ingestion",
+                "v1",
+                VALID_FP,
+                "e" * 64,
+            ),
+            (
+                "wrong_scope_actual",
+                t1.id,
+                m1.id,
+                c1_map.id,
+                "contribution_map",
+                "v1",
+                VALID_FP,
+                "e" * 64,
+            ),
             ("wrong_scope_forged", t1.id, m1.id, c1_map.id, "ingestion", "v1", VALID_FP, "e" * 64),
             ("partial_null_scope", t1.id, m1.id, c1_ing.id, None, "v1", VALID_FP, "e" * 64),
             ("dangling_scope", t1.id, m1.id, None, "ingestion", "v1", VALID_FP, "e" * 64),
@@ -202,10 +225,7 @@ def _assert_marker_constraints(db_engine: Engine) -> None:
                 )
                 s.flush()
             assert label  # keeps failure diagnostics clear
-        assert (
-            s.execute(text("SELECT count(*) FROM withdrawal_login_markers")).scalar_one()
-            == 3
-        )
+        assert s.execute(text("SELECT count(*) FROM withdrawal_login_markers")).scalar_one() == 3
 
 
 def test_sqlite_migration_upgrade_and_downgrade_direct(
@@ -258,9 +278,7 @@ def test_sqlite_migration_upgrade_and_downgrade_direct(
                 )
             )
             conn.execute(
-                text(
-                    "CREATE TABLE audit_logs (id CHAR(32) PRIMARY KEY, seq BIGINT NOT NULL)"
-                )
+                text("CREATE TABLE audit_logs (id CHAR(32) PRIMARY KEY, seq BIGINT NOT NULL)")
             )
 
         with eng.begin() as conn:
@@ -298,7 +316,10 @@ def test_sqlite_migration_upgrade_and_downgrade_direct(
         monkeypatch.delenv("ALLOW_LOSSY_MARKER_DOWNGRADE", raising=False)
         with eng.begin() as conn:
             ctx = MigrationContext.configure(conn)
-            with Operations.context(ctx), pytest.raises(RuntimeError, match="Refusing lossy downgrade"):
+            with (
+                Operations.context(ctx),
+                pytest.raises(RuntimeError, match="Refusing lossy downgrade"),
+            ):
                 mod.downgrade()
 
         monkeypatch.setenv("ALLOW_LOSSY_MARKER_DOWNGRADE", "1")
@@ -466,10 +487,7 @@ def test_pg_populated_upgrade_constraints_and_lossy_downgrade_guard(
             conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
             == EXPECTED_HEAD
         )
-        assert (
-            conn.execute(text("SELECT count(*) FROM withdrawal_login_markers")).scalar_one()
-            == 3
-        )
+        assert conn.execute(text("SELECT count(*) FROM withdrawal_login_markers")).scalar_one() == 3
 
     monkeypatch.setenv("ALLOW_LOSSY_MARKER_DOWNGRADE", "1")
     command.downgrade(cfg, PARENT_REVISION)
@@ -548,8 +566,12 @@ def test_pg_detects_incompatible_draft_schema_before_writes(
 
     # Case 4: consents missing lifecycle columns (purged_at / legacy_unreconciled).
     with db_engine.begin() as conn:
-        conn.execute(text("ALTER TABLE consents DROP CONSTRAINT ck_consents_legacy_unreconciled_state"))
-        conn.execute(text("ALTER TABLE consents DROP CONSTRAINT ck_consents_purged_requires_withdrawn"))
+        conn.execute(
+            text("ALTER TABLE consents DROP CONSTRAINT ck_consents_legacy_unreconciled_state")
+        )
+        conn.execute(
+            text("ALTER TABLE consents DROP CONSTRAINT ck_consents_purged_requires_withdrawn")
+        )
         conn.execute(text("DROP INDEX ix_consents_pending_ingestion_purge"))
         conn.execute(text("ALTER TABLE consents DROP COLUMN legacy_unreconciled"))
         conn.execute(text("ALTER TABLE consents DROP COLUMN purged_at"))
@@ -596,9 +618,7 @@ def test_pg_detects_incompatible_draft_schema_before_writes(
                 "UNIQUE (tenant_id, id, member_id, scope_item)"
             )
         )
-    with pytest.raises(
-        RuntimeError, match="uq_consents_tenant_id_member_scope already exists"
-    ):
+    with pytest.raises(RuntimeError, match="uq_consents_tenant_id_member_scope already exists"):
         command.upgrade(cfg, "head")
     with db_engine.connect() as conn:
         assert (

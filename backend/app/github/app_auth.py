@@ -136,4 +136,3 @@ class GitHubAppAuth:
 
     def close(self) -> None:
         self.client.close()
-

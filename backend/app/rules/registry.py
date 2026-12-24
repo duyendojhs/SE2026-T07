@@ -33,7 +33,11 @@ class RuleRegistry:
         return max(candidates, key=lambda rule: rule.version)
 
     def list(self, rule_id: str | None = None) -> list[RuleDefinition]:
-        rules = [rule for (rid, _), rule in sorted(self._rules.items()) if rule_id is None or rid == rule_id]
+        rules = [
+            rule
+            for (rid, _), rule in sorted(self._rules.items())
+            if rule_id is None or rid == rule_id
+        ]
         return sorted(rules, key=lambda rule: (rule.id, rule.version))
 
     def __len__(self) -> int:

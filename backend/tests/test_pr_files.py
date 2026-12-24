@@ -38,9 +38,7 @@ def test_pull_request_files_paginates_and_strips_banned_keys() -> None:
             json={
                 "data": {
                     "repository": {
-                        "pullRequest": {
-                            "files": {"nodes": nodes, "pageInfo": page_info}
-                        }
+                        "pullRequest": {"files": {"nodes": nodes, "pageInfo": page_info}}
                     }
                 }
             },

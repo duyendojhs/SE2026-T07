@@ -66,8 +66,8 @@ jobs:
       - name: Backend Ruff & Mypy
         working-directory: backend
         run: |
-          # shortcut: ruff format --check . deferred until a separate style(backend) PR lands (100 files / 9884 diff lines).
           ruff check .
+          ruff format --check .
           mypy app
 
       - name: Set up Node.js 20

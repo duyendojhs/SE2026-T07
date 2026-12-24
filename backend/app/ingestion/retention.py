@@ -102,19 +102,11 @@ class _MemberRawEvidence:
     member_github_id: int
     issue_authors: dict[tuple[uuid.UUID, int], _RoleOwner] = field(default_factory=dict)
     issue_closers: dict[tuple[uuid.UUID, int], _RoleOwner] = field(default_factory=dict)
-    issue_assignees: dict[tuple[uuid.UUID, int], _AssigneeEvidence] = field(
-        default_factory=dict
-    )
+    issue_assignees: dict[tuple[uuid.UUID, int], _AssigneeEvidence] = field(default_factory=dict)
     pr_authors: dict[tuple[uuid.UUID, int], _RoleOwner] = field(default_factory=dict)
-    review_reviewers: dict[tuple[uuid.UUID, int], _RoleOwner] = field(
-        default_factory=dict
-    )
-    comment_authors: dict[tuple[uuid.UUID, int], _RoleOwner] = field(
-        default_factory=dict
-    )
-    commit_authors: dict[tuple[uuid.UUID, str], _RoleOwner] = field(
-        default_factory=dict
-    )
+    review_reviewers: dict[tuple[uuid.UUID, int], _RoleOwner] = field(default_factory=dict)
+    comment_authors: dict[tuple[uuid.UUID, int], _RoleOwner] = field(default_factory=dict)
+    commit_authors: dict[tuple[uuid.UUID, str], _RoleOwner] = field(default_factory=dict)
 
     def has_trusted_member_evidence(self) -> bool:
         return bool(
@@ -141,11 +133,7 @@ class _MemberRawEvidence:
     def keys_for_role(
         self, mapping: dict[tuple[uuid.UUID, Any], _RoleOwner]
     ) -> set[tuple[uuid.UUID, Any]]:
-        return {
-            key
-            for key, owner in mapping.items()
-            if owner.github_id == self.member_github_id
-        }
+        return {key for key, owner in mapping.items() if owner.github_id == self.member_github_id}
 
 
 def _norm_evidence_login(value: Any) -> str | None:
@@ -196,9 +184,7 @@ def _record_assignees(
             member_counts[norm_login] += 1
         else:
             other_counts[norm_login] += 1
-    mapping[key] = _AssigneeEvidence(
-        member_counts=member_counts, other_counts=other_counts
-    )
+    mapping[key] = _AssigneeEvidence(member_counts=member_counts, other_counts=other_counts)
 
 
 def _collect_member_raw_evidence(
@@ -320,11 +306,7 @@ def _collect_member_raw_evidence(
                 )
         elif event_type == "pull_request":
             pr = payload_json.get("pull_request")
-            if (
-                isinstance(pr, dict)
-                and _is_valid_entity_int_id(pr.get("id"))
-                and "user" in pr
-            ):
+            if isinstance(pr, dict) and _is_valid_entity_int_id(pr.get("id")) and "user" in pr:
                 _record_single_role(
                     evidence.pr_authors,
                     (repo_id, int(pr["id"])),
@@ -583,14 +565,10 @@ def _anonymize_member_activity(
         for item_id in sorted(rows_by_id):
             item = rows_by_id[item_id]
             repo_id = (
-                pr_repo_by_id.get(item.pr_id)
-                if model is Review
-                else getattr(item, "repo_id", None)
+                pr_repo_by_id.get(item.pr_id) if model is Review else getattr(item, "repo_id", None)
             )
             owner = (
-                role_map.get((repo_id, getattr(item, key_attr)))
-                if repo_id is not None
-                else None
+                role_map.get((repo_id, getattr(item, key_attr))) if repo_id is not None else None
             )
             if _should_clear_single_role(
                 owner,
@@ -614,10 +592,7 @@ def _withdrawn_login(member_id: uuid.UUID) -> str:
 
 def _consents_columns(session: Session) -> set[str]:
     """Return actual column names present on the database ``consents`` table."""
-    return {
-        col["name"]
-        for col in inspect(session.connection()).get_columns("consents")
-    }
+    return {col["name"] for col in inspect(session.connection()).get_columns("consents")}
 
 
 def inventory_ingestion_withdrawals(session: Session) -> dict[str, int]:
@@ -662,9 +637,7 @@ def inventory_ingestion_withdrawals(session: Session) -> dict[str, int]:
         if withdrawn_at is None and purged_at is not None:
             invalid_purged_without_withdrawn += 1
         if legacy_flag and not (
-            scope == INGESTION_CONSENT_SCOPE
-            and withdrawn_at is not None
-            and purged_at is None
+            scope == INGESTION_CONSENT_SCOPE and withdrawn_at is not None and purged_at is None
         ):
             invalid_legacy_unreconciled_state += 1
         if (
@@ -748,20 +721,15 @@ def inventory_ingestion_withdrawals(session: Session) -> dict[str, int]:
         if (tenant_id, f"member:{member_id}") in audits_with_purge:
             distinct_members_with_purge_audit += 1
         has_active_regrant = any(
-            (tenant_id, member_id, r["consent_version"]) in active_ingestion_keys
-            for r in m_rows
+            (tenant_id, member_id, r["consent_version"]) in active_ingestion_keys for r in m_rows
         )
         if has_active_regrant:
             with_active_regrant += 1
-        default_rows = [
-            r for r in m_rows if r["consent_version"] == CONSENT_VERSION
-        ]
+        default_rows = [r for r in m_rows if r["consent_version"] == CONSENT_VERSION]
         pending_rows = [r for r in default_rows if r["purged_at"] is None]
         if not pending_rows:
             continue
-        ordinary_pending = [
-            r for r in pending_rows if not r["legacy_unreconciled"]
-        ]
+        ordinary_pending = [r for r in pending_rows if not r["legacy_unreconciled"]]
         legacy_pending = [r for r in pending_rows if r["legacy_unreconciled"]]
         if len(ordinary_pending) > 1 or (not has_legacy and len(pending_rows) > 1):
             multiple_pending_rows_members += 1
@@ -834,33 +802,23 @@ def check_legacy_withdrawal_rollout(
     if require_migrated and counts["schema_has_legacy_unreconciled"] == 0:
         blockers["missing_legacy_unreconciled_column"] = 1
     if counts["invalid_purged_without_withdrawn"] > 0:
-        blockers["invalid_purged_without_withdrawn"] = counts[
-            "invalid_purged_without_withdrawn"
-        ]
+        blockers["invalid_purged_without_withdrawn"] = counts["invalid_purged_without_withdrawn"]
     if counts["invalid_legacy_unreconciled_state"] > 0:
-        blockers["invalid_legacy_unreconciled_state"] = counts[
-            "invalid_legacy_unreconciled_state"
-        ]
+        blockers["invalid_legacy_unreconciled_state"] = counts["invalid_legacy_unreconciled_state"]
     if counts["schema_has_legacy_unreconciled"] == 1:
         if counts["legacy_unreconciled_rows"] > 0:
-            blockers["legacy_unreconciled_rows"] = counts[
-                "legacy_unreconciled_rows"
-            ]
+            blockers["legacy_unreconciled_rows"] = counts["legacy_unreconciled_rows"]
     else:
         if counts["ambiguous_inactive_or_unverified"] > 0:
             blockers["ambiguous_inactive_or_unverified"] = counts[
                 "ambiguous_inactive_or_unverified"
             ]
         if counts["multiple_pending_rows_members"] > 0:
-            blockers["multiple_pending_rows_members"] = counts[
-                "multiple_pending_rows_members"
-            ]
+            blockers["multiple_pending_rows_members"] = counts["multiple_pending_rows_members"]
     return {
         "status": "blocked" if blockers else "pass",
         "schema_has_purged_at": bool(counts["schema_has_purged_at"]),
-        "schema_has_legacy_unreconciled": bool(
-            counts["schema_has_legacy_unreconciled"]
-        ),
+        "schema_has_legacy_unreconciled": bool(counts["schema_has_legacy_unreconciled"]),
         "blockers": blockers,
         "counts": counts,
     }
@@ -974,9 +932,7 @@ def reconcile_legacy_withdrawal(
         ).first()
         if active_regrant is None:
             session.rollback()
-            raise ValueError(
-                "confirm_superseded requires an active ingestion re-grant"
-            )
+            raise ValueError("confirm_superseded requires an active ingestion re-grant")
         try:
             consent.legacy_unreconciled = False
             session.add(consent)
@@ -1120,18 +1076,12 @@ def _discover_retention_work(
     )
     tenant_ids: set[uuid.UUID] = {tenant_id for tenant_id, _ in purge_candidates}
     queries = (
-        select(RawEvent.tenant_id)
-        .where(cast(Any, RawEvent.received_at) < raw_cutoff)
-        .distinct(),
+        select(RawEvent.tenant_id).where(cast(Any, RawEvent.received_at) < raw_cutoff).distinct(),
         select(PulseResponse.tenant_id)
         .where(cast(Any, PulseResponse.created_at) < pulse_cutoff)
         .distinct(),
-        select(MetricDaily.tenant_id)
-        .where(MetricDaily.date < agg_cutoff)
-        .distinct(),
-        select(Summary.tenant_id)
-        .where(Summary.period_end < agg_cutoff)
-        .distinct(),
+        select(MetricDaily.tenant_id).where(MetricDaily.date < agg_cutoff).distinct(),
+        select(Summary.tenant_id).where(Summary.period_end < agg_cutoff).distinct(),
         select(Finding.tenant_id)
         .where(
             Finding.deleted_at == None,
@@ -1193,9 +1143,7 @@ def _purge_withdrawn_ingestion_members(
     locks are acquired only after all row locks and DML finish.
     """
     if locked_member_keys is None:
-        _log_unresolved_legacy_withdrawals(
-            _count_unresolved_legacy_withdrawals(session)
-        )
+        _log_unresolved_legacy_withdrawals(_count_unresolved_legacy_withdrawals(session))
         candidates = sorted(
             {
                 (tenant_id, member_id)
@@ -1216,9 +1164,7 @@ def _purge_withdrawn_ingestion_members(
     purged = 0
     for tenant_id, member_id in candidates:
         if (
-            ingestion_purge_eligibility(
-                session, tenant_id, member_id, allow_multiple_pending=True
-            )
+            ingestion_purge_eligibility(session, tenant_id, member_id, allow_multiple_pending=True)
             != "withdrawn"
         ):
             continue
@@ -1513,9 +1459,7 @@ def purge_member_pulse_responses(
     tenant_pulse_rows = session.exec(
         select(PulseResponse).where(PulseResponse.tenant_id == tenant_id)
     ).all()
-    keys = {
-        respondent_key_for(member_id, row.week_start) for row in tenant_pulse_rows
-    }
+    keys = {respondent_key_for(member_id, row.week_start) for row in tenant_pulse_rows}
     if not keys:
         return 0
     doomed = [row for row in tenant_pulse_rows if row.respondent_key in keys]
@@ -1577,9 +1521,7 @@ def execute_member_purge(
                 session.rollback()
             raise ValueError("member not found in tenant")
 
-        consent_scoped = (
-            require_withdrawn_ingestion or expected_withdrawn_consent_id is not None
-        )
+        consent_scoped = require_withdrawn_ingestion or expected_withdrawn_consent_id is not None
         if consent_scoped:
             eligibility = ingestion_purge_eligibility(
                 session,
@@ -1647,9 +1589,7 @@ def execute_member_purge(
             .order_by(cast(Any, PulseResponse.id).asc())
             .execution_options(populate_existing=True)
         ).all()
-        keys = {
-            respondent_key_for(member_id, row.week_start) for row in tenant_pulse_rows
-        }
+        keys = {respondent_key_for(member_id, row.week_start) for row in tenant_pulse_rows}
         doomed = [row for row in tenant_pulse_rows if row.respondent_key in keys]
         consents = list(
             session.exec(
@@ -1755,9 +1695,7 @@ def execute_member_purge(
                 else [None]
             )
             for source_cid in source_ids:
-                source_scope = (
-                    INGESTION_CONSENT_SCOPE if source_cid is not None else None
-                )
+                source_scope = INGESTION_CONSENT_SCOPE if source_cid is not None else None
                 existing_marker = session.exec(
                     select(WithdrawalLoginMarker)
                     .where(
@@ -1795,9 +1733,7 @@ def execute_member_purge(
             "purged_consent_ids": sorted(set(stamped_ingestion_ids)),
         }
         if expected_withdrawn_consent_id is not None:
-            audit_payload["triggered_by_consent_id"] = str(
-                expected_withdrawn_consent_id
-            )
+            audit_payload["triggered_by_consent_id"] = str(expected_withdrawn_consent_id)
         if attribution_unavailable:
             audit_payload["attribution_evidence"] = "unavailable"
         if deferred_audits is not None:

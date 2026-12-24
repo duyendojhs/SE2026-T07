@@ -60,10 +60,6 @@ def test_frontend_api_endpoints_exist_in_openapi() -> None:
         route
         for route in fe_routes
         if route not in openapi_patterns
-        and not any(
-            _PARAM_SEGMENT_RE.sub("{}", p) == route for p in raw_paths
-        )
+        and not any(_PARAM_SEGMENT_RE.sub("{}", p) == route for p in raw_paths)
     )
-    assert missing == [], (
-        f"Frontend references routes missing from OpenAPI schema: {missing}"
-    )
+    assert missing == [], f"Frontend references routes missing from OpenAPI schema: {missing}"

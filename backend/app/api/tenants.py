@@ -202,5 +202,3 @@ def _tenant_id(session: DbSession, slug: str) -> uuid.UUID:
     if tenant is None:
         raise HTTPException(status_code=404, detail="tenant not found")
     return tenant.id
-
-

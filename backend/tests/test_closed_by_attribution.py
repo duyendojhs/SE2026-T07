@@ -109,9 +109,7 @@ def test_webhook_close_uses_sender_and_later_events_preserve_it(
     session: Session,
 ) -> None:
     tenant, repo = _seed(session)
-    opened = _event(
-        tenant, repo, "d1", "opened", _issue_payload(state="open", closed_at=None)
-    )
+    opened = _event(tenant, repo, "d1", "opened", _issue_payload(state="open", closed_at=None))
     session.add(opened)
     session.commit()
     assert process_raw_event(session, opened) == "issue_upserted"
@@ -208,9 +206,7 @@ def test_backfill_sets_closer_and_preserves_existing_attribution(
     service = BackfillService(session, _NoopClient(), tenant_id=tenant.id, repo=repo)
 
     # Issue list without closed_by must keep the webhook attribution.
-    missing = normalize_issue(
-        _issue_payload(closed_by=None), tenant_id=tenant.id, repo_id=repo.id
-    )
+    missing = normalize_issue(_issue_payload(closed_by=None), tenant_id=tenant.id, repo_id=repo.id)
     assert missing["closed_by_login"] is None
     service._upsert_issue(missing)
     session.commit()
@@ -241,9 +237,7 @@ def test_attributed_closed_counts_prefers_closer_and_falls_back() -> None:
     assert counts == {"bob": 1, "alice": 1, "carol": 1}
 
 
-def _member(
-    session: Session, tenant: Tenant, github_id: int, login: str, consent: str
-) -> Member:
+def _member(session: Session, tenant: Tenant, github_id: int, login: str, consent: str) -> Member:
     member = Member(tenant_id=tenant.id, github_id=github_id, login=login, role="member")
     session.add(member)
     session.commit()
@@ -304,12 +298,8 @@ def test_contribution_map_uses_closer_with_consent_and_tenant_scope(
     _closed_issue(session, tenant, repo, 8001, assignees=["alice"], closer="bob")
     _closed_issue(session, tenant, repo, 8002, assignees=["alice"], closer=None)
     _closed_issue(session, tenant, repo, 8003, assignees=["alice"], closer="carol")
-    _closed_issue(
-        session, tenant, repo, 8004, assignees=["alice"], closer="dependabot[bot]"
-    )
-    _closed_issue(
-        session, tenant, repo, 8005, assignees=["bob"], closer="bob", state="open"
-    )
+    _closed_issue(session, tenant, repo, 8004, assignees=["alice"], closer="dependabot[bot]")
+    _closed_issue(session, tenant, repo, 8005, assignees=["bob"], closer="bob", state="open")
     _closed_issue(session, other_tenant, other_repo, 8006, assignees=["alice"], closer="alice")
 
     token = create_session_token(

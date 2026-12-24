@@ -56,13 +56,7 @@ def get_provider() -> SummaryProvider:
 
 
 def _is_empty_tenant(facts: Any) -> bool:
-    return not (
-        facts.prs
-        or facts.issues
-        or facts.reviews
-        or facts.comments
-        or facts.commits
-    )
+    return not (facts.prs or facts.issues or facts.reviews or facts.comments or facts.commits)
 
 
 def _cited_ids(result: Any) -> list[str]:
@@ -102,9 +96,7 @@ def weekly_summary(
 
     tenant_facts = build_tenant_facts(session, tenant_id, effective_as_of)
     if _is_empty_tenant(tenant_facts):
-        result = generate_weekly_summary(
-            [], [], provider=get_provider(), week_label=slug
-        )
+        result = generate_weekly_summary([], [], provider=get_provider(), week_label=slug)
         return {
             "status": result.status,
             "text": result.text,
@@ -119,9 +111,7 @@ def weekly_summary(
         effective_as_of,
     )
     metrics.append(
-        prs_awaiting_review(
-            tenant_facts.pr_facts, tenant_facts.review_facts, effective_as_of
-        )
+        prs_awaiting_review(tenant_facts.pr_facts, tenant_facts.review_facts, effective_as_of)
     )
     finding_rows = session.exec(
         select(Finding)

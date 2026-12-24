@@ -34,9 +34,9 @@ def _sign(raw: bytes, secret: str = _SECRET) -> str:
 
 def _assert_payload_hash_matches(ev: RawEvent) -> None:
     expected = hashlib.sha256(
-        json.dumps(
-            ev.payload_json, sort_keys=True, separators=(",", ":"), default=str
-        ).encode("utf-8")
+        json.dumps(ev.payload_json, sort_keys=True, separators=(",", ":"), default=str).encode(
+            "utf-8"
+        )
     ).hexdigest()
     assert ev.payload_hash == expected
 
@@ -49,9 +49,7 @@ _REMAINING_ACTOR_LOCATIONS = (
 )
 
 
-def _set_actor_location(
-    payload: dict[str, Any], location: str, actor: dict[str, Any]
-) -> None:
+def _set_actor_location(payload: dict[str, Any], location: str, actor: dict[str, Any]) -> None:
     if location == "member":
         payload["member"] = actor
     elif location == "review.dismissed_by":
@@ -82,9 +80,7 @@ def _seed(
     tenant = Tenant(slug=slug, name=slug)
     session.add(tenant)
     session.flush()
-    install = Installation(
-        tenant_id=tenant.id, installation_id=install_id, account_login="acme"
-    )
+    install = Installation(tenant_id=tenant.id, installation_id=install_id, account_login="acme")
     session.add(install)
     session.flush()
     repo = Repository(
@@ -333,9 +329,7 @@ def test_webhook_intake_redacts_each_remaining_actor_location(
     monkeypatch.setattr(settings, "github_webhook_secret", _SECRET)
     monkeypatch.setattr("app.api.webhooks.enqueue_webhook_event", _queued)
     actor: dict[str, Any] = (
-        {"id": 9001, "login": "alice"}
-        if identity == "github-id"
-        else {"login": "alice"}
+        {"id": 9001, "login": "alice"} if identity == "github-id" else {"login": "alice"}
     )
     if location == "installation.account":
         actor["type"] = "User"
@@ -372,9 +366,7 @@ def test_webhook_intake_redacts_each_remaining_actor_location(
     )
     assert accepted.status_code == 202
 
-    ev = session.exec(
-        select(RawEvent).where(RawEvent.delivery_id == delivery_id)
-    ).one()
+    ev = session.exec(select(RawEvent).where(RawEvent.delivery_id == delivery_id)).one()
     assert _actor_at_location(ev.payload_json, location) is None
     assert ev.payload_json["sender"] == {"id": 9002, "login": "bob"}
     assert ev.payload_json["installation"]["id"] == 8500
@@ -481,9 +473,7 @@ def test_webhook_inline_closed_clears_without_sender_fallback_and_keeps_bob(
 def test_webhook_intake_key_error_fails_closed_without_storing_delivery(
     client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    tenant, repo, alice, _bob = _seed(
-        session, slug="wh-key-err", install_id=8501, repo_gh_id=8601
-    )
+    tenant, repo, alice, _bob = _seed(session, slug="wh-key-err", install_id=8501, repo_gh_id=8601)
     v1_secret = "synthetic-webhook-marker-v1-secret-32b"
     monkeypatch.setattr(settings, "withdrawal_marker_key_id", "v1")
     monkeypatch.setattr(settings, "withdrawal_marker_hmac_secret", v1_secret)
@@ -524,7 +514,10 @@ def test_webhook_intake_key_error_fails_closed_without_storing_delivery(
     )
     assert res.status_code == 503
     session.expire_all()
-    assert session.exec(select(RawEvent).where(RawEvent.delivery_id == "wh-fail-closed")).first() is None
+    assert (
+        session.exec(select(RawEvent).where(RawEvent.delivery_id == "wh-fail-closed")).first()
+        is None
+    )
     assert session.get(ProcessedDelivery, "wh-fail-closed") is None
     assert (
         session.exec(

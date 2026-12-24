@@ -32,9 +32,7 @@ def test_openai_provider_sends_grounded_request_and_parses_content() -> None:
         base_url="https://llm.invalid/v1",
         transport=httpx.MockTransport(handler),
     )
-    text = provider.complete(
-        "PROMPT", [], timeout_seconds=5.0, max_tokens=123
-    )
+    text = provider.complete("PROMPT", [], timeout_seconds=5.0, max_tokens=123)
 
     assert provider.name == "openai"
     assert text == "Grounded [F1]."
@@ -90,16 +88,12 @@ def test_gemini_provider_uses_api_key_header_and_parses_parts() -> None:
         base_url="https://gemini.invalid/v1beta",
         transport=httpx.MockTransport(handler),
     )
-    text = provider.complete(
-        "PROMPT", [], timeout_seconds=5.0, max_tokens=77
-    )
+    text = provider.complete("PROMPT", [], timeout_seconds=5.0, max_tokens=77)
 
     assert provider.name == "gemini"
     assert text == "Part one [F1]. Part two."
     request = seen[0]
-    assert str(request.url) == (
-        "https://gemini.invalid/v1beta/models/gemini-test:generateContent"
-    )
+    assert str(request.url) == ("https://gemini.invalid/v1beta/models/gemini-test:generateContent")
     assert request.headers["x-goog-api-key"] == "gem-key"
     assert "key=" not in str(request.url)
     payload = json.loads(request.content)
@@ -292,9 +286,7 @@ def test_eval_cases_have_expected_mix_and_markdown_report() -> None:
     assert "Cases: 20/20 passed" in markdown
     assert "LLM path may be enabled" in markdown
     failing = run_eval(InventedNumberProvider())
-    assert "Keep `LLM_ENABLED=false`" in render_markdown_report(
-        failing, provider="invented"
-    )
+    assert "Keep `LLM_ENABLED=false`" in render_markdown_report(failing, provider="invented")
 
 
 def test_eval_cli_mock_writes_report(tmp_path, capsys) -> None:
