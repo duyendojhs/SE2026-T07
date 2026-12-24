@@ -9,23 +9,26 @@ Evergreen state summary for new agent and contributor sessions. Contains no secr
 - **ADR status:** See `docs/adr/README.md`. `ADR-015` (frontend module boundaries) remains `Proposed` pending team acceptance vote.
 
 ## Delivery Surfaces
-- **Online production:** Coolify runs `compose.coolify.yml`.
+- **Online production:** Coolify runs `compose.coolify.yml`, pulling prebuilt GHCR images (`ghcr.io/duyendojhs/se2026-t07-backend`, `ghcr.io/duyendojhs/se2026-t07-web`, tagged `sha-<7>`) with runtime `API_ORIGIN` (v2.1 immutable CD chain: `CI Gate` → `Release & Multi-Arch Images` → `Deploy Production`).
   - Web: `https://ghcoach.duyendo.id.vn`
   - API: `https://ghcoach-api.duyendo.id.vn`
-- **Offline self-hosted (Win/macOS/Linux):** `compose.release.yml` pulls multi-arch GHCR images (`ghcr.io/duyendojhs/se2026-t07-backend`, `ghcr.io/duyendojhs/se2026-t07-web`). Note: release image publishing (`.github/workflows/release.yml`) is planned for Wave 4.
+  - Edge & ops: Cloudflare WAF rate-limiting active; `se2026-backup.timer` (`systemd`) runs automated Postgres backups on VPS.
+- **Offline self-hosted (Win/macOS/Linux):** `compose.release.yml` pulls multi-arch GHCR images (`ghcr.io/duyendojhs/se2026-t07-backend`, `ghcr.io/duyendojhs/se2026-t07-web`). Latest release: **`v1.0.1`**.
 - **Local dev:** `compose.yml` builds locally with Postgres, Redis, backend, worker, and web.
 
-## Active CI Gates (`.github/workflows/ci.yml`)
-Single required check on `main`: **`CI Gate`**, aggregating:
-1. `lint-and-types` — governance presence, `ruff check .`, `mypy app`, `npm run lint` (`ADR-015`), `npm run typecheck`, `npm run format:check`.
-2. `backend-tests` — Postgres 16 + Redis 7 services, `alembic upgrade head` / `downgrade -1` / `upgrade head` / `alembic check`, privacy/allowlist tests, Redis+PG integration (`0 skipped` enforced), `pytest --cov=app --cov-fail-under=85`.
-3. `frontend-tests` — `npm ci`, `npm test`, `npm run build`.
-4. `docker-fullstack-smoke` — `scripts/ci/verify_compose_env.py`, full `docker compose up -d --build`, `scripts/ci/docker_smoke.py`.
+## Active Required Branch Checks
+Required checks on `main`: **`CI Gate`** (`.github/workflows/ci.yml`) and **`Security Gate`** (`.github/workflows/security.yml`).
+- **`CI Gate`** aggregates:
+  1. `lint-and-types` — governance presence, `ruff check .`, `ruff format --check .`, `mypy app`, `npm run lint` (`ADR-015`), `npm run typecheck`, `npm run format:check`.
+  2. `backend-tests` — Postgres 16 + Redis 7 services, `alembic upgrade head` / `downgrade -1` / `upgrade head` / `alembic check`, privacy/allowlist/AST/OpenAPI gates, Redis+PG integration (`0 skipped` enforced), `pytest --cov=app --cov-fail-under=85`.
+  3. `frontend-tests` — `npm ci`, `npm test`, `npm run build`.
+  4. `docker-fullstack-smoke` — `scripts/ci/verify_compose_env.py`, full `docker compose up -d --build`, `scripts/ci/docker_smoke.py`.
+- **`Security Gate`** aggregates: Gitleaks secret scan, CodeQL (`python`, `javascript-typescript`), and Trivy FS/IaC/container image scans.
 
-## Known Deferred Items & Next Waves
-- `ruff format --check .` deferred in CI pending a dedicated formatting PR (see `ci.yml` shortcut comment).
-- Wave 3 (planned): production container hardening (non-root, fail-closed preflight, headers), backend AST boundary tests, OpenAPI snapshot gate, `security.yml`, `nightly.yml`, `dependabot.yml`.
-- Wave 4 (planned): `release.yml` (multi-arch GHCR + GitHub Releases), CI-gated `deploy.yml` with live SHA smoke verification, Postgres backup script, Coolify runbook.
+## Known Deferred Items & Next Steps
+- Optional offsite backup destination: wire Cloudflare R2 remote for `se2026-backup.timer` (3-2-1 backup).
+- Nightly quality gates (`.github/workflows/nightly.yml`): enforced `mutmut` kill-rate floor and 60-team benchmark F1 regression floor.
+- Dependabot (`.github/dependabot.yml`): weekly grouped `minor-and-patch` PRs with locked major pins per `ADR-014`/`ADR-015`.
 - Active teammate scopes (do not overlap): check open GitHub issues and PRs before modifying frontend a11y/Chromium CI (`#204`) or DES simulator (`#72`).
 
 ## Rules for Updating This File

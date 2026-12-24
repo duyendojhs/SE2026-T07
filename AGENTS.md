@@ -33,7 +33,7 @@ Run from repo root (fail-fast, mirrors CI):
 .\scripts\verify.ps1              # Windows (flags: --backend, --frontend, --compose, --all)
 ```
 Per-package commands:
-- **Backend (`cd backend`):** `ruff check .`, `mypy app`, `alembic upgrade head`, `pytest`
+- **Backend (`cd backend`):** `ruff check .`, `ruff format --check .`, `mypy app`, `alembic upgrade head`, `pytest`
 - **Frontend (`cd frontend`):** `npm run lint`, `npm run typecheck`, `npm run format:check`, `npm test`, `npm run build`
 - **Compose (repo root):** `python scripts/ci/verify_compose_env.py`
 
@@ -44,10 +44,10 @@ Per-package commands:
 - **Branches:** `feat/<scope>`, `fix/<scope>`, `docs/<scope>`, `test/<scope>`, `ci/<scope>`. Never push directly to `main`.
 - **PR size cap:** ~400 net hand-authored changed lines. Split larger work into stacked PRs.
 - **Work log on the issue:** comment start (plan/branch), checkpoints, and verification evidence. Link the PR; never close silently.
-- **Review independence:** AI agents must never self-approve their own PRs or approve under the author's account. Final merge requires green `CI Gate` and an independent review approval.
+- **Review independence:** AI agents must never self-approve their own PRs or approve under the author's account. Final merge requires green `CI Gate`, `Security Gate`, and an independent review approval.
 
 ## 6. Protected & Teammate Zones
 - Do not edit `docs/BUILD-CONTRACT.md` or `PRIVACY.md` without explicit authorization.
 - Never commit `.env`, API tokens, webhook secrets, or `.pem` keys.
 - Check open issues/PRs before touching active teammate areas (`theanh-28`, `AnHoang15`).
-- Required branch check on `main` is the single aggregator job `CI Gate` in `.github/workflows/ci.yml`.
+- Required branch checks on `main` are `CI Gate` (`.github/workflows/ci.yml`) and `Security Gate` (`.github/workflows/security.yml`).

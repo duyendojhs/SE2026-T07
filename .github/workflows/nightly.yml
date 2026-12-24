@@ -51,10 +51,35 @@ jobs:
             --tests-dir=tests \
             --runner="pytest tests/test_fixtures_privacy.py tests/test_privacy_retention.py tests/test_audit.py -x -q"
           mut_rc=$?
-          mutmut results > /tmp/mutmut-report.txt 2>&1
+          set -e
+          mutmut results > /tmp/mutmut-report.txt 2>&1 || true
           cat /tmp/mutmut-report.txt
           echo "mutmut exit code: $mut_rc" >> /tmp/mutmut-report.txt
-          exit 0
+          python3 - <<'PY' | tee -a /tmp/mutmut-report.txt
+          import pathlib, sqlite3, sys
+
+          MIN_KILL_RATE = 70.0
+          cache = pathlib.Path(".mutmut-cache")
+          if not cache.exists():
+              print("ERROR: .mutmut-cache not found; mutmut did not execute.")
+              sys.exit(1)
+
+          with sqlite3.connect(cache) as conn:
+              rows = conn.execute("SELECT status, COUNT(*) FROM Mutant GROUP BY status").fetchall()
+          counts = dict(rows)
+          killed = counts.get("ok_killed", 0)
+          survived = counts.get("bad_survived", 0)
+          scored = killed + survived
+          print(f"Mutation counts: {counts}")
+          if scored == 0:
+              print("ERROR: 0 scored mutants executed.")
+              sys.exit(1)
+          kill_rate = (killed / scored) * 100.0
+          print(f"Mutation kill rate: {kill_rate:.1f}% ({killed}/{scored}), floor={MIN_KILL_RATE:.1f}%")
+          if kill_rate < MIN_KILL_RATE:
+              print(f"ERROR: kill rate {kill_rate:.1f}% is below floor {MIN_KILL_RATE:.1f}%.")
+              sys.exit(1)
+          PY
 
       - name: Upload Mutation Report
         if: always()
@@ -96,6 +121,49 @@ jobs:
             --dataset-dir ../benchmark \
             --report /tmp/benchmark-results.md
           cat /tmp/benchmark-results.md
+
+      - name: Assert Benchmark Regression Floor
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+
+          MIN_RULES = 7
+          MIN_F1 = 0.90
+          report = pathlib.Path("/tmp/benchmark-results.md")
+          if not report.exists():
+              print("ERROR: benchmark report missing.")
+              sys.exit(1)
+
+          rows = []
+          for line in report.read_text(encoding="utf-8").splitlines():
+              if not re.match(r"^\|\s*`[^`]+`\s*\|", line):
+                  continue
+              cols = [c.strip() for c in line.strip().strip("|").split("|")]
+              if len(cols) != 14:
+                  print(f"ERROR: unexpected benchmark table row ({len(cols)} cols): {line}")
+                  sys.exit(1)
+              rule = cols[0].strip("`")
+              scored_n = int(cols[1])
+              f1_raw = cols[12]
+              if scored_n <= 0:
+                  print(f"ERROR: {rule} has scored_n={scored_n}.")
+                  sys.exit(1)
+              if f1_raw == "N/A":
+                  print(f"ERROR: {rule} has F1=N/A.")
+                  sys.exit(1)
+              f1 = float(f1_raw)
+              rows.append((rule, scored_n, f1))
+              print(f"Benchmark {rule}: scored_n={scored_n}, F1={f1:.3f}")
+
+          if len(rows) < MIN_RULES:
+              print(f"ERROR: expected >= {MIN_RULES} evaluated rules, got {len(rows)}.")
+              sys.exit(1)
+          min_f1 = min(r[2] for r in rows)
+          print(f"Benchmark summary: {len(rows)} rules, min_F1={min_f1:.3f}, floor={MIN_F1:.2f}")
+          if min_f1 < MIN_F1:
+              print(f"ERROR: min_F1 {min_f1:.3f} is below floor {MIN_F1:.2f}.")
+              sys.exit(1)
+          PY
 
       - name: Upload Benchmark Report
         if: always()
