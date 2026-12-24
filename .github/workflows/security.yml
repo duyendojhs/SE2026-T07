@@ -152,29 +152,61 @@ jobs:
           npm ci
           npm audit --omit=dev --audit-level=high
 
+  dependency-review:
+    name: Dependency Review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Review PR Dependency Changes
+        uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4.9.0
+        with:
+          fail-on-severity: high
+
   security-gate:
     name: Security Gate
-    needs: [secret-scan, codeql, container-and-iac-scan, dependency-and-sast]
+    needs:
+      [
+        secret-scan,
+        codeql,
+        container-and-iac-scan,
+        dependency-and-sast,
+        dependency-review,
+      ]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - name: Require all upstream security jobs to succeed
         env:
+          EVENT_NAME: ${{ github.event_name }}
           SECRET_RESULT: ${{ needs.secret-scan.result }}
           CODEQL_RESULT: ${{ needs.codeql.result }}
           TRIVY_RESULT: ${{ needs.container-and-iac-scan.result }}
           DEPS_RESULT: ${{ needs.dependency-and-sast.result }}
+          DEP_REVIEW_RESULT: ${{ needs.dependency-review.result }}
         run: |
           failed=0
           for pair in \
             "secret-scan:$SECRET_RESULT" \
             "codeql:$CODEQL_RESULT" \
             "container-and-iac-scan:$TRIVY_RESULT" \
-            "dependency-and-sast:$DEPS_RESULT"; do
+            "dependency-and-sast:$DEPS_RESULT" \
+            "dependency-review:$DEP_REVIEW_RESULT"; do
             name="${pair%%:*}"
             result="${pair#*:}"
             echo "$name: $result"
+            if [ "$name" = "dependency-review" ] && [ "$EVENT_NAME" != "pull_request" ] && [ "$result" = "skipped" ]; then
+              continue
+            fi
             if [ "$result" != "success" ]; then
               failed=1
             fi
