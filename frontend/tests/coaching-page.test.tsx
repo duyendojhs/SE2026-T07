@@ -116,6 +116,33 @@ const INITIAL_INTERVENTIONS = [
 ];
 
 describe("coaching page", () => {
+  it("sends one request when a save is pressed twice", async () => {
+    stubCoaching([]);
+    const posts = holdRequests("POST", "/interventions");
+    const user = userEvent.setup();
+    render(<CoachingPage />);
+
+    await user.type(await screen.findByLabelText("Action"), "Review daily");
+    const button = screen.getByRole("button", { name: "Record intervention" });
+    await user.click(button);
+    await user.click(button);
+    expect(posts.held).toHaveLength(1);
+  });
+
+  it("sends one request when the effect check is pressed twice", async () => {
+    stubCoaching([], INITIAL_INTERVENTIONS.slice(0, 1));
+    const checks = holdRequests("GET", "/effect");
+    const user = userEvent.setup();
+    render(<CoachingPage />);
+
+    const button = await screen.findByRole("button", {
+      name: "Check 21-day effect",
+    });
+    await user.click(button);
+    await user.click(button);
+    expect(checks.held).toHaveLength(1);
+  });
+
   it("drops the loading message once the metric list has arrived", async () => {
     stubCoaching([]);
     const catalog = holdRequests("GET", "/agreements/metrics");
