@@ -33,7 +33,11 @@ def test_matching_facts_produce_finding() -> None:
     assert finding.rule_version == 1
     assert finding.severity == "warning"
     assert finding.confidence == "high"
-    assert finding.evidence == {"stale_pr_count": 3}
+    assert finding.evidence == {
+        "stale_pr_count": 3,
+        "threshold_value": 0.0,
+        "threshold_source": "default",
+    }
     assert finding.dedupe_key == "stale_pr@v1:team"
 
 
@@ -96,8 +100,45 @@ def test_priority_score_is_deterministic() -> None:
     first = evaluate_rule(rule, {"stale_pr_count": 2})
     second = evaluate_rule(rule, {"stale_pr_count": 2})
     assert first is not None and second is not None
-    assert first.priority_score == second.priority_score == 70.0
+    assert first.priority_score == second.priority_score == 72.0
     assert first.to_dict() == second.to_dict()
+
+
+def test_threshold_override_and_magnitude_priority_score() -> None:
+    from app.rules.engine import priority_score
+
+    rule = make_rule(
+        id="wip_limit",
+        severity="high",
+        confidence="medium",
+        when={"field": "wip_count", "op": ">", "value": 5},
+        evidence=["wip_count"],
+        falsification="wip_count <= 5.",
+    )
+    # Backward-compatible call with just rule returns base score.
+    assert priority_score(rule) == 85.0
+    # Default threshold does not fire at 4.
+    assert evaluate_rule(rule, {"wip_count": 4}) is None
+    # Agreement override lowers threshold to 2 -> fires with excess bonus.
+    finding = evaluate_rule(rule, {"wip_count": 4}, threshold_overrides={"wip_count": 2.0})
+    assert finding is not None
+    assert finding.evidence["threshold_value"] == 2.0
+    assert finding.evidence["threshold_source"] == "agreement"
+    assert finding.priority_score == 95.0
+    # Total score is capped at 100.0 even for extreme excess.
+    extreme = evaluate_rule(rule, {"wip_count": 100}, threshold_overrides={"wip_count": 2.0})
+    assert extreme is not None
+    assert extreme.priority_score == 100.0
+    # Zero-threshold rule caps excess bonus at +15.0.
+    stale_rule = make_rule(severity="medium", confidence="low")
+    stale = evaluate_rule(stale_rule, {"stale_pr_count": 50})
+    assert stale is not None
+    assert stale.priority_score == 65.0
+    # Same facts + same overrides are bit-for-bit identical.
+    again = evaluate_rule(rule, {"wip_count": 4}, threshold_overrides={"wip_count": 2.0})
+    assert again is not None
+    assert again.priority_score == finding.priority_score
+    assert again.to_dict() == finding.to_dict()
 
 
 def test_evaluate_rules_sorted_by_priority_then_id() -> None:
@@ -127,4 +168,8 @@ def test_build_facts_from_metrics_snapshot() -> None:
     assert facts["stale_pr_count.n"] == 1
     finding = evaluate_rule(make_rule(), facts)
     assert finding is not None
-    assert finding.evidence == {"stale_pr_count": 1.0}
+    assert finding.evidence == {
+        "stale_pr_count": 1.0,
+        "threshold_value": 0.0,
+        "threshold_source": "default",
+    }

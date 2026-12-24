@@ -15,6 +15,8 @@ def test_stale_pr_fires_with_complete_evidence() -> None:
         "stale_pr_count": 1.0,
         "stale_pr_count.n": 1,
         "stale_pr_count.meta.stale_after_days": 14,
+        "threshold_value": 0.0,
+        "threshold_source": "default",
     }
     assert finding.metrics == {"stale_pr_count": 1.0}
 

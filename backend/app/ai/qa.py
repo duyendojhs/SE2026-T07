@@ -45,7 +45,12 @@ QA_TOOLS = (
         name="active_findings",
         kind="findings",
         supported_question="What active team- or module-level findings are recorded?",
-        patterns=(re.compile(r"\bfindings?\b", re.IGNORECASE),),
+        patterns=(
+            re.compile(r"\bfindings?\b", re.IGNORECASE),
+            re.compile(r"\bbottlenecks?\b", re.IGNORECASE),
+            re.compile(r"\bblocked\b", re.IGNORECASE),
+            re.compile(r"tắc nghẽn", re.IGNORECASE),
+        ),
     ),
     QATool(
         name="prs_awaiting_review",
@@ -55,6 +60,9 @@ QA_TOOLS = (
             re.compile(r"\b(?:awaiting|waiting for|needs?) review\b", re.IGNORECASE),
             re.compile(r"\bunreviewed pull requests?\b", re.IGNORECASE),
             re.compile(r"\bunreviewed prs?\b", re.IGNORECASE),
+            re.compile(r"\bslow reviews?\b", re.IGNORECASE),
+            re.compile(r"pr\s+chờ\s+review", re.IGNORECASE),
+            re.compile(r"chờ\s+duyệt", re.IGNORECASE),
         ),
     ),
     QATool(
@@ -65,6 +73,8 @@ QA_TOOLS = (
             re.compile(r"\bcycle time\b", re.IGNORECASE),
             re.compile(r"\btime to merge\b", re.IGNORECASE),
             re.compile(r"\bmerge time\b", re.IGNORECASE),
+            re.compile(r"\bmerge speed\b", re.IGNORECASE),
+            re.compile(r"thời gian merge", re.IGNORECASE),
         ),
     ),
     QATool(
@@ -78,6 +88,7 @@ QA_TOOLS = (
             re.compile(r"\bprs? merged\b", re.IGNORECASE),
             re.compile(r"\bmerged\b.{0,30}\b(?:pull requests?|prs?)\b", re.IGNORECASE),
             re.compile(r"\b(?:pull requests?|prs?)\b.{0,30}\bmerged\b", re.IGNORECASE),
+            re.compile(r"tiến độ", re.IGNORECASE),
         ),
     ),
     QATool(
@@ -87,6 +98,8 @@ QA_TOOLS = (
         patterns=(
             re.compile(r"\bstale\b.{0,40}\b(?:pull requests?|prs?)\b", re.IGNORECASE),
             re.compile(r"\b(?:pull requests?|prs?)\b.{0,40}\bstale\b", re.IGNORECASE),
+            re.compile(r"\bold\b.{0,20}\b(?:pull requests?|prs?)\b", re.IGNORECASE),
+            re.compile(r"pr\s+cũ", re.IGNORECASE),
         ),
     ),
     QATool(
@@ -96,6 +109,8 @@ QA_TOOLS = (
         patterns=(
             re.compile(r"\bstale\b.{0,40}\bissues?\b", re.IGNORECASE),
             re.compile(r"\bissues?\b.{0,40}\bstale\b", re.IGNORECASE),
+            re.compile(r"\bold issues?\b", re.IGNORECASE),
+            re.compile(r"issue\s+cũ", re.IGNORECASE),
         ),
     ),
     QATool(
