@@ -1107,4 +1107,109 @@ describe("pulse survey page", () => {
       ),
     ).toBeVisible();
   });
+
+  function stubSubmit(
+    status: number,
+    aggregate: () => { status?: number; body: unknown } = () => ({
+      body: makeAggregate(),
+    }),
+  ) {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/me/consents": () => ({ body: consentsBody() }),
+      "GET /api/v1/tenants/acme/pulse/perception-gap": () => ({
+        body: INSUFFICIENT_GAP,
+      }),
+      "GET /api/v1/tenants/acme/pulse/aggregate": aggregate,
+      "POST /api/v1/tenants/acme/pulse/responses": () => ({
+        status,
+        body:
+          status === 201
+            ? { id: "r1", week_start: "2026-12-21", submitted: true }
+            : { detail: "synthetic-internal-detail" },
+      }),
+    });
+  }
+
+  async function submitRatings(user: ReturnType<typeof userEvent.setup>) {
+    await screen.findByRole("button", { name: "Submit weekly pulse" });
+    await selectRating(user, "Overall satisfaction", 4);
+    await selectRating(user, "Learning & growth", 4);
+    await selectRating(user, "Support & collaboration", 4);
+    await user.click(
+      screen.getByRole("button", { name: "Submit weekly pulse" }),
+    );
+  }
+
+  it.each([
+    [201, "status", /has been recorded/i],
+    [409, "status", /already submitted/i],
+    [500, "alert", /Could not submit/i],
+  ] as const)(
+    "moves focus to the result of a %i submission",
+    async (status, role, message) => {
+      stubSubmit(status);
+      const user = userEvent.setup();
+      render(<PulsePage />);
+      await submitRatings(user);
+      const result = (await screen.findByText(message)).closest(
+        `[role="${role}"]`,
+      );
+      await waitFor(() => expect(result).toHaveFocus());
+      // The aggregate reload that follows a submit must leave focus there.
+      await screen.findByText("3 respondents");
+      expect(result).toHaveFocus();
+    },
+  );
+
+  it("keeps focus in Team results after Retry and Refresh results", async () => {
+    let calls = 0;
+    stubSubmit(201, () => {
+      calls += 1;
+      return calls === 1
+        ? { status: 500, body: {} }
+        : { body: makeAggregate() };
+    });
+    const user = userEvent.setup();
+    render(<PulsePage />);
+
+    await user.click(await screen.findByRole("button", { name: "Retry" }));
+    await screen.findByText("3 respondents");
+    const heading = () => screen.getByRole("heading", { name: "Team results" });
+    expect(heading()).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "Refresh results" }));
+    await screen.findByText("3 respondents");
+    expect(heading()).toHaveFocus();
+  });
+
+  it("does not take focus from the success message when a pending retry ends", async () => {
+    const pending = deferredResponse<PulseAggregatePayload>();
+    let calls = 0;
+    stubSubmit(201);
+    const stubbed = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/pulse/aggregate")) {
+        calls += 1;
+        if (calls === 1) {
+          return Promise.resolve(new Response("{}", { status: 500 }));
+        }
+        return pending.promise.then((response) => response.clone());
+      }
+      return stubbed(input, init);
+    });
+    const user = userEvent.setup();
+    render(<PulsePage />);
+
+    await user.click(await screen.findByRole("button", { name: "Retry" }));
+    await submitRatings(user);
+    const result = (await screen.findByText(/has been recorded/i)).closest(
+      '[role="status"]',
+    );
+    await waitFor(() => expect(result).toHaveFocus());
+
+    await act(async () => pending.resolveJson(makeAggregate()));
+    await screen.findByText("3 respondents");
+    expect(result).toHaveFocus();
+  });
 });

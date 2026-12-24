@@ -73,6 +73,8 @@ export function PulseSurveyForm({
   const busyRef = useRef(false);
   const mountedRef = useRef(true);
   const formRef = useRef<HTMLFormElement | null>(null);
+  const resultRef = useRef<HTMLDivElement | null>(null);
+  const pendingResultFocusRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -80,6 +82,13 @@ export function PulseSurveyForm({
       mountedRef.current = false;
     };
   }, []);
+
+  // Focusing the result also scrolls it into view on small screens.
+  useEffect(() => {
+    if (!pendingResultFocusRef.current || (!notice && !error)) return;
+    pendingResultFocusRef.current = false;
+    resultRef.current?.focus();
+  }, [error, notice]);
 
   const formLocked = !canSubmit || submittedWeek !== null || alreadySubmitted;
 
@@ -120,6 +129,7 @@ export function PulseSurveyForm({
       support: answers.support as number,
     };
 
+    pendingResultFocusRef.current = true;
     busyRef.current = true;
     setBusy(true);
 
@@ -267,6 +277,8 @@ export function PulseSurveyForm({
 
         {notice && (
           <div
+            ref={resultRef}
+            tabIndex={-1}
             role="status"
             aria-live="polite"
             className={
@@ -281,6 +293,8 @@ export function PulseSurveyForm({
 
         {error && (
           <div
+            ref={resultRef}
+            tabIndex={-1}
             role="alert"
             className="rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-900"
           >
