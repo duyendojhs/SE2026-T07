@@ -1,5 +1,8 @@
+import type { Metadata } from "next";
 import { DashboardView } from "@/features/dashboard/DashboardView";
 import { PageHeader } from "@/shared/components/layout/PageHeader";
+
+export const metadata: Metadata = { title: "Overview" };
 
 export default function HomePage(): React.JSX.Element {
   return (

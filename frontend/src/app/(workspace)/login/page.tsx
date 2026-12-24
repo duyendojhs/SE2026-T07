@@ -1,6 +1,9 @@
+import type { Metadata } from "next";
 import { apiOrigin } from "@/shared/api/http";
 import { PageHeader } from "@/shared/components/layout/PageHeader";
 import { Panel } from "@/shared/components/ui/Panel";
+
+export const metadata: Metadata = { title: "Sign in" };
 
 export default function LoginPage(): React.JSX.Element {
   return (
