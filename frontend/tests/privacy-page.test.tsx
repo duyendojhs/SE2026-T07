@@ -174,6 +174,33 @@ describe("privacy page", () => {
     ]);
   });
 
+  it("links a contents list to stable heading ids without changing the headings", () => {
+    render(<PrivacyPage />);
+
+    const contents = screen.getByRole("navigation", { name: "Contents" });
+    const links = within(contents).getAllByRole("link");
+    expect(links).toHaveLength(9);
+    for (const link of links) {
+      const id = link.getAttribute("href")!.slice(1);
+      const heading = document.getElementById(id);
+      expect(heading?.tagName).toBe("H2");
+      expect(heading).toHaveTextContent(link.textContent!);
+      expect(heading).toHaveAttribute("tabindex", "-1");
+    }
+    expect(links[2]).toHaveAttribute(
+      "href",
+      "#3-consent-scopes-opt-in-only-adr-013",
+    );
+    expect(within(contents).queryByRole("heading")).toBeNull();
+  });
+
+  it("keeps heading ids unique when two headings share a title", () => {
+    render(<PrivacyDocument markdown={"## Same\n\n## Same"} />);
+
+    const ids = screen.getAllByRole("heading").map((heading) => heading.id);
+    expect(ids).toEqual(["same", "same-2"]);
+  });
+
   it("keeps multiline list items merged inside one semantic list", () => {
     render(<PrivacyPage />);
 

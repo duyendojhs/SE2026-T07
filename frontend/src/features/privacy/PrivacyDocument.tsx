@@ -105,6 +105,11 @@ function parseTableRow(line: string): string[] {
   return trimmed.split("|").map((cell) => cell.trim());
 }
 
+/** Heading or link text without Markdown delimiters. */
+function plainText(text: string): string {
+  return text.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/`|\*\*/g, "");
+}
+
 /** Minimal safe Markdown renderer for the committed privacy statement. */
 export function PrivacyDocument({
   markdown,
@@ -116,6 +121,9 @@ export function PrivacyDocument({
   let bullets: string[] = [];
   let paragraph: string[] = [];
   let lastHeading = "Privacy table";
+  const idCounts = new Map<string, number>();
+  const sections: { id: string; title: string }[] = [];
+  let contentsIndex = -1;
 
   const flushBullets = (): void => {
     if (bullets.length === 0) return;
@@ -156,16 +164,37 @@ export function PrivacyDocument({
       flushParagraph();
       const level = heading[1].length;
       const headingText = heading[2].trim();
-      lastHeading = headingText.replace(/`([^`]+)`/g, "$1");
+      lastHeading = plainText(headingText);
+      const slug = lastHeading
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "");
+      const seen = (idCounts.get(slug) ?? 0) + 1;
+      idCounts.set(slug, seen);
+      const id = seen > 1 ? `${slug}-${seen}` : slug;
+      if (level === 2) {
+        if (contentsIndex < 0) contentsIndex = blocks.length;
+        sections.push({ id, title: lastHeading });
+      }
       if (level <= 2) {
         blocks.push(
-          <h2 key={`h-${blocks.length}`} className="mt-6 text-xl font-semibold">
+          <h2
+            key={`h-${blocks.length}`}
+            id={id}
+            tabIndex={-1}
+            className="mt-6 scroll-mt-4 text-xl font-semibold"
+          >
             {renderInline(headingText)}
           </h2>,
         );
       } else {
         blocks.push(
-          <h3 key={`h-${blocks.length}`} className="mt-4 text-lg font-semibold">
+          <h3
+            key={`h-${blocks.length}`}
+            id={id}
+            tabIndex={-1}
+            className="mt-4 scroll-mt-4 text-lg font-semibold"
+          >
             {renderInline(headingText)}
           </h3>,
         );
@@ -262,6 +291,28 @@ export function PrivacyDocument({
   }
   flushBullets();
   flushParagraph();
+
+  if (sections.length > 1) {
+    blocks.splice(
+      contentsIndex,
+      0,
+      <nav key="contents" aria-label="Contents">
+        <p className="font-semibold">Contents</p>
+        <ul className="mt-1">
+          {sections.map((section) => (
+            <li key={section.id}>
+              <a
+                href={`#${section.id}`}
+                className="inline-block py-1 text-[var(--primary)] underline underline-offset-2"
+              >
+                {section.title}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </nav>,
+    );
+  }
 
   return <div className="min-w-0 space-y-3 text-sm sm:text-base">{blocks}</div>;
 }
