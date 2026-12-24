@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import TransparencyPage from "@/app/(workspace)/transparency/page";
@@ -278,6 +278,51 @@ describe("transparency page", () => {
         ).toHaveFocus(),
       );
       expect(screen.queryByRole("alert")).toBeNull();
+    },
+  );
+
+  it.each([
+    ["succeeds", 200],
+    ["fails", 500],
+  ])(
+    "leaves focus where the user moved it when a retry %s",
+    async (_name, status) => {
+      stubApi({
+        "GET /api/v1/me": () => ({ body: ME_READY }),
+        "GET /api/v1/tenants/acme/audit": () => ({ body: [] }),
+      });
+      const stubbed = globalThis.fetch;
+      let attempts = 0;
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      vi.stubGlobal("fetch", async (input: RequestInfo, init?: RequestInit) => {
+        if (!String(input).endsWith("/audit/verify")) {
+          return stubbed(input, init);
+        }
+        attempts += 1;
+        if (attempts === 2) await gate;
+        const ok = attempts === 2 && status === 200;
+        return new Response(
+          JSON.stringify(
+            ok ? { valid: true, checked_entries: 1 } : { detail: "outage" },
+          ),
+          {
+            status: ok ? 200 : 500,
+            headers: { "content-type": "application/json" },
+          },
+        );
+      });
+      const user = userEvent.setup();
+      render(<TransparencyPage />);
+
+      const alert = await screen.findByRole("alert");
+      await user.click(within(alert).getByRole("button", { name: "Retry" }));
+      const link = screen.getByRole("link", { name: "privacy statement" });
+      link.focus();
+      await act(async () => release());
+
+      await screen.findByText(status === 200 ? "Chain valid" : "outage");
+      expect(link).toHaveFocus();
     },
   );
 

@@ -106,6 +106,8 @@ function useRetryFocus(state: {
   useEffect(() => {
     if (!pendingRef.current || loading) return;
     pendingRef.current = false;
+    // Only when focus was lost with the button: never pull the user back.
+    if (document.activeElement !== document.body) return;
     if (error) {
       buttonRef.current?.focus();
     } else {
