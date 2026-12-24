@@ -695,3 +695,54 @@ describe("progress page", () => {
     ).toBeVisible();
   });
 });
+
+describe("progress forecasts without a finish estimate", () => {
+  const forecast = (
+    status: string,
+    estimate: number | null,
+    extra: Record<string, unknown> = {},
+  ) => ({
+    milestone: "Sprint 9",
+    status,
+    remaining: 4,
+    weeks_of_data: 8,
+    p50_weeks: estimate,
+    p80_weeks: estimate,
+    prob_finish_by_deadline: null,
+    median_weekly_closes: 0,
+    ...extra,
+  });
+
+  async function card(item: Record<string, unknown>) {
+    renderProgress({
+      ...backendPopulatedPayload,
+      milestone_forecasts: [item],
+    });
+    return (await screen.findByText("Sprint 9")).closest("li")!;
+  }
+
+  it("says why an ok forecast has no estimate, without a success badge", async () => {
+    const item = await card(forecast("ok", null));
+
+    expect(item).toHaveTextContent(
+      "Too few issues of this milestone were closed in the last 8 weeks to estimate a finish.",
+    );
+    expect(within(item).getByText("no estimate")).not.toHaveClass(
+      "bg-emerald-100",
+    );
+    expect(within(item).queryByText("ok")).not.toBeInTheDocument();
+  });
+
+  it("shows a completed milestone as completed only", async () => {
+    const item = await card(
+      forecast("complete", 0, {
+        remaining: 0,
+        weeks_of_data: 2,
+        prob_finish_by_deadline: 1,
+      }),
+    );
+
+    expect(item).toHaveTextContent("All issues in this milestone are closed.");
+    expect(item).not.toHaveTextContent(/weeks|probability|%|Weak signal/);
+  });
+});

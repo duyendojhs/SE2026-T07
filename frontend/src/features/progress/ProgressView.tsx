@@ -63,16 +63,20 @@ function ForecastCard({
 }): React.JSX.Element {
   const isWeak =
     forecast.status === "weak_signal" || forecast.weeks_of_data < 6;
-  const statusLabel = forecast.status.replace(/_/g, " ");
+  const hasRange = forecast.p50_weeks !== null && forecast.p80_weeks !== null;
+  // "ok" without a range: no simulated run finished the remaining issues.
+  const noEstimate = forecast.status === "ok" && !hasRange;
+  const statusLabel = noEstimate
+    ? "no estimate"
+    : forecast.status.replace(/_/g, " ");
   const badgeClass =
-    forecast.status === "ok"
+    forecast.status === "ok" && hasRange
       ? "bg-emerald-100 text-emerald-900"
       : forecast.status === "complete"
         ? "bg-sky-100 text-sky-900"
         : forecast.status === "weak_signal"
           ? "bg-amber-100 text-amber-900"
           : "bg-slate-200 text-slate-900";
-  const hasRange = forecast.p50_weeks !== null && forecast.p80_weeks !== null;
 
   return (
     <li className="surface shell-border rounded-lg border p-4">
@@ -84,37 +88,51 @@ function ForecastCard({
           {statusLabel}
         </span>
       </div>
-      <p className="muted mt-2 text-sm">
-        Remaining issues: <strong>{forecast.remaining}</strong>
-      </p>
-      {hasRange ? (
-        <p className="mt-1 text-sm">
-          Estimated finish:{" "}
-          <strong>
-            {forecast.p50_weeks}–{forecast.p80_weeks} weeks
-          </strong>{" "}
-          <span className="muted">(P50–P80)</span>
+      {forecast.status === "complete" ? (
+        <p className="muted mt-2 text-sm">
+          All issues in this milestone are closed.
         </p>
-      ) : null}
-      {forecast.prob_finish_by_deadline !== null ? (
-        <p className="mt-1 text-sm">
-          Finish-by-deadline probability:{" "}
-          <strong>
-            {(forecast.prob_finish_by_deadline * 100).toFixed(0)}%
-          </strong>
-        </p>
-      ) : null}
-      <p className="muted mt-1 text-xs">
-        Data window: {forecast.weeks_of_data}{" "}
-        {forecast.weeks_of_data === 1 ? "week" : "weeks"}
-      </p>
-      {isWeak ? (
-        <p className="mt-2 text-xs text-amber-900">
-          Weak signal: fewer than 6 weeks of historical data (
-          {forecast.weeks_of_data}/6 weeks). Treat this forecast as directional
-          only.
-        </p>
-      ) : null}
+      ) : (
+        <>
+          <p className="muted mt-2 text-sm">
+            Remaining issues: <strong>{forecast.remaining}</strong>
+          </p>
+          {hasRange ? (
+            <p className="mt-1 text-sm">
+              Estimated finish:{" "}
+              <strong>
+                {forecast.p50_weeks}–{forecast.p80_weeks} weeks
+              </strong>{" "}
+              <span className="muted">(P50–P80)</span>
+            </p>
+          ) : null}
+          {noEstimate ? (
+            <p className="mt-1 text-sm">
+              Too few issues of this milestone were closed in the last{" "}
+              {forecast.weeks_of_data} weeks to estimate a finish.
+            </p>
+          ) : null}
+          {forecast.prob_finish_by_deadline !== null ? (
+            <p className="mt-1 text-sm">
+              Finish-by-deadline probability:{" "}
+              <strong>
+                {(forecast.prob_finish_by_deadline * 100).toFixed(0)}%
+              </strong>
+            </p>
+          ) : null}
+          <p className="muted mt-1 text-xs">
+            Data window: {forecast.weeks_of_data}{" "}
+            {forecast.weeks_of_data === 1 ? "week" : "weeks"}
+          </p>
+          {isWeak ? (
+            <p className="mt-2 text-xs text-amber-900">
+              Weak signal: fewer than 6 weeks of historical data (
+              {forecast.weeks_of_data}/6 weeks). Treat this forecast as
+              directional only.
+            </p>
+          ) : null}
+        </>
+      )}
     </li>
   );
 }
