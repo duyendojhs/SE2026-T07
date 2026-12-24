@@ -1,0 +1,608 @@
+"use client";
+
+import { useState, type FormEvent } from "react";
+import { apiGet, apiPost, ApiError } from "@/shared/api/http";
+import { useApi } from "@/shared/api/useApi";
+import type {
+  AgreementItem,
+  AgreementMetricOption,
+  InterventionEffectPayload,
+  InterventionItem,
+} from "@/shared/api/types";
+import { RequireTenant } from "@/shared/components/layout/RequireTenant";
+import { Panel } from "@/shared/components/ui/Panel";
+
+const COMPARATORS = ["<=", ">=", "<", ">", "=="] as const;
+const CUSTOM_METRIC_VALUE = "__custom__";
+
+function todayIsoDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function formatHours(value: number | null | undefined): string {
+  if (value === null || value === undefined) return "n/a";
+  return `${value.toFixed(1)} h`;
+}
+
+function errorMessage(reason: unknown): string {
+  return reason instanceof ApiError
+    ? reason.message
+    : "Request failed unexpectedly.";
+}
+
+function EnforcedBadge({
+  enforcedBy,
+}: {
+  enforcedBy: string | null;
+}): React.JSX.Element {
+  if (enforcedBy) {
+    return (
+      <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-900">
+        Auto-enforced by {enforcedBy}
+      </span>
+    );
+  }
+  return (
+    <span className="rounded bg-slate-200 px-2 py-0.5 text-xs font-semibold text-slate-800">
+      Recorded only
+    </span>
+  );
+}
+
+function EffectSummary({
+  effect,
+}: {
+  effect: InterventionEffectPayload;
+}): React.JSX.Element {
+  if (effect.status === "not_scheduled") {
+    return (
+      <p className="muted mt-2 text-sm" data-testid="effect-result">
+        Not scheduled: add a planned date to compare the {effect.window_days}
+        -day before/after cycle-time windows.
+      </p>
+    );
+  }
+  if (effect.status === "insufficient_data") {
+    return (
+      <p className="mt-2 text-sm text-amber-900" data-testid="effect-result">
+        Insufficient data ({effect.window_days}-day window, min n={effect.min_n}
+        ): baseline n={effect.baseline?.n ?? 0}, post n={effect.post?.n ?? 0}.
+      </p>
+    );
+  }
+  const delta = effect.delta_median_hours ?? 0;
+  const signedDelta = `${delta > 0 ? "+" : ""}${delta.toFixed(1)} h`;
+  return (
+    <div
+      className="mt-2 rounded bg-slate-50 px-3 py-2 text-sm"
+      data-testid="effect-result"
+    >
+      <p className="font-medium">
+        {effect.window_days}-day median cycle time: baseline{" "}
+        {formatHours(effect.baseline?.median_cycle_hours)} (n=
+        {effect.baseline?.n ?? 0}) → post{" "}
+        {formatHours(effect.post?.median_cycle_hours)} (n={effect.post?.n ?? 0})
+      </p>
+      <p className="muted mt-1">
+        Delta:{" "}
+        <span className="font-semibold text-slate-900">{signedDelta}</span>
+      </p>
+    </div>
+  );
+}
+
+function AgreementRow({
+  agreement,
+  historical,
+}: {
+  agreement: AgreementItem;
+  historical: boolean;
+}): React.JSX.Element {
+  return (
+    <li className="rounded border border-[var(--border)] p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="font-semibold break-words">{agreement.name}</p>
+          <p className="muted mt-1 text-sm">
+            <code className="text-xs">{agreement.metric_key}</code>{" "}
+            {agreement.comparator} {agreement.target}
+          </p>
+          <p className="muted mt-1 text-xs">
+            Active: {agreement.active_from} – {agreement.active_to ?? "present"}
+            {historical ? " (historical)" : ""}
+          </p>
+        </div>
+        <EnforcedBadge enforcedBy={agreement.enforced_by} />
+      </div>
+    </li>
+  );
+}
+
+function AgreementsSection({
+  slug,
+  role,
+}: {
+  slug: string;
+  role: string | null;
+}): React.JSX.Element {
+  const isOwner = role === "owner";
+  const agreementsApi = useApi<AgreementItem[]>(
+    `/api/v1/tenants/${slug}/agreements`,
+  );
+  const metricsApi = useApi<AgreementMetricOption[]>(
+    `/api/v1/tenants/${slug}/agreements/metrics`,
+  );
+
+  const [name, setName] = useState("");
+  const [selectedMetric, setSelectedMetric] = useState("");
+  const [customMetricKey, setCustomMetricKey] = useState("");
+  const [comparator, setComparator] = useState<string>("<=");
+  const [target, setTarget] = useState("48");
+  const [activeFrom, setActiveFrom] = useState(todayIsoDate);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const catalog = metricsApi.data ?? [];
+  const effectiveSelection =
+    selectedMetric ||
+    (catalog.length > 0 ? catalog[0].metric_key : CUSTOM_METRIC_VALUE);
+  const selectedOption = catalog.find(
+    (item) => item.metric_key === effectiveSelection,
+  );
+  const isCustom = effectiveSelection === CUSTOM_METRIC_VALUE;
+
+  function handleMetricChange(nextKey: string): void {
+    setSelectedMetric(nextKey);
+    const option = catalog.find((item) => item.metric_key === nextKey);
+    if (option) {
+      setComparator(option.default_comparator);
+      setTarget(String(option.default_target));
+    }
+  }
+
+  async function handleSubmit(event: FormEvent): Promise<void> {
+    event.preventDefault();
+    const metricKey = isCustom ? customMetricKey.trim() : effectiveSelection;
+    const parsedTarget = Number(target);
+    if (!name.trim() || !metricKey || Number.isNaN(parsedTarget)) {
+      setSubmitError("Enter a name, metric key, and numeric target.");
+      return;
+    }
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      await apiPost<AgreementItem>(`/api/v1/tenants/${slug}/agreements`, {
+        name: name.trim(),
+        metric_key: metricKey,
+        comparator,
+        target: parsedTarget,
+        active_from: activeFrom,
+      });
+      setName("");
+      if (isCustom) setCustomMetricKey("");
+      agreementsApi.reload();
+    } catch (reason: unknown) {
+      setSubmitError(errorMessage(reason));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  const agreements = agreementsApi.data ?? [];
+  const activeAgreements = agreements.filter((a) => a.active_to === null);
+  const historicalAgreements = agreements.filter((a) => a.active_to !== null);
+
+  return (
+    <Panel>
+      <h2 className="text-xl font-semibold">Working agreements</h2>
+      <p className="muted mt-1 text-sm">
+        Team-level metric targets, versioned by active date window.
+      </p>
+
+      {isOwner ? (
+        <form
+          onSubmit={handleSubmit}
+          className="mt-4 space-y-3 rounded border border-[var(--border)] bg-slate-50 p-4"
+          aria-label="Create working agreement"
+        >
+          <div className="grid gap-3 md:grid-cols-2">
+            <label className="block text-sm">
+              <span className="font-medium">Agreement name</span>
+              <input
+                type="text"
+                required
+                maxLength={200}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Review PRs within 48 hours"
+                className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="block text-sm">
+              <span className="font-medium">Metric</span>
+              <select
+                value={effectiveSelection}
+                onChange={(e) => handleMetricChange(e.target.value)}
+                className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
+              >
+                {catalog.map((item) => (
+                  <option key={item.metric_key} value={item.metric_key}>
+                    {item.label} ({item.unit})
+                  </option>
+                ))}
+                <option value={CUSTOM_METRIC_VALUE}>
+                  Custom metric key (recorded only)
+                </option>
+              </select>
+            </label>
+          </div>
+
+          {isCustom ? (
+            <label className="block text-sm">
+              <span className="font-medium">Custom metric key</span>
+              <input
+                type="text"
+                required
+                maxLength={100}
+                value={customMetricKey}
+                onChange={(e) => setCustomMetricKey(e.target.value)}
+                placeholder="e.g. docs_freshness_days"
+                className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
+              />
+              <span className="muted mt-1 block text-xs">
+                Recorded only, not auto-evaluated.
+              </span>
+            </label>
+          ) : selectedOption ? (
+            <p className="muted text-xs">
+              Unit: {selectedOption.unit} ·{" "}
+              {selectedOption.enforced_by
+                ? `Auto-enforced by ${selectedOption.enforced_by}`
+                : "Recorded only, not auto-evaluated."}
+            </p>
+          ) : null}
+
+          <div className="grid gap-3 md:grid-cols-3">
+            <label className="block text-sm">
+              <span className="font-medium">Comparator</span>
+              <select
+                value={comparator}
+                onChange={(e) => setComparator(e.target.value)}
+                className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
+              >
+                {COMPARATORS.map((op) => (
+                  <option key={op} value={op}>
+                    {op}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-sm">
+              <span className="font-medium">Target</span>
+              <input
+                type="number"
+                step="any"
+                required
+                value={target}
+                onChange={(e) => setTarget(e.target.value)}
+                className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="block text-sm">
+              <span className="font-medium">Active from</span>
+              <input
+                type="date"
+                required
+                value={activeFrom}
+                onChange={(e) => setActiveFrom(e.target.value)}
+                className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
+              />
+            </label>
+          </div>
+
+          {submitError ? (
+            <p role="alert" className="text-sm text-red-700">
+              {submitError}
+            </p>
+          ) : null}
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="rounded bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+          >
+            {submitting ? "Saving…" : "Create agreement"}
+          </button>
+        </form>
+      ) : (
+        <p className="muted mt-3 text-sm">
+          Read-only view: only workspace owners can create or update working
+          agreements.
+        </p>
+      )}
+
+      {agreementsApi.loading ? (
+        <p role="status" className="muted mt-4 text-sm">
+          Loading agreements…
+        </p>
+      ) : agreementsApi.error ? (
+        <p role="alert" className="mt-4 text-sm text-red-700">
+          {agreementsApi.error}
+        </p>
+      ) : agreements.length === 0 ? (
+        <p className="muted mt-4 text-sm">
+          No working agreements recorded yet.
+        </p>
+      ) : (
+        <div className="mt-5 space-y-5">
+          <div>
+            <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-600">
+              Active
+            </h3>
+            {activeAgreements.length === 0 ? (
+              <p className="muted mt-2 text-sm">No active agreements.</p>
+            ) : (
+              <ul className="mt-2 space-y-2" data-testid="active-agreements">
+                {activeAgreements.map((agreement) => (
+                  <AgreementRow
+                    key={agreement.id}
+                    agreement={agreement}
+                    historical={false}
+                  />
+                ))}
+              </ul>
+            )}
+          </div>
+          {historicalAgreements.length > 0 ? (
+            <div>
+              <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-600">
+                Historical
+              </h3>
+              <ul
+                className="mt-2 space-y-2"
+                data-testid="historical-agreements"
+              >
+                {historicalAgreements.map((agreement) => (
+                  <AgreementRow
+                    key={agreement.id}
+                    agreement={agreement}
+                    historical={true}
+                  />
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </div>
+      )}
+    </Panel>
+  );
+}
+
+function InterventionsSection({
+  slug,
+  role,
+}: {
+  slug: string;
+  role: string | null;
+}): React.JSX.Element {
+  const canCreate = role === "owner" || role === "member";
+  const interventionsApi = useApi<InterventionItem[]>(
+    `/api/v1/tenants/${slug}/interventions`,
+  );
+
+  const [action, setAction] = useState("");
+  const [findingId, setFindingId] = useState("");
+  const [expectedEffect, setExpectedEffect] = useState("");
+  const [plannedAt, setPlannedAt] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const [effects, setEffects] = useState<
+    Record<string, InterventionEffectPayload>
+  >({});
+  const [effectLoading, setEffectLoading] = useState<Record<string, boolean>>(
+    {},
+  );
+  const [effectErrors, setEffectErrors] = useState<Record<string, string>>({});
+
+  async function handleSubmit(event: FormEvent): Promise<void> {
+    event.preventDefault();
+    if (!action.trim()) {
+      setSubmitError("Describe the team intervention action.");
+      return;
+    }
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      await apiPost<InterventionItem>(`/api/v1/tenants/${slug}/interventions`, {
+        action: action.trim(),
+        finding_id: findingId.trim() || null,
+        expected_effect: expectedEffect.trim() || null,
+        planned_at: plannedAt ? new Date(plannedAt).toISOString() : null,
+      });
+      setAction("");
+      setFindingId("");
+      setExpectedEffect("");
+      setPlannedAt("");
+      interventionsApi.reload();
+    } catch (reason: unknown) {
+      setSubmitError(errorMessage(reason));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function checkEffect(id: string): Promise<void> {
+    setEffectLoading((prev) => ({ ...prev, [id]: true }));
+    setEffectErrors((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    try {
+      const payload = await apiGet<InterventionEffectPayload>(
+        `/api/v1/tenants/${slug}/interventions/${id}/effect`,
+      );
+      setEffects((prev) => ({ ...prev, [id]: payload }));
+    } catch (reason: unknown) {
+      setEffectErrors((prev) => ({ ...prev, [id]: errorMessage(reason) }));
+    } finally {
+      setEffectLoading((prev) => ({ ...prev, [id]: false }));
+    }
+  }
+
+  const interventions = interventionsApi.data ?? [];
+
+  return (
+    <Panel>
+      <h2 className="text-xl font-semibold">Intervention ledger</h2>
+      <p className="muted mt-1 text-sm">
+        Record team experiments and check 21-day before/after median cycle time.
+      </p>
+
+      {canCreate ? (
+        <form
+          onSubmit={handleSubmit}
+          className="mt-4 space-y-3 rounded border border-[var(--border)] bg-slate-50 p-4"
+          aria-label="Record intervention"
+        >
+          <label className="block text-sm">
+            <span className="font-medium">Action</span>
+            <input
+              type="text"
+              required
+              maxLength={500}
+              value={action}
+              onChange={(e) => setAction(e.target.value)}
+              placeholder="e.g. Rotate daily PR review duty across reviewers"
+              className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
+            />
+          </label>
+          <div className="grid gap-3 md:grid-cols-3">
+            <label className="block text-sm">
+              <span className="font-medium">Linked finding ID (optional)</span>
+              <input
+                type="text"
+                value={findingId}
+                onChange={(e) => setFindingId(e.target.value)}
+                placeholder="UUID"
+                className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="block text-sm">
+              <span className="font-medium">Planned at (optional)</span>
+              <input
+                type="datetime-local"
+                value={plannedAt}
+                onChange={(e) => setPlannedAt(e.target.value)}
+                className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="block text-sm">
+              <span className="font-medium">Expected effect (optional)</span>
+              <input
+                type="text"
+                maxLength={500}
+                value={expectedEffect}
+                onChange={(e) => setExpectedEffect(e.target.value)}
+                placeholder="e.g. Lower median cycle time by 20%"
+                className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
+              />
+            </label>
+          </div>
+          {submitError ? (
+            <p role="alert" className="text-sm text-red-700">
+              {submitError}
+            </p>
+          ) : null}
+          <button
+            type="submit"
+            disabled={submitting}
+            className="rounded bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+          >
+            {submitting ? "Saving…" : "Record intervention"}
+          </button>
+        </form>
+      ) : (
+        <p className="muted mt-3 text-sm">
+          Read-only view: only workspace owners and members can record
+          interventions.
+        </p>
+      )}
+
+      {interventionsApi.loading ? (
+        <p role="status" className="muted mt-4 text-sm">
+          Loading interventions…
+        </p>
+      ) : interventionsApi.error ? (
+        <p role="alert" className="mt-4 text-sm text-red-700">
+          {interventionsApi.error}
+        </p>
+      ) : interventions.length === 0 ? (
+        <p className="muted mt-4 text-sm">No interventions recorded yet.</p>
+      ) : (
+        <ul className="mt-5 space-y-3" data-testid="interventions-list">
+          {interventions.map((item) => {
+            const effect = effects[item.id];
+            const isLoading = effectLoading[item.id] ?? false;
+            const effectError = effectErrors[item.id];
+            return (
+              <li
+                key={item.id}
+                className="rounded border border-[var(--border)] p-4"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-semibold break-words">{item.action}</p>
+                    {item.expected_effect ? (
+                      <p className="muted mt-1 text-sm">
+                        Expected: {item.expected_effect}
+                      </p>
+                    ) : null}
+                    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                      {item.finding_id ? (
+                        <span className="rounded bg-blue-100 px-2 py-0.5 font-medium text-blue-900">
+                          Finding: {item.finding_id}
+                        </span>
+                      ) : null}
+                      <span className="muted">
+                        Planned: {item.planned_at ?? "Not scheduled"}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => checkEffect(item.id)}
+                    disabled={isLoading}
+                    className="rounded border border-[#7c8aa0] px-3 py-1.5 text-sm font-medium disabled:opacity-60"
+                  >
+                    {isLoading ? "Checking…" : "Check 21-day effect"}
+                  </button>
+                </div>
+                {effectError ? (
+                  <p role="alert" className="mt-2 text-sm text-red-700">
+                    {effectError}
+                  </p>
+                ) : null}
+                {effect ? <EffectSummary effect={effect} /> : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
+export function CoachingView(): React.JSX.Element {
+  return (
+    <RequireTenant>
+      {({ slug, me }) => (
+        <div className="space-y-6">
+          <AgreementsSection slug={slug} role={me.role} />
+          <InterventionsSection slug={slug} role={me.role} />
+        </div>
+      )}
+    </RequireTenant>
+  );
+}
