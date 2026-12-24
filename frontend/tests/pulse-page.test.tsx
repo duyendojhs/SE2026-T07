@@ -481,7 +481,10 @@ describe("pulse survey page", () => {
     );
 
     mode = "401";
-    await user.click(submitBtn);
+    // The consent recheck after a 403 remounts the form.
+    await user.click(
+      screen.getByRole("button", { name: "Submit weekly pulse" }),
+    );
     expect(await screen.findByRole("alert")).toHaveTextContent(
       /session has expired/i,
     );
@@ -490,7 +493,9 @@ describe("pulse survey page", () => {
     ).toBeInTheDocument();
 
     mode = "201";
-    await user.click(submitBtn);
+    await user.click(
+      screen.getByRole("button", { name: "Submit weekly pulse" }),
+    );
     expect(await screen.findByText(/has been recorded/i)).toBeInTheDocument();
   });
 
@@ -1140,6 +1145,49 @@ describe("pulse survey page", () => {
       screen.getByRole("button", { name: "Submit weekly pulse" }),
     );
   }
+
+  it.each([
+    [false, /Pulse consent required/i],
+    [true, /do not have permission/i],
+  ])(
+    "rechecks consent after a refused submission (still granted: %s)",
+    async (stillGranted, message) => {
+      let consentCalls = 0;
+      stubApi({
+        "GET /api/v1/me": () => ({ body: ME_READY }),
+        "GET /api/v1/tenants/acme/me/consents": () => {
+          consentCalls += 1;
+          return { body: consentsBody(consentCalls === 1 || stillGranted) };
+        },
+        "GET /api/v1/tenants/acme/pulse/perception-gap": () => ({
+          body: INSUFFICIENT_GAP,
+        }),
+        "GET /api/v1/tenants/acme/pulse/aggregate": () => ({
+          body: makeAggregate(),
+        }),
+        "POST /api/v1/tenants/acme/pulse/responses": () => ({
+          status: 403,
+          body: { detail: "synthetic-internal-detail" },
+        }),
+      });
+      const user = userEvent.setup();
+      render(<PulsePage />);
+      await submitRatings(user);
+
+      const result = (await screen.findByText(message)).closest("[tabindex]");
+      await waitFor(() => expect(result).toHaveFocus());
+      expect(consentCalls).toBe(2);
+      expect(document.body.textContent).not.toContain("synthetic-internal");
+      if (stillGranted) {
+        expect(
+          screen.getByRole("radio", { name: /^Overall satisfaction: 4 —/ }),
+        ).toBeChecked();
+      } else {
+        expect(screen.queryByText(/do not have permission/i)).toBeNull();
+        expect(screen.queryAllByRole("radio")).toHaveLength(0);
+      }
+    },
+  );
 
   it.each([
     [201, "status", /has been recorded/i],
