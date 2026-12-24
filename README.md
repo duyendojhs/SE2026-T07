@@ -77,28 +77,22 @@ layout boundary, not access control. Source and module rules are documented in
 browser responsive layout and native modal focus require separate real-browser
 checks.
 
-The Chromium UI suite runs against a production standalone build with synthetic
-API fixtures only. Keep both API origins pointed at the fixture loopback origin
-for the build and test process, then install the browser and run the suite:
+#### Browser tests
+
+The Chromium suite runs against the production standalone build with synthetic
+API data; no backend or environment variables are needed. From `frontend/`:
 
 ```bash
-export NEXT_PUBLIC_API_ORIGIN=http://127.0.0.1:4174
-export NEXT_PUBLIC_FINDINGS_API_ORIGIN="$NEXT_PUBLIC_API_ORIGIN"
-export UI_FIXTURE_ORIGIN="$NEXT_PUBLIC_API_ORIGIN"
-npx playwright install chromium
+npx playwright install --only-shell chromium
 npm run build
 npm run test:ui
 ```
 
-In PowerShell, set the same three variables with `$env:NAME = "value"` before
-running those commands. The test runner starts and shuts down its own
-standalone server on `127.0.0.1:4173`; no live backend is used.
-
-On failure, run `npx playwright show-report` to inspect
-`playwright-report/index.html`. Open a retained trace with
-`npx playwright show-trace test-results/<test-name>/trace.zip`. Screenshots and
-traces are written only for failed tests. The CI job retains these fixture-only
-artifacts and the HTML report for seven days.
+It starts its own server on `127.0.0.1:4173` with a fixture API origin of
+`127.0.0.1:4174`. After a failure, open the report with
+`npx playwright show-report`, or a trace with
+`npx playwright show-trace test-results/<test-name>/trace.zip`. CI keeps both for
+seven days. The `scripts/verify` scripts below do not run this suite.
 
 #### Full-stack local verification
 
