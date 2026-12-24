@@ -158,6 +158,37 @@ function ResultLine({
   );
 }
 
+// The message is removed while a retry runs, so the same failure is announced
+// again when it comes back.
+function LoadFailure({
+  message,
+  onRetry,
+}: {
+  message: string;
+  onRetry: () => void;
+}): React.JSX.Element {
+  const retrying = message === "";
+  return (
+    <>
+      {retrying ? (
+        <p role="status">Retrying…</p>
+      ) : (
+        <p role="alert" className="break-words">
+          {message}
+        </p>
+      )}
+      <button
+        type="button"
+        aria-disabled={retrying || undefined}
+        onClick={retrying ? undefined : onRetry}
+        className="mt-3 rounded border border-[var(--border)] px-4 py-2 aria-disabled:opacity-50"
+      >
+        Retry
+      </button>
+    </>
+  );
+}
+
 function ConfirmWithdrawal({
   scope,
   onConfirm,
@@ -228,6 +259,8 @@ function ConsentsContent({
   const toggleRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const headingRef = useRef<HTMLHeadingElement>(null);
   const retried = useRef(false);
+  // The row of the latest change: a failed refresh is reported there.
+  const [changed, setChanged] = useState<string | null>(null);
   const readOnly = role === "viewer";
 
   useEffect(() => {
@@ -273,19 +306,26 @@ function ConsentsContent({
 
   // The Retry button is gone once the list loads; give focus a new place.
   useEffect(() => {
-    if (!scopes || !retried.current) return;
+    if (error !== null || !retried.current) return;
     retried.current = false;
-    if (document.activeElement === document.body) headingRef.current?.focus();
-  }, [scopes]);
+    if (document.activeElement !== document.body) return;
+    const row = changed ? toggleRefs.current[changed] : headingRef.current;
+    row?.focus();
+  }, [error, changed]);
 
+  // An empty error means that a load is running after a failed one.
   function reload(): void {
+    setError((current) => (current === null ? null : ""));
     setNonce((value) => value + 1);
+  }
+
+  function refreshAfter(scope: string): void {
+    setChanged(scope);
+    reload();
   }
 
   function retry(): void {
     retried.current = true;
-    // Empty first, so that the same failure is announced again.
-    setError("");
     reload();
   }
 
@@ -325,10 +365,10 @@ function ConsentsContent({
         text: "Consent granted. You can withdraw it at any time; every change is audited.",
         granted: true,
       });
-      reload();
+      refreshAfter(scope);
     } catch (reason) {
       report(scope, failureResult(reason));
-      reload();
+      refreshAfter(scope);
     } finally {
       markBusy(scope, false);
     }
@@ -351,10 +391,10 @@ function ConsentsContent({
         });
       }
       report(scope, withdrawalResult(scope, body));
-      reload();
+      refreshAfter(scope);
     } catch (reason) {
       report(scope, failureResult(reason));
-      reload();
+      refreshAfter(scope);
     } finally {
       markBusy(scope, false);
     }
@@ -372,26 +412,26 @@ function ConsentsContent({
   if (error !== null && scopes === null) {
     return (
       <Panel>
-        <p role="alert">{error || "Loading consents…"}</p>
-        <button
-          type="button"
-          onClick={retry}
-          className="mt-4 rounded border border-[var(--border)] px-4 py-2"
-        >
-          Retry
-        </button>
+        <LoadFailure message={error} onRetry={retry} />
       </Panel>
     );
   }
   if (scopes === null) return <p role="status">Loading consents…</p>;
 
+  const stale =
+    error === null ? null : (
+      <LoadFailure
+        message={
+          error &&
+          `The list could not be refreshed and may be out of date. ${error}`
+        }
+        onRetry={retry}
+      />
+    );
+
   return (
     <div className="space-y-6">
-      {error ? (
-        <Panel>
-          <p role="alert">{error}</p>
-        </Panel>
-      ) : null}
+      {changed === null && stale ? <Panel>{stale}</Panel> : null}
       <Panel>
         <h2 ref={headingRef} tabIndex={-1} className="text-xl font-semibold">
           My consent scopes
@@ -474,6 +514,9 @@ function ConsentsContent({
                   />
                 ) : null}
                 <ResultLine scope={state.scope} result={results[state.scope]} />
+                {changed === state.scope && stale ? (
+                  <div className="mt-3 pl-7 text-sm">{stale}</div>
+                ) : null}
               </li>
             );
           })}

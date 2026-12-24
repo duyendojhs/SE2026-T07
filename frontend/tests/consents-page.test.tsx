@@ -571,4 +571,49 @@ describe("consents page", () => {
     await waitFor(() => expect(result("ingestion")).not.toBeEmptyDOMElement());
     expect(box).toBeChecked();
   });
+
+  it("retries only the list after a failed refresh", async () => {
+    const answers: Array<(reply: Reply) => void> = [];
+    let loads = 0;
+    const calls = stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/me/consents": () =>
+        ++loads === 1
+          ? { body: state({ ai_signal: true }) }
+          : new Promise<Reply>((resolve) => answers.push(resolve)),
+      "POST /api/v1/tenants/acme/me/consents/ai_signal/withdraw": () => ({
+        body: { rules_error: "boom" },
+      }),
+    });
+    const answer = (reply: Reply) => act(async () => answers.shift()!(reply));
+    const failure = { status: 500, body: { detail: "down" } };
+    const user = userEvent.setup();
+    render(<ConsentsPage />);
+    const box = await screen.findByRole("checkbox", { name: /AI signal/ });
+    await user.click(box);
+    await waitFor(() => expect(answers).toHaveLength(1));
+    await answer(failure);
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "may be out of date. down",
+    );
+    expect(result("ai_signal")).toHaveTextContent("Rules could not be rerun");
+    expect(box).toHaveFocus();
+
+    const retry = screen.getByRole("button", { name: "Retry" });
+    await user.click(retry);
+    expect(screen.getByText("Retrying…")).toBeInTheDocument();
+    expect(retry).toHaveAttribute("aria-disabled", "true");
+    await user.click(retry);
+    expect(loads).toBe(3);
+    await answer(failure);
+    expect(screen.getByRole("alert")).toHaveTextContent("down");
+    expect(retry).toHaveFocus();
+
+    await user.click(retry);
+    await answer({ body: state({}) });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(box).toHaveFocus();
+    expect(sent(calls, "ai_signal/withdraw")).toBe(1);
+  });
 });
