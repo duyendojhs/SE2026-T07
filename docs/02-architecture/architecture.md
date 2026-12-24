@@ -183,12 +183,13 @@ Per-flow detail in [`sequences.md`](sequences.md). Data boundaries in [`data-mod
 - **Online production:** Coolify runs `compose.coolify.yml`, pulling prebuilt GHCR images (`sha-<7>`) with Traefik HTTPS routing to internal ports 3000/8000 (no host port bindings).
 - **Offline self-hosted:** `compose.release.yml` runs prebuilt multi-arch GHCR images on Windows, macOS, and Linux.
 - **Local dev:** Docker Compose (`compose.yml`).
-- **CI (`.github/workflows/ci.yml`):** 5-job pipeline ending in the required aggregator **`CI Gate`** (paired with **`Security Gate`** in `.github/workflows/security.yml`):
+- **CI (`.github/workflows/ci.yml`):** 6-job pipeline ending in the required aggregator **`CI Gate`** (paired with **`Security Gate`** in `.github/workflows/security.yml`):
   1. `lint-and-types` — governance presence, Ruff lint, mypy, frontend lint/typecheck/format.
   2. `backend-tests` — PostgreSQL 16 + Redis 7 services, Alembic upgrade/downgrade round-trip & drift check, offline privacy/allowlist tests, real Redis+PG integration (`0 skipped` enforced), `pytest --cov=app --cov-fail-under=85`.
   3. `frontend-tests` — `npm ci`, offline Vitest tests, production build.
-  4. `docker-fullstack-smoke` — `scripts/ci/verify_compose_env.py`, full `docker compose up -d --build`, `scripts/ci/docker_smoke.py`.
-  5. `ci-gate` (`CI Gate`) — fails if any upstream job fails, cancels, or skips.
+  4. `frontend-ui` — `npm ci`, Playwright Chromium, production build, browser and axe checks (`npm run test:ui`) on the standalone build with synthetic API data.
+  5. `docker-fullstack-smoke` — `scripts/ci/verify_compose_env.py`, full `docker compose up -d --build`, `scripts/ci/docker_smoke.py`.
+  6. `ci-gate` (`CI Gate`) — fails if any upstream job fails, cancels, or skips.
 - Tests run offline from `backend/tests/fixtures/` + `httpx.MockTransport`; CI makes no external calls.
 
 Frontend checks include lint, typecheck, formatting, offline Vitest tests and
