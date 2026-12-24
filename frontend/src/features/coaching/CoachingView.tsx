@@ -21,6 +21,7 @@ import { Panel } from "@/shared/components/ui/Panel";
 
 const COMPARATORS = ["<=", ">=", "<", ">", "=="] as const;
 const CUSTOM_METRIC_VALUE = "__custom__";
+const METRICS_LOADING_ERROR = "The metric list is still loading.";
 
 // The browser's local calendar date; toISOString() would give the UTC one.
 function localIsoDate(date: Date = new Date()): string {
@@ -284,7 +285,7 @@ function AgreementsSection({
   async function handleSubmit(event: FormEvent): Promise<void> {
     event.preventDefault();
     if (metricsApi.loading && !selectedMetric) {
-      setSubmitError("The metric list is still loading.");
+      setSubmitError(METRICS_LOADING_ERROR);
       return;
     }
     const metricKey = isCustom ? customMetricKey.trim() : effectiveSelection;
@@ -317,6 +318,12 @@ function AgreementsSection({
       setSubmitting(false);
     }
   }
+
+  // This one error stops being true when the catalog request settles.
+  const visibleError =
+    submitError === METRICS_LOADING_ERROR && !metricsApi.loading
+      ? null
+      : submitError;
 
   const agreements = agreementsApi.data ?? [];
   const today = localIsoDate();
@@ -455,9 +462,9 @@ function AgreementsSection({
             </label>
           </div>
 
-          {submitError ? (
+          {visibleError ? (
             <p role="alert" className="text-sm text-red-700">
-              {submitError}
+              {visibleError}
             </p>
           ) : null}
 

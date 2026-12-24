@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CoachingPage from "@/app/(workspace)/coaching/page";
@@ -16,6 +16,20 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
+
+// Keeps matching requests pending until released, and counts them.
+function holdRequests(method: string, suffix: string) {
+  const answer = globalThis.fetch;
+  const held: Array<() => void> = [];
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+    (init?.method ?? "GET") === method && String(input).endsWith(suffix)
+      ? new Promise<Response>((resolve) =>
+          held.push(() => resolve(answer(input, init))),
+        )
+      : answer(input, init),
+  );
+  return { held, release: () => act(async () => held.forEach((go) => go())) };
+}
 
 function stubCoaching(agreements: unknown[], interventions: unknown[] = []) {
   stubApi({
@@ -102,6 +116,25 @@ const INITIAL_INTERVENTIONS = [
 ];
 
 describe("coaching page", () => {
+  it("drops the loading message once the metric list has arrived", async () => {
+    stubCoaching([]);
+    const catalog = holdRequests("GET", "/agreements/metrics");
+    const user = userEvent.setup();
+    render(<CoachingPage />);
+
+    await user.type(
+      await screen.findByLabelText("Agreement name"),
+      "Review daily",
+    );
+    await user.click(screen.getByRole("button", { name: "Create agreement" }));
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The metric list is still loading.",
+    );
+    await catalog.release();
+    await screen.findByLabelText("Metric");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it.each([
     ["working agreement", "Agreement name", "Create agreement", "agreements"],
     ["intervention", "Action", "Record intervention", "interventions"],
