@@ -42,17 +42,6 @@ for (const route of ROUTES) {
         dimensions.viewportWidth,
       );
 
-      if (route.path === "/progress" && viewport.name === "mobile") {
-        const tableRegion = page.getByTestId("weekly-table-scroll");
-        const scroll = await tableRegion.evaluate((element) => ({
-          clientWidth: element.clientWidth,
-          scrollWidth: element.scrollWidth,
-          overflowX: getComputedStyle(element).overflowX,
-        }));
-        expect(scroll.overflowX).toBe("auto");
-        expect(scroll.scrollWidth).toBeGreaterThanOrEqual(scroll.clientWidth);
-      }
-
       await page.keyboard.press("Tab");
       const skipLink = page.getByRole("link", { name: "Skip to content" });
       await expect(skipLink).toBeFocused();
@@ -96,3 +85,34 @@ for (const route of ROUTES) {
     });
   }
 }
+
+test("the weekly progress table scrolls by keyboard at 390x844", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = await installApiFixture(page);
+  await page.goto("/progress");
+  await expect(page.getByTestId("weekly-progress-table")).toBeVisible();
+
+  const wrapper = page.getByTestId("weekly-table-scroll");
+  await expect(wrapper).toHaveCSS("overflow-x", "auto");
+  expect(
+    await wrapper.evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeGreaterThan(0);
+
+  const region = page.getByRole("region", { name: "Weekly progress table" });
+  await expect(region).toBeVisible();
+  for (let presses = 0; presses < 30; presses += 1) {
+    await page.keyboard.press("Tab");
+    if (await region.evaluate((el) => el === document.activeElement)) break;
+  }
+  await expect(region).toBeFocused();
+  await expect(region).not.toHaveCSS("outline-style", "none");
+
+  const before = await region.evaluate((el) => el.scrollLeft);
+  await page.keyboard.press("ArrowRight");
+  await expect
+    .poll(() => region.evaluate((el) => el.scrollLeft))
+    .toBeGreaterThan(before);
+  expect(fixture.unexpectedRequests).toEqual([]);
+});
