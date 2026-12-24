@@ -221,12 +221,16 @@ export function PrivacyDocument({
           label={lastHeading}
           hint="Scroll horizontally to view all consent details."
         >
-          {/* Below 640px each row stacks; explicit roles keep it a table. */}
+          {/* In a container too narrow for the 44rem table each row stacks;
+              explicit roles keep it a table. */}
           <table
             role="table"
-            className="w-full border-collapse text-left text-sm max-sm:block sm:min-w-[44rem]"
+            className="w-full border-collapse text-left text-sm [@container(max-width:705.9px)]:block [@container(min-width:706px)]:min-w-[44rem]"
           >
-            <thead role="rowgroup" className="max-sm:sr-only">
+            <thead
+              role="rowgroup"
+              className="[@container(max-width:705.9px)]:sr-only"
+            >
               <tr
                 role="row"
                 className="border-b border-[var(--border)] bg-[var(--background)]"
@@ -243,23 +247,26 @@ export function PrivacyDocument({
                 ))}
               </tr>
             </thead>
-            <tbody role="rowgroup" className="max-sm:block">
+            <tbody
+              role="rowgroup"
+              className="[@container(max-width:705.9px)]:block"
+            >
               {rows.map((row, rIndex) => (
                 <tr
                   key={rIndex}
                   role="row"
-                  className="border-b border-[var(--border)] last:border-b-0 max-sm:block max-sm:py-2"
+                  className="border-b border-[var(--border)] last:border-b-0 [@container(max-width:705.9px)]:block [@container(max-width:705.9px)]:py-2"
                 >
                   {headers.map((header, cellIndex) => (
                     <td
                       key={cellIndex}
                       role="cell"
-                      className={`px-3 py-2 align-top leading-relaxed max-sm:block max-sm:py-1 max-sm:[overflow-wrap:anywhere] max-sm:[&_code]:[overflow-wrap:anywhere] ${cellIndex <= 1 ? "sm:whitespace-nowrap" : ""}`}
+                      className={`px-3 py-2 align-top leading-relaxed [@container(max-width:705.9px)]:block [@container(max-width:705.9px)]:py-1 [@container(max-width:705.9px)]:[overflow-wrap:anywhere] [@container(max-width:705.9px)]:[&_code]:[overflow-wrap:anywhere] ${cellIndex <= 1 ? "[@container(min-width:706px)]:whitespace-nowrap" : ""}`}
                     >
                       {/* The column header already names the cell for screen readers. */}
                       <span
                         aria-hidden="true"
-                        className="block text-xs font-semibold sm:hidden"
+                        className="block text-xs font-semibold [@container(min-width:706px)]:hidden"
                       >
                         {renderInline(header, true)}
                       </span>

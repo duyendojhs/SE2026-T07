@@ -25,6 +25,21 @@ test("shows what withdrawing ingestion does without sideways scrolling", async (
   expect(fixture.unexpectedRequests).toEqual([]);
 });
 
+test("keeps the consent table within a tablet-width panel", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 768, height: 1024 });
+  const fixture = await installApiFixture(page);
+  await page.goto("/privacy");
+
+  const region = page.getByRole("region", { name: /Consent scopes/ });
+  await expect(region).toBeVisible();
+  expect(
+    await region.evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(0);
+  expect(fixture.unexpectedRequests).toEqual([]);
+});
+
 test("explains an invalid audit chain", async ({ page }) => {
   const fixture = await installApiFixture(page);
   const answers: Record<string, unknown> = {
