@@ -48,7 +48,7 @@
 | 23001851 | Bàn Khánh Duy | SE2026-T07 | Entropy | Thành viên | AI-03 | Nguyện vọng 1 |
 | 23001857 | Đỗ Minh Duyên | SE2026-T07 | Entropy | Nhóm trưởng | AI-03 | Nguyện vọng 1 |
 
-> **Ghi chú hành chính:** cột **GitHub repository** trong sheet ghi `https://github.com/duyendojhs/SE2026-15-1`; repo làm việc thực tế là `https://github.com/duyendojhs/SE2026-T07`. Cần xác nhận repo nộp bài với giảng viên trước khi nộp chính thức.
+> **Ghi chú hành chính (đã xác nhận với giảng viên — 2026-12-26):** cột **GitHub repository** trong sheet gốc ghi `https://github.com/duyendojhs/SE2026-15-1`; repo gốc đã được đổi tên sang `https://github.com/duyendojhs/SE2026-T07` (GitHub tự động redirect vĩnh viễn từ `SE2026-15-1` sang `SE2026-T07`) và đã được xác nhận với giảng viên làm repo nộp bài chính thức.
 
 ---
 

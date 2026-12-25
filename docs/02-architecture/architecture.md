@@ -109,7 +109,7 @@ by offline tests.
 Server Components are the default. Interactive shell and active navigation are
 client boundaries; server route children pass through composition. The workspace
 layout owns the shell; the root owns HTML, metadata and styles. Semantic CSS
-tokens centralize background, surface, text, border and focus colors. ADR-015 remains Proposed (enforced in CI candidate — pending formal team acceptance vote).
+tokens centralize background, surface, text, border and focus colors. ADR-015 is Accepted (2026-12-26) and enforced in CI.
 
 ## 5. Dependency rules
 
