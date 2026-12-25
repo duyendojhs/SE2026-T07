@@ -4,12 +4,24 @@ import { RESTORE_SIDEBAR_SCRIPT } from "@/shared/components/layout/sidebarPrefer
 
 export const dynamic = "force-dynamic";
 
+const DESCRIPTION =
+  "Metadata-only collaboration coach for student software teams.";
+
 export const metadata: Metadata = {
+  // The public address, so that previews never point at the server's own.
+  metadataBase: new URL("https://ghcoach.duyendo.id.vn"),
+  openGraph: {
+    type: "website",
+    siteName: "Project Coach",
+    title: "GitHub Project Coach",
+    description: DESCRIPTION,
+  },
+  twitter: { card: "summary_large_image" },
   title: {
     default: "GitHub Project Coach",
     template: "%s · GitHub Project Coach",
   },
-  description: "Metadata-only collaboration coach for student software teams.",
+  description: DESCRIPTION,
 };
 
 export default function RootLayout({
