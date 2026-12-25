@@ -25,6 +25,7 @@ from app.audit.service import AuditService
 from app.auth.dependencies import require_role, require_session, require_tenant
 from app.consents.service import SCOPE_PULSE, has_active_consent
 from app.core.config import settings
+from app.metrics.service import is_peer_review
 from app.models import Agreement, Member, PullRequest, PulseResponse, Review, Tenant
 
 router = APIRouter(prefix="/api/v1/tenants/{slug}", tags=["pulse"])
@@ -210,11 +211,21 @@ def perception_gap(session: DbSession, request: Request, slug: str) -> dict[str,
             cast(Any, Review.submitted_at) < now,
         )
     ).all()
+    pr_ids = {review.pr_id for review in reviews}
+    pr_author_by_id: dict[uuid.UUID, str | None] = {}
+    if pr_ids:
+        pr_rows = session.exec(
+            select(PullRequest).where(
+                PullRequest.tenant_id == tenant.id,
+                cast(Any, PullRequest.id).in_(pr_ids),
+            )
+        ).all()
+        pr_author_by_id = {pr.id: pr.author_login for pr in pr_rows}
     reviewer_counts: dict[str, int] = {}
     for review in reviews:
-        login = (review.reviewer_login or "").strip()
-        if not login or login.endswith("[bot]"):
+        if not is_peer_review(review.reviewer_login, pr_author_by_id.get(review.pr_id)):
             continue
+        login = (review.reviewer_login or "").strip()
         reviewer_counts[login] = reviewer_counts.get(login, 0) + 1
     review_n = sum(reviewer_counts.values())
     hhi = sum((count / review_n) ** 2 for count in reviewer_counts.values()) if review_n else None

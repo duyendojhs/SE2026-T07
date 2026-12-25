@@ -72,7 +72,7 @@ def _seed_pr(
         number=github_id % 100000,
         title=f"PR {github_id}",
         state="merged",
-        author_login="alice",
+        author_login="dave",
         created_at=merged_at - timedelta(hours=cycle_hours),
         updated_at=merged_at,
         merged_at=merged_at,
@@ -319,11 +319,37 @@ def test_perception_gap_insufficient_then_measured(client: TestClient, session: 
                     submitted_at=now - timedelta(days=1),
                 )
             )
+    # Author self-reply on their own PR must not inflate reviews_counted or shift HHI (#372).
+    own_pr = PullRequest(
+        tenant_id=tenant.id,
+        repo_id=repo.id,
+        github_id=8099,
+        number=8099,
+        title="Own PR",
+        state="open",
+        author_login="carol",
+        created_at=now - timedelta(days=2),
+        updated_at=now - timedelta(days=1),
+    )
+    session.add(own_pr)
+    session.commit()
+    session.refresh(own_pr)
+    session.add(
+        Review(
+            tenant_id=tenant.id,
+            pr_id=own_pr.id,
+            github_id=69999,
+            reviewer_login="carol",
+            state="COMMENTED",
+            submitted_at=now - timedelta(days=1),
+        )
+    )
     session.commit()
 
     measured = client.get("/api/v1/tenants/pulse-gap/pulse/perception-gap")
     body = measured.json()
     assert body["status"] == "measured"
+    assert body["reviews_counted"] == 5
     assert body["target_source"] == "agreement"
     assert body["median_cycle_hours"] == 48.0
     assert body["flow_score"] == 0.5

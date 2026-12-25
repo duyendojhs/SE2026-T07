@@ -66,6 +66,7 @@ def readiness_map(session: DbSession, request: Request, slug: str) -> dict[str, 
             pr_number=pr_by_id[review.pr_id].number,
             reviewer_login=review.reviewer_login or "",
             repo_id=str(pr_by_id[review.pr_id].repo_id),
+            author_login=pr_by_id[review.pr_id].author_login,
         )
         for review in reviews
         if review.pr_id in pr_by_id and review.reviewer_login is not None

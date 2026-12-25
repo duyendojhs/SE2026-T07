@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.graph.service import module_of_path
-from app.metrics.service import is_bot
+from app.metrics.service import is_bot, is_peer_review
 
 
 @dataclass(frozen=True)
@@ -34,6 +34,7 @@ class PrReviewFact:
     pr_number: int
     reviewer_login: str
     repo_id: str | None = None
+    author_login: str | None = None
 
     @property
     def pr_key(self) -> tuple[str | None, int]:
@@ -80,6 +81,7 @@ def build_readiness_matrix(
     colliding_modules = {mod for mod, repo_ids in repos_by_module.items() if len(repo_ids) > 1}
 
     modules_by_pr: dict[tuple[str | None, int], set[str]] = {}
+    pr_author_by_key: dict[tuple[str | None, int], str] = {}
     authored: dict[str, dict[str, set[tuple[str | None, int]]]] = {}
     module_repo_id: dict[str, str | None] = {}
     for file_fact in files:
@@ -93,6 +95,8 @@ def build_readiness_matrix(
             module = raw_module
         key = file_fact.pr_key
         modules_by_pr.setdefault(key, set()).add(module)
+        if file_fact.author_login:
+            pr_author_by_key.setdefault(key, file_fact.author_login)
         authored.setdefault(module, {}).setdefault(file_fact.author_login, set()).add(key)
         if module not in module_repo_id and file_fact.repo_id is not None:
             module_repo_id[module] = file_fact.repo_id
@@ -100,7 +104,12 @@ def build_readiness_matrix(
     reviewed: dict[str, dict[str, int]] = {}
     review_totals: dict[str, int] = {}
     for review in reviews:
-        if is_bot(review.reviewer_login):
+        effective_author = (
+            review.author_login
+            if review.author_login is not None
+            else pr_author_by_key.get(review.pr_key)
+        )
+        if not is_peer_review(review.reviewer_login, effective_author):
             continue
         for module in modules_by_pr.get(review.pr_key, set()):
             review_totals[module] = review_totals.get(module, 0) + 1

@@ -33,6 +33,7 @@ from app.contributions.service import (
     build_contribution_map,
     count_by_login,
 )
+from app.metrics.service import is_peer_review
 from app.models import Commit, Consent, Issue, Member, PullRequest, Review, Tenant
 
 router = APIRouter(prefix="/api/v1/tenants/{slug}", tags=["contribution-map"])
@@ -95,11 +96,17 @@ def contribution_map(session: DbSession, request: Request, slug: str) -> dict[st
     allowed = set(logins)
 
     prs = session.exec(select(PullRequest).where(PullRequest.tenant_id == tenant_id)).all()
+    pr_author_by_id = {pr.id: pr.author_login for pr in prs}
     prs_opened = count_by_login([pr.author_login for pr in prs if pr.author_login in allowed])
 
     reviews = session.exec(select(Review).where(Review.tenant_id == tenant_id)).all()
     review_counts = count_by_login(
-        [r.reviewer_login for r in reviews if r.reviewer_login in allowed]
+        [
+            r.reviewer_login
+            for r in reviews
+            if r.reviewer_login in allowed
+            and is_peer_review(r.reviewer_login, pr_author_by_id.get(r.pr_id))
+        ]
     )
 
     closed_issues = session.exec(
