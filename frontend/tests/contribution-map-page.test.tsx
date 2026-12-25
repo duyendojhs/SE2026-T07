@@ -40,7 +40,7 @@ describe("contribution map page", () => {
       .getAllByRole("columnheader")
       .map((cell) => cell.textContent);
     expect(headers).toEqual([
-      "Member",
+      "Member (A–Z)",
       "PRs opened",
       "Reviews",
       "Issues closed",
@@ -82,7 +82,7 @@ describe("contribution map page", () => {
       .getAllByRole("columnheader")
       .map((cell) => cell.textContent);
     expect(headers).toEqual([
-      "Member",
+      "Member (A–Z)",
       "PRs opened",
       "Reviews",
       "Issues closed",
@@ -482,7 +482,7 @@ describe("contribution map page", () => {
       name: "an-nguyen",
     });
     for (const cell of [
-      screen.getByRole("columnheader", { name: "Member" }),
+      screen.getByRole("columnheader", { name: "Member (A–Z)" }),
       rowHeader,
     ]) {
       expect(cell).toHaveClass("sticky", "left-0", "bg-[var(--surface)]");
@@ -520,6 +520,45 @@ describe("contribution map page", () => {
 
     const items = await screen.findAllByRole("listitem");
     expect(items.map((item) => item.textContent)).toEqual(sentences);
+  });
+
+  it("lines the numbers up on the right under their headings", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/contribution-map": () => ({
+        body: {
+          members: [
+            {
+              login: "alice",
+              prs_opened: 2,
+              reviews: 5,
+              issues_closed: 1,
+              commits: 9,
+            },
+          ],
+          commits_reliable: true,
+          commits_unreliable_reasons: [],
+        },
+      }),
+    });
+    render(<ContributionMapPage />);
+
+    await screen.findByRole("table");
+    const [member, ...numbers] = screen.getAllByRole("columnheader");
+    expect(member).not.toHaveClass("text-right");
+    for (const cell of [...numbers, ...screen.getAllByRole("cell")]) {
+      expect(cell).toHaveClass("text-right", "tabular-nums");
+    }
+  });
+
+  it("says under the title what is counted", () => {
+    stubApi({ "GET /api/v1/me": () => ({ body: ME_READY }) });
+    render(<ContributionMapPage />);
+    expect(
+      screen.getByText(
+        "Pull requests opened, reviews, issues closed and commits on record for members who opted in. Listed A–Z, without totals or rankings.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("says the reason is unknown when none is sent", async () => {
