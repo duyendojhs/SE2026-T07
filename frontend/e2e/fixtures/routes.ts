@@ -44,7 +44,8 @@ export const ROUTES: readonly UiRouteSpec[] = [
     name: "Findings",
     path: "/findings",
     heading: /^Findings$/,
-    ready: (p) => p.getByRole("link", { name: new RegExp(FINDING.title) }),
+    ready: (p) =>
+      p.getByRole("link", { name: new RegExp(`^${FINDING.title}`) }),
   },
   {
     name: "Finding detail",
