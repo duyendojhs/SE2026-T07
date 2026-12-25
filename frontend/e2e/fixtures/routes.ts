@@ -74,10 +74,17 @@ export const ROUTES: readonly UiRouteSpec[] = [
 
 export type UiRoute = (typeof ROUTES)[number];
 
+/** How every panel words the message it shows while its data is on the way. */
+export const LOADING_MESSAGE = /^(Loading|Checking|Verifying) /;
+
 export async function loadRoute(page: Page, route: UiRoute): Promise<void> {
   await page.goto(route.path);
   await expect(
     page.getByRole("heading", { name: route.heading }),
   ).toBeVisible();
   await expect(route.ready(page)).toBeVisible();
+  // Other panels of the page load on their own and can finish after `ready`.
+  await expect(page.getByRole("main").getByText(LOADING_MESSAGE)).toHaveCount(
+    0,
+  );
 }

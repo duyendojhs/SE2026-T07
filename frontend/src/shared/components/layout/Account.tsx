@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { apiGet, ApiError, apiUrl } from "@/shared/api/http";
 import { useMe } from "@/shared/api/session";
+import { Button } from "@/shared/components/ui/Button";
 
 /** True only when /me confirms that the session is gone. */
 async function endSession(): Promise<boolean> {
@@ -60,14 +61,14 @@ export function Account(): React.JSX.Element | null {
           </span>
           <span className="muted block">{role}</span>
         </p>
-        <button
+        <Button
           type="button"
           aria-disabled={signingOut || undefined}
           onClick={() => void signOut()}
-          className="shrink-0 rounded border border-[var(--border)] px-3 py-2 text-sm aria-disabled:opacity-50"
+          className="shrink-0"
         >
           {signingOut ? "Signing out…" : "Sign out"}
-        </button>
+        </Button>
       </div>
       {failed ? (
         <p role="alert" className="w-full text-right text-sm">
