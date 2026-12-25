@@ -4,10 +4,16 @@ import { usePathname } from "next/navigation";
 import { useEffect, useId, useState } from "react";
 import { ChevronDown, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { navigationGroups } from "@/shared/config/navigation";
+import { AccountSlot } from "./AccountSlot";
 
 interface Tooltip {
   label: string;
-  top: number;
+  /** What the control's name does not already say. */
+  more?: string;
+  id: string;
+  control: HTMLElement;
+  /** The control's place in the window. */
+  box: DOMRect;
 }
 
 export function Sidebar({
@@ -17,7 +23,7 @@ export function Sidebar({
 }: {
   /** Icons only. The names stay as accessible names and tooltips. */
   collapsed?: boolean;
-  /** Shows the collapse button. The mobile drawer has none. */
+  /** Shows the desktop bottom bar. The mobile drawer has none. */
   onToggle?: () => void;
   onNavigate?: () => void;
 }): React.JSX.Element {
@@ -37,16 +43,34 @@ export function Sidebar({
     return () => window.removeEventListener("keydown", dismiss);
   }, [shown]);
 
-  const show = (label: string) => (event: React.SyntheticEvent) => {
-    const box = event.currentTarget.getBoundingClientRect();
-    setTooltip({ label, top: box.top + box.height / 2 });
-  };
+  const show =
+    (label: string, more?: string) => (event: React.SyntheticEvent) => {
+      const control = event.currentTarget as HTMLElement;
+      setTooltip({
+        label,
+        more,
+        id: `${id}-tooltip`,
+        control,
+        box: control.getBoundingClientRect(),
+      });
+    };
   const hide = (): void => setTooltip(null);
-  const named = (label: string) => ({
-    onMouseEnter: show(label),
-    onMouseLeave: hide,
-    onFocus: show(label),
+  // Moving between a control and its tooltip leaves the tooltip up.
+  const leave = (event: React.MouseEvent): void => {
+    const to = event.relatedTarget;
+    const onTooltip =
+      to instanceof Element && to.closest("[data-tooltip]") !== null;
+    // A part of the control, such as its icon, is the control.
+    const onControl = to instanceof Node && shown?.control.contains(to);
+    if (!onTooltip && !onControl) hide();
+  };
+  const named = (label: string, more?: string) => ({
+    onMouseEnter: show(label, more),
+    onMouseLeave: leave,
+    onFocus: show(label, more),
     onBlur: hide,
+    "aria-describedby":
+      more && shown?.label === label ? `${id}-tooltip` : undefined,
   });
 
   const toggleGroup = (title: string): void =>
@@ -60,9 +84,9 @@ export function Sidebar({
   const toggleLabel = collapsed ? "Expand sidebar" : "Collapse sidebar";
 
   return (
-    <div className="flex min-h-full flex-col">
+    <div className={`flex flex-col ${onToggle ? "h-full" : "min-h-full"}`}>
       <div
-        className={`shell-border flex items-center gap-3 border-b py-3 ${collapsed ? "justify-center px-2" : onToggle ? "px-4" : "pl-4 pr-11"}`}
+        className={`shell-border flex shrink-0 items-center gap-3 overflow-hidden border-b py-3 ${collapsed ? "justify-center px-2" : onToggle ? "px-4" : "pl-4 pr-16"}`}
       >
         <span
           aria-hidden="true"
@@ -72,7 +96,10 @@ export function Sidebar({
         </span>
         <span
           className={
-            collapsed ? "sr-only" : "min-w-0 whitespace-nowrap leading-tight"
+            collapsed
+              ? "sr-only"
+              : // Only the desktop keeps one line, for the width animation.
+                `min-w-0 leading-tight ${onToggle ? "whitespace-nowrap" : ""}`
           }
         >
           <span className="block text-sm font-bold">Project Coach</span>
@@ -84,7 +111,12 @@ export function Sidebar({
           </span>
         </span>
       </div>
-      <nav aria-label="Main navigation" className="flex-1 px-2 py-2">
+      <nav
+        aria-label="Main navigation"
+        className={`flex-1 px-2 py-2 ${onToggle ? "min-h-0 overflow-y-auto" : ""}`}
+        // A tooltip is fixed to the window and would stay behind.
+        onScroll={hide}
+      >
         {navigationGroups.map((group, index) => {
           const open = collapsed || !closed.has(group.title);
           const listId = `${id}-${index}`;
@@ -140,8 +172,11 @@ export function Sidebar({
       </nav>
       {onToggle ? (
         <div
-          className={`surface shell-border sticky bottom-0 flex border-t p-2 ${collapsed ? "justify-center" : "justify-end"}`}
+          className={`shell-border flex items-center gap-2 border-t p-2 ${collapsed ? "flex-col" : "justify-end"}`}
         >
+          <AccountSlot
+            sidebar={{ collapsed, tooltip: named, hideTooltip: hide }}
+          />
           <button
             type="button"
             aria-label={toggleLabel}
@@ -151,21 +186,42 @@ export function Sidebar({
               hide();
               onToggle();
             }}
-            {...(collapsed ? named(`${toggleLabel} (Ctrl+B)`) : {})}
-            className="muted rounded-lg p-2 hover:bg-[var(--surface-subtle)]"
+            {...(collapsed ? named(toggleLabel, "Ctrl+B") : {})}
+            className="muted shrink-0 rounded-lg p-2 hover:bg-[var(--surface-subtle)]"
           >
             <Toggle aria-hidden="true" size={18} />
           </button>
         </div>
       ) : null}
       {shown ? (
-        <span
-          role="tooltip"
-          style={{ top: shown.top }}
-          className="fixed left-[62px] z-40 -translate-y-1/2 whitespace-nowrap rounded-lg bg-[var(--foreground)] px-2 py-1 text-xs font-medium text-white shadow-lg"
+        // It starts where the control ends, so the pointer crosses no gap.
+        <div
+          // A new box per control: one that moved away from a resting pointer
+          // would count as left and close.
+          key={shown.label}
+          data-tooltip
+          onMouseLeave={leave}
+          style={{
+            top: shown.box.top,
+            height: shown.box.height,
+            left: shown.box.right,
+            paddingLeft: Math.max(0, 62 - shown.box.right),
+          }}
+          className="fixed z-40 flex items-center"
         >
-          {shown.label}
-        </span>
+          <span
+            role="tooltip"
+            className="whitespace-nowrap rounded-lg bg-[var(--foreground)] px-2 py-1 text-xs font-medium text-white shadow-lg"
+          >
+            {shown.label}
+            {shown.more ? (
+              <>
+                {" "}
+                (<span id={shown.id}>{shown.more}</span>)
+              </>
+            ) : null}
+          </span>
+        </div>
       ) : null}
     </div>
   );

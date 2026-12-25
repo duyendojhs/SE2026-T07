@@ -1,7 +1,6 @@
 "use client";
 
 import { PanelRight } from "lucide-react";
-import { AccountSlot } from "@/shared/components/layout/AccountSlot";
 import { SegmentedControl } from "@/shared/components/ui/SegmentedControl";
 import { WINDOWS, type Weeks } from "@/shared/lib/useWeeks";
 
@@ -34,10 +33,7 @@ export function OverviewHeader({
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h1 className="text-2xl font-bold tracking-tight">Overview</h1>
         <div ref={slots?.pill} className="min-w-0" />
-        <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-          <div ref={slots?.sync} />
-          <AccountSlot place="page" />
-        </div>
+        <div ref={slots?.sync} className="sm:ml-auto" />
       </div>
       <div ref={slots?.result} />
       {window ? (
@@ -63,7 +59,7 @@ export function OverviewHeader({
               aria-label="Contents list"
               aria-pressed={window.contents}
               onClick={window.onContents}
-              className="shell-border hidden size-9 items-center justify-center rounded-lg border bg-[var(--surface)] aria-pressed:text-[var(--primary)] xl:flex"
+              className="hidden size-9 items-center justify-center rounded-lg border border-[var(--control-border)] bg-[var(--surface)] hover:bg-[var(--surface-subtle)] aria-pressed:text-[var(--primary)] xl:flex"
             >
               <PanelRight aria-hidden="true" size={18} />
             </button>

@@ -4,7 +4,14 @@ import { EmptyState } from "@/shared/components/ui/EmptyState";
 import { Figure, Legend } from "./Figure";
 import { Marks } from "./Marks";
 import { WeekPlot } from "./WeekPlot";
-import { axisMax, linePaths, percent, plotPoints, slotCentre } from "./scale";
+import {
+  axisMax,
+  highest,
+  linePaths,
+  percent,
+  plotPoints,
+  slotCentre,
+} from "./scale";
 
 /** Further ahead than this the history would be squeezed out of the plot. */
 const MAX_AHEAD = 26;
@@ -43,7 +50,7 @@ export function BurnUp({
     ...weeks.map((week) => week.label),
     ...Array.from({ length: ahead }, (_, i) => `+${i + 1} wk`),
   ];
-  const max = axisMax(Math.max(...weeks.map((week) => week.scope)));
+  const max = axisMax(highest(weeks.map((week) => week.scope)));
   const pad = Array<null>(ahead).fill(null);
   const completed = plotPoints([...weeks.map((w) => w.completed), ...pad], max);
   const scope = plotPoints(
@@ -62,6 +69,7 @@ export function BurnUp({
   return (
     <Figure
       name={name}
+      smallMarks
       table={{
         columns: ["Week", "Completed", "Scope"],
         rows: [
