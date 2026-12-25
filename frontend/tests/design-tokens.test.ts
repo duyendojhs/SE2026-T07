@@ -66,7 +66,10 @@ describe("design tokens", () => {
   it.each([
     ...pairs(["control-border"], SURFACES),
     ...pairs(["primary", "success", "warning", "danger"], PAGE),
-    ...pairs(["chart-1", "chart-2"], [...PAGE, "surface-subtle"]),
+    ...pairs(
+      ["chart-1", "chart-2", "chart-2-strong", "primary-hover"],
+      [...PAGE, "surface-subtle"],
+    ),
   ])("shape --%s on --%s reaches 3:1", (front, back) => {
     expect(contrast(front, back)).toBeGreaterThanOrEqual(3);
   });

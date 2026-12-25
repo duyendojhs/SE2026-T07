@@ -43,13 +43,13 @@ export function CollaborationGraphSvg({
   ): EdgeStyle => {
     if (kind === "review") {
       return {
-        stroke: isHighlighted ? "var(--primary)" : "var(--primary)",
+        stroke: isHighlighted ? "var(--primary-hover)" : "var(--primary)",
         markerEnd: `url(#${isHighlighted ? activeArrow : reviewArrow})`,
       };
     }
     if (kind === "authored_in_module") {
       return {
-        stroke: isHighlighted ? "var(--chart-2)" : "var(--chart-2)",
+        stroke: isHighlighted ? "var(--chart-2-strong)" : "var(--chart-2)",
         strokeDasharray: "6 4",
         markerEnd: `url(#${isHighlighted ? activeArrow : authoredArrow})`,
       };
