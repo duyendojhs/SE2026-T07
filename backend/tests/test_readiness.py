@@ -176,3 +176,16 @@ def test_endpoint_returns_matrix_without_scores(client: TestClient, session: Ses
     text = repr(body).lower()
     for forbidden in ("score", "rank", "centrality"):
         assert forbidden not in text
+
+
+def test_multi_repo_same_pr_number_does_not_leak_reviews_across_repos() -> None:
+    files = [
+        PrFileFact(1, "frontend/src/App.tsx", "alice", repo_id="repo-a"),
+        PrFileFact(1, "backend/app/main.py", "bob", repo_id="repo-b"),
+    ]
+    # Only repo-a PR #1 (frontend) was reviewed; repo-b PR #1 (backend) has 0 reviews.
+    reviews = [PrReviewFact(1, "carol", repo_id="repo-a")]
+    matrix = build_readiness_matrix(files, reviews, MEMBERS)
+    assert matrix["modules"]["frontend"].review_count == 1
+    assert matrix["modules"]["backend"].review_count == 0
+    assert coverage_risk_modules(matrix) == ["backend"]

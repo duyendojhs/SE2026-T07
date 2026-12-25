@@ -4,6 +4,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import HomePage from "@/app/(workspace)/page";
 import { ME_READY, stubApi } from "./mockApi";
 
+// The first choice of consents has its own tests; here only the dashboard asks.
+vi.mock("@/features/consents/ConsentOnboarding", () => ({
+  ConsentOnboarding: () => null,
+}));
+
 /** The repository card; the header names the repository too. */
 const repositoryCard = () =>
   within(

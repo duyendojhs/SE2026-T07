@@ -56,3 +56,16 @@ def test_zero_throughput_history_never_finishes() -> None:
     assert result.status == "ok"
     assert result.finished_fraction == 0.0
     assert result.p50_weeks is None
+    assert result.p80_weeks is None
+
+
+def test_low_finished_fraction_does_not_fabricate_p50_or_p80() -> None:
+    # Sparse 1-issue closes against a huge remaining count: most runs never finish
+    # within 520 weeks, so P50/P80 must be None whenever finished_fraction is below
+    # the corresponding quantile threshold.
+    result = forecast_milestone([0, 0, 0, 0, 0, 0, 0, 1], 75, AS_OF)
+    assert result.status == "ok"
+    assert result.finished_fraction is not None
+    assert 0.0 < result.finished_fraction < 0.50
+    assert result.p50_weeks is None
+    assert result.p80_weeks is None
