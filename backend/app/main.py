@@ -20,6 +20,7 @@ from app.api import (
     pulse,
     qa,
     readiness,
+    simulator,
     summary,
     tenants,
     webhooks,
@@ -84,6 +85,7 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
     application.include_router(contribution_map.router)
     application.include_router(collaboration_graph.router)
     application.include_router(readiness.router)
+    application.include_router(simulator.router)
     application.include_router(exports.router)
     application.include_router(pulse.router)
     application.include_router(qa.router)

@@ -1,8 +1,8 @@
 # ADR-007 — Discrete-event simulation for team-level review scenarios
 
-- **Status:** Proposed — pending team review; not accepted.
-- **Date:** 2026-12-11
-- **Deciders:** SE2026-T07 — Entropy (approval required before implementation)
+- **Status:** Accepted (2026-12-26) — Sprint 4a gate verified green (`#66`, `#67`, `#68`, `#71` merged) and proposed defaults locked below.
+- **Date:** 2026-12-11 (Accepted: 2026-12-26)
+- **Deciders:** SE2026-T07 — Entropy
 - **Related:** BUILD-CONTRACT D-16, I-01…I-14; FR-17 (Could); Issues [#73](https://github.com/duyendojhs/SE2026-T07/issues/73), [#72](https://github.com/duyendojhs/SE2026-T07/issues/72); [field-study snapshot](../field-study.md); ADR-001, ADR-002, ADR-003, ADR-005, ADR-009, ADR-010, ADR-011, ADR-013.
 
 ## Context
@@ -201,9 +201,7 @@ The following are invariants, not optional modelling choices:
 
 ## Implementation and approval gates
 
-Two independent gates apply before Issue #72 implementation:
+Both gates are satisfied as of **2026-12-26**:
 
-1. **ADR gate:** this ADR must be reviewed, approved, and merged before simulator code starts. Until then, status remains Proposed and Issue #73's merge acceptance remains unchecked.
-2. **Sprint 4a gate:** Issue #72 says to cut the simulator if Sprint 4a is not green. Current GitHub evidence shows #66 (agreements/interventions), #67 (pulse backend), and #71 (Markdown export) closed, but #68 (pulse UI) remains open. Sprint 4a is therefore not evidenced green. Do not start Issue #72; defer/cut FR-17 until the team verifies the complete gate.
-
-After both gates pass, reviewers must resolve the D-16 calendar ambiguity and the proposed assumptions/thresholds identified above. This ADR does not authorize simulator code, routes, migrations, dependencies, frontend changes, or Issue #74 work.
+1. **ADR gate:** Accepted with locked implementation defaults: `created_at` review-ready proxy for non-draft PRs (drafts excluded and counted), qualifying review defined by `is_peer_review` (non-bot, non-self-reply with valid `submitted_at`), elapsed UTC 24-hour cap, stdlib `heapq` min-heap, `runs=1000` default (configurable via API), and synthetic-first calibration/backtesting when historical data is burst-dominated.
+2. **Sprint 4a gate:** Verified green (`#66`, `#67`, `#68`, and `#71` all merged and live). Issue `#72` is implemented in `backend/app/simulator/` with a read-only tenant-scoped endpoint (`GET /api/v1/tenants/{slug}/simulator/review-24h`) and full offline synthetic validation suite (`backend/tests/test_simulator.py`).

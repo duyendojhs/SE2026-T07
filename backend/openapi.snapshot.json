@@ -1986,6 +1986,99 @@
         ]
       }
     },
+    "/api/v1/tenants/{slug}/simulator/review-24h": {
+      "get": {
+        "description": "Run conditional team-level DES for a first-review cap policy (ADR-007).\n\nReturns strictly team/workspace aggregates \u2014 never member identities,\nper-PR traces, source code, or individual scores.",
+        "operationId": "simulate_review_24h_api_v1_tenants__slug__simulator_review_24h_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "weeks",
+            "required": false,
+            "schema": {
+              "default": 8,
+              "maximum": 26,
+              "minimum": 1,
+              "title": "Weeks",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "seed",
+            "required": false,
+            "schema": {
+              "default": 42,
+              "maximum": 2147483647,
+              "minimum": 0,
+              "title": "Seed",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "runs",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 1000,
+              "minimum": 10,
+              "title": "Runs",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "policy_cap_hours",
+            "required": false,
+            "schema": {
+              "default": 24.0,
+              "exclusiveMinimum": 0.0,
+              "maximum": 168.0,
+              "title": "Policy Cap Hours",
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Simulate Review 24H Api V1 Tenants  Slug  Simulator Review 24H Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Simulate Review 24H",
+        "tags": [
+          "simulator"
+        ]
+      }
+    },
     "/api/v1/tenants/{slug}/weekly-summary": {
       "get": {
         "operationId": "weekly_summary_api_v1_tenants__slug__weekly_summary_get",

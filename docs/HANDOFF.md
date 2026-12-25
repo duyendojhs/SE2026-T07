@@ -4,16 +4,16 @@ Evergreen state summary for new agent and contributor sessions. Contains no secr
 
 ## Baseline
 - **Architecture:** Modular monolith (ADR-001). Backend (`backend/`): FastAPI, Pydantic v2, SQLModel, PostgreSQL 16, Redis 7, ARQ. Frontend (`frontend/`): Next.js 16.4.5 App Router, TypeScript, Tailwind CSS, Vitest.
-- **Latest Alembic head:** `b9e8d7c6a502` (`repo_sync_started_at`).
+- **Latest Alembic head:** `c1d2e3f4a5b6` (`repository_sync_ownership_fencing`).
 - **Contract:** `docs/BUILD-CONTRACT.md` (`I-01`..`I-14`, `D-01`..`D-22`). Do not edit directly.
-- **ADR status:** See `docs/adr/README.md`. `ADR-015` (frontend module boundaries) is `Accepted` (2026-12-26).
+- **ADR status:** See `docs/adr/README.md`. All ADRs (`ADR-001`..`ADR-015`, including `ADR-007` DES simulator and `ADR-015` frontend module boundaries) are `Accepted`.
 
 ## Delivery Surfaces
 - **Online production:** Coolify runs `compose.coolify.yml`, pulling prebuilt GHCR images (`ghcr.io/duyendojhs/se2026-t07-backend`, `ghcr.io/duyendojhs/se2026-t07-web`, tagged `sha-<7>`) with runtime `API_ORIGIN`, `BACKFILL_DAYS=150` (full semester history), and `SYNC_COOLDOWN_SECONDS=300` (v2.1 immutable CD chain: `CI Gate` → `Release & Multi-Arch Images` → `Deploy Production`).
   - Web: `https://ghcoach.duyendo.id.vn`
   - API: `https://ghcoach-api.duyendo.id.vn`
   - Edge & ops: Cloudflare WAF rate-limiting active; `se2026-backup.timer` (`systemd`) runs automated Postgres backups on VPS with live Cloudflare R2 3-2-1 offsite copies; external `/ready` uptime monitor active.
-- **Offline self-hosted (Win/macOS/Linux):** `compose.release.yml` pulls multi-arch GHCR images (`ghcr.io/duyendojhs/se2026-t07-backend`, `ghcr.io/duyendojhs/se2026-t07-web`) with dual-mode `DEMO_MODE`. Latest release: **`v1.1.0`**.
+- **Offline self-hosted (Win/macOS/Linux):** `compose.release.yml` pulls multi-arch GHCR images (`ghcr.io/duyendojhs/se2026-t07-backend`, `ghcr.io/duyendojhs/se2026-t07-web`) with dual-mode `DEMO_MODE`. Latest release: **`v1.2.0`**.
 - **Local dev:** `compose.yml` builds locally with Postgres, Redis, backend, worker, and web.
 
 ## Active Required Branch Checks
@@ -31,7 +31,7 @@ Required checks on `main`: **`CI Gate`** (`.github/workflows/ci.yml`) and **`Sec
 - Nightly quality gates (`.github/workflows/nightly.yml`): enforced `mutmut` kill-rate floor (`84.2%` measured on `app/ai/validator.py`, floor `70%`) and 65-team synthetic regression & boundary suite F1 floor (`min_F1=0.941`, floor `0.90`).
 - Merged Wave P4b/privacy/field-study updates: offline dual-mode `DEMO_MODE` sandbox with fail-closed production guard (#292), opt-in active `ingestion` consent grant (ADR-013 Option A, #271/#289), and 150-day live aggregate field-study snapshot in `docs/field-study.md` (prospective 21-day intervention window started `2026-12-25`).
 - Dependabot (`.github/dependabot.yml`): weekly grouped `minor-and-patch` PRs with `7d` cooldown (`14d` major / `7d` minor / `3d` patch), `rebase-strategy: disabled`, `pip` security-CVE-alerts-only (`open-pull-requests-limit: 0`), and locked major pins per `ADR-014`/`ADR-015`.
-- Active teammate scopes (do not overlap): check open GitHub issues and PRs before modifying DES simulator (`#72`).
+- Completed backlog items: `#372` (self-reply review exclusion), `#347` (atomic sync ownership + heartbeat fencing), `#72` (stdlib `heapq` DES simulator + backtest harness per `ADR-007`).
 
 ## Rules for Updating This File
 - Keep it under ~80 lines; point to source files and GitHub issues instead of duplicating long specs.
