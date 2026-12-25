@@ -51,6 +51,7 @@ def readiness_map(session: DbSession, request: Request, slug: str) -> dict[str, 
             pr_number=pr_by_id[pr_file.pr_id].number,
             path=pr_file.path,
             author_login=pr_by_id[pr_file.pr_id].author_login or "",
+            repo_id=str(pr_by_id[pr_file.pr_id].repo_id),
         )
         for pr_file in pr_files
         if pr_file.pr_id in pr_by_id and pr_by_id[pr_file.pr_id].author_login is not None
@@ -61,6 +62,7 @@ def readiness_map(session: DbSession, request: Request, slug: str) -> dict[str, 
         PrReviewFact(
             pr_number=pr_by_id[review.pr_id].number,
             reviewer_login=review.reviewer_login or "",
+            repo_id=str(pr_by_id[review.pr_id].repo_id),
         )
         for review in reviews
         if review.pr_id in pr_by_id and review.reviewer_login is not None

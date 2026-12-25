@@ -103,7 +103,9 @@ test("shows a backend error state and keeps retry available", async ({
   });
   await page.goto("/");
   await expect(
-    page.getByText("Synthetic dashboard failure", { exact: true }),
+    page.getByText("The server had a problem. Try again in a moment.", {
+      exact: true,
+    }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
   expect(fixture.unexpectedRequests).toEqual([]);

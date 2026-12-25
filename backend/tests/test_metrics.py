@@ -240,3 +240,103 @@ def test_snapshot_is_deterministic() -> None:
     second = [r.to_dict() for r in team_snapshot(prs, issues, [], AS_OF)]
     assert first == second
     assert all(not r["weak_signal"] for r in first if r["key"] == "cycle_time_hours")
+
+
+def test_stale_counts_include_oldest_numbers_for_single_repo_only() -> None:
+    single_repo_prs = [
+        PrFact(
+            number=10,
+            state="open",
+            is_draft=False,
+            created_at=AS_OF - timedelta(days=40),
+            last_activity_at=AS_OF - timedelta(days=20),
+            repo_id="repo-a",
+        ),
+        PrFact(
+            number=5,
+            state="open",
+            is_draft=False,
+            created_at=AS_OF - timedelta(days=40),
+            last_activity_at=AS_OF - timedelta(days=35),
+            repo_id="repo-a",
+        ),
+    ]
+    single_res = stale_pr_count(single_repo_prs, AS_OF)
+    assert single_res.meta["pr_numbers"] == [5, 10]
+    assert single_res.meta["repo_id"] == "repo-a"
+
+    multi_repo_issues = [
+        IssueFact(
+            1,
+            "open",
+            AS_OF - timedelta(days=30),
+            repo_id="repo-a",
+            repo_full_name="org/frontend",
+        ),
+        IssueFact(
+            2,
+            "open",
+            AS_OF - timedelta(days=30),
+            repo_id="repo-b",
+            repo_full_name="org/backend",
+        ),
+    ]
+    multi_res = stale_issue_count(multi_repo_issues, AS_OF)
+    assert multi_res.value == 2.0
+    assert "issue_numbers" not in multi_res.meta
+
+
+def test_all_milestones_disambiguates_duplicate_titles_across_repos() -> None:
+    issues = [
+        IssueFact(
+            1,
+            "closed",
+            AS_OF - timedelta(days=5),
+            milestone_title="Sprint 1",
+            repo_id="repo-a",
+            repo_full_name="org/backend",
+        ),
+        IssueFact(
+            2,
+            "closed",
+            AS_OF - timedelta(days=4),
+            milestone_title="Sprint 1",
+            repo_id="repo-a",
+            repo_full_name="org/backend",
+        ),
+        IssueFact(
+            1,
+            "open",
+            AS_OF - timedelta(days=5),
+            milestone_title="Sprint 1",
+            repo_id="repo-b",
+            repo_full_name="org/frontend",
+        ),
+        IssueFact(
+            2,
+            "open",
+            AS_OF - timedelta(days=4),
+            milestone_title="Sprint 1",
+            repo_id="repo-b",
+            repo_full_name="org/frontend",
+        ),
+        IssueFact(
+            3,
+            "open",
+            AS_OF - timedelta(days=3),
+            milestone_title="Unique Milestone",
+            repo_id="repo-b",
+            repo_full_name="org/frontend",
+        ),
+    ]
+    results = {r.meta["milestone"]: r for r in all_milestones(issues, AS_OF)}
+    assert set(results) == {
+        "Unique Milestone",
+        "org/backend: Sprint 1",
+        "org/frontend: Sprint 1",
+    }
+    assert results["org/backend: Sprint 1"].value == 100.0
+    assert results["org/backend: Sprint 1"].meta["raw_milestone"] == "Sprint 1"
+    assert results["org/backend: Sprint 1"].meta["repo_id"] == "repo-a"
+    assert results["org/frontend: Sprint 1"].value == 0.0
+    assert results["org/frontend: Sprint 1"].meta["repo_id"] == "repo-b"

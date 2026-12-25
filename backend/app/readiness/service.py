@@ -21,12 +21,22 @@ class PrFileFact:
     pr_number: int
     path: str
     author_login: str
+    repo_id: str | None = None
+
+    @property
+    def pr_key(self) -> tuple[str | None, int]:
+        return (self.repo_id, self.pr_number)
 
 
 @dataclass(frozen=True)
 class PrReviewFact:
     pr_number: int
     reviewer_login: str
+    repo_id: str | None = None
+
+    @property
+    def pr_key(self) -> tuple[str | None, int]:
+        return (self.repo_id, self.pr_number)
 
 
 @dataclass(frozen=True)
@@ -56,32 +66,31 @@ def build_readiness_matrix(
         return {"enabled": False, "modules": {}}
     members = {login for login in member_logins if not is_bot(login)}
 
-    modules_by_pr: dict[int, set[str]] = {}
-    authored: dict[str, dict[str, set[int]]] = {}
+    modules_by_pr: dict[tuple[str | None, int], set[str]] = {}
+    authored: dict[str, dict[str, set[tuple[str | None, int]]]] = {}
     for file_fact in files:
         if is_bot(file_fact.author_login):
             continue
         module = module_of_path(file_fact.path)
-        modules_by_pr.setdefault(file_fact.pr_number, set()).add(module)
-        authored.setdefault(module, {}).setdefault(file_fact.author_login, set()).add(
-            file_fact.pr_number
-        )
+        key = file_fact.pr_key
+        modules_by_pr.setdefault(key, set()).add(module)
+        authored.setdefault(module, {}).setdefault(file_fact.author_login, set()).add(key)
 
     reviewed: dict[str, dict[str, int]] = {}
     review_totals: dict[str, int] = {}
     for review in reviews:
         if is_bot(review.reviewer_login):
             continue
-        for module in modules_by_pr.get(review.pr_number, set()):
+        for module in modules_by_pr.get(review.pr_key, set()):
             review_totals[module] = review_totals.get(module, 0) + 1
             if review.reviewer_login in members:
                 cell = reviewed.setdefault(module, {})
                 cell[review.reviewer_login] = cell.get(review.reviewer_login, 0) + 1
 
-    pr_counts: dict[str, set[int]] = {}
-    for pr_number, module_set in modules_by_pr.items():
+    pr_counts: dict[str, set[tuple[str | None, int]]] = {}
+    for pr_key, module_set in modules_by_pr.items():
         for module in module_set:
-            pr_counts.setdefault(module, set()).add(pr_number)
+            pr_counts.setdefault(module, set()).add(pr_key)
 
     modules: dict[str, ModuleActivity] = {}
     for module in sorted({*authored, *pr_counts}):
@@ -168,11 +177,14 @@ def evaluate_coverage_risks(
 
 
 def files_from_rows(
-    rows: Iterable[tuple[int, str, str | None]],
+    rows: Iterable[tuple[int, str, str | None] | tuple[int, str, str | None, str | None]],
 ) -> list[PrFileFact]:
-    """Build file facts from (pr_number, path, author_login) rows."""
-    return [
-        PrFileFact(pr_number=number, path=path, author_login=author)
-        for number, path, author in rows
-        if author is not None
-    ]
+    """Build file facts from (pr_number, path, author_login[, repo_id]) rows."""
+    result: list[PrFileFact] = []
+    for row in rows:
+        number, path, author = row[0], row[1], row[2]
+        if author is None:
+            continue
+        repo_id = row[3] if len(row) == 4 else None
+        result.append(PrFileFact(pr_number=number, path=path, author_login=author, repo_id=repo_id))
+    return result

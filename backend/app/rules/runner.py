@@ -220,7 +220,7 @@ def _coverage_payloads(
     except KeyError:
         return []
     pr_by_id = {pr.id: pr for pr in facts.prs}
-    file_rows: list[tuple[int, str, str | None]] = []
+    file_rows: list[tuple[int, str, str | None, str | None]] = []
     ai_reason_by_module: dict[str, str] = {}
     pr_files = session.exec(select(PrFile).where(PrFile.tenant_id == tenant_id)).all()
     from app.graph.service import module_of_path  # local import avoids cycle risk
@@ -229,12 +229,16 @@ def _coverage_payloads(
         pr = pr_by_id.get(row.pr_id)
         if pr is None:
             continue
-        file_rows.append((pr.number, row.path, pr.author_login))
+        file_rows.append((pr.number, row.path, pr.author_login, str(pr.repo_id)))
         if ai_flag and pr.ai_signal and pr.ai_signal_reason:
             ai_reason_by_module.setdefault(module_of_path(row.path), pr.ai_signal_reason)
     files: list[PrFileFact] = files_from_rows(file_rows)
     review_facts = [
-        PrReviewFact(pr_number=review.pr_number, reviewer_login=review.reviewer_login)
+        PrReviewFact(
+            pr_number=review.pr_number,
+            reviewer_login=review.reviewer_login,
+            repo_id=review.repo_id,
+        )
         for review in facts.review_facts
         if review.reviewer_login
     ]
@@ -392,6 +396,8 @@ def run_rules_for_tenant(
     ai_flag = ai_flag_enabled(session, tenant_id)
     repos = session.exec(select(Repository).where(Repository.tenant_id == tenant_id)).all()
     single_repo_name = repos[0].full_name if len(repos) == 1 else None
+    repos_by_id = {str(repo.id): repo.full_name for repo in repos}
+    metrics_by_key = {metric.key: metric for metric in metrics}
 
     threshold_overrides = _load_agreement_overrides(session, tenant_id, effective_as_of.date())
 
@@ -400,7 +406,29 @@ def run_rules_for_tenant(
         registry, build_facts(metrics), threshold_overrides=threshold_overrides
     ):
         payload = finding.to_dict()
-        payloads.append((payload, None, single_repo_name))
+        finding_repo_name = single_repo_name
+        rule_id = str(payload["rule_id"])
+        if rule_id == "stale_issue" and "stale_issue_count" in metrics_by_key:
+            stale_meta = metrics_by_key["stale_issue_count"].meta
+            if stale_meta.get("issue_numbers"):
+                payload["evidence"] = {
+                    **dict(payload.get("evidence") or {}),
+                    "issue_numbers": list(stale_meta["issue_numbers"]),
+                }
+                stale_repo_id = stale_meta.get("repo_id")
+                if isinstance(stale_repo_id, str) and stale_repo_id in repos_by_id:
+                    finding_repo_name = repos_by_id[stale_repo_id]
+        elif rule_id == "stale_pr" and "stale_pr_count" in metrics_by_key:
+            stale_meta = metrics_by_key["stale_pr_count"].meta
+            if stale_meta.get("pr_numbers"):
+                payload["evidence"] = {
+                    **dict(payload.get("evidence") or {}),
+                    "pr_numbers": list(stale_meta["pr_numbers"]),
+                }
+                stale_repo_id = stale_meta.get("repo_id")
+                if isinstance(stale_repo_id, str) and stale_repo_id in repos_by_id:
+                    finding_repo_name = repos_by_id[stale_repo_id]
+        payloads.append((payload, None, finding_repo_name))
     for payload in _review_depth_payloads(registry, facts, ai_flag=ai_flag):
         review_repo_id = uuid.UUID(str(payload["repo_id"]))
         payloads.append((payload, review_repo_id, None))
