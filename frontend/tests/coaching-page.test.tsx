@@ -1040,7 +1040,7 @@ describe("comparators in words", () => {
     await openForms();
 
     expect(
-      await screen.findByText(/docs freshness days at least 14/),
+      await screen.findByText(/docs freshness days” at least 14/),
     ).toBeVisible();
     const comparator = screen.getByLabelText<HTMLSelectElement>("Comparator");
     expect(
