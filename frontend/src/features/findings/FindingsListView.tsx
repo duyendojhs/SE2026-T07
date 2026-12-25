@@ -8,6 +8,7 @@ import type { Finding } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
 import { findingSubject } from "@/shared/lib/format";
+import { Button } from "@/shared/components/ui/Button";
 
 const FILTERS: Record<string, string[]> = {
   severity: ["critical", "high", "warning", "medium", "low", "info"],
@@ -90,7 +91,7 @@ function FindingsListContent({ slug }: { slug: string }): React.JSX.Element {
           <select
             ref={severityRef}
             id="findings-severity"
-            className="surface shell-border mt-2 block w-full rounded border p-3"
+            className="surface mt-2 block w-full rounded-lg border border-[var(--control-border)] p-3"
             value={severity}
             onChange={(event) => {
               pendingRetryFocusRef.current = false;
@@ -110,7 +111,7 @@ function FindingsListContent({ slug }: { slug: string }): React.JSX.Element {
           Status
           <select
             id="findings-status"
-            className="surface shell-border mt-2 block w-full rounded border p-3"
+            className="surface mt-2 block w-full rounded-lg border border-[var(--control-border)] p-3"
             value={status}
             onChange={(event) => {
               pendingRetryFocusRef.current = false;
@@ -123,7 +124,7 @@ function FindingsListContent({ slug }: { slug: string }): React.JSX.Element {
             <option value="resolved">Resolved</option>
           </select>
         </label>
-        <button
+        <Button
           type="button"
           disabled={!severity && !status}
           onClick={() => {
@@ -131,10 +132,9 @@ function FindingsListContent({ slug }: { slug: string }): React.JSX.Element {
             severityRef.current?.focus();
             showFilters("", "");
           }}
-          className="rounded border border-[var(--border)] px-4 py-3 disabled:opacity-50"
         >
           Clear filters
-        </button>
+        </Button>
       </div>
       <p role="status" aria-live="polite" className="sr-only">
         {statusMessage}
@@ -144,17 +144,17 @@ function FindingsListContent({ slug }: { slug: string }): React.JSX.Element {
       ) : error ? (
         <Panel>
           <p role="alert">{error}</p>
-          <button
+          <Button
             ref={retryRef}
             type="button"
             onClick={() => {
               pendingRetryFocusRef.current = true;
               reload();
             }}
-            className="mt-4 rounded border border-[var(--border)] px-4 py-2"
+            className="mt-4"
           >
             Retry
-          </button>
+          </Button>
         </Panel>
       ) : !data ? (
         <Panel>No findings data.</Panel>
