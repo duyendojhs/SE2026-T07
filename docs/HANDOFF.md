@@ -3,7 +3,7 @@
 Evergreen state summary for new agent and contributor sessions. Contains no secrets, tokens, or private credentials. Update this file on milestone PRs.
 
 ## Baseline
-- **Architecture:** Modular monolith (ADR-001). Backend (`backend/`): FastAPI, Pydantic v2, SQLModel, PostgreSQL 16, Redis 7, ARQ. Frontend (`frontend/`): Next.js 16.4.5 App Router, TypeScript, Tailwind CSS, Vitest.
+- **Architecture:** Modular monolith (ADR-001). Backend (`backend/`): FastAPI, Pydantic v2, SQLModel, PostgreSQL 16, Redis 7, ARQ. Frontend (`frontend/`): Next.js 16.4.6 App Router, TypeScript, Tailwind CSS, Vitest.
 - **Latest Alembic head:** `c1d2e3f4a5b6` (`repository_sync_ownership_fencing`).
 - **Contract:** `docs/BUILD-CONTRACT.md` (`I-01`..`I-14`, `D-01`..`D-22`). Do not edit directly.
 - **ADR status:** See `docs/adr/README.md`. All ADRs (`ADR-001`..`ADR-015`, including `ADR-007` DES simulator and `ADR-015` frontend module boundaries) are `Accepted`.

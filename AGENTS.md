@@ -3,7 +3,7 @@
 ## 1. Stack & Architecture
 - **Product:** GitHub Project Coach — web application, modular monolith (ADR-001).
 - **Backend (`backend/`):** Python 3.12, FastAPI, Pydantic v2, SQLModel, PostgreSQL 16, Redis 7, ARQ.
-- **Frontend (`frontend/`):** Next.js 16.4.5 (App Router, pinned in `frontend/package.json`), TypeScript, Tailwind CSS, Vitest.
+- **Frontend (`frontend/`):** Next.js 16.4.6 (App Router, pinned in `frontend/package.json`), TypeScript, Tailwind CSS, Vitest.
 - **Delivery:** Coolify online (`compose.coolify.yml`), offline self-hosted (`compose.release.yml`), local dev (`compose.yml`).
 
 ## 2. Reading Order

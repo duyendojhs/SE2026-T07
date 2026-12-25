@@ -35,7 +35,7 @@ flowchart LR
 ```mermaid
 flowchart TB
   subgraph BROWSER[Browser]
-    FE[frontend/ - Next.js 16.4.5 App Router<br/>TypeScript - Tailwind]
+    FE[frontend/ - Next.js 16.4.6 App Router<br/>TypeScript - Tailwind]
   end
   subgraph MONOLITH[Backend modular monolith - FastAPI]
     API2[api/<br/>REST endpoints]
@@ -66,12 +66,12 @@ by offline tests.
 
 | Area | Documented implementation | Target | Location |
 |---|---|---|---|
-| API (`/health`, `/ready`, `/api/v1/...`) | Present — auth, repos/sync, findings, dashboard, progress, contribution map, consents, summary, audit, graph, readiness, coaching, pulse, exports, allowlisted Q&A | Maintain contracts | `backend/app/api/` |
+| API (`/health`, `/ready`, `/api/v1/...`) | Present — auth, repos/sync, findings, dashboard, progress, contribution map, consents, summary, audit, graph, readiness, coaching (`api/coaching.py`), pulse (`api/pulse.py`), simulator (`api/simulator.py`), exports, allowlisted Q&A | Maintain contracts | `backend/app/api/` |
 | OAuth auth + session + tenant resolution | Present — ownership check on install; tenant from session | Live browser install confirmation | `backend/app/auth/` |
 | GitHub client: rate limit, retry, allowlist, ETag | Present | GraphQL `pr_files` only if readiness map needs it | `backend/app/github/` |
-| Ingestion: 90-day backfill, webhook, normalizer + strip | Present — PR filtering, milestones, closer attribution (`closed_by_login`), AI trailer detection | Keep event coverage tests | `backend/app/ingestion/` |
+| Ingestion: backfill (`BACKFILL_DAYS=150` prod default), webhook, normalizer + strip, sync fencing | Present — PR filtering, milestones, closer attribution (`closed_by_login`), AI trailer detection, atomic conditional SQL `UPDATE` sync ownership + heartbeat + token fencing (`sync_lock.py`) | Keep event coverage tests | `backend/app/ingestion/` |
 | Audit hash chain + verify API | Present — canonical JSON + external checkpoint | Maintain archive policy | `backend/app/audit/` |
-| Schema + migrations | Present through `a8d7c6e5f401` (`issue_title_undo`, chained after `f7a8b9c0d1e2` withdrawal markers and merge `e6f7a8b9c0d1`) | Add a chained migration for every schema change | `backend/app/models.py`, `backend/alembic/` |
+| Schema + migrations | Present through `c1d2e3f4a5b6` (`repository_sync_ownership_fencing`, chained after `b9e8d7c6a502` `sync_started_at`, `a8d7c6e5f401` `issue_title_undo`, `f7a8b9c0d1e2` withdrawal markers, and merge `e6f7a8b9c0d1`) | Add a chained migration for every schema change | `backend/app/models.py`, `backend/alembic/` |
 | Metrics / contributions / rules | Present — snapshots, weak-signal `n < 6`, rules registry/runner, contribution map (consent-gated) | Keep rule tests and determinism | `backend/app/{metrics,contributions,rules}/` |
 | AI narration + fallback | Present - facts, prompt, validator, Mock/OpenAI/Gemini adapters, daily budget, 20-case eval; template default with LLM off, OpenRouter free-model eval passed 20/20; FR-21 Q&A uses fixed metric/findings lookups, safe facts, citations, and refusal | Keep eval report current; preserve the unverified S3–S4a gate caveat for Stretch FR-21 | `backend/app/ai/`, `backend/app/api/qa.py` |
 | Workspace frontend | Present — `/`, `/progress`, `/findings`, `/findings/[id]`, `/contribution-map`, `/weekly-summary`, `/settings/consents`, `/transparency`, `/privacy`, `/login`, `/install`, `/not-authorized`; offline tests | Browser/Docker runtime acceptance | `frontend/src/`, `frontend/tests/` |
@@ -84,17 +84,17 @@ by offline tests.
 
 | Module | Responsibility | Must not | Status |
 |---|---|---|---|
-| `api/` | REST endpoints, validation | Heavy business logic | Partial |
+| `api/` | REST endpoints, validation (including `coaching.py`, `pulse.py`, `simulator.py`) | Heavy business logic | Present |
 | `auth/` | OAuth, session, RBAC, tenant resolution | Business GitHub API calls | Present |
 | `github/` | Client, per-installation token, rate limit, retry, field allowlist | Compute metrics | Present |
-| `ingestion/` | Backfill, webhook, normalize, idempotency | Decide rules | Present |
+| `ingestion/` | Backfill (`BACKFILL_DAYS=150` prod default), webhook, normalize, idempotency, `sync_lock.py` (atomic conditional SQL `UPDATE` sync ownership + heartbeat + token fencing) | Decide rules | Present |
 | `metrics/` | Team metrics, censoring, `n`, weak signal (`n < 6`), cache | Call the LLM | Present |
 | `contributions/` | Person x activity counts, symmetric display, closer attribution with assignee fallback | Scores, ranking, composite indices | Present |
 | `rules/` | YAML DSL, evaluator, registry, evidence | Touch the DB directly (receives facts) | Present |
 | `ai/` | Prompt, grounding, citation, validator, providers, budget, eval, template fallback | Compute numbers, rank findings | Present (LLM off by default) |
 | `audit/` | Append-only hash chain, verify | Allow edit/delete | Present |
-| `graph/`, `coaching/`, `pulse/`, `exports/` | Should/Could extensions | — (see traceability) | Present |
-| `simulation/` | Simulator/backtest | — | Planned (extension) |
+| `graph/`, `readiness/`, `exports/` | Should/Could extension services | — (see traceability) | Present |
+| `simulator/` | Stdlib `heapq` DES simulator and backtest harness (`models.py`, `engine.py`, `backtest.py`; `ADR-007` Accepted) | Touch the DB directly | Present |
 
 ### 4.2. Frontend modules
 
@@ -196,7 +196,7 @@ Frontend checks include lint, typecheck, formatting, offline Vitest tests and
 production build after lockfile installation. Tooling uses Tailwind 3/PostCSS,
 Lucide, Prettier, Vitest 4 with Vite 6 (Node 20 and existing Node typings
 compatibility), jsdom and Testing Library. Next.js and eslint-config-next remain
-exactly 16.4.5. The web image prefers runtime `API_ORIGIN` (rendered into
+exactly 16.4.6. The web image prefers runtime `API_ORIGIN` (rendered into
 `<meta name="gpc-api-origin">` and injected by `compose.coolify.yml`), falling
 back to `NEXT_PUBLIC_API_ORIGIN` (build arg in local `compose.yml`), then
 `NEXT_PUBLIC_FINDINGS_API_ORIGIN`, then `http://localhost:8000`; keep
@@ -212,7 +212,7 @@ evidence; CI runs on main pushes and pull requests.
 | Table names | `repos`, `reviews` | `repositories`, `pr_reviews` | Keep code; mapping in data-model |
 | HTTP mock | Guide says respx | `httpx.MockTransport` | Keep current |
 | LLM enabled | Optional real model | Default `LLM_ENABLED=false`; template + MockProvider unless the operator enables it with a real key, including OpenRouter free models with a reasoning cap | Intentional, documented in `docs/04-quality/llm-eval-results.md` |
-| Next.js / React | Baseline pins | Next.js 16.4.5 with React 18 (deprecation warning) | Keep baseline; upgrade separately |
+| Next.js / React | Baseline pins | Next.js 16.4.6 with React 18 (deprecation warning) | Keep baseline; upgrade separately |
 
 Remaining limitations: the live GitHub App install needs the manual App setting
 plus a browser run; the Docker Compose end-to-end demo needs Docker Desktop
