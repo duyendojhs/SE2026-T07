@@ -28,6 +28,7 @@ export function AgeBars({
   return (
     <Figure
       name={name}
+      smallMarks
       table={{
         columns: ["Kind", ...groups],
         rows: rows.map((row) => [row.label, ...row.counts]),

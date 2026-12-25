@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AgeBars } from "@/shared/components/charts/AgeBars";
 import { BurnUp } from "@/shared/components/charts/BurnUp";
 import { PhaseBar } from "@/shared/components/charts/PhaseBar";
@@ -67,8 +67,10 @@ describe("weekly bars", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByTestId("chart-tooltip")).toBeNull();
 
+    // The chart was one stop. jsdom applies no CSS, so the phone-only button
+    // is the next one here; wider screens do not show it.
     await user.tab();
-    expect(document.body).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Show numbers" })).toHaveFocus();
   });
 
   it("shows the values on a tap and closes on a tap elsewhere", () => {
@@ -144,11 +146,11 @@ describe("trend line", () => {
 
   it("marks a small sample", () => {
     const { unmount } = render(trend([10], 3));
-    expect(screen.getByText("Small sample")).toBeInTheDocument();
+    expect(screen.getByText("Small sample (n = 3)")).toBeInTheDocument();
     expect(screen.queryByTestId("trend-line")).toBeNull();
     unmount();
     render(trend([10, 12], 3));
-    expect(screen.queryByText("Small sample")).toBeNull();
+    expect(screen.queryByText(/Small sample/)).toBeNull();
   });
 
   it("has its own empty state when no week has a value", () => {
@@ -177,6 +179,9 @@ describe("phase bar", () => {
     expect(widths).toEqual(["25%", "12.5%"]);
     expect(screen.getByTestId("mark-P50").style.left).toBe("40%");
     expect(screen.getByTestId("mark-P90").style.left).toBe("95%");
+    for (const name of ["P50", "P75", "P90"]) {
+      expect(screen.getByTestId(`mark-${name}`)).toHaveTextContent(name);
+    }
     expect(screen.getByText(/do not add up/)).toBeInTheDocument();
     expect(cells("Cycle time")[3]).toEqual(["P50 of the whole", "16 h"]);
   });
@@ -188,7 +193,7 @@ describe("phase bar", () => {
     ).toBeInTheDocument();
     unmount();
     render(phases(3, 16));
-    expect(screen.getByText("Small sample")).toBeInTheDocument();
+    expect(screen.getByText("Small sample (n = 3)")).toBeInTheDocument();
   });
 });
 
@@ -379,5 +384,72 @@ describe("progress bar", () => {
     expect(
       screen.getByText("No issues in this milestone yet"),
     ).toBeInTheDocument();
+  });
+});
+
+describe("reading by touch", () => {
+  const age = (
+    <AgeBars
+      name="Open work by age"
+      groups={["Under 7 days", "7 to 14 days", "Over 14 days"]}
+      rows={[{ label: "Pull requests", counts: [99, 0, 1] }]}
+    />
+  );
+  const burn = (
+    <BurnUp
+      name="Burn-up"
+      weeks={[{ label: "Dec 11", scope: 8, completed: 2 }]}
+      forecast={null}
+    />
+  );
+
+  it.each([
+    ["Weekly work", bars],
+    ["Burn-up", burn],
+    ["Open work by age", age],
+  ])("can show the numbers of %s on a phone", async (name, chart) => {
+    const user = userEvent.setup();
+    render(chart);
+    const table = screen.getByRole("table", { name });
+    const show = screen.getByRole("button", { name: "Show numbers" });
+    expect(show).toHaveClass("min-h-10", "sm:hidden");
+    expect(show).toHaveAttribute("aria-expanded", "false");
+    expect(table.parentElement).toHaveClass("sr-only");
+    await user.click(show);
+    expect(show).toHaveAttribute("aria-expanded", "true");
+    expect(show).toHaveTextContent("Hide numbers");
+    expect(table.parentElement).not.toHaveClass("sr-only");
+    // Wider screens have pointers that fit the marks: the table hides again.
+    expect(table.parentElement).toHaveClass("sm:sr-only");
+  });
+
+  it("adds no button where every mark is large enough", () => {
+    render(trend([10, 12]));
+    expect(screen.queryByRole("button", { name: "Show numbers" })).toBeNull();
+  });
+});
+
+describe("a value that is no number", () => {
+  it("leaves the other weeks to scale and repeats no key", () => {
+    const errors = vi.spyOn(console, "error");
+    const { container } = render(
+      <WeeklyBars
+        name="Weekly work"
+        weeks={weeks}
+        series={[
+          { name: "Pull requests", values: [4, 8, 2] },
+          {
+            name: "Issues",
+            values: [undefined as unknown as number, NaN, 3],
+          },
+        ]}
+      />,
+    );
+    const heights = screen.getAllByTestId("bar").map((b) => b.style.height);
+    expect(heights).toEqual(["50%", "0%", "100%", "0%", "25%", "37.5%"]);
+    // The ticks of an axis that ends at 8.
+    expect(container).toHaveTextContent("840");
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
   });
 });
