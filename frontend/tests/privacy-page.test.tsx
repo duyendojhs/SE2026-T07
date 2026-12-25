@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import PrivacyPage from "@/app/(workspace)/privacy/page";
 import { PrivacyDocument } from "@/features/privacy/PrivacyDocument";
@@ -253,5 +253,81 @@ describe("privacy page", () => {
       "POST /api/v1/tenants/{slug}/me/consents/{scope}/withdraw",
     );
     expect(container.querySelector("strong")).toHaveTextContent("emphasis");
+  });
+});
+
+describe("privacy overview", () => {
+  const policy = () =>
+    fs
+      .readFileSync(path.resolve(process.cwd(), "..", "PRIVACY.md"), "utf8")
+      .replace(/\*\*/g, "")
+      .replace(/\s+/g, " ");
+
+  it.each([
+    [
+      "No source code",
+      "never clones, downloads, analyzes or stores source code, patches, diffs or blobs",
+    ],
+    [
+      "Opt-in only",
+      "Nothing is consented by default: a new member has all four scopes ungranted.",
+    ],
+    ["24-hour deletion target", "policy target is completion within 24 hours"],
+    [
+      "No grades or rankings",
+      "It never grades, ranks or scores individual students.",
+    ],
+  ])("backs the highlight %s with the policy", (title, sentence) => {
+    render(<PrivacyPage />);
+
+    const highlights = screen.getByRole("list", { name: "Highlights" });
+    expect(within(highlights).getAllByRole("listitem")).toHaveLength(4);
+    expect(within(highlights).getByText(title)).toBeVisible();
+    expect(policy()).toContain(sentence);
+  });
+
+  it("does not promise more than the policy and says the policy counts", () => {
+    render(<PrivacyPage />);
+
+    const highlights = screen.getByRole("list", { name: "Highlights" });
+    expect(highlights).toHaveTextContent("not guaranteed");
+    expect(highlights).toHaveTextContent("some copies can remain");
+    expect(highlights).not.toHaveTextContent(/effective|version/i);
+    expect(
+      screen.getByText(/the full statement below is what counts/),
+    ).toBeVisible();
+  });
+
+  it("lists what the browser stores with the same words as the dialog", () => {
+    HTMLDialogElement.prototype.showModal ??= function (
+      this: HTMLDialogElement,
+    ) {
+      this.open = true;
+    };
+    render(<PrivacyPage />);
+
+    const stored = screen.getByRole("list", {
+      name: "What your browser stores",
+    });
+    const facts = within(stored)
+      .getAllByRole("listitem")
+      .map((item) => [
+        within(item).getByRole("heading").textContent,
+        item.querySelector("p")!.textContent,
+      ]);
+    expect(facts.map(([title]) => title)).toEqual([
+      "Sign-in cookies",
+      "Sidebar preference",
+      "Analytics & advertising cookies",
+    ]);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Change cookie settings" }),
+    );
+    const dialog = screen.getByRole("dialog", { hidden: true });
+    for (const [title, text] of facts) {
+      expect(dialog).toHaveTextContent(title!);
+      expect(dialog).toHaveTextContent(text!);
+    }
   });
 });
