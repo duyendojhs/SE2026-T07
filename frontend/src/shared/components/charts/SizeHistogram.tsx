@@ -3,7 +3,7 @@
 import { EmptyState } from "@/shared/components/ui/EmptyState";
 import { Figure, FILLS } from "./Figure";
 import { Marks } from "./Marks";
-import { percent, slotCentre } from "./scale";
+import { highest, percent, slotCentre } from "./scale";
 
 export interface Bucket {
   label: string;
@@ -30,7 +30,7 @@ export function SizeHistogram({
   if (sample === 0) {
     return <EmptyState title="No recorded sizes yet" />;
   }
-  const max = Math.max(...buckets.map((bucket) => bucket.count));
+  const max = highest(buckets.map((bucket) => bucket.count));
   const slot = 100 / buckets.length;
   return (
     <Figure

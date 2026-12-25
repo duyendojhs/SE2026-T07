@@ -8,6 +8,7 @@ import { WeekPlot } from "./WeekPlot";
 import {
   areaPaths,
   axisMax,
+  highest,
   linePaths,
   percent,
   plotPoints,
@@ -41,11 +42,13 @@ export function TrendLine({
   target?: { value: number; label: string } | null;
 }): React.JSX.Element {
   const values = points.map((point) => point.value);
-  const measured = values.filter((value): value is number => value !== null);
+  const measured = values.filter((value): value is number =>
+    Number.isFinite(value),
+  );
   if (measured.length === 0) {
     return <EmptyState title={`No ${valueName.toLowerCase()} to show yet`} />;
   }
-  const max = axisMax(Math.max(...measured, target?.value ?? 0));
+  const max = axisMax(highest([...measured, target?.value ?? 0]));
   const plotted = plotPoints(values, max);
   const shown = (value: number | null): string =>
     value === null ? "no data" : `${formatNumber(value)} ${unit}`;
