@@ -235,6 +235,13 @@ def github_install_callback(
     code: str = Query(...),
     state: str | None = Query(default=None),
 ) -> Response:
+    """Handle GitHub App installation callback.
+
+    ``state`` is optional because direct installs from GitHub App Settings or
+    Marketplace do not originate from ``/auth/github/install`` and therefore
+    carry no state cookie. The OAuth ``code`` and installation ownership are
+    always verified before provisioning or issuing a tenant session.
+    """
     if state is not None:
         try:
             validate_oauth_state(state)

@@ -37,9 +37,11 @@ services:
       REDIS_URL: redis://redis:6379/0
       SESSION_SECRET: ${SESSION_SECRET:-dev-only-change-me-32-bytes-minimum}
       AUDIT_HMAC_SECRET: ${AUDIT_HMAC_SECRET:-dev-only-change-me-32-bytes-minimum}
+      AUDIT_CHECKPOINT_PATH: ${AUDIT_CHECKPOINT_PATH:-/var/lib/audit-anchors}
       WITHDRAWAL_MARKER_HMAC_SECRET: ${WITHDRAWAL_MARKER_HMAC_SECRET:-}
       WITHDRAWAL_MARKER_KEY_ID: ${WITHDRAWAL_MARKER_KEY_ID:-v1}
       WITHDRAWAL_MARKER_PREVIOUS_SECRETS: ${WITHDRAWAL_MARKER_PREVIOUS_SECRETS:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}
       # The host PEM is mounted read-only below; the container never needs
       # the host path itself.
@@ -53,7 +55,8 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
       TENANT_SLUG: ${TENANT_SLUG:-se2026-t07}
       TENANT_NAME: ${TENANT_NAME:-SE2026-T07 Entropy}
-      BACKFILL_DAYS: ${BACKFILL_DAYS:-90}
+      BACKFILL_DAYS: ${BACKFILL_DAYS:-150}
+      SYNC_COOLDOWN_SECONDS: ${SYNC_COOLDOWN_SECONDS:-300}
       LLM_ENABLED: ${LLM_ENABLED:-false}
       LLM_PROVIDER: ${LLM_PROVIDER:-openai}
       LLM_API_KEY: ${LLM_API_KEY:-}
@@ -65,6 +68,7 @@ services:
       LLM_DAILY_BUDGET: ${LLM_DAILY_BUDGET:-200}
     volumes:
       - ${GITHUB_PRIVATE_KEY_PATH:-./deploy/github-app-key.pem.empty}:/run/secrets/github-app.pem:ro
+      - audit_anchors:/var/lib/audit-anchors
     ports:
       - "8000:8000"
     depends_on:
@@ -97,9 +101,12 @@ services:
       REDIS_URL: redis://redis:6379/0
       SESSION_SECRET: ${SESSION_SECRET:-dev-only-change-me-32-bytes-minimum}
       AUDIT_HMAC_SECRET: ${AUDIT_HMAC_SECRET:-dev-only-change-me-32-bytes-minimum}
+      AUDIT_CHECKPOINT_PATH: ${AUDIT_CHECKPOINT_PATH:-/var/lib/audit-anchors}
       WITHDRAWAL_MARKER_HMAC_SECRET: ${WITHDRAWAL_MARKER_HMAC_SECRET:-}
       WITHDRAWAL_MARKER_KEY_ID: ${WITHDRAWAL_MARKER_KEY_ID:-v1}
       WITHDRAWAL_MARKER_PREVIOUS_SECRETS: ${WITHDRAWAL_MARKER_PREVIOUS_SECRETS:-}
+    volumes:
+      - audit_anchors:/var/lib/audit-anchors
     depends_on:
       postgres:
         condition: service_healthy
@@ -122,3 +129,4 @@ services:
 
 volumes:
   postgres_data:
+  audit_anchors:

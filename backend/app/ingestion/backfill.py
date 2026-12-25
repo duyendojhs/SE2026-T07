@@ -105,6 +105,7 @@ class BackfillService:
         self._handles.clear()
         since = utcnow() - timedelta(days=days or settings.backfill_days)
         self.repo.sync_status = "syncing"
+        self.repo.sync_started_at = utcnow()
         self.repo.sync_error = None
         self.session.add(self.repo)
         self.session.flush()
@@ -159,6 +160,7 @@ class BackfillService:
                 self.errors.append(f"pr_commits {number}: {type(exc).__name__}")
 
         self.repo.last_synced_at = utcnow()
+        self.repo.sync_started_at = None
         self.session.add(self.repo)
         self.session.commit()
         # Hook: recompute findings from the freshly synced facts. Rule
