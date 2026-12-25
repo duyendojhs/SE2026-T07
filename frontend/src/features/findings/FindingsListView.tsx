@@ -8,11 +8,7 @@ import type { Finding } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
 import { findingSubject } from "@/shared/lib/format";
-import {
-  findingStatusName,
-  ruleName,
-  severityName,
-} from "@/shared/lib/labels";
+import { findingStatusName, ruleName, severityName } from "@/shared/lib/labels";
 
 const FILTERS: Record<string, string[]> = {
   severity: ["critical", "high", "warning", "medium", "low", "info"],

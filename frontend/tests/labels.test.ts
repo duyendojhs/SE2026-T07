@@ -48,14 +48,17 @@ describe("plain names", () => {
     ["review_concentration", 0.4, "below 0.4,"],
     ["review_latency", 24, "24 hours or less"],
     ["wip_limit", 3, "3 or fewer"],
-  ])("states the limit a working agreement set for %s", (rule, limit, words) => {
-    expect(ruleClearsWhen(rule, { threshold_value: limit })).toContain(words);
-  });
+  ])(
+    "states the limit a working agreement set for %s",
+    (rule, limit, words) => {
+      expect(ruleClearsWhen(rule, { threshold_value: limit })).toContain(words);
+    },
+  );
 
   it("does not take the line count of review_too_fast from the evidence", () => {
-    expect(
-      ruleClearsWhen("review_too_fast", { threshold_value: 1 }),
-    ).toContain("fewer than 400 changed lines");
+    expect(ruleClearsWhen("review_too_fast", { threshold_value: 1 })).toContain(
+      "fewer than 400 changed lines",
+    );
   });
 
   it("says what a sample size counts", () => {

@@ -105,9 +105,7 @@ function KpiCard({
       {isWeakSignal(metric) ? (
         <WeakSignalBadge metric={metric} />
       ) : (
-        <p className="muted mt-2 text-xs">
-          {kpiSample(metric.key, metric.n)}
-        </p>
+        <p className="muted mt-2 text-xs">{kpiSample(metric.key, metric.n)}</p>
       )}
       <p className="muted mt-2 text-xs [overflow-wrap:anywhere]">
         {kpiHelp(metric)}
@@ -226,9 +224,7 @@ function countName(key: string): string {
 function formatSyncCounts(counts: Record<string, number>): string {
   const entries = Object.entries(counts);
   if (entries.length === 0) return "no records updated";
-  return entries
-    .map(([key, value]) => `${value} ${countName(key)}`)
-    .join(", ");
+  return entries.map(([key, value]) => `${value} ${countName(key)}`).join(", ");
 }
 
 // Counts are only shown for a complete sync: after a failure they can include
