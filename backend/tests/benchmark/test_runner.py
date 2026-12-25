@@ -47,8 +47,7 @@ def test_runner_scores_all_rules_and_renders_reproducible_report(
     assert "False positives" in report
     assert "False negatives" in report
     assert "Synthetic Regression & Boundary Suite" in report
-    assert "human-eval-results.md" in report
-    assert "pending human approval" in report
+    assert "NOT proof of real-world accuracy" in report
     assert "synthetic-" not in report
     assert report == render_report(second)
 

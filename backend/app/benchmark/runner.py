@@ -342,11 +342,8 @@ def render_report(result: dict[str, Any]) -> str:
         "",
         (
             "> Deterministic rule regression suite only: verifies rule logic and boundary "
-            "behavior on synthetic teams. It is NOT proof of real-world accuracy, which is "
-            "evaluated separately via blind human labeling in "
-            "[`human-eval-results.md`](human-eval-results.md). Ground-truth labels remain "
-            "pending human approval; do not use this report to make effectiveness claims or "
-            "grade students."
+            "behavior on synthetic teams. It is NOT proof of real-world accuracy; do not "
+            "use this report to make effectiveness claims or grade students."
         ),
         "",
         f"- Teams: {result['team_count']}",
@@ -407,7 +404,7 @@ def render_report(result: dict[str, Any]) -> str:
             "## Limitations",
             "",
             "- Rule confidence is categorical (`low`/`medium`/`high`), not a calibrated probability; calibration metrics are not reported.",
-            "- Synthetic scenarios test deterministic rule regressions and boundary conditions; they do not represent real student activity or real-world accuracy (see `docs/04-quality/human-eval-results.md`). Ground-truth taxonomy and labels are pending human approval.",
+            "- Synthetic scenarios test deterministic rule regressions and boundary conditions; they do not represent real student activity or real-world accuracy.",
             "- Results are reproducible from the master seed and the dataset manifest; they are not a field-study or effectiveness result.",
             "",
         ]
