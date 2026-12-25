@@ -364,9 +364,9 @@ export function PulseSurveyForm({
                                   handleSelect(question.key, option.value)
                                 }
                                 aria-label={`${question.title}: ${option.label}`}
-                                className="sr-only"
+                                className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
                               />
-                              <span>{option.value}</span>
+                              <span aria-hidden="true">{option.value}</span>
                             </label>
                           );
                         })}
