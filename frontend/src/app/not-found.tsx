@@ -12,8 +12,8 @@ export default function NotFound(): React.JSX.Element {
       className="mx-auto flex min-h-dvh w-full max-w-xl flex-col justify-center p-4 sm:p-6"
     >
       {/* Outside the frame, so this says whose page it is. */}
-      <p className="mb-4 flex items-center justify-center gap-2 text-sm font-bold">
-        <ProductMark className="size-6" />
+      <p className="mb-6 flex items-center justify-center gap-2 text-base font-bold">
+        <ProductMark className="size-7" />
         Project Coach
       </p>
       <StatePanel>

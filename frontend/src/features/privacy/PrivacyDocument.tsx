@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 import { ScrollableTableRegion } from "@/shared/components/ui/ScrollableTableRegion";
+import { ReadingColumns } from "./ReadingColumns";
+import { splitParagraphs } from "./splitParagraphs";
 
 const INLINE_TOKEN_RE = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)]+\))/g;
 const TABLE_SEPARATOR_RE = /^\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/;
@@ -40,7 +42,7 @@ function safeHref(raw: string): { href: string; external: boolean } | null {
   return null;
 }
 
-function renderInline(text: string, inTable = false): ReactNode[] {
+function renderInline(text: string): ReactNode[] {
   const nodes: ReactNode[] = [];
   const regex = new RegExp(INLINE_TOKEN_RE.source, "g");
   let lastIndex = 0;
@@ -55,11 +57,7 @@ function renderInline(text: string, inTable = false): ReactNode[] {
       nodes.push(
         <code
           key={`code-${match.index}`}
-          className={
-            inTable
-              ? "rounded bg-[var(--background)] px-1 py-0.5 font-mono text-[0.9em] break-normal"
-              : "rounded bg-[var(--background)] px-1 py-0.5 font-mono text-[0.9em] break-words [overflow-wrap:anywhere]"
-          }
+          className="rounded bg-[var(--background)] box-decoration-clone px-1 py-0.5 font-mono text-[0.85em] [overflow-wrap:anywhere]"
         >
           {token.slice(1, -1)}
         </code>,
@@ -110,6 +108,30 @@ function plainText(text: string): string {
   return text.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/`|\*\*/g, "");
 }
 
+/** A long block as paragraphs of its own sentences, a short one as it is. */
+function renderBlock(text: string): ReactNode {
+  const parts = splitParagraphs(text);
+  if (parts.length === 1) return renderInline(text);
+  return parts.map((part, index) => (
+    <p key={index} data-part className={index > 0 ? "mt-2" : undefined}>
+      {renderInline(part)}
+    </p>
+  ));
+}
+
+/** A heading breaks between words, not at the hyphen inside one. */
+function renderHeading(text: string): ReactNode {
+  return text.split(/(\S+-\S+)/).map((piece, index) =>
+    index % 2 ? (
+      <span key={index} className="whitespace-nowrap">
+        {piece}
+      </span>
+    ) : (
+      renderInline(piece)
+    ),
+  );
+}
+
 /** Minimal safe Markdown renderer for the committed privacy statement. */
 export function PrivacyDocument({
   markdown,
@@ -122,18 +144,15 @@ export function PrivacyDocument({
   let paragraph: string[] = [];
   let lastHeading = "Privacy table";
   const idCounts = new Map<string, number>();
-  const sections: { id: string; title: string }[] = [];
-  let contentsIndex = -1;
+  const sections: { id: string; label: string }[] = [];
+  const starts: number[] = [];
 
   const flushBullets = (): void => {
     if (bullets.length === 0) return;
     blocks.push(
-      <ul
-        key={`ul-${blocks.length}`}
-        className="max-w-[72ch] list-disc space-y-2 pl-6 leading-relaxed"
-      >
+      <ul key={`ul-${blocks.length}`} className="list-disc space-y-3 pl-6">
         {bullets.map((item, index) => (
-          <li key={index}>{renderInline(item)}</li>
+          <li key={index}>{renderBlock(item)}</li>
         ))}
       </ul>,
     );
@@ -142,10 +161,12 @@ export function PrivacyDocument({
 
   const flushParagraph = (): void => {
     if (paragraph.length === 0) return;
+    const text = paragraph.join(" ");
+    const Tag = splitParagraphs(text).length > 1 ? "div" : "p";
     blocks.push(
-      <p key={`p-${blocks.length}`} className="max-w-[72ch] leading-relaxed">
-        {renderInline(paragraph.join(" "))}
-      </p>,
+      <Tag key={`p-${blocks.length}`} className="text-pretty">
+        {renderBlock(text)}
+      </Tag>,
     );
     paragraph = [];
   };
@@ -173,18 +194,29 @@ export function PrivacyDocument({
       idCounts.set(slug, seen);
       const id = seen > 1 ? `${slug}-${seen}` : slug;
       if (level === 2) {
-        if (contentsIndex < 0) contentsIndex = blocks.length;
-        sections.push({ id, title: lastHeading });
+        starts.push(blocks.length);
+        sections.push({ id, label: lastHeading });
       }
-      if (level <= 2) {
+      if (level === 1) {
         blocks.push(
           <h2
             key={`h-${blocks.length}`}
             id={id}
             tabIndex={-1}
-            className="mt-8 scroll-mt-4 text-xl font-bold"
+            className="scroll-mt-4 text-2xl font-bold text-balance"
           >
-            {renderInline(headingText)}
+            {renderHeading(headingText)}
+          </h2>,
+        );
+      } else if (level === 2) {
+        blocks.push(
+          <h2
+            key={`h-${blocks.length}`}
+            id={id}
+            tabIndex={-1}
+            className="scroll-mt-4 text-[1.375rem] leading-snug font-bold text-balance"
+          >
+            {renderHeading(headingText)}
           </h2>,
         );
       } else {
@@ -193,9 +225,9 @@ export function PrivacyDocument({
             key={`h-${blocks.length}`}
             id={id}
             tabIndex={-1}
-            className="mt-4 scroll-mt-4 text-base font-semibold"
+            className="mt-6 scroll-mt-4 text-lg font-semibold text-balance sm:text-xl"
           >
-            {renderInline(headingText)}
+            {renderHeading(headingText)}
           </h3>,
         );
       }
@@ -220,57 +252,65 @@ export function PrivacyDocument({
           key={`table-${blocks.length}`}
           label={lastHeading}
           hint="Scroll horizontally to view all consent details."
+          framed={false}
         >
-          {/* In a container too narrow for the 44rem table each row stacks;
-              explicit roles keep it a table. */}
-          <table
-            role="table"
-            className="w-full border-collapse text-left text-sm [@container(max-width:767.9px)]:block [@container(min-width:768px)]:min-w-[44rem]"
-          >
-            <thead
-              role="rowgroup"
-              className="[@container(max-width:767.9px)]:sr-only"
-            >
-              <tr
-                role="row"
-                className="border-b border-[var(--border)] bg-[var(--background)]"
-              >
+          {/* One block per row at every width: the two long columns need
+              the full measure. Explicit roles keep it a table. */}
+          <table role="table" className="block w-full text-left">
+            <thead role="rowgroup" className="sr-only">
+              <tr role="row">
                 {headers.map((cell, cellIndex) => (
                   <th
                     key={cellIndex}
                     role="columnheader"
                     scope="col"
-                    className={`px-3 py-2 align-top font-semibold ${cellIndex <= 1 ? "whitespace-nowrap" : ""}`}
+                    className="font-semibold"
                   >
-                    {renderInline(cell, true)}
+                    {renderInline(cell)}
                   </th>
                 ))}
               </tr>
             </thead>
-            <tbody
-              role="rowgroup"
-              className="[@container(max-width:767.9px)]:block"
-            >
+            <tbody role="rowgroup" className="block space-y-4">
               {rows.map((row, rIndex) => (
                 <tr
                   key={rIndex}
                   role="row"
-                  className="border-b border-[var(--border)] last:border-b-0 [@container(max-width:767.9px)]:block [@container(max-width:767.9px)]:py-2"
+                  className="grid grid-cols-[minmax(0,1fr)_auto] overflow-hidden rounded-lg border border-[var(--border)] pb-4"
                 >
                   {headers.map((header, cellIndex) => (
                     <td
                       key={cellIndex}
                       role="cell"
-                      className={`px-3 py-2 align-top leading-relaxed [@container(max-width:767.9px)]:block [@container(max-width:767.9px)]:py-1 [@container(max-width:767.9px)]:[overflow-wrap:anywhere] [@container(max-width:767.9px)]:[&_code]:[overflow-wrap:anywhere] ${cellIndex <= 1 ? "[@container(min-width:768px)]:whitespace-nowrap" : ""}`}
+                      className={`min-w-0 px-4 [overflow-wrap:anywhere] ${
+                        cellIndex === 0
+                          ? "col-start-2 row-start-1 flex items-center justify-end gap-1 border-b border-[var(--border)] bg-[var(--background)] py-2"
+                          : cellIndex === 1
+                            ? "col-start-1 row-start-1 flex items-center border-b border-[var(--border)] bg-[var(--background)] py-2 font-semibold"
+                            : "col-span-2 pt-4"
+                      }`}
                     >
                       {/* The column header already names the cell for screen readers. */}
                       <span
                         aria-hidden="true"
-                        className="block text-xs font-semibold [@container(min-width:768px)]:hidden"
+                        data-cell-label
+                        className={
+                          cellIndex === 0
+                            ? "muted"
+                            : cellIndex === 1
+                              ? "hidden"
+                              : "block text-base font-semibold"
+                        }
                       >
-                        {renderInline(header, true)}
+                        {renderInline(header)}
                       </span>
-                      {renderInline(row[cellIndex] ?? "", true)}
+                      {cellIndex === 0 ? " " : null}
+                      {/* The head strip is one line; the other cells hold text. */}
+                      {cellIndex <= 1 ? (
+                        <span>{renderInline(row[cellIndex] ?? "")}</span>
+                      ) : (
+                        <div>{renderBlock(row[cellIndex] ?? "")}</div>
+                      )}
                     </td>
                   ))}
                 </tr>
@@ -299,27 +339,23 @@ export function PrivacyDocument({
   flushBullets();
   flushParagraph();
 
-  if (sections.length > 1) {
-    blocks.splice(
-      contentsIndex,
-      0,
-      <nav key="contents" aria-label="Contents">
-        <p className="font-semibold">Contents</p>
-        <ul className="mt-1">
-          {sections.map((section) => (
-            <li key={section.id}>
-              <a
-                href={`#${section.id}`}
-                className="inline-block py-1 text-[var(--primary)] underline underline-offset-2"
-              >
-                {section.title}
-              </a>
-            </li>
-          ))}
-        </ul>
-      </nav>,
-    );
+  const flow = "mx-auto min-w-0 max-w-[44rem] space-y-3";
+  if (sections.length < 2) {
+    return <div className={`${flow} text-base sm:text-lg`}>{blocks}</div>;
   }
-
-  return <div className="min-w-0 space-y-3 text-sm sm:text-base">{blocks}</div>;
+  // One contents list, between the introduction and the sections.
+  return (
+    <ReadingColumns
+      items={sections}
+      introduction={blocks.slice(0, starts[0])}
+      sections={starts.map((start, index) => (
+        <section
+          key={sections[index].id}
+          className="space-y-3 border-t border-[var(--border)] pt-8"
+        >
+          {blocks.slice(start, starts[index + 1])}
+        </section>
+      ))}
+    />
+  );
 }
