@@ -5,15 +5,10 @@ import { useApi } from "@/shared/api/useApi";
 import type { Citation, WeeklySummaryPayload } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
+import { answerKind } from "@/shared/lib/labels";
 import { FactsQaPanel } from "./FactsQaPanel";
 import { Button } from "@/shared/components/ui/Button";
 import { Badge, type BadgeTone } from "@/shared/components/ui/Badge";
-
-const STATUS_LABEL: Record<WeeklySummaryPayload["status"], string> = {
-  llm: "LLM",
-  template: "Template",
-  refusal: "Refusal",
-};
 
 const STATUS_TONE: Record<WeeklySummaryPayload["status"], BadgeTone> = {
   llm: "success",
@@ -284,11 +279,8 @@ function WeeklySummaryContent({ slug }: { slug: string }): React.JSX.Element {
       <Panel>
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <Badge tone={STATUS_TONE[data.status]} data-testid="summary-status">
-            {STATUS_LABEL[data.status]}
+            {answerKind(data.status, data.provider)}
           </Badge>
-          <span className="muted min-w-0 break-words text-sm [overflow-wrap:anywhere]">
-            Provider: {data.provider}
-          </span>
         </div>
         {data.status === "refusal" ? (
           <p

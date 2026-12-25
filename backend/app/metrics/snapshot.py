@@ -109,6 +109,8 @@ def build_tenant_facts(session: Session, tenant_id: uuid.UUID, as_of: datetime) 
                 effective_as_of,
             ),
             repo_id=str(pr.repo_id),
+            additions=pr.additions,
+            deletions=pr.deletions,
         )
         for pr in facts.prs
     ]

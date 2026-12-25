@@ -71,10 +71,10 @@ for (const route of ROUTES) {
         await consentsLink.focus();
         await page.keyboard.press("Enter");
       } else {
-        const consentsLink = page.getByRole("link", {
-          name: "Consents",
-          exact: true,
-        });
+        // The footer has a second link with this name.
+        const consentsLink = page
+          .getByRole("navigation", { name: "Main navigation" })
+          .getByRole("link", { name: "Consents", exact: true });
         await expect(consentsLink).toBeVisible();
         await expect(consentsLink).toBeEnabled();
         await consentsLink.focus();

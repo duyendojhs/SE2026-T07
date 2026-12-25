@@ -42,7 +42,7 @@ describe("privacy page", () => {
     expect(article).toHaveTextContent("#177");
 
     const canonicalLink = screen.getByRole("link", {
-      name: /Canonical PRIVACY\.md/i,
+      name: "Read the published policy on GitHub",
     });
     expect(canonicalLink).toHaveAttribute(
       "href",

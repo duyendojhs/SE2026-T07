@@ -5,6 +5,7 @@ import { apiPost, ApiError } from "@/shared/api/http";
 import type { QAResponse } from "@/shared/api/types";
 import { Panel } from "@/shared/components/ui/Panel";
 import { Button } from "@/shared/components/ui/Button";
+import { answerKind, sourceName } from "@/shared/lib/labels";
 
 const STARTER_CHIPS = [
   "Active findings",
@@ -163,13 +164,8 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
                   }`}
                   data-testid="qa-status"
                 >
-                  {answer.status === "refusal"
-                    ? "Refusal"
-                    : answer.status === "llm"
-                      ? "LLM"
-                      : "Template"}
+                  {answerKind(answer.status, answer.provider)}
                 </span>
-                <span className="muted">Provider: {answer.provider}</span>
               </div>
               <p className="mt-2 break-words text-sm leading-relaxed [overflow-wrap:anywhere]">
                 {answer.text}
@@ -181,7 +177,9 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
                       <span className="font-semibold">
                         [{citation.fact_id}]
                       </span>{" "}
-                      <span className="muted">({citation.source})</span>{" "}
+                      <span className="muted">
+                        ({sourceName(citation.source)})
+                      </span>{" "}
                       {citation.text}
                     </li>
                   ))}
