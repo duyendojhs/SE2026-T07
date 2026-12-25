@@ -10,6 +10,7 @@ import { DemoLoginButton } from "@/shared/components/layout/DemoLoginButton";
 import { readPreference } from "@/shared/components/layout/sidebarPreference";
 import { Badge } from "@/shared/components/ui/Badge";
 import { ButtonLink } from "@/shared/components/ui/Button";
+import { ProductMark } from "@/shared/components/ui/ProductMark";
 
 const never = (): (() => void) => () => {};
 const storedCollapsed = (): boolean => readPreference().value === "collapsed";
@@ -112,12 +113,7 @@ export function SignInView({
           </div>
           <div className="flex flex-col border-t border-[var(--border)] bg-[var(--primary-soft)] p-6 sm:p-8 lg:border-r lg:border-t-0">
             <div className="flex items-center gap-3">
-              <span
-                aria-hidden="true"
-                className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--primary)] text-xs font-bold text-white"
-              >
-                PC
-              </span>
+              <ProductMark className="size-8" />
               <p className="leading-tight">
                 <span className="block text-sm font-bold">Project Coach</span>
                 <span className="muted block text-xs">

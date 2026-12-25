@@ -70,7 +70,11 @@ describe("sign-in page", () => {
     // The mark is decoration: the link keeps its name.
     const github = screen.getByRole("link", { name: "Sign in with GitHub" });
     expect(github.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
-    expect(screen.getByText("PC")).toHaveAttribute("aria-hidden", "true");
+    expect(screen.getByTestId("product-mark")).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+    expect(screen.queryByText("PC")).toBeNull();
     expect(screen.getByText("Project Coach")).toBeVisible();
   });
 

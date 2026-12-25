@@ -1,6 +1,7 @@
 import { Menu } from "lucide-react";
 import type { RefObject } from "react";
 import { AccountSlot } from "./AccountSlot";
+import { ProductMark } from "@/shared/components/ui/ProductMark";
 export function Header({
   open,
   onOpen,
@@ -24,12 +25,7 @@ export function Header({
         <Menu aria-hidden="true" size={20} />
       </button>
       <span className="flex flex-1 items-center gap-2 whitespace-nowrap font-semibold">
-        <span
-          aria-hidden="true"
-          className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-[var(--primary)] text-xs font-bold text-white"
-        >
-          PC
-        </span>
+        <ProductMark className="size-7" />
         {/* The account gives way first; with no room left, the name does too. */}
         <span className="max-[319px]:sr-only">Project Coach</span>
       </span>
