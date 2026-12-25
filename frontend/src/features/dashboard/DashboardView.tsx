@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { CardShape, Loading } from "@/shared/components/ui/Loading";
 import { useKeptApi } from "@/shared/api/useKeptApi";
 import { RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -596,7 +597,22 @@ function DashboardContent({
   ) : null;
 
   function body(): React.JSX.Element {
-    if (loading) return <p role="status">Loading dashboard…</p>;
+    if (loading)
+      return (
+        <Loading label="Loading dashboard…" className="space-y-8">
+          <div className="grid gap-4 md:grid-cols-3">
+            <CardShape body="h-12" />
+            <CardShape body="h-12" />
+            <CardShape body="h-12" />
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            <CardShape body="h-48" />
+            <CardShape body="h-48" />
+            <CardShape body="h-48" />
+            <CardShape body="h-48" />
+          </div>
+        </Loading>
+      );
     if (!data) {
       return (
         failure ?? (
