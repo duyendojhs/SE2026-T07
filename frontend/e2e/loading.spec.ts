@@ -53,3 +53,29 @@ for (const path of PAGES) {
     }
   });
 }
+
+test("loading is told apart from an empty page, with or without motion", async ({
+  page,
+}) => {
+  await installPagesFixture(page);
+  // Never answered: the page stays in its loading state.
+  await page.route(`${API_ORIGIN}/api/v1/tenants/**`, () => {});
+  const shapes = page.locator("[data-placeholder]").first();
+  const look = () =>
+    shapes.evaluate((node) => ({
+      animation: getComputedStyle(node).animationName,
+      words: getComputedStyle(node, "::before").content,
+      height: node.getBoundingClientRect().height,
+    }));
+
+  await page.goto("/progress");
+  const moving = await look();
+  expect(moving.animation).toBe("pulse");
+  expect(moving.words).toBe("none");
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const still = await look();
+  expect(still.animation).toBe("none");
+  expect(still.words).toContain("Loading progress");
+  expect(still.height).toBe(moving.height);
+});

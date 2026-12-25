@@ -223,7 +223,7 @@ function FindingsListContent({
         {actions.message || statusMessage}
       </p>
       {loading ? (
-        <Loading>
+        <Loading label="Loading findings…" announce={false}>
           <Shape className="h-5 w-40" />
           <CardShape body="h-32" />
           <CardShape body="h-32" />

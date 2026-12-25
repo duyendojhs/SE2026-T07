@@ -64,6 +64,9 @@ describe("a loading page shows its shape", () => {
       expect(shape).toHaveAttribute("aria-hidden", "true");
       // Nothing that could be read as data.
       expect(shape.textContent).toBe("");
+      // Moving, or written over when motion is reduced.
+      expect(shape).toHaveClass("motion-safe:animate-pulse");
+      expect(shape.getAttribute("data-words")).toMatch(/…$/);
     }
   });
 });

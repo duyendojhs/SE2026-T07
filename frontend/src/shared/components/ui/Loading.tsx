@@ -1,26 +1,35 @@
 /**
  * What a page shows while its data is on the way: the words for screen
- * readers, grey shapes for the eye. The shapes hold no text or numbers, so
- * nothing in them can be taken for data.
+ * readers, grey shapes that pulse slowly for the eye. With reduced motion the
+ * shapes stand still and the words are written over them, so that a still grey
+ * page is not taken for an empty one. The words come from CSS and lie on top,
+ * so they are not read twice and move nothing.
  */
 export function Loading({
   label,
+  announce = true,
   className = "space-y-6",
   children,
 }: {
-  /** Left out where the page already announces that it is loading. */
-  label?: string;
+  label: string;
+  /** False where the page already announces that it is loading. */
+  announce?: boolean;
   className?: string;
   children: React.ReactNode;
 }): React.JSX.Element {
   return (
     <div>
-      {label ? (
+      {announce ? (
         <p role="status" className="sr-only">
           {label}
         </p>
       ) : null}
-      <div aria-hidden="true" data-placeholder className={className}>
+      <div
+        aria-hidden="true"
+        data-placeholder
+        data-words={label}
+        className={`relative motion-safe:animate-pulse motion-reduce:before:absolute motion-reduce:before:left-1/2 motion-reduce:before:top-2 motion-reduce:before:z-10 motion-reduce:before:-translate-x-1/2 motion-reduce:before:whitespace-nowrap motion-reduce:before:rounded motion-reduce:before:border motion-reduce:before:border-[var(--border)] motion-reduce:before:bg-[var(--surface)] motion-reduce:before:px-3 motion-reduce:before:py-1 motion-reduce:before:text-sm motion-reduce:before:text-[var(--muted)] motion-reduce:before:content-[attr(data-words)] ${className}`}
+      >
         {children}
       </div>
     </div>
