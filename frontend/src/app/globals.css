@@ -67,6 +67,8 @@ table {
   padding: 0.625rem 0.75rem 0.625rem calc(0.75rem - 3px);
   border-left: 3px solid transparent;
   border-radius: 0.5rem;
+  /* A focused link must not sit under the sticky collapse button. */
+  scroll-margin-bottom: 3.5rem;
 }
 @media (min-width: 1024px) {
   .nav-link {
