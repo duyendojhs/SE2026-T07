@@ -13,11 +13,17 @@ import {
   evaluatePulseAggregate,
   formatHours,
   formatPulseMean,
+  formatWeekShortLabel,
   PULSE_AGGREGATE_MIN_N,
   scoreToHundred,
   surveyMeanToHundred,
   type EvaluatedPulseAggregate,
 } from "./aggregate";
+
+const mergedPrs = (count: number): string =>
+  `${count} merged ${count === 1 ? "PR" : "PRs"}`;
+const reviewsText = (count: number): string =>
+  `${count} ${count === 1 ? "review" : "reviews"}`;
 
 function SupportComparisonCard({
   aggregate,
@@ -174,7 +180,8 @@ function SupportComparisonCard({
         <p className="muted text-xs leading-relaxed">
           Need at least {gapData.min_n} merged PRs and {gapData.min_n} reviews
           in the last 21 days to compare review spread. Currently counted:{" "}
-          {gapData.merged_prs} merged PRs · {gapData.reviews_counted} reviews.
+          {mergedPrs(gapData.merged_prs)} ·{" "}
+          {reviewsText(gapData.reviews_counted)}.
         </p>
       ) : null}
     </div>
@@ -307,8 +314,8 @@ function PaceComparisonCard({
         <p className="muted text-xs leading-relaxed">
           Insufficient data: need at least {gapData.min_n} merged PRs and{" "}
           {gapData.min_n} reviews in the last 21 days. Currently counted:{" "}
-          {gapData.merged_prs} merged PRs · {gapData.reviews_counted} reviews ·
-          reference: {ref.shortLabel}.
+          {mergedPrs(gapData.merged_prs)} ·{" "}
+          {reviewsText(gapData.reviews_counted)} · reference: {ref.shortLabel}.
         </p>
       ) : null}
     </div>
@@ -406,8 +413,8 @@ export function PulseComparisonPanel({
   const metaParts: string[] = ["21-day window"];
   if (gapData) {
     metaParts.push(
-      `${gapData.merged_prs} merged PRs`,
-      `${gapData.reviews_counted} reviews`,
+      mergedPrs(gapData.merged_prs),
+      reviewsText(gapData.reviews_counted),
     );
   }
 
@@ -462,8 +469,8 @@ export function PulseComparisonPanel({
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="muted">
-              Week of {evaluated.weekStart} (assigned by server) · Team averages
-              only
+              Week of {formatWeekShortLabel(evaluated.weekStart)} · Team
+              averages only
             </span>
             {evaluated.status === "ready" ? (
               <Badge tone="info">{evaluated.respondents} respondents</Badge>

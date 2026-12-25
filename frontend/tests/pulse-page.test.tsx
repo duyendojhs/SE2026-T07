@@ -216,7 +216,7 @@ describe("pulse survey page", () => {
 
     expect(
       await screen.findByText(
-        /Your pulse response for the week of 2026-12-21 has been recorded/i,
+        /Your pulse response for the week of Dec 21 has been recorded/i,
       ),
     ).toBeInTheDocument();
     expect(capturedBody).toEqual({ satisfaction: 1, learning: 5, support: 1 });
@@ -672,7 +672,7 @@ describe("pulse survey page", () => {
     rerender(<PulsePage />);
 
     expect(await screen.findByText("5 respondents")).toBeInTheDocument();
-    expect(screen.getByText(/Week of 2026-12-14/i)).toBeInTheDocument();
+    expect(screen.getByText(/Week of Dec 14/i)).toBeInTheDocument();
     // Answers cleared and submit button unlocked for beta.
     for (const radio of screen.getAllByRole("radio")) {
       expect(radio).not.toBeChecked();
@@ -1092,6 +1092,24 @@ describe("pulse survey page", () => {
       });
     },
   );
+
+  it("counts one merged pull request and one review in the singular", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/me/consents": () => ({ body: consentsBody() }),
+      "GET /api/v1/tenants/acme/pulse/perception-gap": () => ({
+        body: { ...INSUFFICIENT_GAP, merged_prs: 1, reviews_counted: 1 },
+      }),
+      "GET /api/v1/tenants/acme/pulse/aggregate": () => ({
+        body: makeAggregate({ respondents: 4 }),
+      }),
+    });
+    render(<PulsePage />);
+    await screen.findByText(/Week of Dec 21/);
+    await screen.findByText(/1 merged PR · 1 review ·/);
+    expect(document.body).not.toHaveTextContent(/\b1 (merged PRs|reviews)\b/);
+    expect(document.body).not.toHaveTextContent("assigned by server");
+  });
 
   it("renders question-based team comparisons without Flow/Collaboration/Composite labels", async () => {
     stubApi({

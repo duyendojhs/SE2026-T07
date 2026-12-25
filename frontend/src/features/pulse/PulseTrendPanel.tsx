@@ -122,9 +122,8 @@ export function PulseTrendPanel({
           {readyWeeks.length === 1 ? (
             <>
               Currently 1 week has {PULSE_AGGREGATE_MIN_N} or more responses (
-              {readyWeeks[0].weekStart}, {readyWeeks[0].respondents}{" "}
-              respondents). Trend lines appear once a second week meets the
-              minimum.
+              {readyWeeks[0].label}, {readyWeeks[0].respondents} respondents).
+              Trend lines appear once a second week meets the minimum.
             </>
           ) : (
             <>

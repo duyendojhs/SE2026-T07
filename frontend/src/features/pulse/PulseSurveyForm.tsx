@@ -11,6 +11,7 @@ import { Button } from "@/shared/components/ui/Button";
 import { Card } from "@/shared/components/ui/Card";
 import { Notice } from "@/shared/components/ui/Notice";
 import {
+  formatWeekShortLabel,
   isValidIsoDate,
   PULSE_QUESTIONS,
   PULSE_SCALE_OPTIONS,
@@ -169,7 +170,7 @@ export function PulseSurveyForm({
       setSubmittedWeek(response.week_start);
       setNotice({
         tone: "success",
-        message: `Your pulse response for the week of ${response.week_start} has been recorded. Responses are pseudonymous on the server and are never shown individually to the team.`,
+        message: `Your pulse response for the week of ${formatWeekShortLabel(response.week_start)} has been recorded. Responses are pseudonymous on the server and are never shown individually to the team.`,
       });
       onSubmitted();
     } catch (reason: unknown) {
@@ -294,7 +295,7 @@ export function PulseSurveyForm({
           </p>
           <a
             href="/settings/consents"
-            className="inline-block font-semibold underline"
+            className="inline-flex min-h-6 items-center font-semibold underline"
           >
             Open consent settings
           </a>
