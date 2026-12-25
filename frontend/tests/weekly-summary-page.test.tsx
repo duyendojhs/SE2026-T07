@@ -611,19 +611,19 @@ describe("weekly summary page", () => {
     const user = userEvent.setup();
     render(<WeeklySummaryPage />);
 
-    await screen.findByRole("heading", { name: "Ask team facts" });
+    await screen.findByRole("heading", { name: "Ask about your team" });
     await user.click(screen.getByRole("button", { name: "Active findings" }));
 
-    const answer = await screen.findByTestId("qa-answer");
-    expect(within(answer).getByTestId("qa-status")).toHaveTextContent(
+    const firstAnswer = await screen.findByTestId("qa-answer");
+    expect(within(firstAnswer).getByTestId("qa-status")).toHaveTextContent(
       "Team metrics",
     );
-    expect(within(answer).queryByText(/Provider:/)).toBeNull();
+    expect(within(firstAnswer).queryByText(/Provider:/)).toBeNull();
     expect(
-      within(answer).getByText(/\(Finding: Stale pull requests\)/),
+      within(firstAnswer).getByText(/\(Finding: Stale pull requests\)/),
     ).toBeVisible();
     expect(
-      within(answer).getByText(/Finding stale_pr \(warning, open\)/),
+      within(firstAnswer).getByText(/Finding stale_pr \(warning, open\)/),
     ).toBeVisible();
 
     const input = screen.getByLabelText("Ask a question about team facts");
@@ -632,11 +632,16 @@ describe("weekly summary page", () => {
     await user.click(screen.getByRole("button", { name: "Ask" }));
 
     await waitFor(() =>
-      expect(screen.getByTestId("qa-status")).toHaveTextContent("Not answered"),
+      expect(screen.getAllByTestId("qa-answer")).toHaveLength(2),
     );
-    expect(screen.getByTestId("qa-answer")).toHaveTextContent(
-      "allowlisted team metrics",
+    const secondAnswer = screen.getAllByTestId("qa-answer")[1];
+    expect(within(secondAnswer).getByTestId("qa-status")).toHaveTextContent(
+      "Not answered",
     );
+    expect(secondAnswer).toHaveTextContent("allowlisted team metrics");
+    expect(secondAnswer).toHaveTextContent("No person is scored or ranked.");
+    expect(secondAnswer).toHaveTextContent("Try asking about active findings");
+    expect(secondAnswer.querySelector('[data-refusal="true"]')).not.toBeNull();
     expect(questions).toEqual([
       "Active findings",
       "Who is the slowest developer?",
@@ -827,7 +832,7 @@ describe("Ask team facts", () => {
     const user = userEvent.setup();
     render(<WeeklySummaryPage />);
 
-    await screen.findByRole("heading", { name: "Ask team facts" });
+    await screen.findByRole("heading", { name: "Ask about your team" });
     await user.click(chip("Stale PRs"));
     await user.clear(field());
     await user.type(field(), "something else");
@@ -846,7 +851,7 @@ describe("Ask team facts", () => {
     const user = userEvent.setup();
     render(<WeeklySummaryPage />);
 
-    await screen.findByRole("heading", { name: "Ask team facts" });
+    await screen.findByRole("heading", { name: "Ask about your team" });
     chip("Stale PRs").focus();
     await user.keyboard("{Enter}");
     const live = screen.getByText("Asking: Stale PRs").closest("[role=status]");
@@ -876,7 +881,7 @@ describe("Ask team facts", () => {
       const user = userEvent.setup();
       render(<WeeklySummaryPage />);
 
-      await screen.findByRole("heading", { name: "Ask team facts" });
+      await screen.findByRole("heading", { name: "Ask about your team" });
       await user.click(chip("Stale PRs"));
       const outside = document.createElement("button");
       document.body.append(outside);
@@ -900,7 +905,7 @@ describe("Ask team facts", () => {
     const user = userEvent.setup();
     render(<WeeklySummaryPage />);
 
-    await screen.findByRole("heading", { name: "Ask team facts" });
+    await screen.findByRole("heading", { name: "Ask about your team" });
     await user.type(field(), "My question");
     const ask = screen.getByRole("button", { name: "Ask" });
     await user.click(ask);
@@ -918,16 +923,16 @@ describe("Ask team facts", () => {
     expect(asked).toHaveLength(1);
   });
 
-  it("removes the old answer while a new question runs and says which one failed", async () => {
+  it("keeps earlier answers in the conversation while a new question runs and says which one failed", async () => {
     const asked = holdAsks();
     const user = userEvent.setup();
     render(<WeeklySummaryPage />);
 
-    await screen.findByRole("heading", { name: "Ask team facts" });
+    await screen.findByRole("heading", { name: "Ask about your team" });
     await user.click(chip("Active findings"));
     await asked[0]();
     await user.click(chip("Median cycle time"));
-    expect(screen.queryByText("Facts for Active findings.")).toBeNull();
+    expect(screen.getByText("Facts for Active findings.")).toBeVisible();
     screen.getByText("Asking: Median cycle time");
 
     await asked[1](500);
@@ -935,7 +940,148 @@ describe("Ask team facts", () => {
       "No answer for: Median cycle time. Ask outage",
     );
     expect(screen.queryByText("Asking: Median cycle time")).toBeNull();
+    expect(screen.getByText("Facts for Active findings.")).toBeVisible();
     expect(field()).toHaveValue("Median cycle time");
+  });
+
+  it("shows only backend-supported starter questions and marks Rank top contributor as a refusal example", async () => {
+    const asked: string[] = [];
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/weekly-summary": () => ({
+        body: {
+          status: "refusal",
+          text: "None.",
+          provider: "none",
+          citations: [],
+        },
+      }),
+      "POST /api/v1/tenants/acme/ask": (init) => {
+        const body = jsonBody(init) as { question: string };
+        asked.push(body.question);
+        return {
+          body: {
+            status: "refusal",
+            text: "I can only answer questions about the team's measures and active findings.",
+            provider: "none",
+            tool: null,
+            as_of: "2026-12-25T00:00:00Z",
+            citations: [],
+          },
+        };
+      },
+    });
+    const user = userEvent.setup();
+    render(<WeeklySummaryPage />);
+
+    const suggestedGroup = await screen.findByRole("group", {
+      name: "Suggested questions",
+    });
+    expect(
+      within(suggestedGroup)
+        .getAllByRole("button")
+        .map((button) => button.textContent?.trim()),
+    ).toEqual([
+      "Active findings",
+      "PRs awaiting review",
+      "Median cycle time",
+      "Merged PRs last week",
+      "Stale PRs",
+      "Stale issues",
+      "Open WIP PRs",
+    ]);
+    expect(screen.queryByText("When will v1.2 finish?")).toBeNull();
+    expect(screen.queryByText("Active working agreements?")).toBeNull();
+    expect(screen.queryByText("Perception gap summary?")).toBeNull();
+
+    const refusalGroup = screen.getByRole("group", {
+      name: "Policy refusal example",
+    });
+    const rankChip = within(refusalGroup).getByRole("button", {
+      name: /Rank top contributor/,
+    });
+    expect(rankChip).toHaveAttribute("data-policy-example", "refusal");
+    expect(rankChip).toHaveTextContent("Won’t answer");
+    expect(rankChip).toHaveAttribute("aria-describedby");
+
+    await user.click(rankChip);
+    const answer = await screen.findByTestId("qa-answer");
+    expect(asked).toEqual(["Rank top contributor"]);
+    expect(within(answer).getByTestId("qa-status")).toHaveTextContent(
+      "Not answered",
+    );
+    expect(answer).toHaveTextContent("No person is scored or ranked.");
+    expect(answer).toHaveTextContent("Try asking about active findings");
+  });
+
+  it("keeps the conversation in memory only and clears it on request", async () => {
+    const localSet = vi.spyOn(Storage.prototype, "setItem");
+    const startUrl = window.location.href;
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/weekly-summary": () => ({
+        body: {
+          status: "refusal",
+          text: "None.",
+          provider: "none",
+          citations: [],
+        },
+      }),
+      "POST /api/v1/tenants/acme/ask": () => ({
+        body: {
+          status: "template",
+          text: "Two stale pull requests [F1].",
+          provider: "template",
+          tool: "stale_pr_count",
+          as_of: "2026-12-25T00:00:00Z",
+          citations: [],
+        },
+      }),
+    });
+    const user = userEvent.setup();
+    render(<WeeklySummaryPage />);
+
+    await screen.findByRole("heading", { name: "Ask about your team" });
+    await user.click(chip("Stale PRs"));
+    await screen.findByTestId("qa-answer");
+    expect(localSet).not.toHaveBeenCalled();
+    expect(window.location.href).toBe(startUrl);
+    expect(document.cookie).toBe("");
+
+    await user.click(
+      screen.getByRole("button", { name: "Clear conversation" }),
+    );
+    expect(screen.queryByTestId("qa-answer")).toBeNull();
+    expect(screen.getByText("Conversation cleared.")).toBeVisible();
+    localSet.mockRestore();
+  });
+
+  it("shows a friendly rate-limit message on 429 Q&A responses", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/weekly-summary": () => ({
+        body: {
+          status: "refusal",
+          text: "None.",
+          provider: "none",
+          citations: [],
+        },
+      }),
+      "POST /api/v1/tenants/acme/ask": () => ({
+        status: 429,
+        body: { detail: "rate_limited" },
+      }),
+    });
+    const user = userEvent.setup();
+    render(<WeeklySummaryPage />);
+
+    await screen.findByRole("heading", { name: "Ask about your team" });
+    await user.click(chip("Stale PRs"));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Too many questions right now. Please wait a moment and try again.",
+    );
+    expect(alert).not.toHaveTextContent("rate_limited");
   });
 
   // The built-in mock writes no AI text, yet its summary arrives as "llm".
