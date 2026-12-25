@@ -54,6 +54,16 @@
         "title": "ConsentRequest",
         "type": "object"
       },
+      "DashboardWindow": {
+        "description": "Windows the dashboard offers, in weeks. Each one has its own cache key.",
+        "enum": [
+          4,
+          8,
+          22
+        ],
+        "title": "DashboardWindow",
+        "type": "integer"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -911,6 +921,15 @@
                 }
               ],
               "title": "As Of"
+            }
+          },
+          {
+            "in": "query",
+            "name": "weeks",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/DashboardWindow",
+              "default": 8
             }
           }
         ],

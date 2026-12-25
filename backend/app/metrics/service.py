@@ -143,10 +143,13 @@ def cycle_time_hours(prs: Sequence[PrFact], as_of: datetime) -> MetricResult:
     )
 
 
-def review_latency_hours(
+def first_review_waits(
     prs: Sequence[PrFact], reviews: Sequence[ReviewFact], as_of: datetime
-) -> MetricResult:
-    """Median hours from PR creation to first human review submission."""
+) -> list[tuple[datetime, float]]:
+    """First human review time and hours waited, per reviewed pull request.
+
+    The one definition of "first human review" for scalar and weekly values.
+    """
     as_of = _utc(as_of)
     first_review: dict[tuple[str | None, int], datetime] = {}
     for review in reviews:
@@ -159,14 +162,23 @@ def review_latency_hours(
         current = first_review.get(key)
         if current is None or submitted_at < current:
             first_review[key] = submitted_at
-    hours: list[float] = []
+    waits: list[tuple[datetime, float]] = []
     for pr in prs:
         created_at = _utc(pr.created_at)
         if created_at > as_of:
             continue
         first_submitted = first_review.get((pr.repo_id, pr.number))
         if first_submitted is not None and first_submitted >= created_at:
-            hours.append((first_submitted - created_at).total_seconds() / 3600.0)
+            hours = (first_submitted - created_at).total_seconds() / 3600.0
+            waits.append((first_submitted, hours))
+    return waits
+
+
+def review_latency_hours(
+    prs: Sequence[PrFact], reviews: Sequence[ReviewFact], as_of: datetime
+) -> MetricResult:
+    """Median hours from PR creation to first human review submission."""
+    hours = [wait for _, wait in first_review_waits(prs, reviews, as_of)]
     return _result("review_latency_hours", _median(hours), as_of, len(hours), unit="hours")
 
 
