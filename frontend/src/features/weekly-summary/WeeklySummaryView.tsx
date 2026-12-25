@@ -1,177 +1,73 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
+import { FileText, Info, X } from "lucide-react";
 import { useApi } from "@/shared/api/useApi";
-import type { Citation, WeeklySummaryPayload } from "@/shared/api/types";
+import type { WeeklySummaryPayload } from "@/shared/api/types";
+import { PageHeader } from "@/shared/components/layout/PageHeader";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
-import { Panel } from "@/shared/components/ui/Panel";
+import { Badge } from "@/shared/components/ui/Badge";
+import { Button } from "@/shared/components/ui/Button";
+import { Card } from "@/shared/components/ui/Card";
+import { EmptyState } from "@/shared/components/ui/EmptyState";
+import { Notice } from "@/shared/components/ui/Notice";
 import { answerKind } from "@/shared/lib/labels";
 import { FactsQaPanel } from "./FactsQaPanel";
-import { Button } from "@/shared/components/ui/Button";
-import { Badge, type BadgeTone } from "@/shared/components/ui/Badge";
+import {
+  answerBadgeTone,
+  buildCitationIndex,
+  CITATION_TOKEN_RE,
+  classifyClaimSection,
+  formatCitationRangeHint,
+  isSupportedClaim,
+  parseNarrative,
+  UNAVAILABLE_COPY,
+} from "./summaryClaims";
 
-const STATUS_TONE: Record<WeeklySummaryPayload["status"], BadgeTone> = {
-  llm: "success",
-  template: "info",
-  refusal: "neutral",
-};
+const PAGE_DESCRIPTION =
+  "Explore this week’s results and the evidence behind them.";
 
-const SUMMARY_PREFIX_RE = /^(Weekly summary(?:\s*\((?:template|llm)\))?):\s*/i;
-const LEADING_BULLET_RE = /^[-*•]\s+/;
-const CITATION_TOKEN_RE = /\[F\d+\]/g;
-const CITATION_ONLY_LINE_RE = /^(?:\[F\d+\]\s*)+[.!?]?$/;
-const TRAILING_CITATIONS_RE = /^(?:\s*\[F\d+\])+(?:[.!?])?(?=\s|$)/;
-const SAFE_FACT_ID_RE = /^[A-Za-z0-9_-]+$/;
-const UNTRUSTED_OPEN = "<untrusted>";
-const UNTRUSTED_CLOSE = "</untrusted>";
-const UNAVAILABLE_COPY = "No supported summary claims are available.";
+const RATE_LIMIT_SUMMARY_COPY =
+  "Too many requests right now. Please wait a moment and try again.";
 
-interface IndexedCitation {
-  citation: Citation;
-  targetId: string;
+function SummaryHeader({
+  actions,
+}: {
+  actions?: ReactNode;
+}): React.JSX.Element {
+  return (
+    <PageHeader
+      title="Weekly summary"
+      description={PAGE_DESCRIPTION}
+      actions={actions}
+    />
+  );
 }
 
-function buildCitationIndex(citations: Citation[]): {
-  items: IndexedCitation[];
+function ClaimText({
+  claim,
+  targetIdByFactId,
+  claimIndex,
+  activeFactId,
+  onCitationClick,
+}: {
+  claim: string;
   targetIdByFactId: Map<string, string>;
-} {
-  const items: IndexedCitation[] = [];
-  const targetIdByFactId = new Map<string, string>();
-  const usedIds = new Set<string>();
-
-  for (let index = 0; index < citations.length; index += 1) {
-    const citation = citations[index];
-    if (targetIdByFactId.has(citation.fact_id)) continue;
-
-    const baseId = SAFE_FACT_ID_RE.test(citation.fact_id)
-      ? `summary-fact-${citation.fact_id}`
-      : `summary-fact-item-${index + 1}`;
-    let targetId = baseId;
-    let suffix = 2;
-    while (usedIds.has(targetId)) {
-      targetId = `${baseId}-${suffix}`;
-      suffix += 1;
-    }
-
-    usedIds.add(targetId);
-    targetIdByFactId.set(citation.fact_id, targetId);
-    items.push({ citation, targetId });
-  }
-
-  return { items, targetIdByFactId };
-}
-
-function isSentenceBoundary(line: string, index: number): boolean {
-  const char = line[index];
-  if (char === ";") return true;
-  if (char !== "." && char !== "!" && char !== "?") return false;
-  if (char === ".") {
-    const prev = index > 0 ? line[index - 1] : "";
-    const next = index + 1 < line.length ? line[index + 1] : "";
-    if (/\d/.test(prev) && /\d/.test(next)) return false;
-  }
-  return index + 1 === line.length || /\s/.test(line[index + 1]);
-}
-
-function splitLineIntoClaims(line: string): string[] {
-  const claims: string[] = [];
-  let start = 0;
-  let index = 0;
-
-  while (index < line.length) {
-    // Keep backend-delimited untrusted finding titles intact if they contain punctuation.
-    if (line.startsWith(UNTRUSTED_OPEN, index)) {
-      const closeIndex = line.indexOf(
-        UNTRUSTED_CLOSE,
-        index + UNTRUSTED_OPEN.length,
-      );
-      if (closeIndex !== -1) {
-        index = closeIndex + UNTRUSTED_CLOSE.length;
-        continue;
-      }
-    }
-
-    if (isSentenceBoundary(line, index)) {
-      let end = index + 1;
-      // Backend template appends citations after fact.text punctuation (e.g., "1.5 hours. [F1]").
-      const trailing = line.slice(end).match(TRAILING_CITATIONS_RE);
-      if (trailing) {
-        end += trailing[0].length;
-      }
-      const claim = line.slice(start, end).trim();
-      if (claim) claims.push(claim);
-      while (end < line.length && /\s/.test(line[end])) {
-        end += 1;
-      }
-      start = end;
-      index = end;
-      continue;
-    }
-
-    index += 1;
-  }
-
-  const tail = line.slice(start).trim();
-  if (tail) claims.push(tail);
-  return claims;
-}
-
-function parseNarrative(text: string): {
-  prefix: string | null;
-  claims: string[];
-} {
-  const trimmed = text.trim();
-  if (!trimmed) return { prefix: null, claims: [] };
-
-  let prefix: string | null = null;
-  let body = trimmed;
-  const prefixMatch = trimmed.match(SUMMARY_PREFIX_RE);
-  if (prefixMatch) {
-    prefix = `${prefixMatch[1]}:`;
-    body = trimmed.slice(prefixMatch[0].length);
-  }
-
-  const claims: string[] = [];
-  let canAttachCitation = false;
-  for (const rawLine of body.split(/\r?\n/)) {
-    const cleaned = rawLine.trim().replace(LEADING_BULLET_RE, "").trim();
-    if (!cleaned) {
-      canAttachCitation = false;
-      continue;
-    }
-    if (CITATION_ONLY_LINE_RE.test(cleaned)) {
-      if (canAttachCitation && claims.length > 0) {
-        claims[claims.length - 1] = `${claims[claims.length - 1]} ${cleaned}`;
-      } else {
-        // Discard orphan citation-only lines with no immediately preceding claim.
-        canAttachCitation = false;
-      }
-      continue;
-    }
-    const lineClaims = splitLineIntoClaims(cleaned);
-    claims.push(...lineClaims);
-    canAttachCitation = lineClaims.length > 0;
-  }
-
-  return { prefix, claims };
-}
-
-function isSupportedClaim(
-  claim: string,
-  targetIdByFactId: Map<string, string>,
-): boolean {
-  const withoutCitations = claim.replace(CITATION_TOKEN_RE, "");
-  if (!/\d/.test(withoutCitations)) return true;
-
-  const matches = claim.match(CITATION_TOKEN_RE) ?? [];
-  return matches.some((token) => targetIdByFactId.has(token.slice(1, -1)));
-}
-
-function renderClaimWithCitations(
-  claim: string,
-  targetIdByFactId: Map<string, string>,
-  claimIndex: number,
-): ReactNode[] {
+  claimIndex: number;
+  activeFactId: string | null;
+  onCitationClick: (
+    event: MouseEvent<HTMLAnchorElement>,
+    factId: string,
+    targetId: string,
+  ) => void;
+}): React.JSX.Element {
   const nodes: ReactNode[] = [];
   const regex = new RegExp(CITATION_TOKEN_RE.source, "g");
   let lastIndex = 0;
@@ -185,12 +81,19 @@ function renderClaimWithCitations(
     const factId = token.slice(1, -1);
     const targetId = targetIdByFactId.get(factId);
     if (targetId) {
+      const isActive = activeFactId === factId;
       nodes.push(
         <a
           key={`${claimIndex}-${match.index}-${factId}`}
           href={`#${targetId}`}
           aria-label={`Citation [${factId}]`}
-          className="font-semibold text-[var(--primary)] underline underline-offset-2"
+          aria-current={isActive ? "location" : undefined}
+          onClick={(event) => onCitationClick(event, factId, targetId)}
+          className={`inline-flex min-h-6 items-center rounded px-1 font-semibold tabular-nums underline underline-offset-2 transition-colors duration-150 ${
+            isActive
+              ? "bg-[var(--primary)] text-white no-underline"
+              : "text-[var(--primary)] hover:bg-[var(--primary-soft)]"
+          }`}
         >
           {token}
         </a>,
@@ -205,21 +108,52 @@ function renderClaimWithCitations(
     nodes.push(claim.slice(lastIndex));
   }
 
-  return nodes;
+  return <>{nodes}</>;
 }
 
 function WeeklySummaryContent({ slug }: { slug: string }): React.JSX.Element {
-  const { data, error, loading, reload } = useApi<WeeklySummaryPayload>(
-    `/api/v1/tenants/${slug}/weekly-summary`,
-  );
+  const { data, error, errorStatus, loading, reload } =
+    useApi<WeeklySummaryPayload>(`/api/v1/tenants/${slug}/weekly-summary`);
   const retryButtonRef = useRef<HTMLButtonElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-  const noDataRef = useRef<HTMLParagraphElement>(null);
+  const noDataRef = useRef<HTMLDivElement>(null);
   const pendingRetryFocusRef = useRef(false);
+  const lastTriggerRef = useRef<HTMLAnchorElement | null>(null);
+  const citationRefs = useRef<Map<string, HTMLLIElement>>(new Map());
+  const [activeFactId, setActiveFactId] = useState<string | null>(null);
+
+  const clearCitation = useCallback((restoreFocus: boolean): void => {
+    setActiveFactId(null);
+    if (
+      typeof window !== "undefined" &&
+      window.location.hash.startsWith("#summary-fact-")
+    ) {
+      window.history.replaceState(
+        null,
+        "",
+        window.location.pathname + window.location.search,
+      );
+    }
+    if (restoreFocus && lastTriggerRef.current?.isConnected) {
+      lastTriggerRef.current.focus();
+    }
+  }, []);
 
   useEffect(() => {
     pendingRetryFocusRef.current = false;
+    lastTriggerRef.current = null;
   }, [slug]);
+
+  useEffect(() => {
+    if (!activeFactId) return;
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      clearCitation(true);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [activeFactId, clearCitation]);
 
   useEffect(() => {
     if (!pendingRetryFocusRef.current || loading) return;
@@ -238,111 +172,284 @@ function WeeklySummaryContent({ slug }: { slug: string }): React.JSX.Element {
     reload();
   }
 
-  if (loading) return <p role="status">Loading weekly summary…</p>;
-  if (error) {
+  const handleCitationClick = useCallback(
+    (
+      event: MouseEvent<HTMLAnchorElement>,
+      factId: string,
+      targetId: string,
+    ): void => {
+      event.preventDefault();
+      if (activeFactId === factId) {
+        lastTriggerRef.current = event.currentTarget;
+        clearCitation(false);
+        return;
+      }
+      lastTriggerRef.current = event.currentTarget;
+      setActiveFactId(factId);
+      const target =
+        citationRefs.current.get(factId) ?? document.getElementById(targetId);
+      target?.scrollIntoView?.({ block: "nearest" });
+      target?.focus?.({ preventScroll: true });
+    },
+    [activeFactId, clearCitation],
+  );
+
+  if (loading) {
     return (
-      <Panel>
-        <p role="alert" className="break-words [overflow-wrap:anywhere]">
-          {error}
-        </p>
-        <Button
-          ref={retryButtonRef}
-          type="button"
-          onClick={handleRetry}
-          className="mt-4"
-        >
-          Retry
-        </Button>
-      </Panel>
-    );
-  }
-  if (!data) {
-    return (
-      <Panel>
-        <p ref={noDataRef} tabIndex={-1}>
-          No summary available.
-        </p>
-      </Panel>
+      <>
+        <SummaryHeader />
+        <Card>
+          <p role="status" className="muted text-sm">
+            Loading weekly summary…
+          </p>
+          <div aria-hidden="true" className="mt-4 space-y-3">
+            <div className="h-4 w-1/3 rounded bg-[var(--surface-subtle)]" />
+            <div className="h-16 rounded-lg bg-[var(--surface-subtle)]" />
+            <div className="h-16 rounded-lg bg-[var(--surface-subtle)]" />
+          </div>
+        </Card>
+      </>
     );
   }
 
-  const { items: citationItems, targetIdByFactId } = buildCitationIndex(
-    data.citations,
-  );
-  const { prefix, claims } = parseNarrative(data.text);
+  if (error) {
+    const message = errorStatus === 429 ? RATE_LIMIT_SUMMARY_COPY : error;
+    return (
+      <>
+        <SummaryHeader />
+        <Card>
+          <Notice tone="danger" role="alert">
+            <p className="break-words [overflow-wrap:anywhere]">{message}</p>
+          </Notice>
+          <Button
+            ref={retryButtonRef}
+            type="button"
+            onClick={handleRetry}
+            className="mt-4"
+          >
+            Retry
+          </Button>
+        </Card>
+      </>
+    );
+  }
+
+  if (!data) {
+    return (
+      <>
+        <SummaryHeader />
+        <div ref={noDataRef} tabIndex={-1} className="rounded-xl">
+          <EmptyState title="No summary yet">
+            No summary available. Once repository activity is synced, your
+            weekly brief will appear here.
+          </EmptyState>
+        </div>
+      </>
+    );
+  }
+
+  const {
+    items: citationItems,
+    targetIdByFactId,
+    citationByFactId,
+  } = buildCitationIndex(data.citations);
+  const { claims } = parseNarrative(data.text);
   const supportedClaims = claims.filter((claim) =>
     isSupportedClaim(claim, targetIdByFactId),
   );
+  const deliveryClaims = supportedClaims.filter(
+    (claim) => classifyClaimSection(claim, citationByFactId) === "delivery",
+  );
+  const riskClaims = supportedClaims.filter(
+    (claim) => classifyClaimSection(claim, citationByFactId) === "risks",
+  );
+
+  const sourceLabel = answerKind(data.status, data.provider);
+  const sourceTone = answerBadgeTone(data.status, data.provider);
+  const citationHint = formatCitationRangeHint(citationItems);
+  const isRefusal = data.status === "refusal";
 
   return (
-    <div ref={contentRef} tabIndex={-1} className="space-y-6 rounded">
-      <Panel>
-        <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <Badge tone={STATUS_TONE[data.status]} data-testid="summary-status">
-            {answerKind(data.status, data.provider)}
-          </Badge>
-        </div>
-        {data.status === "refusal" ? (
-          <p
-            className="mt-4 break-words leading-relaxed [overflow-wrap:anywhere]"
-            data-testid="summary-text"
+    <div ref={contentRef} tabIndex={-1} className="rounded-xl">
+      <SummaryHeader
+        actions={
+          <Badge
+            tone={sourceTone}
+            data-testid="summary-status"
+            className="rounded-full border border-[var(--border)] px-3 py-1"
           >
-            {data.text}
-          </p>
-        ) : supportedClaims.length === 0 ? (
-          <p className="mt-4 leading-relaxed" data-testid="summary-text">
-            {UNAVAILABLE_COPY}
-          </p>
-        ) : (
-          <div className="mt-4 space-y-2" data-testid="summary-text">
-            {prefix ? <p className="text-sm font-medium">{prefix}</p> : null}
-            <ul className="list-disc space-y-2 pl-5 leading-relaxed">
-              {supportedClaims.map((claim, index) => (
-                <li
-                  key={`${index}-${claim}`}
-                  className="break-words [overflow-wrap:anywhere]"
-                >
-                  {renderClaimWithCitations(claim, targetIdByFactId, index)}
-                </li>
-              ))}
-            </ul>
+            {sourceLabel}
+          </Badge>
+        }
+      />
+      <div className="grid min-w-0 grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+        <Card className="min-w-0">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-base font-semibold">Executive brief</h2>
+            {citationHint ? (
+              <p className="muted text-xs tabular-nums">{citationHint}</p>
+            ) : null}
           </div>
-        )}
-      </Panel>
-      <Panel>
-        <h2 className="text-base font-semibold">Citations</h2>
-        {citationItems.length === 0 ? (
-          <p className="muted mt-3">No facts were cited in this summary.</p>
-        ) : (
-          <ul className="mt-3 space-y-2" data-testid="citations-list">
-            {citationItems.map(({ citation, targetId }) => (
-              <li
-                key={citation.fact_id}
-                id={targetId}
-                tabIndex={-1}
-                className="scroll-mt-6 break-words rounded px-2 py-1 text-sm [overflow-wrap:anywhere] focus:bg-[var(--primary-soft)] focus:outline focus:outline-2 focus:outline-[var(--primary)] target:bg-[var(--primary-soft)] target:ring-2 target:ring-[var(--primary)]"
-              >
-                <span className="font-semibold">[{citation.fact_id}]</span>{" "}
-                {citation.text}
-              </li>
-            ))}
-          </ul>
-        )}
-        <p className="muted mt-4 text-sm">
-          The summary only interprets code-computed facts. It never names a
-          person and falls back to a deterministic template when the model is
-          unavailable or invalid.
-        </p>
-      </Panel>
-      <FactsQaPanel slug={slug} />
+
+          {isRefusal ? (
+            <Notice tone="warning" className="mt-4 flex items-start gap-2.5">
+              <Info
+                aria-hidden="true"
+                size={18}
+                className="mt-0.5 shrink-0 text-[var(--warning-text)]"
+              />
+              <div className="min-w-0">
+                <p
+                  className="break-words leading-relaxed [overflow-wrap:anywhere]"
+                  data-testid="summary-text"
+                >
+                  {data.text}
+                </p>
+                <p className="mt-1 text-xs">
+                  Sync more repository activity to generate a weekly brief with
+                  citations.
+                </p>
+              </div>
+            </Notice>
+          ) : supportedClaims.length === 0 ? (
+            <div className="mt-4" data-testid="summary-text">
+              <EmptyState title="No supported claims">
+                {UNAVAILABLE_COPY}
+              </EmptyState>
+            </div>
+          ) : (
+            <div className="mt-4 space-y-4" data-testid="summary-text">
+              {deliveryClaims.length > 0 ? (
+                <section
+                  aria-label="Delivery and review speed"
+                  className="rounded-lg border border-[var(--border)] bg-[var(--background)] p-4"
+                >
+                  <h3 className="text-sm font-semibold">
+                    Delivery &amp; review speed
+                  </h3>
+                  <ul className="mt-2 list-disc space-y-2 pl-5 text-sm leading-relaxed">
+                    {deliveryClaims.map((claim, index) => (
+                      <li
+                        key={`delivery-${index}-${claim}`}
+                        className="break-words [overflow-wrap:anywhere]"
+                      >
+                        <ClaimText
+                          claim={claim}
+                          targetIdByFactId={targetIdByFactId}
+                          claimIndex={index}
+                          activeFactId={activeFactId}
+                          onCitationClick={handleCitationClick}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
+
+              {riskClaims.length > 0 ? (
+                <section
+                  aria-label="Risks and findings to address"
+                  className="rounded-lg border border-[var(--warning)] bg-[var(--surface)] p-4"
+                >
+                  <h3 className="text-sm font-semibold text-[var(--warning-text)]">
+                    Top risks to address
+                  </h3>
+                  <ul className="mt-2 list-disc space-y-2 pl-5 text-sm leading-relaxed">
+                    {riskClaims.map((claim, index) => (
+                      <li
+                        key={`risk-${index}-${claim}`}
+                        className="break-words [overflow-wrap:anywhere]"
+                      >
+                        <ClaimText
+                          claim={claim}
+                          targetIdByFactId={targetIdByFactId}
+                          claimIndex={deliveryClaims.length + index}
+                          activeFactId={activeFactId}
+                          onCitationClick={handleCitationClick}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
+            </div>
+          )}
+
+          <div className="mt-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold">Cited facts</h3>
+              {activeFactId ? (
+                <button
+                  type="button"
+                  onClick={() => clearCitation(true)}
+                  className="inline-flex min-h-7 items-center gap-1 rounded-md border border-[var(--control-border)] bg-[var(--surface)] px-2 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
+                >
+                  <X aria-hidden="true" size={14} />
+                  Clear highlight
+                </button>
+              ) : null}
+            </div>
+
+            {citationItems.length === 0 ? (
+              <div className="mt-3 flex items-center gap-2 rounded-lg border border-dashed border-[var(--border)] px-3 py-3 text-sm">
+                <FileText
+                  aria-hidden="true"
+                  size={16}
+                  className="muted shrink-0"
+                />
+                <p className="muted">No facts were cited in this summary.</p>
+              </div>
+            ) : (
+              <ul className="mt-3 space-y-2" data-testid="citations-list">
+                {citationItems.map(({ citation, targetId }) => {
+                  const isActive = activeFactId === citation.fact_id;
+                  return (
+                    <li
+                      key={citation.fact_id}
+                      id={targetId}
+                      ref={(node) => {
+                        if (node) {
+                          citationRefs.current.set(citation.fact_id, node);
+                        } else {
+                          citationRefs.current.delete(citation.fact_id);
+                        }
+                      }}
+                      tabIndex={-1}
+                      data-highlighted={isActive ? "true" : undefined}
+                      className={`scroll-mt-6 break-words rounded-lg border px-3 py-2.5 text-sm leading-relaxed transition-colors duration-150 [overflow-wrap:anywhere] focus:outline focus:outline-2 focus:outline-[var(--primary)] target:border-[var(--primary)] target:bg-[var(--primary-soft)] target:ring-2 target:ring-[var(--primary)] ${
+                        isActive
+                          ? "border-[var(--primary)] bg-[var(--primary-soft)] ring-2 ring-[var(--primary)]"
+                          : "border-[var(--border)] bg-[var(--surface)]"
+                      }`}
+                    >
+                      <span className="font-semibold tabular-nums text-[var(--primary)]">
+                        [{citation.fact_id}]
+                      </span>{" "}
+                      {citation.text}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            <p className="muted mt-4 text-xs leading-relaxed">
+              This brief only interprets team facts computed from repository
+              metadata. It never names a person and uses fixed team-metric
+              sentences when AI writing is unavailable.
+            </p>
+          </div>
+        </Card>
+
+        <FactsQaPanel key={slug} slug={slug} />
+      </div>
     </div>
   );
 }
 
 export function WeeklySummaryView(): React.JSX.Element {
   return (
-    <RequireTenant>
-      {({ slug }) => <WeeklySummaryContent slug={slug} />}
+    <RequireTenant header={<SummaryHeader />}>
+      {({ slug }) => <WeeklySummaryContent key={slug} slug={slug} />}
     </RequireTenant>
   );
 }

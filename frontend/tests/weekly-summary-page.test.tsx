@@ -642,6 +642,137 @@ describe("weekly summary page", () => {
       "Who is the slowest developer?",
     ]);
   });
+
+  it("groups delivery and risk claims into separate sections and hides empty sections", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/weekly-summary": () => ({
+        body: {
+          status: "template",
+          text: "Weekly summary: The median pull request cycle time is 1.5 hours, based on 8 merged pull requests. [F1] Open finding, warning severity: Stale pull requests. [F2]",
+          provider: "template",
+          citations: [
+            {
+              fact_id: "F1",
+              text: "The median pull request cycle time is 1.5 hours, based on 8 merged pull requests.",
+            },
+            {
+              fact_id: "F2",
+              text: "Open finding, warning severity: Stale pull requests.",
+            },
+          ],
+        },
+      }),
+    });
+    render(<WeeklySummaryPage />);
+
+    const summary = await screen.findByTestId("summary-text");
+    const delivery = within(summary).getByRole("region", {
+      name: "Delivery and review speed",
+    });
+    const risks = within(summary).getByRole("region", {
+      name: "Risks and findings to address",
+    });
+    expect(delivery).toHaveTextContent("median pull request cycle time");
+    expect(risks).toHaveTextContent("Stale pull requests");
+    expect(screen.queryByText(/Weekly summary \(template\)/)).toBeNull();
+  });
+
+  it("opens, focuses, and dismisses interactive citation highlights via click, Escape, and second press", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/weekly-summary": () => ({
+        body: {
+          status: "template",
+          text: "The median pull request cycle time is 1.5 hours. [F1] Review concentration is 0.4. [F2]",
+          provider: "template",
+          citations: [
+            { fact_id: "F1", text: "Median cycle time is 1.5 hours." },
+            { fact_id: "F2", text: "Review concentration is 0.4." },
+          ],
+        },
+      }),
+    });
+    const user = userEvent.setup();
+    render(<WeeklySummaryPage />);
+
+    const f1Link = await screen.findByRole("link", { name: "Citation [F1]" });
+    const f1Row = getTargetElement(f1Link.getAttribute("href"))!;
+
+    await user.click(f1Link);
+    expect(f1Row).toHaveAttribute("data-highlighted", "true");
+    expect(f1Row).toHaveFocus();
+    expect(f1Link).toHaveAttribute("aria-current", "location");
+
+    await user.keyboard("{Escape}");
+    expect(f1Row).not.toHaveAttribute("data-highlighted");
+    expect(f1Link).toHaveFocus();
+
+    await user.click(f1Link);
+    expect(f1Row).toHaveAttribute("data-highlighted", "true");
+    await user.click(f1Link);
+    expect(f1Row).not.toHaveAttribute("data-highlighted");
+    expect(f1Link).toHaveFocus();
+
+    await user.click(f1Link);
+    await user.click(screen.getByRole("button", { name: "Clear highlight" }));
+    expect(f1Row).not.toHaveAttribute("data-highlighted");
+    expect(f1Link).toHaveFocus();
+  });
+
+  it("shows a friendly rate-limit message on 429 summary errors and keeps Retry", async () => {
+    let attempts = 0;
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/weekly-summary": () => {
+        attempts += 1;
+        if (attempts === 1) {
+          return { status: 429, body: { detail: "rate_limited" } };
+        }
+        return {
+          body: {
+            status: "template",
+            text: "Review concentration is 0.4. [F1]",
+            provider: "template",
+            citations: [
+              { fact_id: "F1", text: "Review concentration is 0.4." },
+            ],
+          },
+        };
+      },
+    });
+    const user = userEvent.setup();
+    render(<WeeklySummaryPage />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Too many requests right now. Please wait a moment and try again.",
+    );
+    expect(screen.queryByText("rate_limited")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByTestId("summary-status")).toHaveTextContent(
+      "Team metrics",
+    );
+    expect(attempts).toBe(2);
+  });
+
+  it("uses truthful badge tones for mock, AI-assisted, and refusal summaries", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/weekly-summary": () => ({
+        body: {
+          status: "llm",
+          text: "Reviews were steady [F1].",
+          provider: "mock",
+          citations: [{ fact_id: "F1", text: "Reviews were steady." }],
+        },
+      }),
+    });
+    render(<WeeklySummaryPage />);
+
+    const badge = await screen.findByTestId("summary-status");
+    expect(badge).toHaveTextContent("Team metrics");
+    expect(badge).toHaveClass("bg-[var(--primary-soft)]");
+  });
 });
 
 describe("Ask team facts", () => {
