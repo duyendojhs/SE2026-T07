@@ -11,15 +11,15 @@ from fastapi.testclient import TestClient
 from sqlalchemy import event
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, select
-
-from app.metrics.cache import dashboard_key, invalidate_dashboard_cache
-from app.models import Agreement, PullRequest, Repository, Review, Tenant
-from tests.test_dashboard_progress_api import (
+from test_dashboard_progress_api import (
     _install_fake_redis,
     _login,
     _seed_dashboard_data,
     _seed_tenant,
 )
+
+from app.metrics.cache import dashboard_key, invalidate_dashboard_cache
+from app.models import Agreement, PullRequest, Repository, Review, Tenant
 
 SLUG = "dash-window"
 URL = f"/api/v1/tenants/{SLUG}/dashboard"
