@@ -1,0 +1,140 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Page } from "@playwright/test";
+import { installApiFixture } from "./fixtures/api";
+
+async function open(page: Page, width: number, hash = "") {
+  await installApiFixture(page);
+  await page.setViewportSize({ width, height: 900 });
+  await page.goto(`/privacy${hash}`);
+}
+
+const contents = (page: Page) =>
+  page.getByRole("navigation", { name: "Contents" });
+const current = (page: Page) => contents(page).locator("[aria-current]");
+const heading = (page: Page, number: number) =>
+  page.getByRole("heading", { level: 2, name: new RegExp(`^${number}\\.`) });
+const reach = (page: Page, number: number) =>
+  heading(page, number).evaluate((node) => node.scrollIntoView());
+
+test("marks the section being read", async ({ page }) => {
+  await open(page, 1440);
+  await expect(current(page)).toHaveText(/^1\./);
+
+  await reach(page, 4);
+  await expect(current(page)).toHaveText(/^4\./);
+  // It stays in view while the text scrolls.
+  await expect(contents(page)).toBeInViewport({ ratio: 1 });
+
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  await expect(current(page)).toHaveText(/^9\./);
+  await expect(contents(page)).toBeInViewport();
+});
+
+test("is right after a jump and after a reload with a hash", async ({
+  page,
+}) => {
+  await open(page, 1440);
+  await contents(page).getByRole("link", { name: /^7\./ }).click();
+  await expect(current(page)).toHaveText(/^7\./);
+  await expect(heading(page, 7)).toBeInViewport();
+
+  await page.reload();
+  await expect(current(page)).toHaveText(/^7\./);
+
+  // A jump near the end, where the page cannot scroll any further.
+  await page.setViewportSize({ width: 1440, height: 1600 });
+  await contents(page).getByRole("link", { name: /^8\./ }).click();
+  await expect(current(page)).toHaveText(/^8\./);
+});
+
+for (const width of [320, 390, 768, 1024, 1280, 1440]) {
+  test(`no sideways scroll at ${width}px`, async ({ page }) => {
+    await open(page, width);
+    await expect(contents(page)).toBeVisible();
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - innerWidth,
+      ),
+    ).toBeLessThanOrEqual(0);
+    const region = page.getByRole("region", { name: /Consent scopes/ });
+    expect(
+      await region.evaluate((node) => node.scrollWidth - node.clientWidth),
+    ).toBeLessThanOrEqual(0);
+    for (const link of await contents(page).getByRole("link").all()) {
+      expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(
+        width < 640 ? 40 : 24,
+      );
+    }
+  });
+}
+
+test("keeps a line at 80 characters or fewer at 1440px", async ({ page }) => {
+  await open(page, 1440);
+  const longest = await page
+    .getByRole("article", { name: "Privacy statement" })
+    .evaluate((article) => {
+      let most = 0;
+      for (const block of article.querySelectorAll("p, li, td")) {
+        if (block.querySelector("p, li")) continue;
+        const lines = new Map<number, number>();
+        const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        for (let node; (node = walker.nextNode());) {
+          if (node.parentElement!.closest("[data-cell-label], .sr-only"))
+            continue;
+          for (let i = 0; i < node.textContent!.length; i += 1) {
+            range.setStart(node, i);
+            range.setEnd(node, i + 1);
+            const box = range.getClientRects()[0];
+            if (!box || box.width === 0) continue;
+            const line = Math.round(box.bottom / 8);
+            lines.set(line, (lines.get(line) ?? 0) + 1);
+          }
+        }
+        most = Math.max(most, ...lines.values());
+      }
+      return most;
+    });
+  expect(longest).toBeGreaterThan(55);
+  expect(longest).toBeLessThanOrEqual(80);
+});
+
+for (const width of [1440, 390]) {
+  test(`has no automatic accessibility fault at ${width}px`, async ({
+    page,
+  }) => {
+    await open(page, width);
+    const { violations } = await new AxeBuilder({ page }).analyze();
+    expect(violations).toEqual([]);
+  });
+}
+
+test("shows all of the text when printed", async ({ page }) => {
+  await open(page, 1440);
+  await page.emulateMedia({ media: "print" });
+  const cut = await page
+    .getByRole("article", { name: "Privacy statement" })
+    .evaluate(
+      (article) =>
+        [...article.querySelectorAll("p, li, td")].filter((node) => {
+          const style = getComputedStyle(node);
+          return (
+            style.display === "none" ||
+            style.visibility === "hidden" ||
+            (node.scrollHeight > node.clientHeight + 1 &&
+              style.overflow !== "visible")
+          );
+        }).length,
+    );
+  expect(cut).toBe(0);
+});
+
+test("lists the contents without a script", async ({ browser }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const page = await context.newPage();
+  await page.goto("/privacy");
+  await contents(page).getByRole("link", { name: /^7\./ }).click();
+  await expect(page).toHaveURL(/#7-retention-deletion$/);
+  await expect(heading(page, 7)).toBeInViewport();
+  await context.close();
+});
