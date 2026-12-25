@@ -324,12 +324,12 @@ describe("contribution map page", () => {
     render(<ContributionMapPage />);
 
     const firstAlert = await screen.findByRole("alert");
-    expect(firstAlert).toHaveTextContent("Failure 1");
+    expect(firstAlert).toHaveTextContent(/The server had a problem/);
 
     await user.click(screen.getByRole("button", { name: "Retry" }));
 
     const secondAlert = await screen.findByRole("alert");
-    expect(secondAlert).toHaveTextContent("Failure 2");
+    expect(secondAlert).toHaveTextContent(/The server had a problem/);
     expect(screen.getByRole("button", { name: "Retry" })).toHaveFocus();
   });
 

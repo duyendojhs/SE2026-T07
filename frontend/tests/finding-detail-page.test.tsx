@@ -341,7 +341,7 @@ describe("finding detail page", () => {
     await user.keyboard("{Enter}");
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Temporary database outage");
+    expect(alert).toHaveTextContent(/The server had a problem/);
     expect(button).toHaveFocus();
     expect(button).not.toHaveAttribute("aria-disabled", "true");
     expect(button).toHaveAttribute("aria-describedby", alert.id);
@@ -429,7 +429,7 @@ describe("finding detail page", () => {
     render(<FindingDetailView findingId="f-1" />);
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Service unavailable",
+      "The server had a problem. Try again in a moment.",
     );
     const retry = screen.getByRole("button", { name: "Retry" });
     retry.focus();
@@ -570,7 +570,7 @@ it("explains the finding in order, with its two actions", async () => {
   ).toBeVisible();
   expect(screen.getByText("Medium confidence")).toBeVisible();
   expect(
-    screen.getByRole("link", { name: "Create intervention" }),
+    screen.getByRole("link", { name: "Plan intervention" }),
   ).toHaveAttribute("href", "/coaching?finding=f-1");
 });
 
@@ -587,7 +587,7 @@ it.each([
   render(<FindingDetailView findingId="f-1" />);
   await screen.findByRole("heading", { name: finding.title });
   expect(
-    screen.queryByRole("link", { name: "Create intervention" }),
+    screen.queryByRole("link", { name: "Plan intervention" }),
   ).not.toBeInTheDocument();
   expect(
     screen.queryByRole("button", { name: /Acknowledg/i }),

@@ -3,6 +3,7 @@ import type { Finding } from "@/shared/api/types";
 import { Badge, type BadgeTone } from "@/shared/components/ui/Badge";
 import { Button, ButtonLink } from "@/shared/components/ui/Button";
 import { Card } from "@/shared/components/ui/Card";
+import { Notice } from "@/shared/components/ui/Notice";
 import {
   findingSubject,
   formatNumber,
@@ -140,15 +141,17 @@ export function FindingCard({
             href={`/coaching?finding=${encodeURIComponent(finding.id)}`}
             className="max-sm:!px-2"
           >
-            Create intervention
+            Plan intervention
             {about}
           </ButtonLink>
         </div>
       ) : null}
       {error ? (
-        <p id={errorId} role="alert" className="mt-3 text-sm">
-          {error}
-        </p>
+        <Notice tone="danger" className="mt-3">
+          <p id={errorId} role="alert">
+            {error}
+          </p>
+        </Notice>
       ) : null}
     </Card>
   );

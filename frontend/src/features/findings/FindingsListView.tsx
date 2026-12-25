@@ -9,7 +9,7 @@ import { Button } from "@/shared/components/ui/Button";
 import { EmptyState } from "@/shared/components/ui/EmptyState";
 import { Notice } from "@/shared/components/ui/Notice";
 import { Panel } from "@/shared/components/ui/Panel";
-import { ruleName } from "@/shared/lib/labels";
+import { ruleName, severityName, findingStatusName } from "@/shared/lib/labels";
 import { FindingCard } from "./FindingCard";
 import { useAcknowledge } from "./useAcknowledge";
 
@@ -89,7 +89,9 @@ function FindingsListContent({
   const rule = filters.get("rule") ?? "";
   const severity = filters.get("severity") ?? "";
   const status = filters.get("status") ?? "";
+  const kindRef = useRef<HTMLSelectElement>(null);
   const severityRef = useRef<HTMLSelectElement>(null);
+  const statusRef = useRef<HTMLSelectElement>(null);
   const retryRef = useRef<HTMLButtonElement>(null);
   const pendingRetryFocusRef = useRef(false);
   const { data, error, loading, reload } = useApi<Finding[]>(
@@ -141,8 +143,9 @@ function FindingsListContent({
         <label className="min-w-40 flex-1 text-sm font-semibold">
           Kind
           <select
+            ref={kindRef}
             id="findings-kind"
-            className="surface mt-2 block w-full rounded-lg border border-[var(--control-border)] p-3"
+            className="surface mt-2 block h-10 w-full rounded-lg border border-[var(--control-border)] px-3"
             value={rule}
             onChange={(event) => choose({ rule: event.target.value })}
           >
@@ -159,7 +162,7 @@ function FindingsListContent({
           <select
             ref={severityRef}
             id="findings-severity"
-            className="surface mt-2 block w-full rounded-lg border border-[var(--control-border)] p-3"
+            className="surface mt-2 block h-10 w-full rounded-lg border border-[var(--control-border)] px-3"
             value={severity}
             onChange={(event) => choose({ severity: event.target.value })}
           >
@@ -175,8 +178,9 @@ function FindingsListContent({
         <label className="min-w-40 flex-1 text-sm font-semibold">
           Status
           <select
+            ref={statusRef}
             id="findings-status"
-            className="surface mt-2 block w-full rounded-lg border border-[var(--control-border)] p-3"
+            className="surface mt-2 block h-10 w-full rounded-lg border border-[var(--control-border)] px-3"
             value={status}
             onChange={(event) => choose({ status: event.target.value })}
           >
@@ -189,34 +193,60 @@ function FindingsListContent({
         <Button
           type="button"
           disabled={!query}
+          className="h-10"
           onClick={() => {
-            severityRef.current?.focus();
+            kindRef.current?.focus();
             choose({ rule: "", severity: "", status: "" });
           }}
         >
           Clear filters
         </Button>
       </div>
-      {rule ? (
-        <Button
-          type="button"
-          aria-label={`Remove filter: ${ruleName(rule)}`}
-          onClick={() => {
-            severityRef.current?.focus();
-            choose({ rule: "" });
-          }}
-          className="rounded-full"
-        >
-          {ruleName(rule)}
-          <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3 w-3">
-            <path
-              d="M4 4l8 8M12 4l-8 8"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-            />
-          </svg>
-        </Button>
+      {rule || severity || status ? (
+        <div className="flex flex-wrap gap-2">
+          {[
+            {
+              key: "rule",
+              name: rule ? ruleName(rule) : "",
+            },
+            {
+              key: "severity",
+              name: severity ? severityName(severity) : "",
+            },
+            {
+              key: "status",
+              name: status ? findingStatusName(status) : "",
+            },
+          ]
+            .filter((chip) => chip.name)
+            .map((chip) => (
+              <Button
+                key={chip.key}
+                type="button"
+                aria-label={`Remove filter: ${chip.name}`}
+                onClick={() => {
+                  const selects = {
+                    rule: kindRef,
+                    severity: severityRef,
+                    status: statusRef,
+                  };
+                  selects[chip.key as keyof typeof selects].current?.focus();
+                  choose({ [chip.key]: "" });
+                }}
+                className="rounded-full"
+              >
+                {chip.name}
+                <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3 w-3">
+                  <path
+                    d="M4 4l8 8M12 4l-8 8"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              </Button>
+            ))}
+        </div>
       ) : null}
       <p role="status" aria-live="polite" className="sr-only">
         {actions.message || statusMessage}
@@ -225,7 +255,9 @@ function FindingsListContent({
         <p>Loading findings…</p>
       ) : error ? (
         <Panel>
-          <p role="alert">{error}</p>
+          <Notice tone="danger">
+            <p role="alert">{error}</p>
+          </Notice>
           <Button
             ref={retryRef}
             type="button"

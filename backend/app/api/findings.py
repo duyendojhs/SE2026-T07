@@ -67,7 +67,13 @@ def _evidence_links(finding: Finding, repo_full_name: str | None) -> list[str]:
         if not repo:
             return []
         return [f"https://github.com/{repo}/pull/{pr_number}"]
-    repo = evidence.get("repo") if isinstance(evidence.get("repo"), str) else repo_full_name
+    repo = (
+        evidence.get("repo")
+        if isinstance(evidence.get("repo"), str) and evidence.get("repo")
+        else evidence.get("repo_full_name")
+        if isinstance(evidence.get("repo_full_name"), str) and evidence.get("repo_full_name")
+        else repo_full_name
+    )
     if not repo:
         return []
     links: list[str] = []

@@ -203,12 +203,27 @@ def _milestone_forecasts(
     forecasts: list[dict[str, Any]] = []
     for item in milestones:
         meta = item["meta"]
-        scoped = [i for i in issues if i.milestone_title == meta["milestone"]]
+        raw_title = str(meta.get("raw_milestone") or meta["milestone"])
+        repo_id = meta.get("repo_id")
+        scoped = [
+            i
+            for i in issues
+            if i.milestone_title == raw_title and (repo_id is None or i.repo_id == repo_id)
+        ]
+        if not scoped:
+            continue
         first = min(i.created_at.replace(tzinfo=i.created_at.tzinfo or UTC) for i in scoped)
         available = max(1, math.ceil((as_of - first).total_seconds() / (7 * 86400)))
         closes = issues_closed_per_week(scoped, as_of, FORECAST_WEEKS)
         history = [int(m.value or 0) for m in closes][-min(FORECAST_WEEKS, available) :]
-        result = forecast_milestone(history, meta["total"] - meta["done"], as_of)
+        due_dates = [i.milestone_due_on for i in scoped if i.milestone_due_on is not None]
+        deadline: datetime | None = None
+        if due_dates:
+            latest_due = max(due_dates)
+            deadline = datetime(
+                latest_due.year, latest_due.month, latest_due.day, 23, 59, 59, tzinfo=UTC
+            )
+        result = forecast_milestone(history, meta["total"] - meta["done"], as_of, deadline=deadline)
         forecasts.append(
             {
                 "milestone": meta["milestone"],
@@ -249,7 +264,7 @@ def _build_progress(
         "milestone_forecasts": _milestone_forecasts(facts.issue_facts, milestones, as_of),
         "burnup": milestone_burnup(
             facts.issue_facts,
-            [item["meta"]["milestone"] for item in milestones],
+            [item["meta"] for item in milestones],
             as_of,
             weeks,
             tenant.timezone or "Asia/Ho_Chi_Minh",

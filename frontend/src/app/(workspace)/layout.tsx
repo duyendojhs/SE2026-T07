@@ -4,5 +4,5 @@ export default function WorkspaceLayout({
 }: {
   children: React.ReactNode;
 }): React.JSX.Element {
-  return <AppShell>{children}</AppShell>;
+  return <AppShell gateHome>{children}</AppShell>;
 }
