@@ -30,7 +30,8 @@ export function Header({
         >
           PC
         </span>
-        Project Coach
+        {/* The account gives way first; with no room left, the name does too. */}
+        <span className="max-[319px]:sr-only">Project Coach</span>
       </span>
       <AccountSlot place="bar" />
     </header>
