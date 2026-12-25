@@ -68,7 +68,7 @@ export function FindingCard({
   const detected = !Number.isNaN(Date.parse(finding.detected_at));
 
   return (
-    <Card className="[overflow-wrap:anywhere]">
+    <Card className="[overflow-wrap:anywhere] max-sm:!p-4">
       <div className="flex items-start justify-between gap-3">
         <p
           className={`text-xs font-semibold ${SEVERITY_TEXT[finding.severity] ?? "muted"}`}
@@ -76,7 +76,10 @@ export function FindingCard({
           {ruleName(finding.rule_id)} · {severityName(finding.severity)}{" "}
           severity
         </p>
-        <Badge tone={STATUS_TONE[finding.status] ?? "neutral"}>
+        <Badge
+          tone={STATUS_TONE[finding.status] ?? "neutral"}
+          className="shrink-0 whitespace-nowrap"
+        >
           {findingStatusName(finding.status)}
         </Badge>
       </div>
@@ -121,12 +124,14 @@ export function FindingCard({
               aria-busy={busy}
               aria-describedby={error ? errorId : undefined}
               onClick={onAcknowledge}
+              className="max-sm:!px-3"
             >
               {busy ? "Acknowledging…" : "Acknowledge finding"}
             </Button>
           ) : null}
           <ButtonLink
             href={`/coaching?finding=${encodeURIComponent(finding.id)}`}
+            className="max-sm:!px-3"
           >
             Create intervention
           </ButtonLink>

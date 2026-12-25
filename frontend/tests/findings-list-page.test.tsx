@@ -592,6 +592,18 @@ describe("Acknowledging from the list", () => {
     ]);
   });
 
+  it("announces the new count after a filter change", async () => {
+    mockActions(() => Response.json({ ...row, status: "acknowledged" }));
+    const user = userEvent.setup();
+    render(<FindingsListView />);
+    await user.click(await button());
+    await screen.findByText("Finding acknowledged.");
+    await user.selectOptions(screen.getByLabelText("Status"), "open");
+    expect(
+      await screen.findByText("1 finding matching selected filters."),
+    ).toBeVisible();
+  });
+
   it("says a refusal and shows that the finding is resolved", async () => {
     mockActions(
       () =>

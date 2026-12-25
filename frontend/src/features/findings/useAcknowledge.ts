@@ -17,7 +17,10 @@ export function useAcknowledge(slug: string, list: Finding[] | null) {
     errors: {},
   });
   const [busy, setBusy] = useState<Record<string, boolean>>({});
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<{
+    source: Finding[] | null;
+    text: string;
+  }>({ source: null, text: "" });
   const inFlight = useRef(new Set<string>());
   const active = useRef(true);
   const current = answers.source === list;
@@ -28,6 +31,11 @@ export function useAcknowledge(slug: string, list: Finding[] | null) {
       active.current = false;
     };
   }, []);
+
+  // Said only while its list is on screen, so it never hides a new count.
+  function say(text: string): void {
+    setMessage({ source: list, text });
+  }
 
   function record(id: string, finding?: Finding, error = ""): void {
     setAnswers((previous) => {
@@ -47,22 +55,22 @@ export function useAcknowledge(slug: string, list: Finding[] | null) {
     inFlight.current.add(id);
     setBusy((previous) => ({ ...previous, [id]: true }));
     record(id);
-    setMessage("Acknowledging finding…");
+    say("Acknowledging finding…");
     const path = `/api/v1/tenants/${slug}/findings/${id}`;
     try {
       const updated = await apiPost<Finding>(`${path}/acknowledge`);
       if (!active.current) return null;
       if (updated?.id !== id || updated.status !== "acknowledged") {
-        setMessage("");
+        say("");
         record(id, undefined, "Could not confirm finding acknowledgement.");
         return null;
       }
       record(id, updated);
-      setMessage("Finding acknowledged.");
+      say("Finding acknowledged.");
       return updated;
     } catch (reason) {
       if (!active.current) return null;
-      setMessage("");
+      say("");
       const error =
         reason instanceof ApiError
           ? reason.message
@@ -85,7 +93,7 @@ export function useAcknowledge(slug: string, list: Finding[] | null) {
   return {
     acknowledge,
     busy,
-    message,
+    message: message.source === list ? message.text : "",
     errors: current ? answers.errors : {},
     latest: (finding: Finding): Finding =>
       (current && answers.findings[finding.id]) || finding,
