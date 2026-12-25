@@ -10,7 +10,9 @@ import { Badge } from "@/shared/components/ui/Badge";
 
 // Stays put while the table scrolls sideways; the inset shadow is its right edge.
 const MEMBER_CELL =
-  "sticky left-0 bg-[var(--surface)] py-2 pr-2 shadow-[inset_-1px_0_0_var(--border)]";
+  "sticky left-0 bg-[var(--surface)] py-3 pr-2 text-left shadow-[inset_-1px_0_0_var(--border)] sm:shadow-none";
+
+const NUMBER_CELL = "py-3 pl-2 pr-1 text-right tabular-nums sm:pl-4 sm:pr-2";
 
 // Codes from _commit_reliability in the API; an unknown one is shown as it is.
 const REASON_TEXT: Record<string, string> = {
@@ -116,26 +118,26 @@ function ContributionMapContent({ slug }: { slug: string }): React.JSX.Element {
               tabIndex={0}
               className="overflow-x-auto rounded focus-visible:outline-offset-2"
             >
-              <table className="w-full text-left text-sm">
+              <table className="w-full text-sm">
                 <caption className="sr-only">
                   Contribution map activity counts
                 </caption>
                 <thead>
-                  <tr className="border-b border-[var(--border)]">
+                  <tr className="muted border-b border-[var(--border)]">
                     <th scope="col" className={MEMBER_CELL}>
-                      Member
+                      Member (A–Z)
                     </th>
-                    <th scope="col" className="py-2 pl-1 pr-2 sm:pl-3 sm:pr-4">
+                    <th scope="col" className={NUMBER_CELL}>
                       PRs opened
                     </th>
-                    <th scope="col" className="py-2 pr-2 sm:pr-4">
+                    <th scope="col" className={NUMBER_CELL}>
                       Reviews
                     </th>
-                    <th scope="col" className="py-2 pr-2 sm:pr-4">
+                    <th scope="col" className={NUMBER_CELL}>
                       Issues closed
                     </th>
                     {data.commits_reliable ? (
-                      <th scope="col" className="py-2 pr-2 sm:pr-4">
+                      <th scope="col" className={NUMBER_CELL}>
                         Commits
                       </th>
                     ) : null}
@@ -149,22 +151,18 @@ function ContributionMapContent({ slug }: { slug: string }): React.JSX.Element {
                     >
                       <th
                         scope="row"
-                        className={`${MEMBER_CELL} break-words font-semibold [overflow-wrap:anywhere]`}
+                        className={`${MEMBER_CELL} break-words font-mono font-semibold [overflow-wrap:anywhere]`}
                       >
                         {/* Narrow enough at 320 px to leave two number columns. */}
                         <span className="block w-max max-w-[5.25rem] sm:max-w-[20rem]">
                           {member.login}
                         </span>
                       </th>
-                      <td className="py-2 pl-1 pr-2 sm:pl-3 sm:pr-4">
-                        {member.prs_opened}
-                      </td>
-                      <td className="py-2 pr-2 sm:pr-4">{member.reviews}</td>
-                      <td className="py-2 pr-2 sm:pr-4">
-                        {member.issues_closed}
-                      </td>
+                      <td className={NUMBER_CELL}>{member.prs_opened}</td>
+                      <td className={NUMBER_CELL}>{member.reviews}</td>
+                      <td className={NUMBER_CELL}>{member.issues_closed}</td>
                       {data.commits_reliable ? (
-                        <td className="py-2 pr-2 sm:pr-4">{member.commits}</td>
+                        <td className={NUMBER_CELL}>{member.commits}</td>
                       ) : null}
                     </tr>
                   ))}
@@ -173,10 +171,6 @@ function ContributionMapContent({ slug }: { slug: string }): React.JSX.Element {
             </div>
           </div>
         )}
-        <p className="muted mt-4 text-sm">
-          Raw, symmetric counts sorted alphabetically by login. There is no
-          total, score, or ranking.
-        </p>
       </Panel>
       {!data.commits_reliable ? (
         <Panel>
