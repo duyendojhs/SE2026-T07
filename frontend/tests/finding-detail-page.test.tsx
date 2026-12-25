@@ -566,7 +566,7 @@ it("explains the finding in order, with its two actions", async () => {
     "How sure this is",
   ]);
   expect(
-    screen.getByText(/without recent activity can fall behind/),
+    screen.getByText(/no recorded recent activity can fall behind/),
   ).toBeVisible();
   expect(screen.getByText("Medium confidence")).toBeVisible();
   expect(
@@ -595,18 +595,28 @@ it.each([
 });
 
 it.each([
-  ["module_coverage_risk", /the team may have no second person/],
-  ["stale_pr", /can fall behind/],
-])("does not claim more than %s shows", async (rule_id, sentence) => {
-  stubApi({
-    "GET /api/v1/me": () => ({ body: ME_READY }),
-    "GET /api/v1/tenants/acme/findings/f-1": () => ({
-      body: { ...finding, rule_id },
-    }),
-  });
-  render(<FindingDetailView findingId="f-1" />);
-  expect(await screen.findByText(sentence)).toBeVisible();
-});
+  ["module_coverage_risk", /one recorded author and no recorded review/],
+  ["review_concentration", /Most recorded reviews come from few people/],
+  ["review_latency", /At least half of the reviewed pull requests/],
+  ["review_too_fast", /approved within minutes and without comments/],
+  ["stale_issue", /Open issues with no recorded recent activity/],
+  ["stale_pr", /Open pull requests with no recorded recent activity/],
+  ["wip_limit", /More pull requests are open than the limit/],
+])(
+  "states what %s records, and any effect only as possible",
+  async (rule_id, records) => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/findings/f-1": () => ({
+        body: { ...finding, rule_id },
+      }),
+    });
+    render(<FindingDetailView findingId="f-1" />);
+    const sentence = await screen.findByText(records);
+    expect(sentence).toBeVisible();
+    expect(sentence.textContent).toMatch(/\b(can|may)\b/);
+  },
+);
 
 it("does not take an answer for another finding as done", async () => {
   stubApi({

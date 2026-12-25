@@ -40,22 +40,23 @@ const STATUS_TONE: Record<string, BadgeTone> = {
   resolved: "success",
 };
 
-// One plain sentence for each rule in backend/app/rules/definitions.
+// One sentence for each rule in backend/app/rules/definitions: first what the
+// records show, then an effect that is only possible.
 const WHY_IT_MATTERS: Record<string, string> = {
   module_coverage_risk:
-    "With one author and no reviews, the team may have no second person who knows this code.",
+    "The pull requests that touch this module have one recorded author and no recorded review, so knowledge of it may rest with one person.",
   review_concentration:
-    "When few reviewers carry most reviews, changes wait for them and what they learn stays with them.",
+    "Most recorded reviews come from few people, so the team may rely on them more than it wants to.",
   review_latency:
-    "Work that waits for its first review cannot move on and is harder to pick up again.",
+    "At least half of the reviewed pull requests waited longer than the limit for their first review, which can hold up the work that follows.",
   review_too_fast:
     "A large change approved within minutes and without comments may not have been read closely.",
   stale_issue:
-    "Issues without recent activity make it hard to see what the team still plans to do.",
+    "Open issues with no recorded recent activity can leave it unclear whether the team still plans to do them.",
   stale_pr:
-    "Open pull requests without recent activity can fall behind the main branch and hold up their work.",
+    "Open pull requests with no recorded recent activity can fall behind the main branch.",
   wip_limit:
-    "Many pull requests open at once split attention and slow each one down.",
+    "More pull requests are open than the limit, not counting drafts, which can split the team's attention.",
 };
 
 function resolvedSentence(resolvedAt: string | null): string {
