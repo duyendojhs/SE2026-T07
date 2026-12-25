@@ -79,6 +79,10 @@ export function labelledIndexes(
     1,
     Math.ceil((count * labelWidth) / Math.max(width, 1)),
   );
+  // A slot as wide as its label needs no thinning and no leaning.
+  if (step === 1) {
+    return Array.from({ length: count }, (_, index) => index);
+  }
   const last = count - 1;
   // The outer labels lean inwards, so they need half a label more room.
   const room = (gap: number): boolean =>

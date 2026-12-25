@@ -100,13 +100,18 @@ describe("labelledIndexes", () => {
     // Where each label starts and ends, leaning as the plot draws it.
     const boxes = shown.map((index) => {
       const x = ((index + 0.5) / count) * width;
-      const lean = index === 0 || index === count - 1 ? x / width : 0.5;
+      const outer = index === 0 || index === count - 1;
+      const lean = outer && count * size > width ? x / width : 0.5;
       return [x - lean * size, x - lean * size + size];
     });
     boxes.slice(1).forEach(([left], i) => {
       expect(left).toBeGreaterThanOrEqual(boxes[i][1]);
     });
     expect(shown.at(-1)).toBe(count - 1);
+  });
+
+  it("labels all of a few weeks that fit, also on a phone", () => {
+    expect(labelledIndexes(4, 222, 44)).toEqual([0, 1, 2, 3]);
   });
 
   it("has nothing to label without data", () => {

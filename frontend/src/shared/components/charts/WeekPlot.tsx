@@ -37,6 +37,8 @@ export function WeekPlot({
 }): React.JSX.Element {
   const [ref, width] = useWidth();
   const last = labels.length - 1;
+  // Only narrow slots make the outer labels leave the plot when centred.
+  const narrow = labels.length * 44 > width;
   return (
     <div className="mt-2 grid grid-cols-[2.5rem_minmax(0,1fr)] gap-x-2 text-xs">
       <div aria-hidden="true" className="muted relative h-40 tabular-nums">
@@ -72,7 +74,7 @@ export function WeekPlot({
               style={{
                 left: `${x}%`,
                 // The outer labels lean inwards instead of leaving the plot.
-                transform: `translateX(-${index === 0 || index === last ? x : 50}%)`,
+                transform: `translateX(-${narrow && (index === 0 || index === last) ? x : 50}%)`,
               }}
             >
               {labels[index]}
