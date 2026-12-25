@@ -54,6 +54,7 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
   const inFlightRef = useRef(false);
   const nextIdRef = useRef(1);
   const resultRef = useRef<HTMLDivElement>(null);
+  const questionRef = useRef<HTMLParagraphElement>(null);
   const chipsRef = useRef<HTMLDivElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const policyNoteId = useId();
@@ -61,8 +62,13 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
 
   // Brings the running question, then its answer, into view. Focus stays put.
   useEffect(() => {
-    if (!latestTurn) return;
-    resultRef.current?.scrollIntoView?.({ block: "nearest" });
+    const box = resultRef.current;
+    const newest = questionRef.current;
+    if (!latestTurn || !box || !newest) return;
+    // Start the box at the newest turn, then bring the box into view.
+    box.scrollTop +=
+      newest.getBoundingClientRect().top - box.getBoundingClientRect().top - 4;
+    box.scrollIntoView?.({ block: "nearest" });
     // A long result pushes the pressed control off screen: scroll back to it,
     // by no more than needed.
     const focused = document.activeElement;
@@ -72,6 +78,8 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
     ) {
       focused?.scrollIntoView?.({ block: "nearest" });
     }
+    // Last, so that the newest turn wins where the two cannot both fit.
+    newest.scrollIntoView?.({ block: "nearest" });
   }, [latestTurn]);
 
   async function submitQuestion(
@@ -225,7 +233,10 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
       {/* The scroll margin keeps the latest turn off the edge of the screen. */}
       <div
         ref={resultRef}
-        className="mt-4 scroll-my-4 space-y-3 xl:max-h-[34rem] xl:overflow-y-auto xl:pr-1"
+        role="region"
+        aria-label="Conversation"
+        tabIndex={turns.length > 0 ? 0 : undefined}
+        className="mt-4 max-h-96 scroll-my-4 overflow-y-auto pr-1 xl:max-h-[34rem]"
       >
         {/* Always mounted, so screen readers announce new turns and clearing. */}
         <div role="log" className="space-y-3" data-testid="qa-conversation">
@@ -238,7 +249,9 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
               </p>
             </div>
           ) : (
-            turns.map((turn) => {
+            turns.map((turn, index) => {
+              const newestRef =
+                index === turns.length - 1 ? questionRef : undefined;
               const isRefusal =
                 turn.status === "answered" && turn.answer?.status === "refusal";
               const isRankingRefusal =
@@ -253,7 +266,10 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
                     data-testid="qa-turn"
                     className="space-y-2"
                   >
-                    <p className="ml-auto w-fit max-w-[90%] break-words rounded-2xl rounded-tr-sm bg-[var(--primary)] px-3.5 py-2.5 text-sm font-medium text-white [overflow-wrap:anywhere]">
+                    <p
+                      ref={newestRef}
+                      className="scroll-mb-24 ml-auto w-fit max-w-[90%] break-words rounded-2xl rounded-tr-sm bg-[var(--primary)] px-3.5 py-2.5 text-sm font-medium text-white [overflow-wrap:anywhere]"
+                    >
                       <span className="sr-only">Question: </span>
                       {turn.question}
                     </p>
@@ -271,7 +287,10 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
                     data-testid="qa-turn"
                     className="space-y-2"
                   >
-                    <p className="ml-auto w-fit max-w-[90%] break-words rounded-2xl rounded-tr-sm bg-[var(--primary)] px-3.5 py-2.5 text-sm font-medium text-white [overflow-wrap:anywhere]">
+                    <p
+                      ref={newestRef}
+                      className="scroll-mb-24 ml-auto w-fit max-w-[90%] break-words rounded-2xl rounded-tr-sm bg-[var(--primary)] px-3.5 py-2.5 text-sm font-medium text-white [overflow-wrap:anywhere]"
+                    >
                       <span className="sr-only">Question: </span>
                       {turn.question}
                     </p>
@@ -292,7 +311,10 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
               return (
                 <div key={turn.id} data-testid="qa-turn" className="space-y-2">
                   <div className="space-y-2" data-testid="qa-answer">
-                    <p className="ml-auto w-fit max-w-[90%] break-words rounded-2xl rounded-tr-sm bg-[var(--primary)] px-3.5 py-2.5 text-sm font-medium text-white [overflow-wrap:anywhere]">
+                    <p
+                      ref={newestRef}
+                      className="scroll-mb-24 ml-auto w-fit max-w-[90%] break-words rounded-2xl rounded-tr-sm bg-[var(--primary)] px-3.5 py-2.5 text-sm font-medium text-white [overflow-wrap:anywhere]"
+                    >
                       <span className="sr-only">Question: </span>
                       {turn.question}
                     </p>

@@ -302,3 +302,79 @@ test("no horizontal overflow across widths and no serious or critical axe violat
   }
   expect(fixture.unexpectedRequests).toEqual([]);
 });
+
+const LONG_ANSWER = "Two pull requests are stale [F4]. ".repeat(8);
+
+async function routeLongAnswers(page: Page, tenant: string) {
+  await page.route(`${tenant}/ask`, (route) =>
+    route.fulfill({
+      headers: cors,
+      json: {
+        status: "template",
+        text: LONG_ANSWER,
+        provider: "mock",
+        tool: "stale_pr_count",
+        as_of: "2026-12-25T00:00:00Z",
+        citations: facts,
+      },
+    }),
+  );
+}
+
+const QUESTIONS = [
+  "Active findings",
+  "PRs awaiting review",
+  "Median cycle time",
+  "Merged PRs last week",
+  "Stale PRs",
+  "Stale issues",
+];
+
+for (const viewport of [
+  { width: 1440, height: 900 },
+  { width: 390, height: 844 },
+]) {
+  test(`every newest turn is in view and the box scrolls by keyboard at ${viewport.width}px`, async ({
+    page,
+  }) => {
+    const { fixture, tenant } = await openSummary(page);
+    await routeLongAnswers(page, tenant);
+    await page.setViewportSize(viewport);
+    await page.goto("/weekly-summary");
+
+    for (const [index, name] of QUESTIONS.entries()) {
+      const chip = page.getByRole("button", { name, exact: true });
+      await chip.focus();
+      await page.keyboard.press("Enter");
+      const turn = page.getByTestId("qa-answer").nth(index);
+      await expect(turn.locator("p").first()).toBeInViewport({ ratio: 1 });
+      await expect(turn.getByTestId("qa-status")).toBeInViewport({ ratio: 1 });
+      await expect(chip).toBeFocused();
+      await expect(chip).toBeInViewport({ ratio: 1 });
+    }
+
+    const field = page.getByLabel("Ask a question about team facts");
+    await field.fill("Open WIP PRs");
+    await field.press("Enter");
+    const typed = page.getByTestId("qa-answer").nth(QUESTIONS.length);
+    await expect(typed.locator("p").first()).toBeInViewport({ ratio: 1 });
+    await expect(field).toBeFocused();
+    await expect(field).toBeInViewport({ ratio: 1 });
+
+    const box = page.getByRole("region", { name: "Conversation" });
+    await box.focus();
+    const before = await box.evaluate((element) => element.scrollTop);
+    await page.keyboard.press("Home");
+    await expect
+      .poll(() => box.evaluate((element) => element.scrollTop))
+      .toBeLessThan(before);
+
+    const results = await new AxeBuilder({ page }).analyze();
+    expect(
+      results.violations
+        .filter((v) => v.impact === "serious" || v.impact === "critical")
+        .map((v) => v.id),
+    ).toEqual([]);
+    expect(fixture.unexpectedRequests).toEqual([]);
+  });
+}

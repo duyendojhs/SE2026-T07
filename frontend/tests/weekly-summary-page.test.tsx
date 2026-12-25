@@ -891,8 +891,11 @@ describe("Ask team facts", () => {
       await asked[0]();
 
       const result = screen.getByTestId("qa-answer").closest("[role=log]")!;
+      const box = result.parentElement;
+      // Last comes the newest question, so it wins over the pressed button.
+      const newest = screen.getByText("Question:").parentElement;
       expect(scrolled).toEqual(
-        inPanel ? [result.parentElement, focused] : [result.parentElement],
+        inPanel ? [box, focused, newest] : [box, newest],
       );
       expect(focused).toHaveFocus();
       outside.remove();
