@@ -5,12 +5,15 @@ import { RankedBars } from "@/shared/components/charts/RankedBars";
 import { SizeHistogram } from "@/shared/components/charts/SizeHistogram";
 import { TrendLine } from "@/shared/components/charts/TrendLine";
 import { WeeklyBars } from "@/shared/components/charts/WeeklyBars";
-import type { BadgeTone } from "@/shared/components/ui/Badge";
+import { SMALL_SAMPLE } from "@/shared/components/charts/Figure";
+import { Badge, type BadgeTone } from "@/shared/components/ui/Badge";
 import { Card } from "@/shared/components/ui/Card";
 import { ruleName, severityName } from "@/shared/lib/labels";
 
 const TONES: Record<string, BadgeTone> = {
+  critical: "danger",
   high: "danger",
+  medium: "warning",
   warning: "warning",
   info: "info",
 };
@@ -120,6 +123,21 @@ export function FlowSection({
           title={waits}
           note={`Merged in these weeks: ${cycle.n}, of which ${cycle.paired_n} had a review by a person before the merge. Still open: ${cycle.open_n}.`}
         >
+          {/* The phases rest on fewer pull requests than the percentiles. */}
+          {cycle.n > 0 && cycle.paired_n === 0 ? (
+            <p className="muted mb-2 text-xs">
+              No pull request had a review by a person before its merge, so the
+              two phases have no figures.
+            </p>
+          ) : cycle.paired_n > 0 && cycle.paired_n < SMALL_SAMPLE ? (
+            <p className="mb-2 text-xs">
+              <Badge tone="warning">Small sample</Badge>{" "}
+              <span className="muted">
+                The two phases rest on only {cycle.paired_n}{" "}
+                {cycle.paired_n === 1 ? "pull request" : "pull requests"}.
+              </span>
+            </p>
+          ) : null}
           <PhaseBar
             name={waits}
             sample={cycle.n}
@@ -151,7 +169,7 @@ export function QualitySection({
   analytics: DashboardAnalytics;
 }): React.JSX.Element {
   const { findings_by_rule: rules, pr_sizes: sizes, open_age: age } = analytics;
-  const kinds = "Which findings are open most often?";
+  const kinds = "Which findings do we have most?";
   const size = "How large are the merged pull requests?";
   const old = "Is open work getting old?";
   const limit = sizes?.threshold_lines ?? 400;
@@ -212,7 +230,7 @@ export function QualitySection({
             name={old}
             groups={[
               "Under 7 days",
-              `7 to ${days} days`,
+              `7 to ${days - 1} days`,
               `${days} days or more`,
             ]}
             rows={[

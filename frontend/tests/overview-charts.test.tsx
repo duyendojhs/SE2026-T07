@@ -101,9 +101,7 @@ describe("overview flow charts", () => {
 describe("overview quality charts", () => {
   it("links each kind of finding to its filter, in plain words", () => {
     render(<QualitySection analytics={ANALYTICS} />);
-    const links = chart("Which findings are open most often?").getAllByRole(
-      "link",
-    );
+    const links = chart("Which findings do we have most?").getAllByRole("link");
     expect(links.map((link) => link.getAttribute("href"))).toEqual([
       "/findings?rule=wip_limit",
       "/findings?rule=stale_pr",
@@ -142,5 +140,61 @@ describe("overview quality charts", () => {
     expect(
       screen.queryByText("How large are the merged pull requests?"),
     ).toBeNull();
+  });
+});
+
+describe("overview chart review points", () => {
+  const phases = (paired_n: number): DashboardAnalytics => ({
+    ...ANALYTICS,
+    cycle_time: {
+      ...ANALYTICS.cycle_time!,
+      n: 90,
+      paired_n,
+      ...(paired_n === 0
+        ? {
+            first_review_wait_p50_hours: null,
+            review_to_merge_p50_hours: null,
+          }
+        : {}),
+    },
+  });
+
+  it("marks phases that rest on few reviewed pull requests", () => {
+    const { rerender } = render(<FlowSection analytics={phases(2)} />);
+    expect(
+      screen.getByText(/The two phases rest on only 2 pull requests/),
+    ).toBeInTheDocument();
+    rerender(<FlowSection analytics={phases(1)} />);
+    expect(screen.getByText(/rest on only 1 pull request\./)).toBeVisible();
+    rerender(<FlowSection analytics={phases(0)} />);
+    expect(
+      screen.getByText(/the two phases have no figures/),
+    ).toBeInTheDocument();
+    rerender(<FlowSection analytics={phases(6)} />);
+    expect(screen.queryByText(/two phases/)).toBeNull();
+  });
+
+  it("does not let two age groups name the same day", () => {
+    render(<QualitySection analytics={ANALYTICS} />);
+    const table = chart("Is open work getting old?").getByRole("table");
+    expect(table).toHaveTextContent("7 to 13 days");
+    expect(table).toHaveTextContent("14 days or more");
+  });
+
+  it.each([
+    ["critical", "bg-[var(--danger)]"],
+    ["high", "bg-[var(--danger)]"],
+    ["medium", "bg-[var(--warning)]"],
+    ["warning", "bg-[var(--warning)]"],
+  ])("colours a %s finding", (severity, colour) => {
+    render(
+      <QualitySection
+        analytics={{
+          ...ANALYTICS,
+          findings_by_rule: [{ rule_id: "wip_limit", severity, count: 1 }],
+        }}
+      />,
+    );
+    expect(screen.getByTestId("rank-bar")).toHaveClass(colour);
   });
 });
