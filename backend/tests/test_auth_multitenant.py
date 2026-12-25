@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Generator
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from fastapi.testclient import TestClient
@@ -26,6 +27,13 @@ from app.ingestion.retention import purge_member_personal_data
 from app.models import AuditLog, Consent, Installation, Member, Repository, Tenant
 
 SESSION_COOKIE = "gpc_session"
+
+
+def _redirect_state(response: Any) -> str:
+    params = parse_qs(urlparse(response.headers["location"]).query)
+    values = params.get("state")
+    assert values and values[0]
+    return values[0]
 
 
 @dataclass
@@ -70,8 +78,8 @@ class Harness:
         if state:
             start = self.client.get("/api/v1/auth/github/install", follow_redirects=False)
             assert start.status_code in {302, 307}
-            state_value = self.client.cookies.get(settings.oauth_state_cookie_name)
-            assert state_value
+            assert self.client.cookies.get(settings.oauth_state_cookie_name)
+            state_value = _redirect_state(start)
         params: dict[str, Any] = {"installation_id": installation_id, "code": code}
         if state_value is not None:
             params["state"] = state_value
@@ -87,8 +95,8 @@ class Harness:
         self.client.cookies.clear()
         start = self.client.get("/api/v1/auth/github/login", follow_redirects=False)
         assert start.status_code in {302, 307}
-        state_value = self.client.cookies.get(settings.oauth_state_cookie_name)
-        assert state_value
+        assert self.client.cookies.get(settings.oauth_state_cookie_name)
+        state_value = _redirect_state(start)
         response = self.client.get(
             "/api/v1/auth/github/callback",
             params={"code": code, "state": state_value},
@@ -492,8 +500,8 @@ def test_oauth_callback_with_installation_id_provisions_empty_db(
     harness.client.cookies.clear()
     start = harness.client.get("/api/v1/auth/github/login", follow_redirects=False)
     assert start.status_code in {302, 307}
-    state_value = harness.client.cookies.get(settings.oauth_state_cookie_name)
-    assert state_value
+    assert harness.client.cookies.get(settings.oauth_state_cookie_name)
+    state_value = _redirect_state(start)
 
     response = harness.client.get(
         "/api/v1/auth/github/callback",
@@ -543,8 +551,8 @@ def test_oauth_callback_rejects_unauthorized_installation_id(
     harness.client.cookies.clear()
     start = harness.client.get("/api/v1/auth/github/login", follow_redirects=False)
     assert start.status_code in {302, 307}
-    state_value = harness.client.cookies.get(settings.oauth_state_cookie_name)
-    assert state_value
+    assert harness.client.cookies.get(settings.oauth_state_cookie_name)
+    state_value = _redirect_state(start)
 
     response = harness.client.get(
         "/api/v1/auth/github/callback",
@@ -626,8 +634,8 @@ def test_oauth_callback_with_installation_id_respects_withdrawal_and_regrant(
         harness.client.cookies.clear()
         start = harness.client.get("/api/v1/auth/github/login", follow_redirects=False)
         assert start.status_code in {302, 307}
-        state_value = harness.client.cookies.get(settings.oauth_state_cookie_name)
-        assert state_value
+        assert harness.client.cookies.get(settings.oauth_state_cookie_name)
+        state_value = _redirect_state(start)
 
         response = harness.client.get(
             "/api/v1/auth/github/callback",
