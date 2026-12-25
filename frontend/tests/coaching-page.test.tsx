@@ -898,6 +898,10 @@ describe("linked finding", () => {
     expect(action).toHaveFocus();
     expect(screen.getByLabelText(label)).toHaveValue(id);
     expect(screen.queryByText(/none is preselected/)).toBeNull();
+    // Said in full under the list, which can cut it off.
+    expect(
+      screen.getByText("Stale open pull requests · PR #7", { selector: "p" }),
+    ).toBeVisible();
     await user.type(action, "Review daily");
     await user.click(
       screen.getByRole("button", { name: "Record intervention" }),

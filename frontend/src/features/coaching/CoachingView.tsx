@@ -850,6 +850,12 @@ function InterventionsSection({
               ))}
             </select>
           </label>
+          {/* A narrow list cuts off the module or pull request. */}
+          {chosen ? (
+            <p className="muted text-xs break-words [overflow-wrap:anywhere]">
+              {findingLabel(chosen)}
+            </p>
+          ) : null}
           {list.loading ? (
             <p role="status" className="muted text-sm">
               Loading findings…
