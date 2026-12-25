@@ -57,6 +57,7 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
   const questionRef = useRef<HTMLParagraphElement>(null);
   const chipsRef = useRef<HTMLDivElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
+  const fieldRef = useRef<HTMLInputElement>(null);
   const policyNoteId = useId();
   const latestTurn = turns.at(-1) ?? null;
 
@@ -81,6 +82,13 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
     // Last, so that the newest turn wins where the two cannot both fit.
     newest.scrollIntoView?.({ block: "nearest" });
   }, [latestTurn]);
+
+  // Clearing removes the pressed button: move on to the question field.
+  useEffect(() => {
+    if (!clearedNotice) return;
+    fieldRef.current?.focus({ preventScroll: true });
+    fieldRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [clearedNotice]);
 
   async function submitQuestion(
     text: string,
@@ -394,6 +402,7 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
         className="mt-4 flex flex-wrap gap-2 border-t border-[var(--border)] pt-4"
       >
         <input
+          ref={fieldRef}
           type="text"
           maxLength={500}
           value={question}

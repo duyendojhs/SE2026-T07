@@ -378,3 +378,29 @@ for (const viewport of [
     expect(fixture.unexpectedRequests).toEqual([]);
   });
 }
+
+for (const viewport of [
+  { width: 1440, height: 900 },
+  { width: 390, height: 844 },
+]) {
+  test(`clearing by keyboard leaves focus on the question field at ${viewport.width}px`, async ({
+    page,
+  }) => {
+    const { fixture, tenant } = await openSummary(page);
+    await routeLongAnswers(page, tenant);
+    await page.setViewportSize(viewport);
+    await page.goto("/weekly-summary");
+
+    await page.getByRole("button", { name: "Stale PRs" }).click();
+    await expect(page.getByTestId("qa-answer")).toHaveCount(1);
+    const clear = page.getByRole("button", { name: "Clear conversation" });
+    await clear.focus();
+    await page.keyboard.press("Enter");
+
+    const field = page.getByLabel("Ask a question about team facts");
+    await expect(page.getByText("Conversation cleared.")).toBeVisible();
+    await expect(field).toBeFocused();
+    await expect(field).toBeInViewport({ ratio: 1 });
+    expect(fixture.unexpectedRequests).toEqual([]);
+  });
+}

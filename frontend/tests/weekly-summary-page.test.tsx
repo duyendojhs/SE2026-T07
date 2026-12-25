@@ -1206,4 +1206,35 @@ describe("Ask team facts", () => {
     );
     expect(within(log).queryByRole("alert")).toBeNull();
   });
+
+  it("moves focus to the question field after clearing by keyboard", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/weekly-summary": () => ({
+        body: {
+          status: "refusal",
+          text: "None.",
+          provider: "none",
+          citations: [],
+        },
+      }),
+      "POST /api/v1/tenants/acme/ask": () => ({
+        status: 500,
+        body: { detail: "boom" },
+      }),
+    });
+    const user = userEvent.setup();
+    render(<WeeklySummaryPage />);
+
+    await screen.findByRole("heading", { name: "Ask about your team" });
+    await user.click(screen.getByRole("button", { name: "Stale PRs" }));
+    await screen.findByTestId("qa-error");
+    screen.getByRole("button", { name: "Clear conversation" }).focus();
+    await user.keyboard("{Enter}");
+
+    expect(screen.getByText("Conversation cleared.")).toBeVisible();
+    expect(
+      screen.getByLabelText("Ask a question about team facts"),
+    ).toHaveFocus();
+  });
 });
