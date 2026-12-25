@@ -89,7 +89,10 @@ function KpiCard({
   return (
     <Panel>
       <p className="muted text-sm">{label}</p>
-      <p className="mt-2 text-3xl font-bold" data-testid={`kpi-${metric.key}`}>
+      <p
+        className="mt-2 text-3xl font-bold tabular-nums"
+        data-testid={`kpi-${metric.key}`}
+      >
         {display}
       </p>
       {milestone && labelMeta && !hiddenByMeta ? (

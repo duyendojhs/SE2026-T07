@@ -185,7 +185,7 @@ export function RepoReplay({
                 </div>
 
                 <section aria-labelledby={headingId} className="mt-5">
-                  <h3 id={headingId} className="text-lg font-semibold">
+                  <h3 id={headingId} className="text-base font-semibold">
                     Selected week: {dateLabel(selected.weekStart)} –{" "}
                     {dateLabel(selected.weekEnd)}
                   </h3>

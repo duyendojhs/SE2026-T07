@@ -265,7 +265,7 @@ function FindingDetailContent({
         <h2
           ref={headingRef}
           tabIndex={-1}
-          className="break-words text-2xl font-semibold [overflow-wrap:anywhere]"
+          className="break-words text-base font-semibold [overflow-wrap:anywhere]"
         >
           {activeData.title}
         </h2>

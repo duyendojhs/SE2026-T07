@@ -65,7 +65,7 @@ function PerceptionGapPanel({
           <dl className="grid gap-4 sm:grid-cols-3">
             <div className="surface shell-border rounded-lg border p-3">
               <dt className="muted text-xs">Flow score</dt>
-              <dd className="mt-1 text-2xl font-bold">
+              <dd className="mt-1 text-2xl font-bold tabular-nums">
                 {data.flow_score !== null ? data.flow_score.toFixed(2) : "—"}
               </dd>
               <dd className="muted mt-1 text-xs">
@@ -75,7 +75,7 @@ function PerceptionGapPanel({
             </div>
             <div className="surface shell-border rounded-lg border p-3">
               <dt className="muted text-xs">Collaboration score</dt>
-              <dd className="mt-1 text-2xl font-bold">
+              <dd className="mt-1 text-2xl font-bold tabular-nums">
                 {data.collab_score !== null
                   ? data.collab_score.toFixed(2)
                   : "—"}
@@ -86,7 +86,7 @@ function PerceptionGapPanel({
             </div>
             <div className="surface shell-border rounded-lg border p-3">
               <dt className="muted text-xs">Composite</dt>
-              <dd className="mt-1 text-2xl font-bold">
+              <dd className="mt-1 text-2xl font-bold tabular-nums">
                 {data.composite !== null ? data.composite.toFixed(2) : "—"}
               </dd>
               <dd className="muted mt-1 text-xs">Average of the two scores.</dd>

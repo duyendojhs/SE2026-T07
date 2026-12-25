@@ -327,7 +327,7 @@ function CollaborationGraphContent({
             <h2
               ref={networkHeadingRef}
               tabIndex={-1}
-              className="text-lg font-semibold"
+              className="text-base font-semibold"
             >
               Network view
             </h2>
@@ -469,7 +469,7 @@ function CollaborationGraphContent({
       </Panel>
 
       <Panel>
-        <h2 className="mb-3 text-lg font-semibold">Relationships</h2>
+        <h2 className="mb-3 text-base font-semibold">Relationships</h2>
         {summary.edges.length === 0 ? (
           <p className="muted text-sm">
             No collaboration relationships recorded yet.
@@ -554,7 +554,7 @@ function CollaborationGraphContent({
             <h2
               ref={readinessHeadingRef}
               tabIndex={-1}
-              className="text-lg font-semibold"
+              className="text-base font-semibold"
             >
               Module readiness
             </h2>

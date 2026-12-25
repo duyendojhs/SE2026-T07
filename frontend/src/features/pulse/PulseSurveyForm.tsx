@@ -220,7 +220,7 @@ export function PulseSurveyForm({
     <Panel>
       <div className="space-y-5">
         <div className="space-y-1">
-          <h2 className="text-lg font-semibold">Weekly check-in</h2>
+          <h2 className="text-base font-semibold">Weekly check-in</h2>
           <p className="muted text-sm leading-relaxed">
             Optional 3-question check-in for the current team week (assigned by
             the server). Responses are pseudonymous on the server — no names or

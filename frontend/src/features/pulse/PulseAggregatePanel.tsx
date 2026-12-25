@@ -42,7 +42,7 @@ export function PulseAggregatePanel({
   }
 
   const heading = (
-    <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold">
+    <h2 ref={headingRef} tabIndex={-1} className="text-base font-semibold">
       Team results
     </h2>
   );

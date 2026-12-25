@@ -180,7 +180,7 @@ function ContributionMapContent({ slug }: { slug: string }): React.JSX.Element {
       </Panel>
       {!data.commits_reliable ? (
         <Panel>
-          <h2 className="text-lg font-semibold">Commit counts are hidden</h2>
+          <h2 className="text-base font-semibold">Commit counts are hidden</h2>
           <p className="muted mt-2 text-sm">
             Stored commit data is not reliable enough to show per-member commit
             counts.

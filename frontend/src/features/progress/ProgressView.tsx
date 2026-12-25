@@ -44,7 +44,10 @@ function MilestoneCard({
   return (
     <li className="surface shell-border rounded-lg border p-4">
       <p className="font-semibold">{milestoneName}</p>
-      <p className="mt-1 text-2xl font-bold" data-testid="milestone-percent">
+      <p
+        className="mt-1 text-2xl font-bold tabular-nums"
+        data-testid="milestone-percent"
+      >
         {percent !== null ? `${percent.toFixed(1)}%` : formatKpiValue(metric)}
       </p>
       <p className="muted mt-1 text-sm" data-testid="milestone-label">
