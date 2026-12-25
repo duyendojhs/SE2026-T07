@@ -276,7 +276,7 @@ function WeeklySummaryContent({ slug }: { slug: string }): React.JSX.Element {
           <Badge
             tone={sourceTone}
             data-testid="summary-status"
-            className="rounded-full border border-[var(--border)] px-3 py-1"
+            className="border border-[var(--border)] px-3 py-1"
           >
             {sourceLabel}
           </Badge>

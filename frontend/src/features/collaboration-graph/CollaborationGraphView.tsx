@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useApi } from "@/shared/api/useApi";
 import type {
@@ -12,7 +13,7 @@ import { Panel } from "@/shared/components/ui/Panel";
 import { Notice } from "@/shared/components/ui/Notice";
 import { CollaborationGraphSvg } from "./CollaborationGraphSvg";
 import { ModuleReadiness } from "./ModuleReadiness";
-import { ReviewTable } from "./ReviewTable";
+import { needsFullWidth, ReviewTable } from "./ReviewTable";
 import {
   edgeCountText,
   edgeKindLabel,
@@ -32,7 +33,7 @@ function resolveNodeLabel(
 }
 
 const ABSENCE =
-  "Centrality and individual rankings are never computed. Absence of a member may reflect missing contribution-map consent rather than zero activity.";
+  "No one is ranked or scored. A member who is missing may not have agreed to the contribution map; it does not mean they did nothing.";
 
 function GuardrailBanner({
   summary,
@@ -40,7 +41,7 @@ function GuardrailBanner({
   summary: CollaborationSummary;
 }): React.JSX.Element {
   const count = summary.visibleMemberCount;
-  const members = `${count} visible consented ${count === 1 ? "member" : "members"}`;
+  const members = `${count} ${count === 1 ? "member" : "members"}`;
   if (summary.teamSizeBand === "standard") {
     return (
       <p className="muted text-sm">
@@ -50,8 +51,8 @@ function GuardrailBanner({
   }
   const [label, title, detail] = {
     empty: [
-      "No visible consented members notice",
-      "No visible consented members",
+      "No members to show notice",
+      "No members to show",
       "Modules are shown without individual attribution. ",
     ],
     limited: ["Limited sample notice", `Limited sample (${members})`, ""],
@@ -92,6 +93,7 @@ function CollaborationGraphContent({
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [networkOpen, setNetworkOpen] = useState(false);
   const detailsRef = useRef<HTMLDivElement>(null);
+  const chipsRef = useRef<HTMLDivElement>(null);
   const pendingFocusRef = useRef<"graph" | "readiness" | null>(null);
   const graphRetryRef = useRef<HTMLButtonElement>(null);
   const readinessRetryRef = useRef<HTMLButtonElement>(null);
@@ -215,12 +217,12 @@ function CollaborationGraphContent({
             they opt in to contribution-map consent and repository metadata is
             synced.
           </p>
-          <a
+          <Link
             href="/settings/consents"
-            className="mt-3 inline-block font-semibold underline"
+            className="mt-3 inline-flex min-h-6 items-center font-semibold text-[var(--primary)] underline"
           >
             Open consent settings
-          </a>
+          </Link>
         </Panel>
         {readinessApi.error && (
           <Panel>
@@ -245,11 +247,23 @@ function CollaborationGraphContent({
 
   const allNodes = [...summary.memberNodes, ...summary.moduleNodes];
 
+  // Clearing from outside the list unmounts what has focus, so hand it to the
+  // selected member's or module's button first.
+  const clearToButton = (): void => {
+    chipsRef.current
+      ?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')
+      ?.focus();
+    setSelectedNodeId(null);
+  };
+
   return (
     <div className="space-y-6">
       <GuardrailBanner summary={summary} />
 
-      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
+      {/* One column when the review table needs the whole width. */}
+      <div
+        className={`grid grid-cols-1 items-start gap-6 ${needsFullWidth(summary.memberNodes) ? "" : "xl:grid-cols-2"}`}
+      >
         <div ref={reviewRef} className="min-w-0">
           <ReviewTable members={summary.memberNodes} edges={summary.edges} />
         </div>
@@ -343,7 +357,7 @@ function CollaborationGraphContent({
             <div className="mt-4 space-y-4">
               <p>
                 <span className="muted text-xs">
-                  {summary.visibleMemberCount} visible consented{" "}
+                  {summary.visibleMemberCount}{" "}
                   {summary.visibleMemberCount === 1 ? "member" : "members"} ·{" "}
                   {summary.moduleNodes.length}{" "}
                   {summary.moduleNodes.length === 1 ? "module" : "modules"} ·{" "}
@@ -363,10 +377,10 @@ function CollaborationGraphContent({
 
               <div className="space-y-2 pt-2">
                 <p className="muted text-xs">
-                  Select a member or module to inspect connected relationships
-                  (useful on keyboard or small screens):
+                  Select a member or module to see its relationships (useful on
+                  keyboard or small screens):
                 </p>
-                <div className="flex flex-wrap gap-2">
+                <div ref={chipsRef} className="flex flex-wrap gap-2">
                   {allNodes.map((node) => {
                     const isSelected = activeSelectedId === node.id;
                     const isRisk =
@@ -389,7 +403,7 @@ function CollaborationGraphContent({
                             ? "border-[var(--primary)] bg-[var(--primary)] text-white"
                             : isRisk
                               ? "border-[var(--warning)] bg-[var(--warning-soft)] text-[var(--warning-text)]"
-                              : "border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)]"
+                              : "border-[var(--control-border)] bg-[var(--surface)] text-[var(--foreground)]"
                         }`}
                       >
                         {node.kind === "module"
@@ -400,18 +414,7 @@ function CollaborationGraphContent({
                     );
                   })}
                   {activeSelectedId && (
-                    <Button
-                      type="button"
-                      onClick={(event) => {
-                        // This button unmounts, so hand focus to the node's button.
-                        event.currentTarget.parentElement
-                          ?.querySelector<HTMLButtonElement>(
-                            '[aria-pressed="true"]',
-                          )
-                          ?.focus();
-                        setSelectedNodeId(null);
-                      }}
-                    >
+                    <Button type="button" onClick={clearToButton}>
                       Clear selection
                     </Button>
                   )}
@@ -429,6 +432,11 @@ function CollaborationGraphContent({
                     role="region"
                     aria-label="Selection details"
                     tabIndex={0}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Escape") return;
+                      event.preventDefault();
+                      clearToButton();
+                    }}
                     className="max-h-[40vh] overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--primary-soft)] p-4 text-sm shadow-lg focus-visible:outline-offset-[-3px]"
                   >
                     <p className="flex flex-wrap items-center gap-2 break-words font-semibold">
@@ -443,7 +451,7 @@ function CollaborationGraphContent({
                     </p>
                     {selectedEdges.length === 0 ? (
                       <p className="muted mt-1">
-                        No recorded relationships for this node yet.
+                        No recorded relationships here yet.
                       </p>
                     ) : (
                       <ul className="mt-2 list-disc space-y-1 pl-5">
@@ -469,15 +477,15 @@ function CollaborationGraphContent({
                     )}
                   </div>
                 ) : (
-                  <span className="sr-only">No node selected.</span>
+                  <span className="sr-only">Nothing selected.</span>
                 )}
               </div>
 
               <p className="muted text-xs leading-relaxed">
-                Node sizes are uniform and positions are sorted alphabetically.
-                Authored-in-module counts represent changed-file rows, not
-                distinct PRs. Co-change counts reflect distinct PRs touching
-                both modules.
+                All circles and squares are the same size, listed A to Z.
+                “Authored in module” counts changed files, so one pull request
+                can count more than once. “Co-change” counts the pull requests
+                that changed both modules.
               </p>
               <div>
                 <h3 className="mb-3 text-sm font-semibold">Relationships</h3>
@@ -519,7 +527,12 @@ function CollaborationGraphContent({
                         </li>
                       ))}
                     </ul>
-                    <div className="hidden overflow-x-auto sm:block">
+                    <div
+                      role="region"
+                      aria-label="Relationships"
+                      tabIndex={0}
+                      className="relative hidden overflow-x-auto rounded focus-visible:outline-offset-2 sm:block"
+                    >
                       <table className="w-full text-left text-sm">
                         <caption className="sr-only">
                           Accessible list of collaboration graph relationships

@@ -114,3 +114,31 @@ describe("demo mode UI", () => {
     ).not.toBeInTheDocument();
   });
 });
+
+describe("workspace states", () => {
+  const page = () => (
+    <RequireTenant>
+      {({ slug }) => <p>Loaded workspace: {slug}</p>}
+    </RequireTenant>
+  );
+
+  it("draws the demo banner as a notice, not as a data card", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: { ...ME_READY, demo_mode: true } }),
+    });
+    render(page());
+    const banner = await screen.findByText(
+      "Demo Workspace · Synthetic Data · Consent Pre-Seeded",
+    );
+    expect(banner.className).toContain("--primary-soft");
+  });
+
+  it("turns the loading icon, but not with reduced motion", () => {
+    stubApi({ "GET /api/v1/me": () => new Promise(() => {}) });
+    const { container } = render(page());
+    expect(screen.getByRole("status")).toHaveTextContent("Loading workspace");
+    expect(container.querySelector("svg")).toHaveClass(
+      "motion-safe:animate-spin",
+    );
+  });
+});

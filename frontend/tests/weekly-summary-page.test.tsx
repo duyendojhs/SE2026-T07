@@ -916,9 +916,10 @@ describe("Ask team facts", () => {
     await user.click(ask);
     await user.click(ask);
     await user.click(chip("Stale PRs"));
-    await user.type(field(), "{Enter}");
+    expect(field()).toHaveValue("");
+    await user.type(field(), "Next one{Enter}");
     expect(asked).toHaveLength(1);
-    expect(field()).toHaveValue("My question");
+    expect(field()).toHaveValue("Next one");
 
     await user.clear(field());
     ask.focus();
@@ -942,11 +943,65 @@ describe("Ask team facts", () => {
 
     await asked[1](500);
     expect(screen.getByTestId("qa-error")).toHaveTextContent(
-      "No answer for: Median cycle time. The server had a problem.",
+      "No answer for “Median cycle time”. The server had a problem.",
     );
     expect(screen.queryByText("Asking: Median cycle time")).toBeNull();
     expect(screen.getByText("Facts for Active findings.")).toBeVisible();
-    expect(field()).toHaveValue("Median cycle time");
+    expect(field()).toHaveValue("");
+  });
+
+  it("leaves what is typed alone when a suggested question is asked", async () => {
+    holdAsks();
+    const user = userEvent.setup();
+    render(<WeeklySummaryPage />);
+
+    await screen.findByRole("heading", { name: "Ask about your team" });
+    await user.type(field(), "half a question");
+    await user.click(chip("Stale PRs"));
+    expect(field()).toHaveValue("half a question");
+  });
+
+  it("keeps Ask readable when the field is empty and goes to the field", async () => {
+    const asked = holdAsks();
+    const user = userEvent.setup();
+    render(<WeeklySummaryPage />);
+
+    await screen.findByRole("heading", { name: "Ask about your team" });
+    const ask = screen.getByRole("button", { name: "Ask" });
+    expect(ask).toHaveAttribute("aria-disabled", "false");
+    await user.click(ask);
+    expect(field()).toHaveFocus();
+    expect(asked).toHaveLength(0);
+    expect(field()).toHaveAttribute("placeholder", "Ask about your team…");
+  });
+
+  it("sends a failed question again without typing it", async () => {
+    const asked = holdAsks();
+    const user = userEvent.setup();
+    render(<WeeklySummaryPage />);
+
+    await screen.findByRole("heading", { name: "Ask about your team" });
+    await user.type(field(), "My question{Enter}");
+    await asked[0](500);
+    await user.type(field(), "another");
+    await user.click(screen.getByRole("button", { name: "Ask again" }));
+    expect(screen.getByText("Asking: My question")).toBeVisible();
+    await asked[1]();
+    expect(screen.getByText("Facts for My question.")).toBeVisible();
+    expect(field()).toHaveValue("another");
+  });
+
+  it("adds no second stop after a question that ends with its own mark", async () => {
+    const asked = holdAsks();
+    const user = userEvent.setup();
+    render(<WeeklySummaryPage />);
+
+    await screen.findByRole("heading", { name: "Ask about your team" });
+    await user.type(field(), "What changed?{Enter}");
+    await asked[0](500);
+    expect(screen.getByTestId("qa-error").textContent).toBe(
+      "No answer for “What changed?” The server had a problem. Try again in a moment.",
+    );
   });
 
   it("shows only backend-supported starter questions and marks Rank top contributor as a refusal example", async () => {
@@ -1204,7 +1259,7 @@ describe("Ask team facts", () => {
     expect(log).not.toHaveAttribute("aria-atomic", "true");
     await user.click(screen.getByRole("button", { name: "Stale PRs" }));
     expect(await within(log).findByTestId("qa-error")).toHaveTextContent(
-      "No answer for: Stale PRs.",
+      "No answer for “Stale PRs”.",
     );
     expect(within(log).queryByRole("alert")).toBeNull();
   });
@@ -1239,4 +1294,22 @@ describe("Ask team facts", () => {
       screen.getByLabelText("Ask a question about team facts"),
     ).toHaveFocus();
   });
+});
+
+it("leaves the shape of the status badge to the shared Badge", async () => {
+  stubApi({
+    "GET /api/v1/me": () => ({ body: ME_READY }),
+    "GET /api/v1/tenants/acme/weekly-summary": () => ({
+      body: {
+        status: "template",
+        text: "Weekly summary (template): Cycle time is 1.5 hours. [F1]",
+        provider: "mock",
+        citations: [{ fact_id: "F1", text: "Cycle time is 1.5 hours (n=8)." }],
+      },
+    }),
+  });
+  render(<WeeklySummaryPage />);
+  const badge = await screen.findByTestId("summary-status");
+  expect(badge).toHaveClass("rounded-md");
+  expect(badge).not.toHaveClass("rounded-full");
 });

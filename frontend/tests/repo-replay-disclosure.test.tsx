@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ProgressPage from "@/app/(workspace)/progress/page";
@@ -140,5 +140,79 @@ describe("RepoReplay closure metric disclosure", () => {
       within(table).getAllByRole("row")[4],
     ).getAllByRole("cell");
     expect(lastRowCells[2]).toHaveTextContent("4");
+  });
+});
+
+describe("RepoReplay while the page works", () => {
+  // Eight weeks, as the page asks by default: Replay is given a cut of them.
+  const earlier = historicalPayload.series as ReturnType<typeof week>[];
+  const eightWeeks = {
+    ...currentPayload,
+    weeks: 8,
+    series: [...earlier, ...(currentPayload.series as typeof earlier)],
+  };
+
+  it("stays open on its week when Export fails", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const url = new URL(input);
+        if (url.pathname === "/api/v1/me") return Response.json(ME_READY);
+        if (url.pathname.endsWith("/progress.md")) {
+          return Response.json({ detail: "x" }, { status: 500 });
+        }
+        return Response.json(
+          url.searchParams.has("as_of") ? historicalPayload : eightWeeks,
+        );
+      }),
+    );
+    render(<ProgressPage />);
+
+    const replay = await screen.findByRole("button", { name: "Repo Replay" });
+    await user.click(replay);
+    const radios = await screen.findAllByRole("radio", { name: /^Week/ });
+    await user.click(radios[1]);
+    await user.click(screen.getByRole("button", { name: "Export Markdown" }));
+    await screen.findByRole("alert");
+
+    expect(replay).toHaveAttribute("aria-expanded", "true");
+    expect(radios[1]).toBeChecked();
+  });
+});
+
+describe("Progress on a narrow screen", () => {
+  it("says that the weekly table scrolls, only when it does", async () => {
+    stubProgress();
+    let wide = 320;
+    vi.spyOn(Element.prototype, "scrollWidth", "get").mockImplementation(
+      () => wide,
+    );
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(320);
+    render(<ProgressPage />);
+
+    const region = await screen.findByRole("region", {
+      name: "Weekly progress table",
+    });
+    const hint = "Scroll sideways to see all columns.";
+    expect(screen.queryByText(hint)).not.toBeInTheDocument();
+    wide = 600;
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(screen.getByText(hint)).toBeVisible();
+    expect(region).toHaveAccessibleDescription(hint);
+  });
+
+  it("draws the week buttons of Replay with a border that can be seen", async () => {
+    const user = userEvent.setup();
+    stubProgress();
+    render(<ProgressPage />);
+
+    await user.click(
+      await screen.findByRole("button", { name: "Repo Replay" }),
+    );
+    const radios = await screen.findAllByRole("radio", { name: /^Week/ });
+    expect(radios[0]).toHaveClass("border-[var(--control-border)]");
   });
 });

@@ -113,10 +113,13 @@ acknowledgements; agreements/interventions; and installation connect/deny
 events) are recorded in an append-only audit log table (`audit_logs`).
 Read-only analytical views and `reviews`/`comments`/`pr_files`/
 `pr_commits` fetches are not individually audited. Entries are linked by
-a per-tenant SHA-256 hash chain with periodic checkpoints (`entry #1` and
+a per-tenant unkeyed SHA-256 hash chain with periodic checkpoints (`entry #1` and
 every 1,000 entries). ORM listeners block update/delete operations, and
-verification detects tampering or missing entries (including external
-checkpoint anchor checks when `AUDIT_CHECKPOINT_PATH` is configured).
+verification checks entry hash links and the latest checkpoint (including external
+checkpoint anchor checks when `AUDIT_CHECKPOINT_PATH` is configured); because
+checkpoints are periodic and entry hashes are unkeyed, someone with direct database
+write access could rewrite or remove entries after the latest checkpoint without
+verification detecting it.
 Automated archive export and restore-drill tooling (ADR-012) are planned
 and not yet implemented. Audit entries store an HMAC actor hash, action, unhashed `resource`,
 and request hash, not raw request payloads. For consent events,

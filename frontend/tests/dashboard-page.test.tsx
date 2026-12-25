@@ -585,6 +585,43 @@ describe("overview dashboard", () => {
       "Sync did not start. The server had a problem.",
     );
   });
+
+  it("refreshes repository status after a sync-in-progress response", async () => {
+    let repoReads = 0;
+    const fetchMock = stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/dashboard": () => ({
+        body: dashboardPayload(),
+      }),
+      "GET /api/v1/tenants/acme/repos": () => ({
+        body: [
+          {
+            ...repositories[0],
+            sync_status: ++repoReads === 1 ? "ready" : "syncing",
+          },
+        ],
+      }),
+      "POST /api/v1/tenants/acme/repos/repo-1/sync": () => ({
+        status: 409,
+        body: { detail: "sync already in progress" },
+      }),
+    });
+    render(<HomePage />);
+    await userEvent
+      .setup()
+      .click(await screen.findByRole("button", { name: "Sync now" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Sync is already in progress for this repository.",
+    );
+    await waitFor(() => expect(repoReads).toBe(2));
+    expect(screen.getByText("Status: Syncing")).toBeVisible();
+    expect(
+      fetchMock.mock.calls.filter(([input]) =>
+        String(input).endsWith("/acme/repos"),
+      ),
+    ).toHaveLength(2);
+  });
 });
 
 async function syncAnswering(
@@ -694,6 +731,10 @@ describe("overview sync result", () => {
       },
     ],
     ["a gateway timeout", () => ({ status: 504, body: "upstream timeout" })],
+    [
+      "a JSON gateway timeout",
+      () => ({ status: 504, body: { detail: "sync request timed out" } }),
+    ],
     ["a bare server error", () => ({ status: 500, body: null })],
   ])(
     "says the result is unknown after %s and reloads the status",

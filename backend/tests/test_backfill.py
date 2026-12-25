@@ -374,6 +374,92 @@ def test_backfill_rule_failure_is_isolated_from_synced_data(
     assert repo.sync_error is not None and "rules: RuntimeError" in repo.sync_error
 
 
+def test_backfill_timeout_records_partial_result_instead_of_stuck_sync(
+    session: Session,
+) -> None:
+    tenant, repo = _seed(session)
+
+    class TimeoutIssues(FakeGitHubClient):
+        def paginate(
+            self, path: str, *, params: dict[str, Any] | None = None
+        ) -> Iterator[list[dict[str, Any]]]:
+            if path.endswith("/issues"):
+                raise TimeoutError("synthetic request timeout")
+            yield from super().paginate(path, params=params)
+
+    result = BackfillService(session, TimeoutIssues(), tenant_id=tenant.id, repo=repo).run()
+
+    assert result.status == "partial"
+    assert "issues: TimeoutError" in result.errors
+    session.refresh(repo)
+    assert repo.sync_status == "partial"
+    assert repo.sync_error == "issues: TimeoutError"
+
+
+def test_process_interruption_after_committed_page_leaves_syncing_state(
+    session: Session,
+) -> None:
+    tenant, repo = _seed(session)
+
+    class InterruptedAfterIssuePage(FakeGitHubClient):
+        def paginate(
+            self, path: str, *, params: dict[str, Any] | None = None
+        ) -> Iterator[list[dict[str, Any]]]:
+            if path.endswith("/issues"):
+                yield [
+                    {
+                        "id": 81001,
+                        "number": 81,
+                        "title": "Synthetic interrupted sync",
+                        "state": "open",
+                        "created_at": "2026-10-01T00:00:00Z",
+                        "updated_at": "2026-10-02T00:00:00Z",
+                    }
+                ]
+                raise KeyboardInterrupt("synthetic process interruption")
+            yield from super().paginate(path, params=params)
+
+    with pytest.raises(KeyboardInterrupt, match="synthetic process interruption"):
+        BackfillService(
+            session,
+            InterruptedAfterIssuePage(),
+            tenant_id=tenant.id,
+            repo=repo,
+        ).run()
+
+    # Simulate a fresh process/session after the interrupted run: discard any
+    # identity-map state before checking what the page commit actually persisted.
+    session.rollback()
+    session.refresh(repo)
+    assert repo.sync_status == "syncing"
+    assert repo.sync_started_at is not None
+    assert session.exec(select(Issue)).one().number == 81
+
+
+def test_process_interruption_after_ingestion_before_terminal_status_leaves_syncing(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant, repo = _seed(session)
+
+    def interrupt_after_ingestion(*args: object, **kwargs: object) -> None:
+        raise KeyboardInterrupt("synthetic process interruption before terminal status")
+
+    monkeypatch.setattr(backfill_module, "execute_rules", interrupt_after_ingestion)
+
+    with pytest.raises(
+        KeyboardInterrupt,
+        match="synthetic process interruption before terminal status",
+    ):
+        BackfillService(session, FakeGitHubClient(), tenant_id=tenant.id, repo=repo).run()
+
+    # Read only the durable state left by the committed ingestion phases.
+    session.rollback()
+    session.refresh(repo)
+    assert repo.sync_status == "syncing"
+    assert repo.last_synced_at is not None
+    assert session.exec(select(Issue)).one().number == 7
+
+
 class IssuePages(FakeGitHubClient):
     def __init__(self, *pages: list[dict[str, Any]]) -> None:
         super().__init__()

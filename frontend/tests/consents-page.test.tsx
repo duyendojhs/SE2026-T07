@@ -297,12 +297,13 @@ describe("consents page", () => {
     [{ body: { rules_error: "boom" } }, /Findings could not be checked again/],
     [
       { status: 403, body: { detail: "nope" } },
-      /Nothing changed: You do not have access/,
+      /Nothing changed: you are not allowed to change this consent\./,
     ],
     [
-      { status: 500, body: { detail: "boom" } },
-      /could not tell.*server had a problem/,
+      { status: 429, body: { detail: "nope" } },
+      /Nothing changed: there were too many requests\./,
     ],
+    [{ status: 500, body: { detail: "boom" } }, /could not tell/],
   ])("does not overstate the outcome of %o", async (reply, text) => {
     await withdrawWith("ai_signal", reply);
     expect(result("ai_signal")).toHaveTextContent(text);
@@ -496,14 +497,14 @@ describe("consents page", () => {
     const user = userEvent.setup();
     render(<ConsentsPage />);
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      /The server had a problem/,
+      "Your consents could not be loaded. Try again in a moment.",
     );
 
     const retry = screen.getByRole("button", { name: "Retry" });
     await user.click(retry);
     await waitFor(() =>
       expect(screen.getByRole("alert")).toHaveTextContent(
-        /The server had a problem/,
+        "could not be loaded",
       ),
     );
     expect(retry).toHaveFocus();
@@ -620,9 +621,7 @@ describe("consents page", () => {
     await waitFor(() => expect(answers).toHaveLength(1));
     await answer(failure);
 
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "may be out of date. The server had a problem.",
-    );
+    expect(screen.getByRole("alert")).toHaveTextContent("may be out of date.");
     expect(result("ai_signal")).toHaveTextContent(
       "Findings could not be checked again",
     );
@@ -635,9 +634,7 @@ describe("consents page", () => {
     await user.click(retry);
     expect(loads).toBe(3);
     await answer(failure);
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      /The server had a problem/,
-    );
+    expect(screen.getByRole("alert")).toHaveTextContent("may be out of date.");
     expect(retry).toHaveFocus();
 
     await user.click(retry);
@@ -720,4 +717,57 @@ describe("consent rows", () => {
       expect(box.closest("li")).toHaveTextContent(effects[index]!);
     });
   });
+
+  it("never shows the server's own text", async () => {
+    await withdrawWith("ai_signal", {
+      status: 500,
+      body: { detail: "insufficient role" },
+    });
+    expect(document.body).not.toHaveTextContent("insufficient role");
+  });
+
+  it("toggles from the box and the title, not from the description", async () => {
+    const posts = vi.fn(() => ({ body: { scope: "pulse", granted: true } }));
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/me/consents": () => ({ body: state({}) }),
+      "POST /api/v1/tenants/acme/me/consents": posts,
+    });
+    const user = userEvent.setup();
+    render(<ConsentsPage />);
+    const box = await screen.findByRole("checkbox", { name: "Weekly pulse" });
+    expect(box).toHaveAccessibleDescription(/pseudonymous.*If you withdraw/);
+
+    await user.click(screen.getByText(/optional pseudonymous weekly pulse/));
+    await user.click(screen.getByText(/your past pulse answers are deleted/));
+    expect(posts).not.toHaveBeenCalled();
+    await user.click(screen.getByText("Weekly pulse"));
+    expect(posts).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["ingestion", "pulse"])(
+    "asks about deleting %s data as a warning with a red confirm button",
+    async (scope) => {
+      stubApi({
+        "GET /api/v1/me": () => ({ body: ME_READY }),
+        "GET /api/v1/tenants/acme/me/consents": () => ({
+          body: state({ [scope]: true }),
+        }),
+      });
+      const user = userEvent.setup();
+      render(<ConsentsPage />);
+      await user.click(
+        await screen.findByRole("button", { name: /^Withdraw/ }),
+      );
+      expect(screen.getByRole("group", { name: /^Withdraw/ })).toHaveClass(
+        "border-[var(--danger)]",
+      );
+      expect(
+        screen.getByRole("button", { name: "Confirm withdrawal" }),
+      ).toHaveClass("bg-[var(--danger)]", "text-white");
+      expect(screen.getByRole("button", { name: "Cancel" })).not.toHaveClass(
+        "bg-[var(--danger)]",
+      );
+    },
+  );
 });

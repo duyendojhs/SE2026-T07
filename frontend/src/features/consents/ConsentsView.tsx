@@ -134,18 +134,33 @@ function withdrawalResult(
   return { text: SCOPE_INFO[scope]?.withdrawal ?? "Consent withdrawn." };
 }
 
+// The server's own text is written for developers, so it is never shown.
+const REFUSED: Record<number, string> = {
+  401: "your session has ended. Sign in again.",
+  403: "you are not allowed to change this consent.",
+  429: "there were too many requests. Wait a moment and try again.",
+};
+
 /** Only a 4xx answer is certain to have changed nothing. */
 function failureResult(reason: unknown): Result {
   const status = reason instanceof ApiError ? reason.status : 0;
-  const message =
-    reason instanceof ApiError ? reason.message : "Unknown error.";
   return {
     text:
       status >= 400 && status < 500
-        ? `Nothing changed: ${message}`
-        : `We could not tell whether the change was saved; check this consent before trying again. ${message}`,
+        ? `Nothing changed: ${REFUSED[status] ?? "the request was not accepted."}`
+        : "We could not tell whether the change was saved; check this consent before trying again.",
     failed: true,
   };
+}
+
+function loadError(reason: unknown): string {
+  const status = reason instanceof ApiError ? reason.status : 0;
+  if (status === 401) return "Your session has ended. Sign in again.";
+  if (status === 403) return "You are not allowed to see these consents.";
+  if (status === 429) {
+    return "There were too many requests. Wait a moment and try again.";
+  }
+  return "Your consents could not be loaded. Try again in a moment.";
 }
 
 function ResultLine({
@@ -225,7 +240,7 @@ function ConfirmWithdrawal({
       onKeyDown={(event) => {
         if (event.key === "Escape") onCancel();
       }}
-      className="mt-3 rounded border border-[var(--border)] p-3 text-sm"
+      className="mt-3 rounded-lg border border-[var(--danger)] bg-[var(--danger-soft)] p-3 text-sm"
     >
       <p id={`${id}-question`} className="font-semibold">
         {question}
@@ -236,7 +251,7 @@ function ConfirmWithdrawal({
         ))}
       </ul>
       <div className="mt-3 flex flex-wrap gap-3">
-        <Button type="button" onClick={onConfirm}>
+        <Button type="button" variant="danger" onClick={onConfirm}>
           Confirm withdrawal
         </Button>
         <Button type="button" onClick={onCancel}>
@@ -298,11 +313,7 @@ function ConsentsContent({
       })
       .catch((reason: unknown) => {
         if (!active) return;
-        setError(
-          reason instanceof ApiError
-            ? reason.message
-            : "Could not load consents.",
-        );
+        setError(loadError(reason));
       });
     return () => {
       active = false;
@@ -427,8 +438,7 @@ function ConsentsContent({
     error === null ? null : (
       <LoadFailure
         message={
-          error &&
-          `The list could not be refreshed and may be out of date. ${error}`
+          error && "The list could not be refreshed and may be out of date."
         }
         onRetry={retry}
       />
@@ -451,21 +461,27 @@ function ConsentsContent({
                 key={state.scope}
                 className="rounded-lg border border-[var(--border)] p-4"
               >
-                <label className="flex items-start justify-between gap-3">
-                  <span className="min-w-0">
-                    <span className="block font-semibold">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    {/* Only the title toggles: text is often touched to scroll. */}
+                    <label
+                      htmlFor={`consent-${state.scope}`}
+                      className="block cursor-pointer font-semibold"
+                    >
                       {consentName(state.scope)}
-                    </span>
-                    <span className="muted mt-1 block text-sm">
-                      {info?.description}
-                    </span>
-                    {info ? (
-                      <span className="muted mt-1 block text-sm">
-                        If you withdraw: {info.onWithdraw}
-                      </span>
-                    ) : null}
-                  </span>
+                    </label>
+                    <div id={`consent-${state.scope}-about`}>
+                      <p className="muted mt-1 text-sm">{info?.description}</p>
+                      {info ? (
+                        <p className="muted mt-1 text-sm">
+                          If you withdraw: {info.onWithdraw}
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
                   <input
+                    id={`consent-${state.scope}`}
+                    aria-describedby={`consent-${state.scope}-about`}
                     type="checkbox"
                     className="h-6 w-6 shrink-0 accent-[var(--primary)] aria-disabled:opacity-50"
                     checked={state.granted}
@@ -481,7 +497,7 @@ function ConsentsContent({
                       else askOrWithdraw(state.scope, event.target);
                     }}
                   />
-                </label>
+                </div>
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                   <span className="muted text-xs" data-testid="consent-state">
                     {state.granted ? (

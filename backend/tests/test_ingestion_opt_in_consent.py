@@ -659,6 +659,14 @@ def test_unattributed_reviews_omitted_from_hhi_and_perception_gap_but_count_for_
                 state="APPROVED",
                 submitted_at=reviewed_at,
             ),
+            Review(
+                tenant_id=tenant.id,
+                pr_id=pr.id,
+                github_id=8004,
+                reviewer_login="   ",
+                state="COMMENTED",
+                submitted_at=reviewed_at,
+            ),
         ]
     )
     session.commit()

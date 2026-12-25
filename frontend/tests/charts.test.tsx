@@ -453,3 +453,20 @@ describe("a value that is no number", () => {
     errors.mockRestore();
   });
 });
+
+it.each([undefined as unknown as number, NaN, Infinity, -Infinity])(
+  "says no data in the table for %s",
+  (value) => {
+    render(
+      <WeeklyBars
+        name="Weekly work"
+        weeks={["Dec 4"]}
+        series={[
+          { name: "Pull requests", values: [value] },
+          { name: "Issues", values: [0] },
+        ]}
+      />,
+    );
+    expect(cells("Weekly work")[1]).toEqual(["Dec 4", "no data", "0"]);
+  },
+);
