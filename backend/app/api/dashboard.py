@@ -20,12 +20,14 @@ from datetime import UTC, datetime
 from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from sqlalchemy import and_
 from sqlmodel import func, select
 
 from app.api.deps import DbSession
 from app.api.findings import _finding_dict, _repo_full_name
 from app.api.pulse import team_today
 from app.auth.dependencies import require_role, require_session, require_tenant
+from app.consents.service import SCOPE_INGESTION, active_consent_conditions
 from app.metrics.analytics import flow_analytics, milestone_burnup, weekly_analytics
 from app.metrics.cache import (
     WeekWindow,
@@ -38,6 +40,7 @@ from app.metrics.forecast import forecast_milestone
 from app.metrics.service import (
     IssueFact,
     all_milestones,
+    is_bot,
     issues_closed_per_week,
     prs_awaiting_review,
     scope_change,
@@ -45,7 +48,7 @@ from app.metrics.service import (
     throughput_per_week,
 )
 from app.metrics.snapshot import build_tenant_facts
-from app.models import Agreement, Finding, Tenant
+from app.models import Agreement, Consent, Finding, Member, Tenant
 from app.rules.models import SEVERITY_BASE_SCORE
 
 router = APIRouter(prefix="/api/v1/tenants/{slug}", tags=["dashboard"])
@@ -93,6 +96,28 @@ def _empty_milestone_kpi(as_of: datetime) -> dict[str, Any]:
             "percent": None,
             "hidden": True,
         },
+    }
+
+
+def _member_counts(session: DbSession, tenant_id: uuid.UUID) -> dict[str, int]:
+    """Active human members, and how many share repository activity. Counts only."""
+    rows = session.exec(
+        select(Member.login, Consent.id)
+        .join(
+            Consent,
+            and_(
+                cast(Any, Consent.member_id == Member.id),
+                cast(Any, Consent.tenant_id == Member.tenant_id),
+                *active_consent_conditions(SCOPE_INGESTION),
+            ),
+            isouter=True,
+        )
+        .where(Member.tenant_id == tenant_id, Member.active == True)
+    ).all()
+    consents = [consent_id for login, consent_id in rows if not is_bot(login)]
+    return {
+        "active_n": len(consents),
+        "activity_consent_n": sum(consent_id is not None for consent_id in consents),
     }
 
 
@@ -167,6 +192,7 @@ def _build_dashboard(
             **flow_analytics(facts.pr_facts, facts.issue_facts, facts.review_facts, as_of, weeks),
             "first_review_target_hours": _first_review_target(session, tenant),
             "findings_by_rule": _findings_by_rule(session, tenant.id),
+            "members": _member_counts(session, tenant.id),
         },
     }
 
