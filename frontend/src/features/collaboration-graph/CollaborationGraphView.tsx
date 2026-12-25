@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useApi } from "@/shared/api/useApi";
 import type {
@@ -213,12 +214,12 @@ function CollaborationGraphContent({
             they opt in to contribution-map consent and repository metadata is
             synced.
           </p>
-          <a
+          <Link
             href="/settings/consents"
-            className="mt-3 inline-flex min-h-6 items-center font-semibold underline"
+            className="mt-3 inline-flex min-h-6 items-center font-semibold text-[var(--primary)] underline"
           >
             Open consent settings
-          </a>
+          </Link>
         </Panel>
         {readinessApi.error && (
           <Panel>
@@ -394,7 +395,7 @@ function CollaborationGraphContent({
                             ? "border-[var(--primary)] bg-[var(--primary)] text-white"
                             : isRisk
                               ? "border-[var(--warning)] bg-[var(--warning-soft)] text-[var(--warning-text)]"
-                              : "border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)]"
+                              : "border-[var(--control-border)] bg-[var(--surface)] text-[var(--foreground)]"
                         }`}
                       >
                         {node.kind === "module"

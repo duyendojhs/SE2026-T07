@@ -108,3 +108,57 @@ test("the consent link of an empty graph is at least 24 px high", async ({
     .boundingBox();
   expect(box?.height ?? 0).toBeGreaterThanOrEqual(24);
 });
+
+const LONG = [
+  "binh-fixture-with-a-long-login",
+  "a-very-long-github-login-of-39-chars-xx",
+];
+
+for (const size of [4, 5, 10, 30]) {
+  for (const kind of ["short", "long"] as const) {
+    test(`review table with ${size} ${kind} names keeps them whole`, async ({
+      page,
+    }) => {
+      const logins = team(size);
+      if (kind === "long") logins.splice(0, 2, ...LONG);
+      await openGraph(page, logins, 1440);
+      const table = page.getByRole("table", {
+        name: "Reviews by author and reviewer",
+      });
+      await expect(table).toBeVisible();
+      const widths = await table
+        .locator("thead th")
+        .evaluateAll((cells) =>
+          cells.slice(1).map((cell) => cell.getBoundingClientRect().width),
+        );
+      expect(Math.max(...widths) - Math.min(...widths)).toBeLessThanOrEqual(1);
+      // One line each: a broken name would be two.
+      const lines = await table
+        .locator("thead th [data-name], tbody th [data-name]")
+        .evaluateAll((names) =>
+          names.map((name) => name.getClientRects()[0].height < 24),
+        );
+      expect(lines).toEqual(Array(size * 2).fill(true));
+      expect(await overflow(page)).toBe(0);
+    });
+  }
+}
+
+test("the consent link keeps the app loaded and the chips have a clear border", async ({
+  page,
+}) => {
+  await openGraph(page, team(3), 1024);
+  await page.getByRole("button", { name: "Show network graph" }).click();
+  const chip = page.getByRole("button", {
+    name: "student-0-fixture",
+    exact: true,
+  });
+  // --control-border, 3.5:1 against the surface.
+  await expect(chip).toHaveCSS("border-top-color", "rgb(124, 138, 160)");
+
+  await openGraph(page, [], 1024);
+  await page.evaluate(() => Object.assign(window, { kept: true }));
+  await page.getByRole("link", { name: "Open consent settings" }).click();
+  await expect(page).toHaveURL(/\/settings\/consents$/);
+  expect(await page.evaluate(() => "kept" in window)).toBe(true);
+});

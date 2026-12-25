@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { apiOrigin, apiPost, ApiError } from "@/shared/api/http";
 import type {
@@ -293,12 +294,12 @@ export function PulseSurveyForm({
             Grant &ldquo;Weekly pulse&rdquo; in consent settings, then return
             here.
           </p>
-          <a
+          <Link
             href="/settings/consents"
             className="inline-flex min-h-6 items-center font-semibold underline"
           >
             Open consent settings
-          </a>
+          </Link>
         </Notice>
       )}
 
