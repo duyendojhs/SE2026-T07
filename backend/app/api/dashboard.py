@@ -208,7 +208,14 @@ def _milestone_forecasts(
         available = max(1, math.ceil((as_of - first).total_seconds() / (7 * 86400)))
         closes = issues_closed_per_week(scoped, as_of, FORECAST_WEEKS)
         history = [int(m.value or 0) for m in closes][-min(FORECAST_WEEKS, available) :]
-        result = forecast_milestone(history, meta["total"] - meta["done"], as_of)
+        due_dates = [i.milestone_due_on for i in scoped if i.milestone_due_on is not None]
+        deadline: datetime | None = None
+        if due_dates:
+            latest_due = max(due_dates)
+            deadline = datetime(
+                latest_due.year, latest_due.month, latest_due.day, 23, 59, 59, tzinfo=UTC
+            )
+        result = forecast_milestone(history, meta["total"] - meta["done"], as_of, deadline=deadline)
         forecasts.append(
             {
                 "milestone": meta["milestone"],

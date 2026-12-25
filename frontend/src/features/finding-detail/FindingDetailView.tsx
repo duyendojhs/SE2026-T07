@@ -10,6 +10,7 @@ import { useApi } from "@/shared/api/useApi";
 import type { Finding } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
+import { Notice } from "@/shared/components/ui/Notice";
 import {
   findingSubject,
   formatNumber,
@@ -62,12 +63,24 @@ const WHY_IT_MATTERS: Record<string, string> = {
 
 function resolvedSentence(resolvedAt: string | null): string {
   if (!resolvedAt) return "This finding is resolved.";
+  const resolved = new Date(resolvedAt);
+  if (Number.isNaN(resolved.getTime())) return "This finding is resolved.";
   const date = new Intl.DateTimeFormat("en-US", {
     year: "numeric",
     month: "short",
     day: "numeric",
-  }).format(new Date(resolvedAt));
+    timeZone: "UTC",
+  }).format(resolved);
   return `This finding was resolved on ${date}.`;
+}
+
+/** The API builds these links; only web addresses become something to click. */
+function isWebAddress(link: string): boolean {
+  try {
+    return ["http:", "https:"].includes(new URL(link).protocol);
+  } catch {
+    return false;
+  }
 }
 
 function MetricList({ finding }: { finding: Finding }): React.JSX.Element {
@@ -81,7 +94,7 @@ function MetricList({ finding }: { finding: Finding }): React.JSX.Element {
       {entries.map(([key, value]) => (
         <div
           key={key}
-          className="grid min-w-0 grid-cols-1 gap-x-4 sm:grid-cols-2"
+          className="grid min-w-0 grid-cols-1 gap-x-8 sm:grid-cols-[minmax(12rem,max-content)_minmax(0,1fr)]"
         >
           <dt className="muted min-w-0 break-words [overflow-wrap:anywhere]">
             {metricName(key)}
@@ -261,7 +274,7 @@ function FindingDetailContent({
   const backLink = (
     <Link
       href={listQuery ? `/findings?${listQuery}` : "/findings"}
-      className="mt-5 inline-flex min-h-[24px] items-center text-sm text-[var(--primary)] underline"
+      className="mt-5 inline-flex min-h-10 items-center text-sm text-[var(--primary)] underline sm:min-h-6"
     >
       Back to findings
     </Link>
@@ -279,16 +292,18 @@ function FindingDetailContent({
     const missing = errorStatus === 404 || errorStatus === 422;
     return (
       <Panel>
-        <p
-          ref={notFoundRef}
-          tabIndex={-1}
-          role="alert"
-          className="break-words [overflow-wrap:anywhere]"
-        >
-          {missing
-            ? "This finding does not exist or is no longer available."
-            : error}
-        </p>
+        <Notice tone="danger">
+          <p
+            ref={notFoundRef}
+            tabIndex={-1}
+            role="alert"
+            className="break-words [overflow-wrap:anywhere]"
+          >
+            {missing
+              ? "This finding does not exist or is no longer available."
+              : error}
+          </p>
+        </Notice>
         {missing ? null : (
           <Button
             ref={retryButtonRef}
@@ -320,6 +335,12 @@ function FindingDetailContent({
 
   return (
     <div className="space-y-5">
+      <Link
+        href={listQuery ? `/findings?${listQuery}` : "/findings"}
+        className="inline-flex min-h-10 items-center text-sm text-[var(--primary)] underline sm:min-h-6"
+      >
+        ← Findings
+      </Link>
       <Panel>
         <div className="flex items-start justify-between gap-3">
           <p
@@ -379,7 +400,7 @@ function FindingDetailContent({
                 href={`/coaching?finding=${encodeURIComponent(activeData.id)}`}
                 className="max-sm:!px-2"
               >
-                Create intervention
+                Plan intervention
               </ButtonLink>
             </div>
           ) : null}
@@ -392,18 +413,22 @@ function FindingDetailContent({
           {statusMessage}
         </p>
         {actionError ? (
-          <p
-            id={actionErrorId}
-            role="alert"
-            className="mt-3 break-words [overflow-wrap:anywhere]"
-          >
-            {actionError}
-          </p>
+          <Notice tone="danger" className="mt-3">
+            <p
+              id={actionErrorId}
+              role="alert"
+              className="break-words [overflow-wrap:anywhere]"
+            >
+              {actionError}
+            </p>
+          </Notice>
         ) : null}
         {error ? (
-          <p role="alert" className="mt-3 break-words [overflow-wrap:anywhere]">
-            {error}
-          </p>
+          <Notice tone="danger" className="mt-3">
+            <p role="alert" className="break-words [overflow-wrap:anywhere]">
+              {error}
+            </p>
+          </Notice>
         ) : null}
       </Panel>
       <Panel>
@@ -417,16 +442,20 @@ function FindingDetailContent({
           ) : (
             <ul className="space-y-1">
               {activeData.evidence_links.map((link) => (
-                <li key={link} className="min-w-0">
-                  <a
-                    className="inline-block min-h-[24px] break-all py-1 text-[var(--primary)] underline [overflow-wrap:anywhere]"
-                    href={link}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    {link}
-                    <span className="sr-only"> (opens in a new tab)</span>
-                  </a>
+                <li key={link} className="min-w-0 break-all">
+                  {isWebAddress(link) ? (
+                    <a
+                      className="inline-block min-h-10 break-all py-2.5 text-[var(--primary)] underline [overflow-wrap:anywhere] sm:min-h-6 sm:py-1"
+                      href={link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {link}
+                      <span className="sr-only"> (opens in a new tab)</span>
+                    </a>
+                  ) : (
+                    link
+                  )}
                 </li>
               ))}
             </ul>

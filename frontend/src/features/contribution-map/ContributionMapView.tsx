@@ -1,11 +1,13 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef } from "react";
 import { CardShape, Loading } from "@/shared/components/ui/Loading";
 import { useApi } from "@/shared/api/useApi";
 import type { ContributionMapPayload } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
+import { Notice } from "@/shared/components/ui/Notice";
 import { Button } from "@/shared/components/ui/Button";
 import { Badge } from "@/shared/components/ui/Badge";
 
@@ -65,7 +67,9 @@ function ContributionMapContent({ slug }: { slug: string }): React.JSX.Element {
   if (error) {
     return (
       <Panel>
-        <p role="alert">{error}</p>
+        <Notice tone="danger">
+          <p role="alert">{error}</p>
+        </Notice>
         <Button
           ref={retryButtonRef}
           type="button"
@@ -100,12 +104,12 @@ function ContributionMapContent({ slug }: { slug: string }): React.JSX.Element {
               No members have opted in to the contribution map yet. Each member
               enables it under Consents.
             </p>
-            <a
+            <Link
               href="/settings/consents"
-              className="mt-3 inline-block font-semibold underline"
+              className="mt-3 inline-flex min-h-6 items-center font-semibold text-[var(--primary)] underline"
             >
               Open consent settings
-            </a>
+            </Link>
           </div>
         ) : (
           <div>

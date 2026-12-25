@@ -41,9 +41,7 @@ describe("plain names", () => {
     expect(customMetricName("docs_age_days")).toBe(
       "Custom metric “docs age days”",
     );
-    expect(customMetricName("wip_count")).toBe(
-      "Open pull requests, without drafts",
-    );
+    expect(customMetricName("wip_count")).toBe("Open non-draft PR limit (WIP)");
   });
 
   // Thresholds: backend/app/rules/definitions and metrics/service.py.

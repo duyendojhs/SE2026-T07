@@ -11,6 +11,7 @@ import type {
 } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
+import { Notice } from "@/shared/components/ui/Notice";
 import { CollaborationGraphSvg } from "./CollaborationGraphSvg";
 import { ModuleReadiness } from "./ModuleReadiness";
 import { needsFullWidth, ReviewTable } from "./ReviewTable";
@@ -171,7 +172,9 @@ function CollaborationGraphContent({
   if (graphApi.error) {
     return (
       <Panel>
-        <p role="alert">{graphApi.error}</p>
+        <Notice tone="danger">
+          <p role="alert">{graphApi.error}</p>
+        </Notice>
         <Button
           ref={graphRetryRef}
           type="button"
@@ -232,9 +235,11 @@ function CollaborationGraphContent({
         </Panel>
         {readinessApi.error && (
           <Panel>
-            <p role="alert" className="text-sm">
-              Module readiness unavailable: {readinessApi.error}
-            </p>
+            <Notice tone="danger">
+              <p role="alert" className="text-sm">
+                Module readiness unavailable: {readinessApi.error}
+              </p>
+            </Notice>
             <Button
               ref={readinessRetryRef}
               type="button"

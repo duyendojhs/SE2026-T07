@@ -232,7 +232,7 @@ describe("Findings list filters", () => {
     render(<FindingsListView />);
     await screen.findByRole("link", { name: first.title });
     await user.selectOptions(screen.getByLabelText("Severity"), "warning");
-    await screen.findByText("Synthetic failure");
+    await screen.findByText("The server had a problem. Try again in a moment.");
     expect(screen.getByLabelText("Severity")).toHaveValue("warning");
     await user.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByRole("link", { name: filtered.title });
@@ -275,7 +275,7 @@ describe("Findings list filters", () => {
     },
   );
 
-  it("moves focus to severity selector when Clear filters is activated by click or Enter", async () => {
+  it("moves focus to the first filter when Clear filters is activated by click or Enter", async () => {
     mockRequests((url) => Response.json(url.search ? [filtered] : [first]));
     const user = userEvent.setup();
     render(<FindingsListView />);
@@ -286,10 +286,10 @@ describe("Findings list filters", () => {
     await screen.findByRole("link", { name: filtered.title });
     await user.click(clearButton);
     expect(clearButton).toBeDisabled();
-    expect(severity).toHaveFocus();
+    expect(screen.getByLabelText("Kind")).toHaveFocus();
     expect(document.activeElement).not.toBe(document.body);
     await screen.findByRole("link", { name: first.title });
-    expect(severity).toHaveFocus();
+    expect(screen.getByLabelText("Kind")).toHaveFocus();
 
     await user.selectOptions(severity, "high");
     await screen.findByRole("link", { name: filtered.title });
@@ -297,10 +297,10 @@ describe("Findings list filters", () => {
     expect(clearButton).toHaveFocus();
     await user.keyboard("{Enter}");
     expect(clearButton).toBeDisabled();
-    expect(severity).toHaveFocus();
+    expect(screen.getByLabelText("Kind")).toHaveFocus();
     expect(document.activeElement).not.toBe(document.body);
     await screen.findByRole("link", { name: first.title });
-    expect(severity).toHaveFocus();
+    expect(screen.getByLabelText("Kind")).toHaveFocus();
   });
 
   it("maintains a single persistent polite status region across all states", async () => {
@@ -367,7 +367,7 @@ describe("Findings list filters", () => {
       ),
     );
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Synthetic failure",
+      "The server had a problem. Try again in a moment.",
     );
     expect(screen.getAllByRole("status")).toEqual([statusNode]);
     expect(statusNode).toHaveTextContent("");
@@ -385,11 +385,13 @@ describe("Findings list filters", () => {
     render(<FindingsListView />);
     const severity = await screen.findByLabelText("Severity");
     await user.selectOptions(severity, "warning");
-    expect(await screen.findByRole("alert")).toHaveTextContent("First failure");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /The server had a problem/,
+    );
 
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Second failure",
+      "The server had a problem. Try again in a moment.",
     );
     const retryAfterRepeatFail = screen.getByRole("button", { name: "Retry" });
     expect(retryAfterRepeatFail).toHaveFocus();
@@ -518,7 +520,7 @@ describe("Findings by kind", () => {
     );
     expect(row).not.toHaveTextContent(/secret|pr_changed_lines/);
     expect(
-      within(row).getByRole("link", { name: /^Create intervention/ }),
+      within(row).getByRole("link", { name: /^Plan intervention/ }),
     ).toHaveAttribute("href", "/coaching?finding=review_too_fast-0");
   });
 
@@ -536,7 +538,7 @@ describe("Findings by kind", () => {
     ).toHaveAttribute("href", "/findings/stale_pr-0?rule=stale_pr");
     await user.click(chip);
     await waitFor(() => expect(window.location.search).toBe(""));
-    expect(screen.getByLabelText("Severity")).toHaveFocus();
+    expect(screen.getByLabelText("Kind")).toHaveFocus();
   });
 
   it("ignores an unknown kind and says when the list is full", async () => {
@@ -651,7 +653,7 @@ describe("Acknowledging from the list", () => {
       screen.queryByRole("button", { name: /^Acknowledge finding/ }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("link", { name: /^Create intervention/ }),
+      screen.queryByRole("link", { name: /^Plan intervention/ }),
     ).not.toBeInTheDocument();
   });
 });
@@ -704,7 +706,7 @@ it("names each action after its finding, visible words first", async () => {
   ).toBeVisible();
   expect(
     screen.getByRole("link", {
-      name: /^Create intervention.*First team finding, PR #7$/,
+      name: /^Plan intervention.*First team finding, PR #7$/,
     }),
   ).toBeVisible();
 });

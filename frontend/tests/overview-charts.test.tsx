@@ -174,6 +174,27 @@ describe("overview chart review points", () => {
     expect(screen.queryByText(/two phases/)).toBeNull();
   });
 
+  it("warns once when the whole set of pull requests is small too", () => {
+    const small = phases(2);
+    render(
+      <FlowSection
+        analytics={{
+          ...small,
+          cycle_time: { ...small.cycle_time!, n: 2 },
+        }}
+      />,
+    );
+    expect(
+      chart("Where do pull requests wait?").getByText(/Small sample \(n = 2\)/),
+    ).toBeVisible();
+    expect(
+      screen
+        .getByText(/rest on only 2 pull requests/)
+        .closest("section")!
+        .textContent!.match(/Small sample/g),
+    ).toHaveLength(1);
+  });
+
   it("does not let two age groups name the same day", () => {
     render(<QualitySection analytics={ANALYTICS} />);
     const table = chart("Is open work getting old?").getByRole("table");

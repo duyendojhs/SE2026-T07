@@ -76,11 +76,13 @@ function KpiCard({
       metric.value === null ||
       labelMeta === "0/0 issues");
   const display =
-    hiddenByMeta || metric.value === null
-      ? "Data unavailable"
-      : percentMeta !== null && metric.unit === "percent"
-        ? `${percentMeta.toFixed(1)}%`
-        : formatKpiValue(metric);
+    metric.key === "review_concentration_hhi" && metric.value === null
+      ? "No reviews yet"
+      : hiddenByMeta || metric.value === null
+        ? "Data unavailable"
+        : percentMeta !== null && metric.unit === "percent"
+          ? `${percentMeta.toFixed(1)}%`
+          : formatKpiValue(metric);
   return (
     <Figure label={label}>
       <p className={VALUE} data-testid={`kpi-${metric.key}`}>
@@ -144,7 +146,9 @@ function Activity({ data }: { data: DashboardPayload }): React.JSX.Element {
   const { totals, weeks, weekly, members } = analytics;
   const latest = weekly[weekly.length - 1];
   const everyone =
-    members !== undefined && members.activity_consent_n === members.active_n;
+    members !== undefined &&
+    members.active_n > 0 &&
+    members.activity_consent_n === members.active_n;
   return (
     <div className="grid gap-4 md:grid-cols-3">
       <Figure label={`Merged pull requests (${weeks}w)`}>
