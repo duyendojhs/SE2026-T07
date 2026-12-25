@@ -49,7 +49,7 @@ export function ReviewTable({
             role="region"
             aria-label="Who reviews whom"
             tabIndex={0}
-            className="mt-3 overflow-x-auto rounded focus-visible:outline-offset-2"
+            className="relative mt-3 overflow-x-auto rounded focus-visible:outline-offset-2"
           >
             <table className="w-full border-separate border-spacing-0.5 text-sm tabular-nums">
               <caption className="sr-only">
