@@ -36,7 +36,7 @@ def _review(number: int, at: datetime, login: str = "ann", repo: str = "a") -> R
 def test_first_review_counts_in_the_week_it_happened() -> None:
     prs = [
         _pr(1, _at(11, 18, 12)),  # created in week 1, reviewed in week 2 after 48 h
-        _pr(1, _at(11, 20), repo="b"),  # same number, other repository: 6 h
+        _pr(1, _at(11, 20), repo="b"),  # same number, other repository: 30 h
         _pr(2, _at(12, 1)),  # bot review only
         _pr(3, _at(12, 1)),  # no review
         # Times without a zone are UTC: 10 h, blank reviewer still counts as human.
@@ -46,7 +46,7 @@ def test_first_review_counts_in_the_week_it_happened() -> None:
     reviews = [
         _review(1, _at(11, 20, 12)),
         _review(1, _at(11, 27, 12)),  # second review is not the first
-        _review(1, _at(11, 20, 6), repo="b"),
+        _review(1, _at(11, 21, 6), repo="b"),
         _review(2, _at(12, 1, 1), login="ci[bot]"),
         _review(4, datetime(2026, 12, 4, 10), login=""),
         _review(5, _at(11, 26, 12)),
@@ -55,8 +55,8 @@ def test_first_review_counts_in_the_week_it_happened() -> None:
     weekly = weekly_analytics(prs, [], reviews, AS_OF, 4)["weekly"]
 
     assert [week["first_review_n"] for week in weekly] == [0, 3, 0, 1]
-    # Week 2 holds 6, 24 and 48 hours.
-    assert [week["first_review_median_hours"] for week in weekly] == [None, 24.0, None, 10.0]
+    # Week 2 holds 24, 30 and 48 hours.
+    assert [week["first_review_median_hours"] for week in weekly] == [None, 30.0, None, 10.0]
 
 
 def test_counts_per_week_and_totals() -> None:
