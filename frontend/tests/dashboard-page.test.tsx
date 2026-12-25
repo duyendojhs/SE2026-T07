@@ -4,6 +4,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import HomePage from "@/app/(workspace)/page";
 import { ME_READY, stubApi } from "./mockApi";
 
+/** The repository card; the header names the repository too. */
+const repositoryCard = () =>
+  within(
+    screen
+      .getByRole("heading", { name: "Repository sync status" })
+      .closest("section")!,
+  );
+
 afterEach(() => vi.unstubAllGlobals());
 
 function kpi(
@@ -132,12 +140,17 @@ describe("overview dashboard", () => {
       .getByRole("heading", { name: "Recommended actions" })
       .closest("section")!;
     const row = within(recommendations).getByRole("listitem");
-    const link = within(row).getByRole("link");
+    const link = within(row).getByRole("link", { name: /Stale open/ });
     expect(link).toHaveAttribute("href", "/findings/finding-1");
+    expect(
+      within(row).getByRole("link", { name: "Plan intervention" }),
+    ).toHaveAttribute("href", "/coaching");
     expect(within(link).getByText("Review the oldest PR.")).toBeVisible();
     expect(within(link).getByText("Stale open pull requests")).toBeVisible();
-    expect(await screen.findByText("org/alpha")).toBeVisible();
-    expect(screen.getByText("org/beta")).toBeVisible();
+    await waitFor(() =>
+      expect(repositoryCard().getByText("org/alpha")).toBeVisible(),
+    );
+    expect(repositoryCard().getByText("org/beta")).toBeVisible();
     expect(screen.getByText("Status: ready")).toBeVisible();
     expect(screen.getByText("Status: pending")).toBeVisible();
     expect(screen.getByText(/Dec 11, 2026.*UTC/)).toBeVisible();
@@ -223,7 +236,9 @@ describe("overview dashboard", () => {
     await userEvent
       .setup()
       .click(screen.getByRole("button", { name: "Retry repository sync" }));
-    expect(await screen.findByText("org/alpha")).toBeVisible();
+    await waitFor(() =>
+      expect(repositoryCard().getByText("org/alpha")).toBeVisible(),
+    );
     const paths = fetchMock.mock.calls.map(
       ([input]) => new URL(String(input)).pathname,
     );
@@ -308,7 +323,7 @@ describe("overview dashboard", () => {
     expect(rows).toHaveLength(3);
     for (const [index, row] of rows.entries()) {
       const number = index + 1;
-      const link = within(row).getByRole("link");
+      const link = within(row).getByRole("link", { name: /Finding/ });
       expect(link).toHaveAttribute("href", `/findings/finding-${number}`);
       expect(within(link).getByText(`Action ${number}`)).toBeVisible();
       expect(within(link).getByText(`Finding ${number}`)).toBeVisible();
@@ -437,7 +452,7 @@ describe("overview dashboard", () => {
     ).toHaveFocus();
 
     await user.keyboard("{Enter}");
-    await screen.findByText("org/alpha");
+    await waitFor(() => repositoryCard().getByText("org/alpha"));
     expect(
       screen.getByRole("heading", { name: "Repository sync status" }),
     ).toHaveFocus();
@@ -522,7 +537,9 @@ describe("overview dashboard", () => {
       "GET /api/v1/tenants/acme/repos": () => ({ body: [repositories[0]] }),
     });
     render(<HomePage />);
-    expect(await screen.findByText("org/alpha")).toBeVisible();
+    await waitFor(() =>
+      expect(repositoryCard().getByText("org/alpha")).toBeVisible(),
+    );
     expect(
       screen.queryByRole("button", { name: "Sync now" }),
     ).not.toBeInTheDocument();
@@ -832,16 +849,16 @@ describe("overview explanations", () => {
     await renderOverview(payload);
 
     expect(card("prs_awaiting_review")).toHaveTextContent(
-      "Open, non-draft pull requests that no person has reviewed yet. n counts all pull requests on record.",
+      "Open, non-draft pull requests with no review by a person. n counts all pull requests.",
     );
     expect(card("stale_issue_count")).toHaveTextContent(
-      "Open issues with no comment for 14 days or more, counting from when they were opened. n counts all issues on record.",
+      "Open issues with no comment for 14 days or more. n counts all issues.",
     );
     expect(card("milestone_completion")).toHaveTextContent(
-      "Closed issues out of all issues in the milestone Sprint 1. n counts the issues in it.",
+      "Closed issues in the milestone Sprint 1. n counts its issues.",
     );
     expect(card("review_concentration_hhi")).toHaveTextContent(
-      "1 means one person did every review; the lower the value, the more evenly reviews are shared. n counts reviews by people.",
+      "1 means one person did every review; lower means reviews are shared. n counts reviews by people.",
     );
   });
 

@@ -2,143 +2,20 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { apiUrl } from "@/shared/api/http";
 import { useApi } from "@/shared/api/useApi";
-import type {
-  DashboardPayload,
-  Finding,
-  MetricKpi,
-  SyncRepoResult,
-} from "@/shared/api/types";
+import type { DashboardPayload, SyncRepoResult } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
+import { Contents } from "@/shared/components/layout/Contents";
+import { Card } from "@/shared/components/ui/Card";
 import { Panel } from "@/shared/components/ui/Panel";
-import {
-  findingSubject,
-  formatKpiValue,
-  formatTimestamp,
-  isWeakSignal,
-  metaBoolean,
-  metaNumber,
-  metaString,
-} from "@/shared/lib/format";
+import { formatTimestamp } from "@/shared/lib/format";
 import { Button } from "@/shared/components/ui/Button";
-import { Badge } from "@/shared/components/ui/Badge";
-
-const KPI_ORDER: Array<{ key: keyof DashboardPayload["kpis"]; label: string }> =
-  [
-    { key: "prs_awaiting_review", label: "PRs awaiting review" },
-    { key: "stale_issue_count", label: "Stale issues" },
-    { key: "milestone_completion", label: "Milestone completion" },
-    { key: "review_concentration_hhi", label: "Review concentration (HHI)" },
-  ];
-
-// What the backend computes: app/metrics/service.py and snapshot.py.
-function kpiHelp(metric: MetricKpi): string | null {
-  switch (metric.key) {
-    case "prs_awaiting_review":
-      return "Open, non-draft pull requests that no person has reviewed yet. n counts all pull requests on record.";
-    case "stale_issue_count": {
-      const days = metaNumber(metric, "stale_after_days");
-      const span =
-        days === null
-          ? "no recent comment"
-          : `no comment for ${days} days or more`;
-      return `Open issues with ${span}, counting from when they were opened. n counts all issues on record.`;
-    }
-    case "milestone_completion": {
-      const name = metaString(metric, "milestone");
-      return `Closed issues out of all issues in ${name ? `the milestone ${name}` : "the milestone"}. n counts the issues in it.`;
-    }
-    case "review_concentration_hhi":
-      return "1 means one person did every review; the lower the value, the more evenly reviews are shared. n counts reviews by people.";
-    default:
-      return null;
-  }
-}
-
-function WeakSignalBadge({ metric }: { metric: MetricKpi }): React.JSX.Element {
-  return (
-    <p className="mt-2 text-xs">
-      <Badge tone="warning">Weak signal</Badge>{" "}
-      <span className="muted">n = {metric.n}</span>
-    </p>
-  );
-}
-
-function KpiCard({
-  label,
-  metric,
-}: {
-  label: string;
-  metric: MetricKpi;
-}): React.JSX.Element {
-  const milestone = metric.key === "milestone_completion";
-  const labelMeta = milestone ? metaString(metric, "label") : null;
-  const percentMeta = milestone ? metaNumber(metric, "percent") : null;
-  const hiddenByMeta =
-    milestone &&
-    (metaBoolean(metric, "hidden") === true ||
-      metric.value === null ||
-      labelMeta === "0/0 issues");
-  const display =
-    hiddenByMeta || metric.value === null
-      ? "Data unavailable"
-      : percentMeta !== null && metric.unit === "percent"
-        ? `${percentMeta.toFixed(1)}%`
-        : formatKpiValue(metric);
-  return (
-    <Panel>
-      <p className="muted text-sm">{label}</p>
-      <p
-        className="mt-2 text-3xl font-bold tabular-nums"
-        data-testid={`kpi-${metric.key}`}
-      >
-        {display}
-      </p>
-      {milestone && labelMeta && !hiddenByMeta ? (
-        <p className="muted mt-1 text-sm">{labelMeta}</p>
-      ) : null}
-      {isWeakSignal(metric) ? (
-        <WeakSignalBadge metric={metric} />
-      ) : (
-        <p className="muted mt-2 text-xs">n = {metric.n}</p>
-      )}
-      <p className="muted mt-2 text-xs [overflow-wrap:anywhere]">
-        {kpiHelp(metric)}
-      </p>
-    </Panel>
-  );
-}
-
-function FindingRow({ finding }: { finding: Finding }): React.JSX.Element {
-  const action = finding.action?.trim();
-  const subject = findingSubject(finding.evidence);
-  return (
-    <li className="border-t border-[var(--border)] py-3 first:border-t-0">
-      <Link
-        className="block w-fit max-w-full break-words text-[var(--primary)] underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)]"
-        href={`/findings/${finding.id}`}
-      >
-        {action ? <span className="block font-semibold">{action}</span> : null}
-        <span className={`block ${action ? "text-sm" : "font-semibold"}`}>
-          {finding.title}
-        </span>
-        {subject ? (
-          <span className="block text-sm [overflow-wrap:anywhere]">
-            {subject}
-          </span>
-        ) : null}
-      </Link>
-      {!action ? (
-        <p className="muted mt-1 text-sm">No recommended action available.</p>
-      ) : null}
-      <p className="muted mt-1 break-words text-sm [overflow-wrap:anywhere]">
-        {finding.severity} · {finding.status} · {finding.rule_id}@v
-        {finding.rule_version}
-      </p>
-    </li>
-  );
-}
+import { RecommendedActions } from "./Actions";
+import { OverviewHeader, type HeaderSlots } from "./OverviewHeader";
+import { ActivitySummary } from "./Summary";
+import { DEFAULT_WEEKS, useWeeks } from "./useWeeks";
 
 interface RepositorySync {
   id: string;
@@ -342,9 +219,14 @@ function RepositorySyncStatus({
   onFeedback,
   onSynced,
   pageFailed,
+  members,
+  header,
 }: {
   slug: string;
   role: string | null;
+  /** Active members, when the API says. */
+  members: number | undefined;
+  header: Record<keyof HeaderSlots, HTMLElement | null>;
   feedbackByRepo: Record<string, RepoSyncFeedback>;
   onFeedback: (repoId: string, feedback: RepoSyncFeedback | null) => void;
   onSynced: () => void;
@@ -357,6 +239,11 @@ function RepositorySyncStatus({
   const [syncingRepoIds, setSyncingRepoIds] = useState<ReadonlySet<string>>(
     new Set(),
   );
+  // Which button asked, so that the result appears next to it.
+  const [fromHeader, setFromHeader] = useState(false);
+  const only = data?.length === 1 ? data[0] : null;
+  const onlySyncing = only ? syncingRepoIds.has(only.id) : false;
+  const onlyFeedback = only ? feedbackByRepo[only.id] : undefined;
   const retryButtonRef = useRef<HTMLButtonElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const pendingRetryFocusRef = useRef(false);
@@ -451,8 +338,55 @@ function RepositorySyncStatus({
     </div>
   ) : null;
 
+  const inHeader = (
+    <>
+      {header.pill && data && data.length > 0
+        ? createPortal(
+            <p className="shell-border flex min-w-0 items-center gap-2 rounded-lg border bg-[var(--surface)] px-3 py-1 text-sm">
+              <span
+                aria-hidden="true"
+                className={`size-2 shrink-0 rounded-full ${data.every((repo) => repo.sync_status === "ready") ? "bg-[var(--success)]" : "bg-[var(--warning)]"}`}
+              />
+              <span className="min-w-0 break-all font-semibold">
+                {only ? only.full_name : `${data.length} repositories`}
+              </span>
+              {members === undefined ? null : (
+                <span className="muted shrink-0">
+                  · {members} {members === 1 ? "member" : "members"}
+                </span>
+              )}
+            </p>,
+            header.pill,
+          )
+        : null}
+      {header.sync && only && canSync
+        ? createPortal(
+            <Button
+              type="button"
+              aria-label={`Sync now: ${only.full_name}`}
+              aria-disabled={onlySyncing}
+              onClick={() => {
+                setFromHeader(true);
+                void handleSync(only.id);
+              }}
+            >
+              {onlySyncing ? "Syncing…" : "Sync now"}
+            </Button>,
+            header.sync,
+          )
+        : null}
+      {header.result && fromHeader && onlyFeedback
+        ? createPortal(
+            <SyncFeedback feedback={onlyFeedback} pageFailed={pageFailed} />,
+            header.result,
+          )
+        : null}
+    </>
+  );
+
   return (
-    <Panel>
+    <Card id="repositories">
+      {inHeader}
       <h2 ref={headingRef} tabIndex={-1} className="text-base font-semibold">
         Repository sync status
       </h2>
@@ -512,13 +446,16 @@ function RepositorySyncStatus({
                         type="button"
                         // Not `disabled`: that would drop keyboard focus.
                         aria-disabled={isSyncing}
-                        onClick={() => void handleSync(repo.id)}
+                        onClick={() => {
+                          setFromHeader(false);
+                          void handleSync(repo.id);
+                        }}
                       >
                         {isSyncing ? "Syncing…" : "Sync now"}
                       </Button>
                     ) : null}
                   </div>
-                  {feedback ? (
+                  {feedback && !(fromHeader && only && header.result) ? (
                     <SyncFeedback feedback={feedback} pageFailed={pageFailed} />
                   ) : null}
                 </li>
@@ -527,7 +464,7 @@ function RepositorySyncStatus({
           </ul>
         </>
       )}
-    </Panel>
+    </Card>
   );
 }
 
@@ -538,8 +475,15 @@ function DashboardContent({
   slug: string;
   role: string | null;
 }): React.JSX.Element {
+  const [weeks, setWeeks] = useWeeks();
   const { data, error, loading, reloading, reload } =
-    useKeptApi<DashboardPayload>(`/api/v1/tenants/${slug}/dashboard`);
+    useKeptApi<DashboardPayload>(
+      `/api/v1/tenants/${slug}/dashboard${weeks === DEFAULT_WEEKS ? "" : `?weeks=${weeks}`}`,
+    );
+  const [contents, setContents] = useState(true);
+  const [pill, setPill] = useState<HTMLElement | null>(null);
+  const [sync, setSync] = useState<HTMLElement | null>(null);
+  const [result, setResult] = useState<HTMLElement | null>(null);
   const [feedbackByRepo, setFeedbackByRepo] = useState<
     Record<string, RepoSyncFeedback>
   >({});
@@ -583,7 +527,21 @@ function DashboardContent({
     reload();
   }
 
-  if (loading) return <p role="status">Loading dashboard…</p>;
+  const shownWeeks = data?.analytics?.weeks ?? null;
+  const header = (
+    <OverviewHeader
+      slots={{ pill: setPill, sync: setSync, result: setResult }}
+      window={{
+        weeks,
+        onWeeks: setWeeks,
+        shownWeeks,
+        updating: reloading && shownWeeks !== null && shownWeeks !== weeks,
+        contents,
+        onContents: () => setContents((value) => !value),
+      }}
+    />
+  );
+
   const failure = error ? (
     <Panel>
       <LoadFailure
@@ -597,97 +555,64 @@ function DashboardContent({
       />
     </Panel>
   ) : null;
-  if (!data) {
+
+  function body(): React.JSX.Element {
+    if (loading) return <p role="status">Loading dashboard…</p>;
+    if (!data) {
+      return (
+        failure ?? (
+          <Panel>
+            <p ref={noDataRef} tabIndex={-1}>
+              No dashboard data.
+            </p>
+          </Panel>
+        )
+      );
+    }
     return (
-      failure ?? (
-        <Panel>
-          <p ref={noDataRef} tabIndex={-1}>
-            No dashboard data.
-          </p>
-        </Panel>
-      )
+      <div className="flex items-start gap-6">
+        <div
+          ref={contentRef}
+          tabIndex={-1}
+          className="min-w-0 flex-1 space-y-8 rounded"
+        >
+          {failure}
+          <ActivitySummary data={data} />
+          <RecommendedActions data={data} />
+          <RepositorySyncStatus
+            key={slug}
+            slug={slug}
+            role={role}
+            members={data.analytics?.members?.active_n}
+            header={{ pill, sync, result }}
+            feedbackByRepo={feedbackByRepo}
+            onFeedback={handleSyncFeedback}
+            onSynced={reload}
+            pageFailed={error !== null}
+          />
+        </div>
+        {contents ? <Contents items={SECTIONS} /> : null}
+      </div>
     );
   }
 
-  const milestoneKpi = data.kpis.milestone_completion;
-  const milestoneHidden =
-    !data.has_milestones || metaBoolean(milestoneKpi, "hidden") === true;
   return (
-    <div ref={contentRef} tabIndex={-1} className="space-y-8 rounded">
-      {failure}
-      <div className="grid gap-4 sm:grid-cols-2">
-        {KPI_ORDER.map(({ key, label }) => {
-          const metric = data.kpis[key];
-          if (key === "milestone_completion" && milestoneHidden) {
-            return (
-              <div key={key} className="min-w-0">
-                <Panel>
-                  <p className="muted text-sm">{label}</p>
-                  <p className="mt-2 text-lg font-semibold">
-                    No milestones found
-                  </p>
-                  <p className="muted mt-2 break-words text-sm [overflow-wrap:anywhere]">
-                    {data.milestone_fallback?.reason ??
-                      "No milestones found; showing weekly throughput instead."}
-                  </p>
-                  {data.milestone_fallback ? (
-                    <>
-                      <p className="mt-2 text-sm">
-                        Throughput:{" "}
-                        <strong>
-                          {formatKpiValue(data.milestone_fallback.metric)}{" "}
-                          {data.milestone_fallback.metric.unit}
-                        </strong>
-                      </p>
-                      <p className="muted mt-2 text-xs">
-                        Pull requests merged in the last 7 days.
-                      </p>
-                    </>
-                  ) : null}
-                </Panel>
-              </div>
-            );
-          }
-          return (
-            <div key={key} className="min-w-0">
-              <KpiCard label={label} metric={metric} />
-            </div>
-          );
-        })}
-      </div>
-
-      <RepositorySyncStatus
-        key={slug}
-        slug={slug}
-        role={role}
-        feedbackByRepo={feedbackByRepo}
-        onFeedback={handleSyncFeedback}
-        onSynced={reload}
-        pageFailed={error !== null}
-      />
-
-      <Panel>
-        <h2 className="text-base font-semibold">Recommended actions</h2>
-        {data.top_findings.length === 0 ? (
-          <p className="muted mt-3">No open findings right now.</p>
-        ) : (
-          <ul className="mt-3">
-            {data.top_findings.slice(0, 3).map((finding) => (
-              <FindingRow key={finding.id} finding={finding} />
-            ))}
-          </ul>
-        )}
-        <p className="muted mt-4 text-sm">
-          As of {formatTimestamp(data.as_of)}. KPIs are team-level only.
-        </p>
-      </Panel>
-    </div>
+    <>
+      {header}
+      {body()}
+    </>
   );
 }
 
+const SECTIONS = [
+  { id: "activity-summary", label: "Activity summary" },
+  { id: "recommended-actions", label: "Recommended actions" },
+  { id: "repositories", label: "Repositories" },
+] as const;
+
 export function DashboardView(): React.JSX.Element {
   return (
-    <RequireTenant>
+    <RequireTenant header={<OverviewHeader />}>
       {({ slug, me }) => (
         <>
           <CallbackNotice />

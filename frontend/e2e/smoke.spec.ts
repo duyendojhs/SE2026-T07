@@ -118,7 +118,7 @@ test("shows a failed sync as an alert without moving the page", async ({
     },
   });
   await page.goto("/");
-  const button = page.getByRole("button", { name: "Sync now" });
+  const button = page.getByRole("button", { name: "Sync now", exact: true });
   await button.scrollIntoViewIfNeeded();
   await button.focus();
   const before = await page.evaluate(() => window.scrollY);
