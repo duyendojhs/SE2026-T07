@@ -71,7 +71,7 @@ export default function PrivacyPage(): React.JSX.Element {
                 href="/transparency#audit-verification"
                 className="text-[var(--primary)] underline underline-offset-2"
               >
-                Audit chain verification
+                Audit log check
               </Link>
               . Viewing workspace-specific audit results requires authorized
               access.

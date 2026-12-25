@@ -51,7 +51,7 @@ describe("privacy page", () => {
     expect(canonicalLink).toHaveAttribute("rel", "noopener noreferrer");
 
     const auditLink = screen.getByRole("link", {
-      name: /audit chain verification/i,
+      name: /audit log check/i,
     });
     expect(auditLink).toHaveAttribute(
       "href",
