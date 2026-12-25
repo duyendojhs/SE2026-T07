@@ -7,7 +7,8 @@ Secret-free IaC contract for the Coolify VPS deployment. **Never commit `.env` v
 - **Domains:** Web `https://ghcoach.duyendo.id.vn`, API `https://ghcoach-api.duyendo.id.vn`.
 - **Prebuilt GHCR pull (zero VPS builds):** `backend`, `worker`, and `web` pull public, Trivy-scanned multi-arch images (`ghcr.io/duyendojhs/se2026-t07-backend:${IMAGE_TAG:-latest}` and `ghcr.io/duyendojhs/se2026-t07-web:${IMAGE_TAG:-latest}`). Strict linear CD chain: `Continuous Integration` → `Release & Multi-Arch Images` (build, scan, attest, push `sha-<7>`) → `Deploy Production` (updates `IMAGE_TAG=sha-<7>` on Coolify and triggers pull).
 - **Commit SHA parity:** `Release & Multi-Arch Images` bakes `APP_GIT_SHA` into the backend image at CI build time so `/health` reports the exact deployed commit SHA without rebuilding on the VPS.
-- **Log rotation:** All 5 services use `json-file` (`max-size: "10m"`, `max-file: "3"`).
+- **Alembic head:** `c1d2e3f4a5b6` (`repository_sync_ownership_fencing`, PR #398; applied automatically by the backend entrypoint on startup).
+- **Log rotation:** All 5 services in `compose.coolify.yml` use `json-file` (`max-size: "10m"`, `max-file: "3"`). In `compose.release.yml`, those same 5 runtime services configure `json-file` rotation, while the one-shot `audit-volume-init` helper omits logging options (`compose.yml` omits `json-file` rotation for local development).
 
 ## 2. GitHub App Private Key Mount (Non-Root `appuser`)
 `backend/Dockerfile` runs as non-root system user/group `appuser`. Mount the host key read-only so rebuilds never drop it:
@@ -43,8 +44,8 @@ Fail-closed startup (`app/consents/preflight.py`) aborts boot when `APP_ENV=prod
 - `/api/v1/auth/*` — strict per-IP rate limit (e.g., 20 req/min, block/challenge on burst).
 - `/api/v1/tenants/*/ask` — tighter per-IP rate limit (e.g., 10 req/min) to protect daily LLM budget.
 
-## 5. Cutover Status (Completed at `v1.1.0`)
-Live production runs the immutable GHCR pull chain (`CI Gate` → `Release & Multi-Arch Images` → `Deploy Production`), currently released at `v1.1.0`. Reference steps retained for disaster recovery or repo recreation:
+## 5. Cutover Status (Completed at `v1.2.0`)
+Live production runs the immutable GHCR pull chain (`CI Gate` → `Release & Multi-Arch Images` → `Deploy Production`), currently released at `v1.2.0`. Reference steps retained for disaster recovery or repo recreation:
 1. Repository secrets configured (`COOLIFY_DEPLOY_WEBHOOK_URL`, `COOLIFY_API_TOKEN`) without echoing values:
    - `gh secret set COOLIFY_DEPLOY_WEBHOOK_URL --repo duyendojhs/SE2026-T07`
    - `gh secret set COOLIFY_API_TOKEN --repo duyendojhs/SE2026-T07`
@@ -52,8 +53,8 @@ Live production runs the immutable GHCR pull chain (`CI Gate` → `Release & Mul
    - `gh workflow run deploy.yml --repo duyendojhs/SE2026-T07`
 3. Keep the legacy raw GitHub `push` auto-deploy webhook (`id: 728243163`) disabled so deploys stay strictly gated:
    - `gh api -X PATCH repos/duyendojhs/SE2026-T07/hooks/728243163 -F active=false`
-4. Tag offline releases and verify GitHub Release + multi-arch GHCR images (latest: `v1.1.0`):
-   - `git tag v1.1.0 && git push origin v1.1.0`
+4. Tag offline releases and verify GitHub Release + multi-arch GHCR images (latest: `v1.2.0`):
+   - `git tag v1.2.0 && git push origin v1.2.0`
 
 ## 6. Automated Backups & Restore Drill
 `scripts/ops/backup_postgres.sh` runs daily via the VPS `systemd` timer `se2026-backup.timer` (invoking `se2026-backup.service` with root-only `/opt/se2026-secrets/backup.env` and live Cloudflare R2 3-2-1 offsite copies via `rclone` with `no_check_bucket = true`; local backups keep 14 days):

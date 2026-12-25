@@ -4,9 +4,19 @@
 
 **GitHub Project Coach (SE2026-T07)** aims to conform to **WCAG 2.1 Level AA** across all workspace and public pages, on both mobile and desktop viewports.
 
-## What Is Verified Automatically
+## Automated Verification Matrix
 
-Every pull request runs automated browser and accessibility checks in CI (`Frontend UI Verification`, `frontend/e2e/accessibility.spec.ts`, and `frontend/e2e/responsive.spec.ts`):
+Every pull request runs automated browser and accessibility checks in CI (`Frontend UI Verification`, [`frontend/e2e/accessibility.spec.ts`](frontend/e2e/accessibility.spec.ts), and [`frontend/e2e/responsive.spec.ts`](frontend/e2e/responsive.spec.ts)):
+
+| Dimension | Coverage |
+| --- | --- |
+| **Standard** | WCAG 2.1 Level AA (zero `serious` or `critical` violations) |
+| **Tooling** | Playwright + `@axe-core/playwright` (Chromium) |
+| **Viewports** | `390×844` (mobile) and `1366×768` (desktop) |
+| **Core Routes** | `/` (Overview), `/progress`, `/settings/consents`, `/pulse`, `/coaching`, `/findings`, `/findings/:id`, `/weekly-summary`, `/contribution-map`, `/collaboration-graph` |
+| **Run Locally** | `cd frontend && npm run test:ui -- e2e/accessibility.spec.ts` |
+
+### Verified Behaviors
 
 - **Zero serious or critical `axe-core` violations** across all workspace routes at `390×844` (mobile) and `1366×768` (desktop).
 - **Keyboard navigation & focus management:** `Skip to content` as the first focusable control, visible focus rings, `Escape` dismissal with focus restoration on dialogs and selection details, and keyboard-scrollable data tables.

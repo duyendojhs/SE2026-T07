@@ -1,5 +1,8 @@
 # Contributor Covenant Code of Conduct
 
+> [!NOTE]
+> **Project Scope & Maintainer Contact:** This Code of Conduct applies to all **SE2026-T07 (GitHub Project Coach)** spaces and is enforced by project maintainers (`@duyendojhs`, `@AnHoang15`, `@theanh-28`, `@Hatou1`). In line with our non-punitive philosophy (`ADR-009`), engineering metadata is used strictly to improve team collaboration and never to rank, shame, or target individuals.
+
 ## Our Pledge
 
 We as members, contributors, and maintainers pledge to make participation in **SE2026-T07 (GitHub Project Coach)** a harassment-free experience for everyone, regardless of age, body size, visible or invisible disability, ethnicity, sex characteristics, gender identity and expression, level of experience, education, socio-economic status, nationality, personal appearance, race, caste, color, religion, or sexual identity and orientation.

@@ -8,10 +8,10 @@
 | **Nhóm** | SE2026-T07 — Entropy |
 | **Phiên bản** | 1.2 — 2026-12-10 |
 | **Loại tài liệu** | Hồ sơ sản phẩm: yêu cầu gốc, tính năng, hạ tầng, dữ liệu, AI, đầu ra, tiêu chí đạt |
-| **Bản kế hoạch chi tiết** | `docs/02-topics/SE2026_T07-Entropy.md` |
-| **Nguồn sự thật kỹ thuật** | `docs/04-implementation/SE2026_T07_Implementation-Guide.md` v2.0 |
-| **Bản contract chuẩn** | `docs/SE2026_T07_BUILD-CONTRACT.md` (bản trong workspace). Bản `docs/BUILD-CONTRACT.md` trong repo là bản sao đồng bộ, không sửa trực tiếp |
-| **Chính sách riêng tư** | `projects/own/SE2026-T07/PRIVACY.md` |
+| **Bản kế hoạch / truy vết** | [`docs/traceability.md`](../traceability.md) |
+| **Nguồn sự thật kỹ thuật** | [`docs/BUILD-CONTRACT.md`](../BUILD-CONTRACT.md) và [`docs/adr/`](../adr/) |
+| **Bản contract chuẩn** | [`docs/BUILD-CONTRACT.md`](../BUILD-CONTRACT.md) |
+| **Chính sách riêng tư** | [`PRIVACY.md`](../../PRIVACY.md) |
 
 > **Cách đọc.** Tài liệu này mô tả **sản phẩm cần đạt được**, không mô tả tiến độ làm việc. Mọi nhãn sprint, trạng thái code và nhật ký sửa đổi nằm ở bản kế hoạch chi tiết. Nếu có mâu thuẫn với yêu cầu gốc của giảng viên, yêu cầu gốc thắng.
 
@@ -187,7 +187,7 @@ Các phần sau **không** nằm trong MVP bắt buộc của đề. Chỉ làm 
 | Pulse survey 3 câu/tuần | Đo cảm nhận của nhóm | Aggregate `n ≥ 3`; consent riêng |
 | Collaboration graph | Ai review ai, module nào rủi ro | Có file path; ẩn centrality khi N < 6 |
 | Simulator | "Nếu review trong 24h thì sao" | Có dữ liệu lịch sử đủ |
-| Benchmark 60 team synthetic | Đo precision/recall của rule | Có ground truth do người thiết kế |
+| Benchmark 65 team synthetic (56 archetype + 9 edge/borderline) | Đo precision/recall của rule | Có ground truth do người thiết kế |
 | Export Markdown/PDF | Chia sẻ báo cáo | Không xuất dữ liệu cá nhân thô |
 | Repo Replay | Xem lại timeline | Không đọc code |
 | Q&A trên facts | Hỏi đáp có citation | LLM chỉ gọi hàm cho sẵn |
@@ -313,7 +313,7 @@ Sản phẩm **không train** và **không fine-tune** mô hình nào.
 |---|---|---|---|
 | Fixture JSON giả lập GitHub | Test offline, không gọi mạng | Mỗi endpoint/edge case một file | Nhóm |
 | Fixture privacy | Chứng minh `patch`/`body`/`diff_hunk` bị strip | Có `patch`, `body`, `diff_hunk`, PR-in-issues | Nhóm |
-| Synthetic teams (mở rộng) | Đo precision/recall của rule | 60 team, có ground truth | Nhóm thiết kế nhãn, không để AI tự đặt |
+| Synthetic teams (mở rộng) | Đo precision/recall của rule | 65 team (56 archetype + 9 edge/borderline), có ground truth | Nhóm thiết kế nhãn, không để AI tự đặt |
 | LLM eval cases | Kiểm tra summary có citation, refusal, không bịa số | 20 case | Nhóm |
 | Dữ liệu repo T07 (mở rộng) | Field study, kiểm chứng trên dữ liệu thật | Toàn bộ lịch sử repo | Nhóm |
 
@@ -533,12 +533,11 @@ Sản phẩm được coi là đạt khi có đủ các bằng chứng sau:
 
 | Tài liệu | Vai trò |
 |---|---|
-| `docs/02-topics/SE2026_T07_Product-Brief.md` | Bản này: hiểu sản phẩm cần gì, đầu ra gì |
-| `docs/02-topics/SE2026_T07-Entropy.md` | Kế hoạch chi tiết: kiến trúc, sprint, acceptance, rủi ro triển khai |
-| `docs/04-implementation/SE2026_T07_Implementation-Guide.md` | Hướng dẫn kỹ thuật chi tiết |
-| `docs/SE2026_T07_BUILD-CONTRACT.md` | Bản contract chuẩn: invariants, quyết định, acceptance checks |
-| `projects/own/SE2026-T07/PRIVACY.md` | Chính sách riêng tư của repo |
-| `projects/own/SE2026-T07/docs/adr/` | Các quyết định kiến trúc |
-| `docs/02-topics/SE2026_T07_SESSION-HANDOFF.md` | Trạng thái phiên, quyết định đã chốt, việc còn mở — đọc file này trước khi mở session mới |
+| [`docs/01-requirements/product-brief.md`](product-brief.md) | Bản này: hiểu sản phẩm cần gì, đầu ra gì |
+| [`docs/traceability.md`](../traceability.md) | Ma trận truy vết yêu cầu → triển khai và bằng chứng |
+| [`docs/BUILD-CONTRACT.md`](../BUILD-CONTRACT.md) | Bản contract chuẩn: invariants, quyết định, acceptance checks |
+| [`PRIVACY.md`](../../PRIVACY.md) | Chính sách riêng tư của repo |
+| [`docs/adr/`](../adr/) | Các quyết định kiến trúc |
+| [`docs/HANDOFF.md`](../HANDOFF.md) | Trạng thái bàn giao, quyết định đã chốt, việc còn mở — đọc file này trước khi mở session mới |
 
 > **Nguyên tắc cuối:** sản phẩm chỉ đọc metadata, không đọc code; không chấm điểm, không xếp hạng; mọi kết luận phải có dẫn chứng và nói rõ khi dữ liệu yếu.

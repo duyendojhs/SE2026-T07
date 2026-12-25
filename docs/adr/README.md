@@ -21,3 +21,5 @@ Architecture decisions for SE2026-T07. An ADR is superseded only by a newer ADR;
 | [ADR-015](ADR-015-frontend-module-boundaries.md) | Frontend module boundaries (#136) | Accepted (2026-12-26) |
 
 All ADRs (`ADR-001` through `ADR-015`) are Accepted.
+
+> Note: `frontend/package.json` tracks patch `16.4.6` under the same `16.4.x` pin established by `ADR-014`.

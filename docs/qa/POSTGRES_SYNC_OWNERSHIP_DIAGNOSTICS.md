@@ -1,6 +1,6 @@
 # PostgreSQL sync ownership diagnostic procedure
 
-Version 1.1 — 2026-12-25
+Version 1.2 — 2026-12-25
 
 This procedure runs the isolated synchronization ownership diagnostics in
 `backend/tests/test_sync_ownership_postgres.py`. It uses a newly created local
@@ -102,15 +102,11 @@ takeover occurs, the old run is forced to report a synthetic recomputation error
 after release, and the test requires the newer terminal state to remain `ready`.
 The separate interrupted-run test covers a `syncing` row with no live run.
 
-The three known-defect tests use `pytest.mark.xfail(strict=True,
-raises=ExpectedSyncDefect)` with specific reasons. Only the test's explicit,
-verified defect signature raises `ExpectedSyncDefect`; setup assertions, event
-timeouts, and other exceptions remain ordinary failures. When the production
-correction makes a test satisfy its safe assertions, strict XPASS makes the
-command fail until the corresponding XFAIL marker and defect-signature branch
-are removed. After marker removal, a future regression fails normally.
+Defect `#347` is **resolved** via PR `#398` (Alembic head `c1d2e3f4a5b6`,
+`repository_sync_ownership_fencing`). The 3 `pytest.mark.xfail` markers have
+been removed from `backend/tests/test_sync_ownership_postgres.py`, and all 5
+PostgreSQL sync ownership tests now pass (`5 passed, 0 xfail`). Any future
+regression fails normally.
 
-These diagnostics are not a production fix. A run can establish the particular
-barrier-controlled PostgreSQL behavior above; it does not establish every
-distributed-process failure mode or prove that a proposed production design is
-safe without the implementation's own fencing/ownership tests.
+These diagnostics establish the particular barrier-controlled PostgreSQL
+behavior above; they do not establish every distributed-process failure mode.

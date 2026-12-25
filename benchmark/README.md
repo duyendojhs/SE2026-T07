@@ -24,7 +24,7 @@ The versioned scenario plan in `backend/app/benchmark/generator.py` declares the
 | `review_too_fast@v1` | Pull request | One per PR |
 | `module_coverage_risk@v1` | Observed module within team | One per observed module |
 
-There are 60 teams: seven proposed archetypes with eight teams each, and one team in each noisy, missing-data, bot-heavy, and revert-heavy edge category. Near-boundary controls include exactly five open PRs, a 48-hour review delay, a 399-line fast-reviewed PR, and a scenario with no sufficient review sample. The noisy `edge-057` declares only `stale_pr`; noise that incidentally crosses review-latency thresholds stays labeled negative. Edge-only contextual injections are not assigned to a nonexistent production rule.
+There are 65 teams: seven proposed archetypes with eight teams each (56 teams), and nine edge/borderline control teams — one each for `noisy`, `missing_data`, `bot_heavy`, `revert_heavy`, `near_threshold_jitter`, `bursty_deadline_week`, `partial_missing_review_ts`, `borderline_hhi_split`, and `draft_heavy_wip_boundary` (`edge-057` through `edge-065`, per #283 and `manifest.json`). Near-boundary controls include exactly five open PRs, a 48-hour review delay, a 399-line fast-reviewed PR, and a scenario with no sufficient review sample. The noisy `edge-057` declares only `stale_pr`; noise that incidentally crosses review-latency thresholds stays labeled negative. Edge-only contextual injections are not assigned to a nonexistent production rule.
 
 ## Generate and validate
 

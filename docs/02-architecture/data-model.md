@@ -1,6 +1,6 @@
 # Data Model — GitHub Project Coach (SE2026-T07)
 
-**Status:** matches the live schema in `backend/app/models.py` + migrations through `f7a8b9c0d1e2`. Tables not yet in code are listed separately - never drawn as existing.
+**Status:** matches the live schema in `backend/app/models.py` + migrations through `c1d2e3f4a5b6`. Tables not yet in code are listed separately - never drawn as existing.
 **Related:** [`architecture.md`](architecture.md) · [`consent-withdrawal-lifecycle.md`](consent-withdrawal-lifecycle.md) · [`../../docs/BUILD-CONTRACT.md`](../BUILD-CONTRACT.md) §4 · [`../../PRIVACY.md`](../../PRIVACY.md)
 
 ## 1. ERD (current schema)
@@ -46,6 +46,9 @@ erDiagram
     string default_branch
     string sync_status
     datetime last_synced_at
+    datetime sync_started_at
+    datetime sync_heartbeat_at
+    uuid sync_owner_token
   }
   MEMBERS {
     uuid id PK
@@ -62,6 +65,8 @@ erDiagram
     int github_id
     int number
     string title
+    string previous_title
+    uuid title_change_sync_id
     string state
     string author_login
     json assignee_logins
@@ -194,6 +199,9 @@ Supporting tables without drawn relations: `raw_events` (filtered payload + `pay
 | `consents.purged_at` (`TIMESTAMPTZ NULL`) | Durable per-withdrawal purge completion timestamp + `ck_consents_purged_requires_withdrawn` | `c4d5e6f7a8b9` |
 | `consents.legacy_unreconciled` (`BOOLEAN NOT NULL DEFAULT FALSE`) | Durable marker for pre-migration withdrawn ingestion rows awaiting explicit reconciliation + `ck_consents_legacy_unreconciled_state` | `d5e6f7a8b9c0` |
 | `withdrawal_login_markers` | Tenant-scoped keyed HMAC-SHA256 login markers (pseudonymous personal data, not anonymous) preventing login-only re-attribution after withdrawal purge | `f7a8b9c0d1e2` |
+| `issues.previous_title`, `issues.title_change_sync_id` | Local issue title undo snapshot fields | `a8d7c6e5f401` |
+| `repositories.sync_started_at` | Stale-sync recovery timestamp | `b9e8d7c6a502` |
+| `repositories.sync_heartbeat_at`, `repositories.sync_owner_token` | Exclusive sync ownership fencing + heartbeat (`#347`) | `c1d2e3f4a5b6` |
 
 ### `consents` constraints & partial indexes (`scope_item = "ingestion"`)
 
