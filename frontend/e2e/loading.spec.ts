@@ -18,7 +18,7 @@ for (const path of PAGES) {
     await installPagesFixture(page);
     // Every answer but the session takes a while.
     await page.route(`${API_ORIGIN}/api/v1/tenants/**`, async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, 600));
+      await new Promise((resolve) => setTimeout(resolve, 1500));
       await route.fallback();
     });
     await page.addInitScript(() => {
@@ -37,6 +37,12 @@ for (const path of PAGES) {
       await page.setViewportSize(size);
       await page.goto(path);
       await expect(page.locator("[data-placeholder]").first()).toBeAttached();
+      // Count from the page's own loading state: the step before it, the
+      // workspace check, belongs to the shell.
+      await page.waitForTimeout(200);
+      await page.evaluate(
+        () => ((window as unknown as { shift: number }).shift = 0),
+      );
       await expect(page.locator("[data-placeholder]")).toHaveCount(0);
       await page.waitForTimeout(300);
       const shift = await page.evaluate(
