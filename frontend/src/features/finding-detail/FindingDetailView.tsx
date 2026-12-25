@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
+import { CardShape, Loading } from "@/shared/components/ui/Loading";
 import { acknowledgeError, acknowledgeFinding } from "@/shared/api/findings";
 import { ApiError } from "@/shared/api/http";
 import { useApi } from "@/shared/api/useApi";
@@ -279,7 +280,13 @@ function FindingDetailContent({
     </Link>
   );
 
-  if (loading && !activeData) return <p role="status">Loading finding…</p>;
+  if (loading && !activeData)
+    return (
+      <Loading label="Loading finding…" className="space-y-5">
+        <CardShape body="h-56" />
+        <CardShape body="h-72" />
+      </Loading>
+    );
   if (error && !activeData) {
     // 422 is a malformed id: retrying cannot help either.
     const missing = errorStatus === 404 || errorStatus === 422;

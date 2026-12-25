@@ -2,6 +2,7 @@
 
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { CardShape, Loading, Shape } from "@/shared/components/ui/Loading";
 import { useApi } from "@/shared/api/useApi";
 import type { Finding } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
@@ -252,7 +253,12 @@ function FindingsListContent({
         {actions.message || statusMessage}
       </p>
       {loading ? (
-        <p>Loading findings…</p>
+        <Loading label="Loading findings…" announce={false}>
+          <Shape className="h-5 w-40" />
+          <CardShape body="h-32" />
+          <CardShape body="h-32" />
+          <CardShape body="h-32" />
+        </Loading>
       ) : error ? (
         <Panel>
           <Notice tone="danger">

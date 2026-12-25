@@ -2,6 +2,7 @@
 
 import { useId } from "react";
 import type { KeyboardEvent } from "react";
+import { ScrollableTableRegion } from "@/shared/components/ui/ScrollableTableRegion";
 import type { CollaborationEdgeKind } from "@/shared/api/types";
 import {
   buildBipartiteLayout,
@@ -220,293 +221,298 @@ export function CollaborationGraphSvg({
         </span>
       </div>
 
-      {layout.width > 420 && (
-        <p className="muted text-xs sm:hidden">
-          Swipe sideways to see the whole drawing, or select a name below.
-        </p>
-      )}
-      <div className="overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2 sm:p-4">
-        <svg
-          role="group"
-          aria-label="Collaboration graph linking members and modules"
-          viewBox={`0 0 ${layout.width} ${layout.height}`}
-          className={`mx-auto h-auto w-full overflow-visible ${
-            layout.width <= 420
-              ? "max-w-[440px]"
-              : "min-w-[600px] max-w-full sm:min-w-0"
-          }`}
-        >
-          <defs>
-            <marker
-              id={reviewArrow}
-              viewBox="0 0 10 10"
-              refX="8"
-              refY="5"
-              markerWidth="6"
-              markerHeight="6"
-              orient="auto-start-reverse"
-            >
-              <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--primary)" />
-            </marker>
-            <marker
-              id={authoredArrow}
-              viewBox="0 0 10 10"
-              refX="8"
-              refY="5"
-              markerWidth="6"
-              markerHeight="6"
-              orient="auto-start-reverse"
-            >
-              <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--chart-2)" />
-            </marker>
-            <marker
-              id={activeArrow}
-              viewBox="0 0 10 10"
-              refX="8"
-              refY="5"
-              markerWidth="7"
-              markerHeight="7"
-              orient="auto-start-reverse"
-            >
-              <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--foreground)" />
-            </marker>
-          </defs>
+      {/* On a phone the drawing keeps its own size, so that names stay
+          readable, and its box scrolls. */}
+      <ScrollableTableRegion
+        label="Network drawing"
+        hint="Swipe sideways to see the whole drawing, or select a name below."
+      >
+        <div className="bg-[var(--surface)] p-2 sm:p-4">
+          <svg
+            role="group"
+            aria-label="Collaboration graph linking members and modules"
+            viewBox={`0 0 ${layout.width} ${layout.height}`}
+            style={{ "--drawn": `${layout.width}px` } as React.CSSProperties}
+            className={`mx-auto h-auto w-full min-w-[var(--drawn)] overflow-visible sm:min-w-0 ${
+              layout.width <= 420 ? "max-w-[440px]" : "max-w-full"
+            }`}
+          >
+            <defs>
+              <marker
+                id={reviewArrow}
+                viewBox="0 0 10 10"
+                refX="8"
+                refY="5"
+                markerWidth="6"
+                markerHeight="6"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--primary)" />
+              </marker>
+              <marker
+                id={authoredArrow}
+                viewBox="0 0 10 10"
+                refX="8"
+                refY="5"
+                markerWidth="6"
+                markerHeight="6"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--chart-2)" />
+              </marker>
+              <marker
+                id={activeArrow}
+                viewBox="0 0 10 10"
+                refX="8"
+                refY="5"
+                markerWidth="7"
+                markerHeight="7"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--foreground)" />
+              </marker>
+            </defs>
 
-          {layout.memberNodes.length > 0 && (
-            <text
-              x={layout.memberNodes[0].labelX}
-              y="22"
-              textAnchor="end"
-              fontSize="11"
-              fontWeight="700"
-              fill="var(--muted)"
-            >
-              MEMBERS (A–Z)
-            </text>
-          )}
-          {layout.moduleNodes.length > 0 && (
-            <text
-              x={layout.moduleNodes[0].labelX}
-              y="22"
-              textAnchor="start"
-              fontSize="11"
-              fontWeight="700"
-              fill="var(--muted)"
-            >
-              MODULES (A–Z)
-            </text>
-          )}
+            {layout.memberNodes.length > 0 && (
+              <text
+                x={layout.memberNodes[0].labelX}
+                y="22"
+                textAnchor="end"
+                fontSize="11"
+                fontWeight="700"
+                fill="var(--muted)"
+              >
+                MEMBERS (A–Z)
+              </text>
+            )}
+            {layout.moduleNodes.length > 0 && (
+              <text
+                x={layout.moduleNodes[0].labelX}
+                y="22"
+                textAnchor="start"
+                fontSize="11"
+                fontWeight="700"
+                fill="var(--muted)"
+              >
+                MODULES (A–Z)
+              </text>
+            )}
 
-          {/* Edges */}
-          <g aria-hidden="true">
-            {layout.edges.map((pos) => {
-              const isIncident =
+            {/* Edges */}
+            <g aria-hidden="true">
+              {layout.edges.map((pos) => {
+                const isIncident =
+                  selectedNodeId !== null &&
+                  (pos.edge.source === selectedNodeId ||
+                    pos.edge.target === selectedNodeId);
+                const isDimmed = selectedNodeId !== null && !isIncident;
+                const style = edgeStyle(pos.edge.kind, isIncident);
+                const strokeWidth = isIncident
+                  ? 2.8
+                  : pos.edge.kind === "authored_in_module"
+                    ? 1.7
+                    : 2;
+                const opacity = isDimmed
+                  ? 0.2
+                  : pos.edge.kind === "authored_in_module"
+                    ? 0.8
+                    : 0.95;
+
+                return (
+                  <g key={pos.key} opacity={opacity}>
+                    <path
+                      d={pos.path}
+                      fill="none"
+                      stroke={style.stroke}
+                      strokeWidth={strokeWidth}
+                      strokeDasharray={style.strokeDasharray}
+                      markerEnd={style.markerEnd}
+                    />
+                    <title>
+                      {edgeSummaryText(
+                        pos.edge.kind,
+                        layout.nodesById.get(pos.edge.source)?.node.label ??
+                          pos.edge.source,
+                        layout.nodesById.get(pos.edge.target)?.node.label ??
+                          pos.edge.target,
+                        pos.edge.count,
+                      )}
+                    </title>
+                  </g>
+                );
+              })}
+            </g>
+
+            {/* Edge count badges rendered above lines when unambiguous */}
+            <g aria-hidden="true">
+              {candidateEdges.map((pos) => {
+                if (!badgeVisibility.visibleKeys.has(pos.key)) return null;
+                const isIncident = selectedNodeId !== null;
+                const label = String(pos.edge.count);
+                const rect = getEdgeBadgeRect(pos);
+                return (
+                  <g key={`lbl-${pos.key}`} data-badge-edge={pos.key}>
+                    <rect
+                      x={rect.left}
+                      y={rect.top}
+                      width={rect.width}
+                      height={rect.height}
+                      rx={rect.height / 2}
+                      fill="var(--surface)"
+                      stroke={
+                        isIncident ? "var(--foreground)" : "var(--border)"
+                      }
+                      strokeWidth={isIncident ? 1.5 : 1}
+                    />
+                    <text
+                      x={pos.labelX}
+                      y={pos.labelY + 4}
+                      textAnchor="middle"
+                      fontSize="11"
+                      fontWeight="600"
+                      fill="var(--foreground)"
+                    >
+                      {label}
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
+
+            {/* Member nodes */}
+            {layout.memberNodes.map((pos) => {
+              const isSelected = selectedNodeId === pos.node.id;
+              const isDimmed =
                 selectedNodeId !== null &&
-                (pos.edge.source === selectedNodeId ||
-                  pos.edge.target === selectedNodeId);
-              const isDimmed = selectedNodeId !== null && !isIncident;
-              const style = edgeStyle(pos.edge.kind, isIncident);
-              const strokeWidth = isIncident
-                ? 2.8
-                : pos.edge.kind === "authored_in_module"
-                  ? 1.7
-                  : 2;
-              const opacity = isDimmed
-                ? 0.2
-                : pos.edge.kind === "authored_in_module"
-                  ? 0.8
-                  : 0.95;
-
+                !isSelected &&
+                !connectedNodeIds.has(pos.node.id);
               return (
-                <g key={pos.key} opacity={opacity}>
-                  <path
-                    d={pos.path}
-                    fill="none"
-                    stroke={style.stroke}
-                    strokeWidth={strokeWidth}
-                    strokeDasharray={style.strokeDasharray}
-                    markerEnd={style.markerEnd}
-                  />
-                  <title>
-                    {edgeSummaryText(
-                      pos.edge.kind,
-                      layout.nodesById.get(pos.edge.source)?.node.label ??
-                        pos.edge.source,
-                      layout.nodesById.get(pos.edge.target)?.node.label ??
-                        pos.edge.target,
-                      pos.edge.count,
-                    )}
-                  </title>
-                </g>
-              );
-            })}
-          </g>
-
-          {/* Edge count badges rendered above lines when unambiguous */}
-          <g aria-hidden="true">
-            {candidateEdges.map((pos) => {
-              if (!badgeVisibility.visibleKeys.has(pos.key)) return null;
-              const isIncident = selectedNodeId !== null;
-              const label = String(pos.edge.count);
-              const rect = getEdgeBadgeRect(pos);
-              return (
-                <g key={`lbl-${pos.key}`} data-badge-edge={pos.key}>
-                  <rect
-                    x={rect.left}
-                    y={rect.top}
-                    width={rect.width}
-                    height={rect.height}
-                    rx={rect.height / 2}
-                    fill="var(--surface)"
-                    stroke={isIncident ? "var(--foreground)" : "var(--border)"}
-                    strokeWidth={isIncident ? 1.5 : 1}
+                <g
+                  key={pos.node.id}
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={isSelected}
+                  aria-label={nodeAriaLabel(pos)}
+                  onClick={() => onSelectNode(pos.node.id)}
+                  onKeyDown={(e) => handleNodeKeyDown(e, pos.node.id)}
+                  opacity={isDimmed ? 0.5 : 1}
+                  className="cursor-pointer"
+                  data-node-id={pos.node.id}
+                >
+                  <title>{pos.node.label}</title>
+                  <circle cx={pos.x} cy={pos.y} r="24" fill="transparent" />
+                  <circle
+                    cx={pos.x}
+                    cy={pos.y}
+                    r="14"
+                    fill={isSelected ? "var(--primary)" : "var(--primary-soft)"}
+                    stroke={isSelected ? "var(--foreground)" : "var(--primary)"}
+                    strokeWidth={isSelected ? 3 : 2}
                   />
                   <text
                     x={pos.labelX}
-                    y={pos.labelY + 4}
-                    textAnchor="middle"
-                    fontSize="11"
-                    fontWeight="600"
+                    y={pos.labelY}
+                    textAnchor={pos.textAnchor}
+                    fontSize="12"
+                    fontWeight={isSelected ? "700" : "500"}
                     fill="var(--foreground)"
                   >
-                    {label}
+                    {pos.displayLabel}
                   </text>
                 </g>
               );
             })}
-          </g>
 
-          {/* Member nodes */}
-          {layout.memberNodes.map((pos) => {
-            const isSelected = selectedNodeId === pos.node.id;
-            const isDimmed =
-              selectedNodeId !== null &&
-              !isSelected &&
-              !connectedNodeIds.has(pos.node.id);
-            return (
-              <g
-                key={pos.node.id}
-                role="button"
-                tabIndex={0}
-                aria-pressed={isSelected}
-                aria-label={nodeAriaLabel(pos)}
-                onClick={() => onSelectNode(pos.node.id)}
-                onKeyDown={(e) => handleNodeKeyDown(e, pos.node.id)}
-                opacity={isDimmed ? 0.5 : 1}
-                className="cursor-pointer"
-                data-node-id={pos.node.id}
-              >
-                <title>{pos.node.label}</title>
-                <circle cx={pos.x} cy={pos.y} r="24" fill="transparent" />
-                <circle
-                  cx={pos.x}
-                  cy={pos.y}
-                  r="14"
-                  fill={isSelected ? "var(--primary)" : "var(--primary-soft)"}
-                  stroke={isSelected ? "var(--foreground)" : "var(--primary)"}
-                  strokeWidth={isSelected ? 3 : 2}
-                />
-                <text
-                  x={pos.labelX}
-                  y={pos.labelY}
-                  textAnchor={pos.textAnchor}
-                  fontSize="12"
-                  fontWeight={isSelected ? "700" : "500"}
-                  fill="var(--foreground)"
-                >
-                  {pos.displayLabel}
-                </text>
-              </g>
-            );
-          })}
-
-          {/* Module nodes */}
-          {layout.moduleNodes.map((pos) => {
-            const isSelected = selectedNodeId === pos.node.id;
-            const isDimmed =
-              selectedNodeId !== null &&
-              !isSelected &&
-              !connectedNodeIds.has(pos.node.id);
-            const fill = pos.isSingleTouch
-              ? isSelected
+            {/* Module nodes */}
+            {layout.moduleNodes.map((pos) => {
+              const isSelected = selectedNodeId === pos.node.id;
+              const isDimmed =
+                selectedNodeId !== null &&
+                !isSelected &&
+                !connectedNodeIds.has(pos.node.id);
+              const fill = pos.isSingleTouch
+                ? isSelected
+                  ? "var(--warning-text)"
+                  : "var(--warning-soft)"
+                : isSelected
+                  ? "var(--foreground)"
+                  : "var(--surface-subtle)";
+              const stroke = pos.isSingleTouch
                 ? "var(--warning-text)"
-                : "var(--warning-soft)"
-              : isSelected
-                ? "var(--foreground)"
-                : "var(--surface-subtle)";
-            const stroke = pos.isSingleTouch
-              ? "var(--warning-text)"
-              : isSelected
-                ? "var(--foreground)"
-                : "var(--muted)";
-            return (
-              <g
-                key={pos.node.id}
-                role="button"
-                tabIndex={0}
-                aria-pressed={isSelected}
-                aria-label={nodeAriaLabel(pos)}
-                onClick={() => onSelectNode(pos.node.id)}
-                onKeyDown={(e) => handleNodeKeyDown(e, pos.node.id)}
-                opacity={isDimmed ? 0.5 : 1}
-                className="cursor-pointer"
-                data-node-id={pos.node.id}
-                data-single-touch={pos.isSingleTouch ? "true" : "false"}
-              >
-                <title>
-                  {pos.isSingleTouch
-                    ? `${pos.node.label} (single-touch: 1 author, 0 reviews)`
-                    : pos.node.label}
-                </title>
-                <rect
-                  x={pos.x - 22}
-                  y={pos.y - 22}
-                  width="44"
-                  height="44"
-                  fill="transparent"
-                />
-                <rect
-                  x={pos.x - 14}
-                  y={pos.y - 14}
-                  width="28"
-                  height="28"
-                  rx="6"
-                  fill={fill}
-                  stroke={stroke}
-                  strokeWidth={isSelected || pos.isSingleTouch ? 2.5 : 2}
-                />
-                {pos.isSingleTouch && (
-                  <text
-                    x={pos.x}
-                    y={pos.y + 4.5}
-                    textAnchor="middle"
-                    fontSize="13"
-                    fontWeight="700"
-                    fill={isSelected ? "var(--surface)" : "var(--warning-text)"}
-                    aria-hidden="true"
-                  >
-                    !
-                  </text>
-                )}
-                <text
-                  x={pos.labelX}
-                  y={pos.labelY}
-                  textAnchor={pos.textAnchor}
-                  fontSize="12"
-                  fontWeight={isSelected || pos.isSingleTouch ? "700" : "500"}
-                  fill={
-                    pos.isSingleTouch
-                      ? "var(--warning-text)"
-                      : "var(--foreground)"
-                  }
+                : isSelected
+                  ? "var(--foreground)"
+                  : "var(--muted)";
+              return (
+                <g
+                  key={pos.node.id}
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={isSelected}
+                  aria-label={nodeAriaLabel(pos)}
+                  onClick={() => onSelectNode(pos.node.id)}
+                  onKeyDown={(e) => handleNodeKeyDown(e, pos.node.id)}
+                  opacity={isDimmed ? 0.5 : 1}
+                  className="cursor-pointer"
+                  data-node-id={pos.node.id}
+                  data-single-touch={pos.isSingleTouch ? "true" : "false"}
                 >
-                  {pos.displayLabel}
-                </text>
-              </g>
-            );
-          })}
-        </svg>
-      </div>
+                  <title>
+                    {pos.isSingleTouch
+                      ? `${pos.node.label} (single-touch: 1 author, 0 reviews)`
+                      : pos.node.label}
+                  </title>
+                  <rect
+                    x={pos.x - 22}
+                    y={pos.y - 22}
+                    width="44"
+                    height="44"
+                    fill="transparent"
+                  />
+                  <rect
+                    x={pos.x - 14}
+                    y={pos.y - 14}
+                    width="28"
+                    height="28"
+                    rx="6"
+                    fill={fill}
+                    stroke={stroke}
+                    strokeWidth={isSelected || pos.isSingleTouch ? 2.5 : 2}
+                  />
+                  {pos.isSingleTouch && (
+                    <text
+                      x={pos.x}
+                      y={pos.y + 4.5}
+                      textAnchor="middle"
+                      fontSize="13"
+                      fontWeight="700"
+                      fill={
+                        isSelected ? "var(--surface)" : "var(--warning-text)"
+                      }
+                      aria-hidden="true"
+                    >
+                      !
+                    </text>
+                  )}
+                  <text
+                    x={pos.labelX}
+                    y={pos.labelY}
+                    textAnchor={pos.textAnchor}
+                    fontSize="12"
+                    fontWeight={isSelected || pos.isSingleTouch ? "700" : "500"}
+                    fill={
+                      pos.isSingleTouch
+                        ? "var(--warning-text)"
+                        : "var(--foreground)"
+                    }
+                  >
+                    {pos.displayLabel}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+      </ScrollableTableRegion>
       {suppressedBadgeCount > 0 && (
         <p className="muted text-xs leading-relaxed">
           {suppressedBadgeCount} overlapping edge count{" "}

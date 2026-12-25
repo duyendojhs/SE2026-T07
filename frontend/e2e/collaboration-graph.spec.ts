@@ -187,3 +187,37 @@ test("the consent link keeps the app loaded and the chips have a clear border", 
   await expect(page).toHaveURL(/\/settings\/consents$/);
   expect(await page.evaluate(() => "kept" in window)).toBe(true);
 });
+
+for (const [shape, modules] of [
+  ["members only", [] as string[]],
+  ["members and modules", ["src/api", "src/ui"]],
+] as const) {
+  test(`names in the drawing stay readable on a phone, ${shape}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openGraph(page, team(3), 390, [...modules]);
+    await page.getByRole("button", { name: "Show network graph" }).click();
+    const box = page.getByRole("region", { name: "Network drawing" });
+    const smallest = await box.locator("svg text").evaluateAll((texts) =>
+      Math.min(
+        ...texts.map((text) => {
+          const svg = (text as SVGTextElement).ownerSVGElement!;
+          return Number(text.getAttribute("font-size")) * svg.getScreenCTM()!.a;
+        }),
+      ),
+    );
+    expect(smallest).toBeGreaterThanOrEqual(11);
+    // The box scrolls, from the keyboard too; the page does not.
+    await box.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect
+      .poll(() => box.evaluate((node) => node.scrollLeft))
+      .toBeGreaterThan(0);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - innerWidth,
+      ),
+    ).toBeLessThanOrEqual(0);
+  });
+}

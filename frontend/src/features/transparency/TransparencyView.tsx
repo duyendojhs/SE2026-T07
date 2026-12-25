@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import Link from "next/link";
+import { Loading, Shape } from "@/shared/components/ui/Loading";
 import { useApi } from "@/shared/api/useApi";
 import type { AuditEntry, AuditVerifyPayload } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
@@ -181,9 +182,11 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
           Audit log check
         </h2>
         {verify.loading ? (
-          <p role="status" className="mt-3">
-            Checking the audit log…
-          </p>
+          <Loading label="Checking the audit log…" className="mt-3 space-y-3">
+            <Shape className="h-6 w-24" />
+            <Shape className="h-48 max-w-[72ch] sm:h-32" />
+            <Shape className="h-8 w-40" />
+          </Loading>
         ) : verify.error ? (
           <div className="mt-3 space-y-3">
             <Notice tone="danger">
@@ -247,9 +250,14 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
           Recent actions
         </h2>
         {log.loading ? (
-          <p role="status" className="mt-3">
-            Loading audit entries…
-          </p>
+          <Loading label="Loading audit entries…" className="mt-3 space-y-3">
+            <Shape className="h-12" />
+            <Shape className="h-12" />
+            <Shape className="h-12" />
+            <Shape className="h-12" />
+            <Shape className="h-12" />
+            <Shape className="h-12" />
+          </Loading>
         ) : log.error ? (
           <div className="mt-3 space-y-3">
             <Notice tone="danger">
