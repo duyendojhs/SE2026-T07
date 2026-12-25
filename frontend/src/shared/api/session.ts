@@ -76,8 +76,11 @@ export function useSessionRequest(
           setLoaded({ nonce, visit, state: { status: "unauthorized" } });
           return;
         }
+        // The API's own words ("Database unavailable") help nobody here.
         const message =
-          reason instanceof ApiError ? reason.message : "Session check failed.";
+          reason instanceof ApiError && reason.status === 0
+            ? "The server could not be reached. Check your connection, then retry."
+            : "Your workspace could not be opened. Retry in a moment; if it keeps failing, tell your workspace owner.";
         setLoaded({ nonce, visit, state: { status: "error", message } });
       });
     return () => {
