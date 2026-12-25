@@ -294,10 +294,12 @@ class BackfillService:
         if pr is None:
             return
         files = fetch(self.repo.full_name, number)
+        seen_paths: set[str] = set()
         for item in files:
             path = str(item.get("path") or "")[:1024]
             if not path:
                 continue
+            seen_paths.add(path)
             data = {
                 "tenant_id": self.tenant_id,
                 "repo_id": self.repo.id,
@@ -314,6 +316,15 @@ class BackfillService:
                 data=data,
             )
             self.counts["pr_files"] += 1
+        existing_files = self.session.exec(
+            select(PrFile).where(
+                PrFile.tenant_id == self.tenant_id,
+                PrFile.pr_id == pr.id,
+            )
+        ).all()
+        for existing in existing_files:
+            if existing.path not in seen_paths:
+                self.session.delete(existing)
         self._store_raw_event("backfill.pull_request_file", {"number": number, "files": files})
 
     def _ingest_reviews(self, number: int) -> None:

@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from sqlmodel import Session, select
 
 from app.metrics.service import IssueFact, PrFact, ReviewFact
-from app.models import Comment, Commit, Issue, PullRequest, Review
+from app.models import Comment, Commit, Issue, PullRequest, Repository, Review
 
 
 @dataclass
@@ -62,6 +62,8 @@ def build_tenant_facts(session: Session, tenant_id: uuid.UUID, as_of: datetime) 
     facts.reviews = list(session.exec(select(Review).where(Review.tenant_id == tenant_id)).all())
     facts.comments = list(session.exec(select(Comment).where(Comment.tenant_id == tenant_id)).all())
     facts.commits = list(session.exec(select(Commit).where(Commit.tenant_id == tenant_id)).all())
+    repos = list(session.exec(select(Repository).where(Repository.tenant_id == tenant_id)).all())
+    repo_names = {repo.id: repo.full_name for repo in repos}
 
     pr_by_id = {pr.id: pr for pr in facts.prs}
     review_times_by_pr: dict[tuple[str, int], list[datetime]] = {}
@@ -128,6 +130,8 @@ def build_tenant_facts(session: Session, tenant_id: uuid.UUID, as_of: datetime) 
             milestone_title=issue.milestone_title,
             milestone_assigned_at=issue.milestone_assigned_at,
             milestone_due_on=issue.milestone_due_on,
+            repo_id=str(issue.repo_id),
+            repo_full_name=repo_names.get(issue.repo_id),
         )
         for issue in facts.issues
     ]

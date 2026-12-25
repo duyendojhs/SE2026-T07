@@ -20,6 +20,7 @@ from typing import Any
 WEAK_SIGNAL_MIN_N = 6
 DEFAULT_STALE_AFTER_DAYS = 14
 DEFAULT_WEEKS = 4
+MAX_STALE_EVIDENCE_ITEMS = 20
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,8 @@ class IssueFact:
     milestone_title: str | None = None
     milestone_assigned_at: datetime | None = None
     milestone_due_on: date | None = None
+    repo_id: str | None = None
+    repo_full_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -236,15 +239,25 @@ def stale_pr_count(
     prs: Sequence[PrFact], as_of: datetime, stale_after_days: int = DEFAULT_STALE_AFTER_DAYS
 ) -> MetricResult:
     as_of = _utc(as_of)
-    stale = sum(
-        1
+    stale_items = [
+        pr
         for pr in prs
         if _utc(pr.created_at) <= as_of
         and _is_stale(pr.state, pr.last_activity_at, pr.created_at, as_of, stale_after_days)
+    ]
+    stale_items.sort(
+        key=lambda pr: (
+            _utc(pr.last_activity_at) if pr.last_activity_at is not None else _utc(pr.created_at),
+            pr.number,
+        )
     )
-    return _result(
-        "stale_pr_count", float(stale), as_of, len(prs), meta={"stale_after_days": stale_after_days}
-    )
+    meta: dict[str, Any] = {"stale_after_days": stale_after_days}
+    repo_ids = {pr.repo_id for pr in stale_items if pr.repo_id is not None}
+    if stale_items and len(repo_ids) <= 1:
+        meta["pr_numbers"] = [pr.number for pr in stale_items[:MAX_STALE_EVIDENCE_ITEMS]]
+        if len(repo_ids) == 1:
+            meta["repo_id"] = next(iter(repo_ids))
+    return _result("stale_pr_count", float(len(stale_items)), as_of, len(prs), meta=meta)
 
 
 def stale_issue_count(
@@ -253,20 +266,34 @@ def stale_issue_count(
     stale_after_days: int = DEFAULT_STALE_AFTER_DAYS,
 ) -> MetricResult:
     as_of = _utc(as_of)
-    stale = sum(
-        1
+    stale_items = [
+        issue
         for issue in issues
         if _utc(issue.created_at) <= as_of
         and _is_stale(
             issue.state, issue.last_activity_at, issue.created_at, as_of, stale_after_days
         )
+    ]
+    stale_items.sort(
+        key=lambda issue: (
+            _utc(issue.last_activity_at)
+            if issue.last_activity_at is not None
+            else _utc(issue.created_at),
+            issue.number,
+        )
     )
+    meta: dict[str, Any] = {"stale_after_days": stale_after_days}
+    repo_ids = {issue.repo_id for issue in stale_items if issue.repo_id is not None}
+    if stale_items and len(repo_ids) <= 1:
+        meta["issue_numbers"] = [issue.number for issue in stale_items[:MAX_STALE_EVIDENCE_ITEMS]]
+        if len(repo_ids) == 1:
+            meta["repo_id"] = next(iter(repo_ids))
     return _result(
         "stale_issue_count",
-        float(stale),
+        float(len(stale_items)),
         as_of,
         len(issues),
-        meta={"stale_after_days": stale_after_days},
+        meta=meta,
     )
 
 
@@ -387,7 +414,12 @@ def prs_awaiting_review(
 
 
 def milestone_completion(
-    issues: Sequence[IssueFact], milestone_title: str, as_of: datetime
+    issues: Sequence[IssueFact],
+    milestone_title: str,
+    as_of: datetime,
+    *,
+    repo_id: str | None = None,
+    display_title: str | None = None,
 ) -> MetricResult:
     """Closed/total for one milestone: percent plus absolute `x/y issues`.
 
@@ -398,44 +430,74 @@ def milestone_completion(
     scoped = [
         issue
         for issue in issues
-        if issue.milestone_title == milestone_title and _utc(issue.created_at) <= as_of
+        if issue.milestone_title == milestone_title
+        and (repo_id is None or issue.repo_id == repo_id)
+        and _utc(issue.created_at) <= as_of
     ]
     total = len(scoped)
     done = sum(1 for issue in scoped if issue.state.lower() == "closed")
     percent = round(done / total * 100.0, 1) if total else None
     label = f"{done}/{total} issues"
+    meta: dict[str, Any] = {
+        "done": done,
+        "total": total,
+        "milestone": display_title or milestone_title,
+        "label": label,
+        "percent": percent,
+        "hidden": total == 0,
+    }
+    if repo_id is not None:
+        meta["repo_id"] = repo_id
+        meta["raw_milestone"] = milestone_title
     return _result(
         "milestone_completion",
         percent,
         as_of,
         total,
         unit="percent",
-        meta={
-            "done": done,
-            "total": total,
-            "milestone": milestone_title,
-            "label": label,
-            "percent": percent,
-            "hidden": total == 0,
-        },
+        meta=meta,
     )
 
 
 def all_milestones(issues: Sequence[IssueFact], as_of: datetime) -> list[MetricResult]:
     """Milestone completion for every non-empty milestone, sorted by title.
 
-    Empty milestones are hidden. Callers with no milestones should fall
-    back to throughput with a stated reason (`has_milestones=false`).
+    Empty milestones are hidden. When two repositories use the same milestone
+    title, each repository gets its own disambiguated entry (`repo: title`)
+    instead of silently merging separate milestones together.
     """
-    titles = sorted(
-        {
-            issue.milestone_title
-            for issue in issues
-            if issue.milestone_title is not None and _utc(issue.created_at) <= _utc(as_of)
-        }
-    )
-    results = [milestone_completion(issues, title, as_of) for title in titles]
-    return [result for result in results if result.meta.get("total", 0) > 0]
+    as_of_utc = _utc(as_of)
+    repos_by_title: dict[str, dict[str, str]] = {}
+    all_titles: set[str] = set()
+    for issue in issues:
+        if issue.milestone_title is None or _utc(issue.created_at) > as_of_utc:
+            continue
+        all_titles.add(issue.milestone_title)
+        if issue.repo_id is not None:
+            repo_map = repos_by_title.setdefault(issue.milestone_title, {})
+            repo_map[issue.repo_id] = issue.repo_full_name or issue.repo_id
+
+    results: list[MetricResult] = []
+    for title in sorted(all_titles):
+        repo_map = repos_by_title.get(title, {})
+        if len(repo_map) > 1:
+            for repo_id, repo_label in sorted(
+                repo_map.items(), key=lambda pair: (pair[1], pair[0])
+            ):
+                results.append(
+                    milestone_completion(
+                        issues,
+                        title,
+                        as_of_utc,
+                        repo_id=repo_id,
+                        display_title=f"{repo_label}: {title}",
+                    )
+                )
+        else:
+            results.append(milestone_completion(issues, title, as_of_utc))
+    visible = [result for result in results if result.meta.get("total", 0) > 0]
+    visible.sort(key=lambda result: str(result.meta.get("milestone") or ""))
+    return visible
 
 
 def scope_change(

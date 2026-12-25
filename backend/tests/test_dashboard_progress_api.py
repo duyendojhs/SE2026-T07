@@ -737,3 +737,48 @@ def test_progress_milestone_forecasts_empty_without_milestones(
     body = client.get("/api/v1/tenants/dash-fc0/progress").json()
 
     assert body["milestone_forecasts"] == []
+
+
+def test_progress_disambiguates_same_milestone_title_across_repositories(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_fake_redis(monkeypatch)
+    now = datetime.now(UTC)
+    tenant, repo_a = _seed_tenant(session, "dash-multi-ms", 8401, "acme/backend")
+    installation = session.exec(
+        select(Installation).where(Installation.tenant_id == tenant.id)
+    ).one()
+    repo_b = Repository(
+        tenant_id=tenant.id,
+        installation_id=installation.id,
+        github_id=8499,
+        full_name="acme/frontend",
+    )
+    session.add(repo_b)
+    session.commit()
+
+    # Backend Sprint 1: 100% done; Frontend Sprint 1: 0% done.
+    _seed_milestone(
+        session, tenant, repo_a, now, title="Sprint 1", created_days_ago=30,
+        closed_weeks_ago=[0, 1], open_count=0, base_id=400,
+    )  # fmt: skip
+    _seed_milestone(
+        session, tenant, repo_b, now, title="Sprint 1", created_days_ago=30,
+        closed_weeks_ago=[], open_count=2, base_id=500,
+    )  # fmt: skip
+    _login(client, "dash-multi-ms")
+
+    body = client.get("/api/v1/tenants/dash-multi-ms/progress").json()
+
+    milestones = {m["meta"]["milestone"]: m for m in body["milestones"]}
+    assert set(milestones) == {"acme/backend: Sprint 1", "acme/frontend: Sprint 1"}
+    assert milestones["acme/backend: Sprint 1"]["value"] == 100.0
+    assert milestones["acme/frontend: Sprint 1"]["value"] == 0.0
+
+    forecasts = {f["milestone"]: f for f in body["milestone_forecasts"]}
+    assert forecasts["acme/backend: Sprint 1"]["status"] == "complete"
+    assert forecasts["acme/frontend: Sprint 1"]["remaining"] == 2
+
+    burnups = {b["milestone"]: b for b in body["burnup"]}
+    assert burnups["acme/backend: Sprint 1"]["points"][-1]["completed"] == 2
+    assert burnups["acme/frontend: Sprint 1"]["points"][-1]["completed"] == 0
