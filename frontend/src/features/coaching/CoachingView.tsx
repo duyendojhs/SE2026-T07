@@ -20,6 +20,7 @@ import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
 import { Button } from "@/shared/components/ui/Button";
 import { Badge } from "@/shared/components/ui/Badge";
+import { customMetricName } from "@/shared/lib/labels";
 
 const COMPARATORS = ["<=", ">=", "<", ">", "=="] as const;
 const CUSTOM_METRIC_VALUE = "__custom__";
@@ -152,8 +153,9 @@ function EffectSummary({
         className="mt-2 text-sm text-[var(--warning-text)]"
         data-testid="effect-result"
       >
-        Insufficient data ({effect.window_days}-day window, min n={effect.min_n}
-        ): baseline n={effect.baseline?.n ?? 0}, post n={effect.post?.n ?? 0}.
+        Insufficient data: each {effect.window_days}-day window needs at least{" "}
+        {effect.min_n} merged pull requests. Before: {effect.baseline?.n ?? 0},
+        after: {effect.post?.n ?? 0}.
       </p>
     );
   }
@@ -169,13 +171,14 @@ function EffectSummary({
       data-testid="effect-result"
     >
       <p className="font-medium">
-        {effect.window_days}-day median cycle time: baseline{" "}
-        {formatHours(effect.baseline?.median_cycle_hours)} (n=
-        {effect.baseline?.n ?? 0}) → post{" "}
-        {formatHours(effect.post?.median_cycle_hours)} (n={effect.post?.n ?? 0})
+        {effect.window_days}-day median cycle time: before{" "}
+        {formatHours(effect.baseline?.median_cycle_hours)} (
+        {effect.baseline?.n ?? 0} merged pull requests) → after{" "}
+        {formatHours(effect.post?.median_cycle_hours)} ({effect.post?.n ?? 0}{" "}
+        merged pull requests)
       </p>
       <p className="muted mt-1">
-        Delta:{" "}
+        Change:{" "}
         <span className="font-semibold text-[var(--foreground)]">
           {signedDelta}
         </span>
@@ -207,14 +210,9 @@ function AgreementRow({
             {agreement.name}
           </p>
           <p className="muted mt-1 text-sm break-words [overflow-wrap:anywhere]">
-            {metric ? (
-              `${metric.label} ${agreement.comparator} ${agreement.target} ${metric.unit}`
-            ) : (
-              <>
-                <code className="text-xs">{agreement.metric_key}</code>{" "}
-                {agreement.comparator} {agreement.target}
-              </>
-            )}
+            {metric
+              ? `${metric.label} ${agreement.comparator} ${agreement.target} ${metric.unit}`
+              : `${customMetricName(agreement.metric_key)} ${agreement.comparator} ${agreement.target}`}
           </p>
           <p className="muted mt-1 text-xs">
             {period === "upcoming"
@@ -319,7 +317,7 @@ function AgreementsSection({
     if (inFlightRef.current) return;
     setSaved("");
     if (!name.trim() || !metricKey || Number.isNaN(parsedTarget)) {
-      setSubmitError("Enter a name, metric key, and numeric target.");
+      setSubmitError("Enter a name, a metric, and a numeric target.");
       return;
     }
     inFlightRef.current = true;
@@ -425,7 +423,7 @@ function AgreementsSection({
                     </option>
                   ))}
                   <option value={CUSTOM_METRIC_VALUE}>
-                    Custom metric key (recorded only)
+                    Custom metric (recorded only)
                   </option>
                 </select>
               </label>
@@ -434,14 +432,14 @@ function AgreementsSection({
 
           {showCustomKey ? (
             <label className="block text-sm">
-              <span className="font-medium">Custom metric key</span>
+              <span className="font-medium">Custom metric name</span>
               <input
                 type="text"
                 required
                 maxLength={100}
                 value={customMetricKey}
                 onChange={(e) => setCustomMetricKey(e.target.value)}
-                placeholder="e.g. docs_freshness_days"
+                placeholder="e.g. documentation age in days"
                 className="mt-1 w-full rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 text-sm"
               />
               <span className="muted mt-1 block text-xs">
