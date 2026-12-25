@@ -11,7 +11,7 @@ from app.auth.session import (
     create_oauth_state,
     create_session_token,
     decode_session_token,
-    generate_oauth_csrf_nonce,
+    generate_csrf_nonce,
     oauth_state_cookie_matches,
     validate_oauth_state,
 )
@@ -37,7 +37,7 @@ def test_session_token_rejects_garbage() -> None:
 
 
 def test_oauth_state_roundtrip() -> None:
-    nonce = generate_oauth_csrf_nonce()
+    nonce = generate_csrf_nonce()
     assert validate_oauth_state(create_oauth_state(nonce)) == nonce
     assert validate_oauth_state(create_oauth_state())
 

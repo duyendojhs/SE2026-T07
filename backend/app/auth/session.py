@@ -81,8 +81,8 @@ def clear_session_cookie(response: Response) -> None:
     response.delete_cookie(settings.session_cookie_name, path="/")
 
 
-def generate_oauth_csrf_nonce() -> str:
-    """Return an independent random CSRF nonce for the OAuth state cookie."""
+def generate_csrf_nonce() -> str:
+    """Return an independent random CSRF nonce for the login state cookie."""
     return secrets.token_urlsafe(24)
 
 
@@ -114,7 +114,7 @@ def create_oauth_state(nonce: str | None = None) -> str:
     now = datetime.now(UTC)
     payload = {
         "purpose": "oauth_state",
-        "nonce": nonce or generate_oauth_csrf_nonce(),
+        "nonce": nonce or generate_csrf_nonce(),
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=10)).timestamp()),
     }

@@ -24,7 +24,7 @@ from app.auth.session import (
     clear_session_cookie,
     create_oauth_state,
     create_session_token,
-    generate_oauth_csrf_nonce,
+    generate_csrf_nonce,
     oauth_state_cookie_matches,
     set_oauth_state_cookie,
     set_session_cookie,
@@ -60,7 +60,7 @@ def github_login() -> RedirectResponse:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="GitHub OAuth is not configured",
         )
-    csrf_nonce = generate_oauth_csrf_nonce()
+    csrf_nonce = generate_csrf_nonce()
     state = create_oauth_state(csrf_nonce)
     response = RedirectResponse(oauth.authorize_url(state=state))
     set_oauth_state_cookie(response, csrf_nonce)
@@ -221,7 +221,7 @@ def github_install() -> RedirectResponse:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="GitHub App slug is not configured",
         )
-    csrf_nonce = generate_oauth_csrf_nonce()
+    csrf_nonce = generate_csrf_nonce()
     state = create_oauth_state(csrf_nonce)
     response = RedirectResponse(
         f"https://github.com/apps/{settings.github_app_slug}/installations/new?state={state}"
