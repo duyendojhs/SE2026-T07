@@ -125,7 +125,7 @@ export function PhaseBar({
                 {/* One row each, so that close marks keep their names apart;
                     near the end the name turns to the left of its line. */}
                 <span
-                  className={`absolute whitespace-nowrap bg-[var(--surface)] px-1 text-xs leading-4 ${percent(mark.value, max) > 85 ? "right-full" : "left-0"}`}
+                  className={`absolute z-10 whitespace-nowrap bg-[var(--surface)] px-1 text-xs leading-4 ${percent(mark.value, max) > 85 ? "right-full" : "left-0"}`}
                   style={{ top: `${i}rem` }}
                 >
                   {mark.key}
