@@ -57,15 +57,12 @@ describe("foundation shell", () => {
       "aria-current",
       "page",
     );
+    const menu = within(
+      screen.getByRole("navigation", { name: "Main navigation" }),
+    );
     for (const item of navigation) {
-      expect(
-        screen.getByRole("link", { name: item.label }),
-      ).toBeInTheDocument();
-      if (item.href !== "/") {
-        expect(
-          screen.getByRole("link", { name: item.label }),
-        ).not.toHaveAttribute("aria-current");
-      }
+      const link = menu.getByRole("link", { name: item.label });
+      if (item.href !== "/") expect(link).not.toHaveAttribute("aria-current");
     }
     expect(navigationDialog().open).toBe(false);
     expect(
@@ -148,6 +145,8 @@ describe("foundation shell", () => {
     expect(screen.getByRole("dialog")).toBe(dialog);
     expect(trigger).toHaveAttribute("aria-expanded", "true");
     expect(document.body.style.overflow).toBe("hidden");
+    fireEvent.pointerDown(dialog);
+    fireEvent.pointerUp(dialog);
     fireEvent.click(dialog);
     expect(dialog.open).toBe(false);
     expect(trigger).toHaveFocus();
@@ -201,6 +200,17 @@ describe("foundation shell", () => {
     } finally {
       vi.mocked(usePathname).mockReturnValue("/");
     }
+  });
+  it("stays open when a drag from the panel ends on the backdrop", async () => {
+    render(<AppShell>Content</AppShell>);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Open navigation" }),
+    );
+    const dialog = navigationDialog();
+    fireEvent.pointerDown(within(dialog).getByText("GitHub Project Coach"));
+    fireEvent.pointerUp(dialog);
+    fireEvent.click(dialog);
+    expect(dialog.open).toBe(true);
   });
   it("restores body overflow when unmounted with the drawer open", async () => {
     document.body.style.overflow = "scroll";

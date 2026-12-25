@@ -1,6 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
+import { useBackdropClose } from "@/shared/components/ui/useBackdropClose";
+import { Footer } from "./Footer";
 import { Header } from "./Header";
 import { Sidebar } from "./Sidebar";
 export function AppShell({
@@ -11,6 +13,29 @@ export function AppShell({
   const [open, setOpen] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const [collapsed, setCollapsed] = useState(false);
+  const backdrop = useBackdropClose(() => setOpen(false));
+  useEffect(() => {
+    const toggleOnShortcut = (event: KeyboardEvent): void => {
+      if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) {
+        return;
+      }
+      if (event.key.toLowerCase() !== "b" || event.repeat) return;
+      // Ctrl+B means something else to a person who is typing.
+      if (
+        event.target instanceof Element &&
+        event.target.closest(
+          "input, textarea, select, [contenteditable]:not([contenteditable=false])",
+        )
+      ) {
+        return;
+      }
+      event.preventDefault();
+      setCollapsed((value) => !value);
+    };
+    window.addEventListener("keydown", toggleOnShortcut);
+    return () => window.removeEventListener("keydown", toggleOnShortcut);
+  }, []);
   useEffect(() => {
     const element = dialog.current;
     if (!open || !element) return;
@@ -44,18 +69,21 @@ export function AppShell({
       >
         Skip to content
       </a>
-      <aside className="surface shell-border fixed inset-y-0 left-0 hidden w-64 overflow-y-auto border-r lg:block">
-        <Sidebar />
+      <aside
+        className={`surface shell-border fixed inset-y-0 left-0 hidden overflow-y-auto border-r transition-[width] duration-200 lg:block ${collapsed ? "w-[58px]" : "w-[244px]"}`}
+      >
+        <Sidebar
+          collapsed={collapsed}
+          onToggle={() => setCollapsed((value) => !value)}
+        />
       </aside>
       <dialog
         ref={dialog}
         id="mobile-navigation"
         aria-label="Navigation menu"
         onCancel={() => setOpen(false)}
-        onClick={(event) => {
-          if (event.target === event.currentTarget) setOpen(false);
-        }}
-        className="surface fixed inset-y-0 left-0 m-0 h-dvh max-h-none w-80 max-w-[90vw] border-0 p-0"
+        {...backdrop}
+        className="surface fixed inset-y-0 left-0 m-0 h-dvh max-h-none w-72 max-w-[90vw] border-0 p-0 text-[var(--foreground)]"
       >
         <div className="relative h-full overflow-y-auto">
           <button
@@ -70,7 +98,9 @@ export function AppShell({
           <Sidebar onNavigate={() => setOpen(false)} />
         </div>
       </dialog>
-      <div className="min-w-0 lg:pl-64">
+      <div
+        className={`flex min-h-dvh min-w-0 flex-col transition-[padding] duration-200 ${collapsed ? "lg:pl-[58px]" : "lg:pl-[244px]"}`}
+      >
         <Header
           open={open}
           onOpen={() => setOpen(true)}
@@ -79,10 +109,11 @@ export function AppShell({
         <main
           id="main-content"
           tabIndex={-1}
-          className="mx-auto max-w-6xl p-6 focus-visible:outline-offset-[-4px] sm:p-10"
+          className="mx-auto w-full max-w-6xl flex-1 p-4 focus-visible:outline-offset-[-4px] sm:p-6"
         >
           {children}
         </main>
+        <Footer />
       </div>
     </div>
   );
