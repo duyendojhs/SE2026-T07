@@ -226,7 +226,7 @@ test("rate limit errors in Q&A show a friendly alert", async ({ page }) => {
 
   await page.goto("/weekly-summary");
   await page.getByRole("button", { name: "Stale PRs" }).click();
-  const alert = page.getByRole("alert");
+  const alert = page.getByRole("main").getByRole("alert");
   await expect(alert).toContainText(
     "Too many questions right now. Please wait a moment and try again.",
   );
@@ -275,6 +275,8 @@ test("no horizontal overflow across widths and no serious or critical axe violat
 
   for (const width of OVERFLOW_WIDTHS) {
     await page.setViewportSize({ width, height: 900 });
+    // Wait for the shell sidebar padding transition to settle after resize.
+    await page.waitForTimeout(260);
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth,
     );
@@ -288,6 +290,7 @@ test("no horizontal overflow across widths and no serious or critical axe violat
     { width: 390, height: 844 },
   ]) {
     await page.setViewportSize(viewport);
+    await page.waitForTimeout(260);
     const results = await new AxeBuilder({ page }).analyze();
     const blocking = results.violations.filter(
       (v) => v.impact === "serious" || v.impact === "critical",
