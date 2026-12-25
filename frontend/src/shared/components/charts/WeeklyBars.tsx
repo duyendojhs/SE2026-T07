@@ -39,27 +39,8 @@ export function WeeklyBars({
         items={series.map((s, i) => ({ kind: KINDS[i], label: s.name }))}
       />
       <WeekPlot labels={weeks} max={max}>
-        {weeks.map((week, i) => (
-          <div
-            key={week}
-            aria-hidden="true"
-            className="absolute inset-y-0 flex items-end justify-center gap-0.5"
-            style={{ left: `${i * slot}%`, width: `${slot}%` }}
-          >
-            {series.map((s, index) => (
-              <span
-                key={s.name}
-                data-testid="bar"
-                className="w-[35%] max-w-6 rounded-t"
-                style={{
-                  ...FILLS[KINDS[index]],
-                  height: `${percent(s.values[i], max)}%`,
-                }}
-              />
-            ))}
-          </div>
-        ))}
         <Marks
+          band
           name={`${name}, by week`}
           marks={weeks.map((week, i) => ({
             key: week,
@@ -68,6 +49,28 @@ export function WeeklyBars({
             lines: [week, ...series.map((s) => `${s.name}: ${s.values[i]}`)],
           }))}
         />
+        <div className="pointer-events-none absolute inset-0">
+          {weeks.map((week, i) => (
+            <div
+              key={week}
+              aria-hidden="true"
+              className="absolute inset-y-0 flex items-end justify-center gap-0.5"
+              style={{ left: `${i * slot}%`, width: `${slot}%` }}
+            >
+              {series.map((s, index) => (
+                <span
+                  key={s.name}
+                  data-testid="bar"
+                  className="w-[35%] max-w-6 rounded-t"
+                  style={{
+                    ...FILLS[KINDS[index]],
+                    height: `${percent(s.values[i], max)}%`,
+                  }}
+                />
+              ))}
+            </div>
+          ))}
+        </div>
       </WeekPlot>
     </Figure>
   );

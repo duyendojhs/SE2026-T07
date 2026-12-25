@@ -69,54 +69,8 @@ export function TrendLine({
         />
       ) : null}
       <WeekPlot labels={points.map((p) => p.label)} max={max} unit={unit}>
-        <svg
-          aria-hidden="true"
-          className="absolute inset-0 h-full w-full overflow-visible"
-          viewBox="0 0 100 100"
-          preserveAspectRatio="none"
-        >
-          {areaPaths(plotted).map((d) => (
-            <path key={d} d={d} fill="var(--chart-1)" fillOpacity="0.1" />
-          ))}
-          {target ? (
-            <line
-              data-testid="target-line"
-              x1="0"
-              x2="100"
-              y1={100 - percent(target.value, max)}
-              y2={100 - percent(target.value, max)}
-              stroke="var(--muted)"
-              strokeWidth="1.5"
-              strokeDasharray="6 4"
-              vectorEffect="non-scaling-stroke"
-            />
-          ) : null}
-          {linePaths(plotted).map((d) => (
-            <path
-              key={d}
-              data-testid="trend-line"
-              d={d}
-              fill="none"
-              stroke="var(--chart-1)"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              vectorEffect="non-scaling-stroke"
-            />
-          ))}
-        </svg>
-        {plotted.map((point, i) =>
-          point ? (
-            <span
-              key={i}
-              aria-hidden="true"
-              data-testid="trend-dot"
-              className="absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[var(--chart-1)] bg-[var(--surface)]"
-              style={{ left: `${point.x}%`, top: `${point.y}%` }}
-            />
-          ) : null,
-        )}
         <Marks
+          band
           name={`${name}, by week`}
           marks={points.map((p, i) => ({
             key: p.label,
@@ -134,6 +88,55 @@ export function TrendLine({
             ],
           }))}
         />
+        <div className="pointer-events-none absolute inset-0">
+          <svg
+            aria-hidden="true"
+            className="absolute inset-0 h-full w-full overflow-visible"
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+          >
+            {areaPaths(plotted).map((d) => (
+              <path key={d} d={d} fill="var(--chart-1)" fillOpacity="0.1" />
+            ))}
+            {target ? (
+              <line
+                data-testid="target-line"
+                x1="0"
+                x2="100"
+                y1={100 - percent(target.value, max)}
+                y2={100 - percent(target.value, max)}
+                stroke="var(--muted)"
+                strokeWidth="1.5"
+                strokeDasharray="6 4"
+                vectorEffect="non-scaling-stroke"
+              />
+            ) : null}
+            {linePaths(plotted).map((d) => (
+              <path
+                key={d}
+                data-testid="trend-line"
+                d={d}
+                fill="none"
+                stroke="var(--chart-1)"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            ))}
+          </svg>
+          {plotted.map((point, i) =>
+            point ? (
+              <span
+                key={i}
+                aria-hidden="true"
+                data-testid="trend-dot"
+                className="absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[var(--chart-1)] bg-[var(--surface)]"
+                style={{ left: `${point.x}%`, top: `${point.y}%` }}
+              />
+            ) : null,
+          )}
+        </div>
       </WeekPlot>
     </Figure>
   );

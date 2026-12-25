@@ -26,9 +26,15 @@ const NEXT: Record<string, number> = {
 export function Marks({
   name,
   marks,
+  band = false,
 }: {
   name: string;
   marks: Mark[];
+  /**
+   * Shades the slot being read. The drawing must then come after this layer
+   * and let the pointer through, so that the shade lies behind it.
+   */
+  band?: boolean;
 }): React.JSX.Element {
   const [open, setOpen] = useState<number | null>(null);
   const [current, setCurrent] = useState(0);
@@ -72,7 +78,7 @@ export function Marks({
           type="button"
           tabIndex={index === stop ? 0 : -1}
           aria-label={mark.lines.join(", ")}
-          className="absolute rounded-sm hover:bg-[var(--chart-grid)]/30 focus-visible:outline-offset-0"
+          className={`absolute rounded-sm focus-visible:outline-offset-0 ${band && open === index ? "bg-[var(--surface-subtle)]" : ""}`}
           style={mark.box}
           onFocus={() => {
             setCurrent(index);
