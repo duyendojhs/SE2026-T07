@@ -1,6 +1,12 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import { AgeBars } from "@/shared/components/charts/AgeBars";
+import { BurnUp } from "@/shared/components/charts/BurnUp";
+import { PhaseBar } from "@/shared/components/charts/PhaseBar";
+import { ProgressBar } from "@/shared/components/charts/ProgressBar";
+import { RankedBars } from "@/shared/components/charts/RankedBars";
+import { SizeHistogram } from "@/shared/components/charts/SizeHistogram";
 import { TrendLine } from "@/shared/components/charts/TrendLine";
 import { WeeklyBars } from "@/shared/components/charts/WeeklyBars";
 
@@ -132,5 +138,212 @@ describe("trend line", () => {
   it("has its own empty state when no week has a value", () => {
     render(trend([null, null]));
     expect(screen.getByText("No median wait to show yet")).toBeInTheDocument();
+  });
+});
+
+const phases = (sample: number, p50: number | null) => (
+  <PhaseBar
+    name="Cycle time"
+    sample={sample}
+    phases={[
+      { name: "Wait for first review", hours: 10 },
+      { name: "Review to merge", hours: 5 },
+    ]}
+    percentiles={{ p50, p75: 30, p90: 38 }}
+  />
+);
+
+describe("phase bar", () => {
+  it("puts both phases and the percentiles on one scale", () => {
+    render(phases(20, 16));
+    // The axis ends at 40 h.
+    const widths = screen.getAllByTestId("phase").map((p) => p.style.width);
+    expect(widths).toEqual(["25%", "12.5%"]);
+    expect(screen.getByTestId("mark-P50").style.left).toBe("40%");
+    expect(screen.getByTestId("mark-P90").style.left).toBe("95%");
+    expect(screen.getByText(/do not add up/)).toBeInTheDocument();
+    expect(cells("Cycle time")[3]).toEqual(["P50 of the whole", "16 h"]);
+  });
+
+  it("says so when nothing was merged, and marks a small sample", () => {
+    const { unmount } = render(phases(0, null));
+    expect(
+      screen.getByText("No merged pull requests to measure yet"),
+    ).toBeInTheDocument();
+    unmount();
+    render(phases(3, 16));
+    expect(screen.getByText("Small sample")).toBeInTheDocument();
+  });
+});
+
+describe("ranked bars", () => {
+  const item = (key: string, count: number) => ({
+    key,
+    label: `Kind ${key}`,
+    count,
+    href: `/findings?rule_id=${key}`,
+    level: { name: "Warning", tone: "warning" as const },
+  });
+
+  it("orders the rows by count, links each one and draws to scale", () => {
+    render(
+      <RankedBars
+        name="Findings by kind"
+        countName="findings"
+        items={[item("a", 1), item("b", 4)]}
+      />,
+    );
+    const links = screen.getAllByRole("link");
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "/findings?rule_id=b",
+      "/findings?rule_id=a",
+    ]);
+    expect(links[0]).toHaveTextContent("Kind bWarning4");
+    expect(
+      screen.getAllByTestId("rank-bar").map((bar) => bar.style.width),
+    ).toEqual(["100%", "25%"]);
+  });
+
+  it("has its own empty state", () => {
+    render(
+      <RankedBars name="Findings by kind" countName="findings" items={[]} />,
+    );
+    expect(screen.getByText("No findings now")).toBeInTheDocument();
+  });
+});
+
+describe("size histogram", () => {
+  it("draws the columns to scale and words the warning", () => {
+    render(
+      <SizeHistogram
+        name="Sizes"
+        countName="Pull requests"
+        buckets={[
+          { label: "Under 100", count: 38 },
+          { label: "100 to 399", count: 19 },
+          { label: "400 or more", count: 0, warning: "Rule limit" },
+        ]}
+        unknown={2}
+      />,
+    );
+    expect(screen.getAllByTestId("column").map((c) => c.style.height)).toEqual([
+      "100%",
+      "50%",
+      "0%",
+    ]);
+    expect(cells("Sizes")[3]).toEqual(["400 or more", "0", "Rule limit"]);
+    expect(screen.getByText("Size not recorded: 2")).toBeInTheDocument();
+  });
+
+  it("has its own empty state", () => {
+    render(
+      <SizeHistogram
+        name="Sizes"
+        countName="pull requests"
+        buckets={[{ label: "Under 100", count: 0 }]}
+      />,
+    );
+    expect(
+      screen.getByText("No pull requests with a recorded size yet"),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("age bars", () => {
+  const ages = (counts: [number, number, number]) => (
+    <AgeBars
+      name="Open work by age"
+      groups={["Under 7 days", "7 to 14 days", "Over 14 days"]}
+      rows={[{ label: "Pull requests", counts }]}
+    />
+  );
+
+  it("splits each row to scale and leaves out an empty part", () => {
+    render(ages([3, 0, 1]));
+    expect(
+      screen.getAllByTestId("age-part").map((part) => part.style.width),
+    ).toEqual(["75%", "25%"]);
+    expect(cells("Open work by age")[1]).toEqual([
+      "Pull requests",
+      "3",
+      "0",
+      "1",
+    ]);
+  });
+
+  it("has its own empty state", () => {
+    render(ages([0, 0, 0]));
+    expect(screen.getByText("Nothing is open")).toBeInTheDocument();
+  });
+});
+
+describe("burn-up", () => {
+  const weeks = [
+    { label: "Dec 11", scope: 8, completed: 2 },
+    { label: "Dec 18", scope: 10, completed: 4 },
+  ];
+
+  it("starts the forecast today and ends it on the scope line", () => {
+    render(
+      <BurnUp
+        name="Burn-up"
+        weeks={weeks}
+        forecast={{ p50Weeks: 2, p80Weeks: 3 }}
+      />,
+    );
+    // 2 past weeks and 3 ahead: today is the middle of the second of 5 slots.
+    expect(screen.getByTestId("forecast-p50")).toHaveAttribute(
+      "d",
+      "M30 60 L70 0",
+    );
+    expect(screen.getByTestId("forecast-p80")).toHaveAttribute(
+      "d",
+      "M30 60 L90 0",
+    );
+    expect(cells("Burn-up")[3]).toEqual([
+      "Forecast",
+      "P50 in 2 weeks, P80 in 3 weeks",
+      "",
+    ]);
+  });
+
+  it("gives the reason when there is no forecast", () => {
+    render(
+      <BurnUp
+        name="Burn-up"
+        weeks={weeks}
+        forecast={null}
+        noForecast="Fewer than 6 weeks of history."
+      />,
+    );
+    expect(screen.queryByTestId("forecast-range")).toBeNull();
+    expect(
+      screen.getAllByText("Fewer than 6 weeks of history.").length,
+    ).toBeGreaterThan(0);
+  });
+});
+
+describe("progress bar", () => {
+  it("states the share and the marker in words", () => {
+    render(
+      <ProgressBar
+        name="Milestone v1"
+        done={14}
+        total={20}
+        marker={{ percent: 50, label: "Time gone" }}
+      />,
+    );
+    expect(
+      screen.getByRole("progressbar", { name: "Milestone v1" }),
+    ).toHaveAttribute("aria-valuetext", "14 of 20 done (70%), Time gone: 50%");
+    expect(screen.getByTestId("progress-fill").style.width).toBe("70%");
+    expect(screen.getByTestId("progress-marker").style.left).toBe("50%");
+  });
+
+  it("has its own empty state", () => {
+    render(<ProgressBar name="Milestone v1" done={0} total={0} />);
+    expect(
+      screen.getByText("No issues in this milestone yet"),
+    ).toBeInTheDocument();
   });
 });
