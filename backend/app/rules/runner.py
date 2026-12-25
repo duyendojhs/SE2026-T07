@@ -38,7 +38,6 @@ from app.readiness.service import (
     PrReviewFact,
     build_readiness_matrix,
     evaluate_coverage_risks,
-    files_from_rows,
 )
 from app.rules.agreement_catalog import ENFORCED_BY
 from app.rules.engine import build_facts, evaluate_rules
@@ -214,25 +213,50 @@ def _coverage_payloads(
     facts: Any,
     *,
     ai_flag: bool,
+    repos_by_id: Mapping[str, str],
 ) -> list[dict[str, Any]]:
     try:
         rule = registry.get(TEAM_RULES_MODULE)
     except KeyError:
         return []
     pr_by_id = {pr.id: pr for pr in facts.prs}
-    file_rows: list[tuple[int, str, str | None, str | None]] = []
-    ai_reason_by_module: dict[str, str] = {}
+    files: list[PrFileFact] = []
+    ai_reason_by_key: dict[tuple[str, str], str] = {}
+    repos_by_module: dict[str, set[str]] = {}
     pr_files = session.exec(select(PrFile).where(PrFile.tenant_id == tenant_id)).all()
     from app.graph.service import module_of_path  # local import avoids cycle risk
+    from app.metrics.service import is_bot
 
     for row in pr_files:
         pr = pr_by_id.get(row.pr_id)
-        if pr is None:
+        if pr is None or pr.author_login is None:
             continue
-        file_rows.append((pr.number, row.path, pr.author_login, str(pr.repo_id)))
+        repo_id_str = str(pr.repo_id)
+        repo_full_name = repos_by_id.get(repo_id_str)
+        files.append(
+            PrFileFact(
+                pr_number=pr.number,
+                path=row.path,
+                author_login=pr.author_login,
+                repo_id=repo_id_str,
+                repo_full_name=repo_full_name,
+            )
+        )
+        raw_module = module_of_path(row.path)
+        if not is_bot(pr.author_login):
+            repos_by_module.setdefault(raw_module, set()).add(repo_id_str)
         if ai_flag and pr.ai_signal and pr.ai_signal_reason:
-            ai_reason_by_module.setdefault(module_of_path(row.path), pr.ai_signal_reason)
-    files: list[PrFileFact] = files_from_rows(file_rows)
+            ai_reason_by_key.setdefault((repo_id_str, raw_module), pr.ai_signal_reason)
+
+    colliding_modules = {mod for mod, rids in repos_by_module.items() if len(rids) > 1}
+    ai_reason_by_module: dict[str, str] = {}
+    for (repo_id_str, raw_module), reason in ai_reason_by_key.items():
+        if raw_module in colliding_modules:
+            label = f"{repos_by_id.get(repo_id_str, repo_id_str)}/{raw_module}"
+        else:
+            label = raw_module
+        ai_reason_by_module.setdefault(label, reason)
+
     review_facts = [
         PrReviewFact(
             pr_number=review.pr_number,
@@ -432,8 +456,15 @@ def run_rules_for_tenant(
     for payload in _review_depth_payloads(registry, facts, ai_flag=ai_flag):
         review_repo_id = uuid.UUID(str(payload["repo_id"]))
         payloads.append((payload, review_repo_id, None))
-    for payload in _coverage_payloads(session, tenant_id, registry, facts, ai_flag=ai_flag):
-        payloads.append((payload, None, single_repo_name))
+    for payload in _coverage_payloads(
+        session, tenant_id, registry, facts, ai_flag=ai_flag, repos_by_id=repos_by_id
+    ):
+        cov_repo_id_str = payload.get("repo_id")
+        cov_repo_id = uuid.UUID(str(cov_repo_id_str)) if cov_repo_id_str else None
+        cov_repo_name = (
+            repos_by_id.get(str(cov_repo_id_str)) if cov_repo_id_str else single_repo_name
+        )
+        payloads.append((payload, cov_repo_id, cov_repo_name))
 
     existing_rows = session.exec(select(Finding).where(Finding.tenant_id == tenant_id)).all()
     by_key = {row.dedupe_key: row for row in existing_rows}
