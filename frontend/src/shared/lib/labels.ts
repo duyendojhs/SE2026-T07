@@ -250,12 +250,14 @@ export function auditResourceName(action: string, resource: string): string {
   }
   if (action === "github.backfill") {
     const cut = resource.lastIndexOf("/");
+    if (cut < 0) return "Repository data";
     const what = named(IMPORTED, resource.slice(cut + 1), "repository data");
     return `${resource.slice(0, cut)}: ${what}`;
   }
   if (resource === "retention") return "Data retention";
   if (/^repos\/.+\/title$/.test(resource)) return "Issue title";
   const colon = resource.indexOf(":");
+  if (colon < 0) return "Other resource";
   const kind = resource.slice(0, colon);
   const value = resource.slice(colon + 1);
   switch (kind) {

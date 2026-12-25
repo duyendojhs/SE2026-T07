@@ -23,6 +23,20 @@ describe("plain names", () => {
     expect(ruleClearsWhen("brand_new_rule", {})).toBe("Not available.");
   });
 
+  it.each(["acme", ""])(
+    "does not cut a resource without its delimiter (%j)",
+    (resource) => {
+      expect(auditResourceName("github.backfill", resource)).toBe(
+        "Repository data",
+      );
+      expect(auditResourceName("brand.new", resource)).toBe("Other resource");
+    },
+  );
+
+  it("does not take a longer word for a kind it knows", () => {
+    expect(auditResourceName("brand.new", "members")).toBe("Other resource");
+  });
+
   it("keeps a metric the team named itself readable", () => {
     expect(customMetricName("docs_age_days")).toBe(
       "Custom metric “docs age days”",
