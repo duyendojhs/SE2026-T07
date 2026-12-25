@@ -10,13 +10,17 @@ function FindingRow({ finding }: { finding: Finding }): React.JSX.Element {
     <li className="shell-border flex flex-wrap items-start justify-between gap-3 border-t py-3 first:border-t-0">
       <div className="min-w-0 flex-1 basis-60">
         <Link
-          className="block w-fit max-w-full break-words text-[var(--primary)] underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)]"
+          className="group block w-fit max-w-full break-words focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)]"
           href={`/findings/${finding.id}`}
         >
           {action ? (
-            <span className="block font-semibold">{action}</span>
+            <span className="block font-semibold text-[var(--primary)] group-hover:underline">
+              {action}
+            </span>
           ) : null}
-          <span className={`block ${action ? "text-sm" : "font-semibold"}`}>
+          <span
+            className={`block ${action ? "text-sm" : "font-semibold text-[var(--primary)] group-hover:underline"}`}
+          >
             {finding.title}
           </span>
           {subject ? (

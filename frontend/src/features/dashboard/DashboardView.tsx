@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { apiUrl } from "@/shared/api/http";
@@ -370,6 +371,11 @@ function RepositorySyncStatus({
                 void handleSync(only.id);
               }}
             >
+              <RefreshCw
+                aria-hidden="true"
+                size={16}
+                className={onlySyncing ? "motion-safe:animate-spin" : ""}
+              />
               {onlySyncing ? "Syncing…" : "Sync now"}
             </Button>,
             header.sync,
