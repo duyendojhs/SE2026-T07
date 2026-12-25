@@ -7,6 +7,7 @@ import {
   useState,
   type FormEvent,
   type RefObject,
+  useId,
 } from "react";
 import { apiGet, apiPost, ApiError } from "@/shared/api/http";
 import { useApi, type ApiState } from "@/shared/api/useApi";
@@ -100,6 +101,7 @@ function errorMessage(reason: unknown): string {
 }
 
 function localTimestamp(value: string): string {
+  if (Number.isNaN(Date.parse(value))) return value;
   return new Intl.DateTimeFormat("en-US", {
     year: "numeric",
     month: "short",
@@ -237,7 +239,7 @@ function EffectSummary({
     : null;
   return (
     <div
-      className="mt-2 rounded bg-[var(--surface-subtle)] px-3 py-2 text-sm"
+      className="mt-2 rounded border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm"
       data-testid="effect-result"
     >
       <p className="font-medium">
@@ -684,6 +686,9 @@ function InterventionsSection({
   const findingRef = useRef<HTMLSelectElement>(null);
   const [expectedEffect, setExpectedEffect] = useState("");
   const [plannedAt, setPlannedAt] = useState("");
+  const [plannedError, setPlannedError] = useState("");
+  const plannedRef = useRef<HTMLInputElement>(null);
+  const plannedErrorId = useId();
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [saved, setSaved] = useState("");
@@ -725,6 +730,12 @@ function InterventionsSection({
     setSaved("");
     if (!action.trim()) {
       setSubmitError("Describe the team intervention action.");
+      return;
+    }
+    // The picker accepts years that no timestamp can hold.
+    if (plannedAt && Number.isNaN(Date.parse(plannedAt))) {
+      setPlannedError("Enter a date with a four-digit year.");
+      plannedRef.current?.focus();
       return;
     }
     inFlightRef.current = true;
@@ -885,12 +896,27 @@ function InterventionsSection({
           <label className="block text-sm">
             <span className="font-medium">Planned at (optional)</span>
             <input
+              ref={plannedRef}
               type="datetime-local"
               value={plannedAt}
-              onChange={(e) => setPlannedAt(e.target.value)}
+              onChange={(e) => {
+                setPlannedAt(e.target.value);
+                setPlannedError("");
+              }}
+              aria-invalid={plannedError ? true : undefined}
+              aria-describedby={plannedError ? plannedErrorId : undefined}
               className={FIELD}
             />
           </label>
+          {plannedError ? (
+            <p
+              id={plannedErrorId}
+              role="alert"
+              className="text-sm text-[var(--danger-text)]"
+            >
+              {plannedError}
+            </p>
+          ) : null}
           <label className="block text-sm">
             <span className="font-medium">Expected effect (optional)</span>
             <input

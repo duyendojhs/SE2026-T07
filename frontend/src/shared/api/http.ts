@@ -33,12 +33,36 @@ export function apiUrl(path: string): string {
   return `${apiOrigin()}${path.startsWith("/") ? path : `/${path}`}`;
 }
 
-function detailFrom(body: unknown, fallback: string): string {
+// Server text that is written for the person reading it. Everything else the
+// API says is for developers. Source: backend/app/api/findings.py.
+const USER_DETAILS = new Set(["This finding is already resolved."]);
+
+const UNREACHABLE =
+  "The server could not be reached. Check your connection and try again.";
+
+/** What happened and what to do, for an answer with this status. */
+export function failureSentence(status: number): string {
+  if (status === 0) return UNREACHABLE;
+  if (status === 401) return "Your session has ended. Sign in again.";
+  if (status === 403)
+    return "You do not have access to this. Ask a team owner for access.";
+  if (status === 404)
+    return "This could not be found. It may have been removed; reload the page.";
+  if (status === 409)
+    return "This was changed in the meantime. Reload the page and try again.";
+  if (status === 400 || status === 422)
+    return "The server did not accept these details. Check them and try again.";
+  if (status === 429) return "Too many requests. Wait a minute and try again.";
+  if (status >= 500) return "The server had a problem. Try again in a moment.";
+  return "That did not work. Try again.";
+}
+
+function messageFrom(body: unknown, status: number): string {
   if (typeof body === "object" && body !== null && "detail" in body) {
     const detail = (body as { detail?: unknown }).detail;
-    if (typeof detail === "string" && detail.length > 0) return detail;
+    if (typeof detail === "string" && USER_DETAILS.has(detail)) return detail;
   }
-  return fallback;
+  return failureSentence(status);
 }
 
 export async function apiFetch<T>(
@@ -58,7 +82,7 @@ export async function apiFetch<T>(
       credentials: "include",
     });
   } catch {
-    throw new ApiError(0, "Network error: the backend could not be reached.");
+    throw new ApiError(0, UNREACHABLE);
   }
   if (!response.ok) {
     let body: unknown = null;
@@ -67,10 +91,14 @@ export async function apiFetch<T>(
     } catch {
       body = null;
     }
-    throw new ApiError(
-      response.status,
-      detailFrom(body, `Request failed with status ${response.status}`),
-    );
+    throw new ApiError(response.status, messageFrom(body, response.status));
+  }
+  // An empty answer has nothing to read.
+  if (
+    response.status === 204 ||
+    response.headers?.get("content-length") === "0"
+  ) {
+    return undefined as T;
   }
   return (await response.json()) as T;
 }

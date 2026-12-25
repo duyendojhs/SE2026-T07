@@ -5,11 +5,12 @@ import { useKeptApi } from "@/shared/api/useKeptApi";
 import { RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { apiUrl } from "@/shared/api/http";
+import { apiUrl, failureSentence } from "@/shared/api/http";
 import type { DashboardPayload, SyncRepoResult } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Contents } from "@/shared/components/layout/Contents";
 import { Card } from "@/shared/components/ui/Card";
+import { Notice } from "@/shared/components/ui/Notice";
 import { Panel } from "@/shared/components/ui/Panel";
 import { formatTimestamp } from "@/shared/lib/format";
 import { Button } from "@/shared/components/ui/Button";
@@ -183,9 +184,11 @@ function LoadFailure({
         {retrying ? "Retrying…" : ""}
       </p>
       {retrying ? null : (
-        <p role="alert" className="break-words [overflow-wrap:anywhere]">
-          {message}
-        </p>
+        <Notice tone="danger">
+          <p role="alert" className="break-words [overflow-wrap:anywhere]">
+            {message}
+          </p>
+        </Notice>
       )}
       <Button
         ref={buttonRef}
@@ -299,7 +302,7 @@ function RepositorySyncStatus({
           ? `Sync cooldown active. Try again in ${retryAfter}s.`
           : "Sync cooldown active. Please try again later.";
       } else {
-        message = detail || `Sync failed with status ${response.status}.`;
+        message = `Sync did not start. ${failureSentence(response.status)}`;
       }
       onFeedback(repoId, { kind: "error", message });
     } catch {
