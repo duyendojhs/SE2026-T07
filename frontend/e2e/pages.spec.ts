@@ -31,7 +31,7 @@ const CONTENT: Record<
   ],
   "/findings": [
     "Findings",
-    (p) => p.getByRole("link", { name: new RegExp(FINDING.title) }),
+    (p) => p.getByRole("link", { name: new RegExp(`^${FINDING.title}`) }),
   ],
   "/findings/placeholder": [
     "Finding detail",

@@ -122,7 +122,7 @@ function FindingDetailContent({
   // Hand the list its filters back; the list drops values it does not know.
   const search = useSearchParams();
   const filters = new URLSearchParams();
-  for (const key of ["severity", "status"]) {
+  for (const key of ["rule", "severity", "status"]) {
     const value = search?.get(key);
     if (value) filters.set(key, value);
   }
