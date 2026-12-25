@@ -234,7 +234,7 @@ export function formatPulseMean(value: number): string {
 }
 
 export function formatHours(value: number): string {
-  return `${value.toFixed(1)}h`;
+  return `${value.toFixed(1)} h`;
 }
 
 export function formatWeekShortLabel(isoDate: string): string {

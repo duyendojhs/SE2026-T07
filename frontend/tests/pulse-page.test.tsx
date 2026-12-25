@@ -1195,8 +1195,8 @@ describe("pulse survey page", () => {
     expect(within(card).getByText("64/100")).toBeVisible();
     expect(within(card).getByText(/Gap \+17 pts/i)).toBeVisible();
     expect(card).toHaveTextContent("a rating of 1 counts as 0");
-    expect(within(card).getByText("14.2h")).toBeVisible();
-    expect(within(card).getByText("18.0h")).toBeVisible();
+    expect(within(card).getByText("14.2 h")).toBeVisible();
+    expect(within(card).getByText("18.0 h")).toBeVisible();
     expect(
       within(card).getByText("Compared with team agreement"),
     ).toBeVisible();
@@ -1423,6 +1423,18 @@ describe("pulse survey page", () => {
       name: "Weekly pulse trend, by week",
     });
     expect(marks.innerHTML).not.toMatch(/\b[12] respondents?\b/i);
+
+    // The axis is the survey's scale, and the legend draws what the chart draws.
+    expect(
+      [...within(trend).getByTestId("week-axis").children].map(
+        (tick) => tick.textContent,
+      ),
+    ).toEqual(["5", "3", "1"]);
+    const legend = within(trend).getByRole("list", { name: "Lines" });
+    expect(
+      legend.querySelector('line[stroke-dasharray="5 3"]'),
+    ).toBeInTheDocument();
+    expect(legend.querySelectorAll("line")).toHaveLength(3);
   });
 
   /** Serves the trend per week; a week without a payload answers 500. */

@@ -127,28 +127,30 @@ function SupportComparisonCard({
             className="relative h-4 w-full flex items-center"
           >
             <span className="h-1.5 w-full rounded-full bg-[var(--surface-subtle)]" />
-            {low !== null && high !== null ? (
-              <span
-                className={`absolute h-1.5 rounded-full ${
-                  gap !== null && Math.abs(gap) >= 15
-                    ? "bg-[var(--warning)]"
-                    : "bg-[var(--chart-1)]"
-                }`}
-                style={{ left: `${low}%`, width: `${high - low}%` }}
-              />
-            ) : null}
-            {supportPct !== null ? (
-              <span
-                className="absolute h-3 w-3 -translate-x-1/2 rounded-full bg-[var(--chart-1)] ring-2 ring-[var(--surface)]"
-                style={{ left: `${supportPct}%` }}
-              />
-            ) : null}
-            {spreadPct !== null ? (
-              <span
-                className="absolute h-3 w-3 -translate-x-1/2 rounded-full bg-[var(--chart-2-strong)] ring-2 ring-[var(--surface)]"
-                style={{ left: `${spreadPct}%` }}
-              />
-            ) : null}
+            <div className="absolute inset-x-2 inset-y-0 flex items-center">
+              {low !== null && high !== null ? (
+                <span
+                  className={`absolute h-1.5 rounded-full ${
+                    gap !== null && Math.abs(gap) >= 15
+                      ? "bg-[var(--warning)]"
+                      : "bg-[var(--chart-1)]"
+                  }`}
+                  style={{ left: `${low}%`, width: `${high - low}%` }}
+                />
+              ) : null}
+              {supportPct !== null ? (
+                <span
+                  className="absolute h-4 w-4 -translate-x-1/2 rounded-full bg-[var(--chart-1)] ring-2 ring-[var(--surface)]"
+                  style={{ left: `${supportPct}%` }}
+                />
+              ) : null}
+              {spreadPct !== null ? (
+                <span
+                  className="absolute h-2 w-2 -translate-x-1/2 rounded-full bg-[var(--chart-2-strong)] ring-2 ring-[var(--surface)]"
+                  style={{ left: `${spreadPct}%` }}
+                />
+              ) : null}
+            </div>
           </div>
           <div className="muted flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
             <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
