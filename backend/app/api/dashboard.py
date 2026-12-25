@@ -20,13 +20,13 @@ from datetime import UTC, datetime
 from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from sqlmodel import select
+from sqlmodel import func, select
 
 from app.api.deps import DbSession
 from app.api.findings import _finding_dict, _repo_full_name
 from app.api.pulse import team_today
 from app.auth.dependencies import require_role, require_session, require_tenant
-from app.metrics.analytics import weekly_analytics
+from app.metrics.analytics import flow_analytics, weekly_analytics
 from app.metrics.cache import (
     DashboardWindow,
     dashboard_key,
@@ -48,6 +48,7 @@ from app.metrics.service import (
 )
 from app.metrics.snapshot import build_tenant_facts
 from app.models import Agreement, Finding, Tenant
+from app.rules.models import SEVERITY_BASE_SCORE
 
 router = APIRouter(prefix="/api/v1/tenants/{slug}", tags=["dashboard"])
 
@@ -102,6 +103,26 @@ def _empty_milestone_kpi(as_of: datetime) -> dict[str, Any]:
     }
 
 
+def _findings_by_rule(session: DbSession, tenant_id: uuid.UUID) -> list[dict[str, Any]]:
+    """Open and acknowledged findings per rule, with the highest severity present."""
+    rows = session.exec(
+        select(Finding.rule_id, Finding.severity, func.count())
+        .where(
+            Finding.tenant_id == tenant_id,
+            Finding.deleted_at == None,
+            cast(Any, Finding.status).in_(("open", "acknowledged")),
+        )
+        .group_by(Finding.rule_id, Finding.severity)
+    ).all()
+    rules: dict[str, dict[str, Any]] = {}
+    for rule_id, severity, count in rows:
+        entry = rules.setdefault(rule_id, {"rule_id": rule_id, "severity": severity, "count": 0})
+        entry["count"] += count
+        if SEVERITY_BASE_SCORE.get(severity, 0) > SEVERITY_BASE_SCORE.get(entry["severity"], 0):
+            entry["severity"] = severity
+    return sorted(rules.values(), key=lambda entry: (-entry["count"], entry["rule_id"]))
+
+
 def _build_dashboard(
     session: DbSession, tenant: Tenant, as_of: datetime, weeks: int
 ) -> dict[str, Any]:
@@ -150,7 +171,9 @@ def _build_dashboard(
         "top_findings": top_findings,
         "analytics": {
             **weekly_analytics(facts.pr_facts, facts.issue_facts, facts.review_facts, as_of, weeks),
+            **flow_analytics(facts.pr_facts, facts.issue_facts, facts.review_facts, as_of, weeks),
             "first_review_target_hours": _first_review_target(session, tenant),
+            "findings_by_rule": _findings_by_rule(session, tenant.id),
         },
     }
 
