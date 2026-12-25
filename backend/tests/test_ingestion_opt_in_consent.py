@@ -626,7 +626,7 @@ def test_unattributed_reviews_omitted_from_hhi_and_perception_gap_but_count_for_
         number=1,
         title="PR 1",
         state="merged",
-        author_login="consented-user",
+        author_login="other-author",
         created_at=created,
         updated_at=reviewed_at,
         merged_at=reviewed_at,
