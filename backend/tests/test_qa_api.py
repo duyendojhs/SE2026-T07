@@ -140,7 +140,7 @@ def test_allowlisted_metric_answer_has_citation(
     assert body["citations"] == [
         {
             "fact_id": "F1",
-            "text": "throughput_per_week is 1 prs/week; sample size n=1, weak signal",
+            "text": "1 pull request was merged in the last week (a small sample)",
             "source": "metric:throughput_per_week",
         }
     ]
@@ -194,7 +194,7 @@ def test_unsupported_question_refuses_without_query_or_provider(
     body = response.json()
     assert body["status"] == "refusal"
     assert body["tool"] is None
-    assert "allowlisted" in body["text"]
+    assert "only answer questions about" in body["text"]
     assert body["citations"] == []
     assert provider.calls == 0
 
