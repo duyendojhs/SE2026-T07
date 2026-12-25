@@ -8,13 +8,16 @@ export interface Point {
   y: number;
 }
 
-const STEPS = [1, 2, 3, 4, 5, 6, 8, 10];
+const STEPS = [1, 1.5, 2, 3, 4, 5, 6, 8, 10];
 
 /** A round end for an axis from zero; half of it is a whole number. */
 export function axisMax(value: number): number {
   const half = Math.max(value / 2, 1);
   const unit = 10 ** Math.floor(Math.log10(half));
-  return 2 * unit * STEPS.find((step) => step * unit >= half)!;
+  const step = STEPS.map((s) => s * unit).find(
+    (s) => s >= half && Number.isInteger(s),
+  )!;
+  return 2 * step;
 }
 
 /** How far along the axis a value is, from 0 to 100. */
