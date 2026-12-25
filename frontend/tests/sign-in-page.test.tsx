@@ -78,13 +78,14 @@ describe("sign-in page", () => {
     expect(screen.getByText("Project Coach")).toBeVisible();
   });
 
-  it("says that the figures are an example", () => {
+  it("shows a drawing and nothing that looks like a figure", () => {
     renderPage();
 
-    const example = screen.getByRole("group", {
-      name: "Example figures, not real data",
-    });
-    expect(within(example).getByText("Example only")).toBeVisible();
+    const drawing = screen.getByTestId("branch-drawing");
+    expect(drawing).toHaveAttribute("aria-hidden", "true");
+    expect(drawing).toHaveTextContent("");
+    expect(screen.queryByText("Example only")).toBeNull();
+    expect(screen.getByRole("main")).not.toHaveTextContent(/\d|Median/);
   });
 
   it("opens the cookie dialog and leaves a collapsed sidebar collapsed", () => {
