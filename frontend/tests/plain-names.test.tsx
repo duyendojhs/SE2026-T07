@@ -227,6 +227,8 @@ describe("pages show plain names, not internal identifiers", () => {
     await screen.findByRole("table");
     await screen.findByTestId("audit-verdict");
 
+    // The one place that may quote the server: opened on request.
+    screen.getByText("Technical details").closest("details")!.remove();
     expect(internalNames()).toEqual([]);
   });
 
