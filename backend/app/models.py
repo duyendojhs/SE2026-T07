@@ -90,6 +90,10 @@ class Repository(SQLModel, table=True):
     sync_started_at: datetime | None = Field(
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
+    sync_heartbeat_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
+    sync_owner_token: uuid.UUID | None = Field(default=None)
     sync_status: str = Field(default="pending", max_length=20)
     sync_error: str | None = Field(default=None, sa_column=Column(String(1000), nullable=True))
 

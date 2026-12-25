@@ -34,6 +34,11 @@ from app.ingestion.privacy import (
     redact_pull_request_actors,
     redact_user_actor,
 )
+from app.ingestion.sync_lock import (
+    SyncOwnershipLostError,
+    complete_sync_ownership,
+    renew_sync_heartbeat,
+)
 from app.models import (
     Comment,
     Commit,
@@ -71,12 +76,14 @@ class BackfillService:
         tenant_id: uuid.UUID,
         repo: Repository,
         audit: AuditService | None = None,
+        owner_token: uuid.UUID | None = None,
     ) -> None:
         self.session = session
         self.client = client
         self.tenant_id = tenant_id
         self.repo = repo
         self.audit = audit or AuditService()
+        self.owner_token = owner_token
         self.counts: dict[str, int] = {
             "issues": 0,
             "pull_requests": 0,
@@ -101,28 +108,54 @@ class BackfillService:
             self._ai_flag = ai_flag_enabled(self.session, self.tenant_id)
         return self._ai_flag
 
+    def _assert_ownership(self, *, last_synced_at: datetime | None = None) -> None:
+        if self.owner_token is None:
+            return
+        renew_sync_heartbeat(
+            self.session,
+            tenant_id=self.tenant_id,
+            repo_id=self.repo.id,
+            owner_token=self.owner_token,
+            now=utcnow(),
+            last_synced_at=last_synced_at,
+        )
+
+    def _commit_owned(self, *, last_synced_at: datetime | None = None) -> None:
+        self._assert_ownership(last_synced_at=last_synced_at)
+        self.session.commit()
+
     def run(self, *, days: int | None = None) -> BackfillResult:
         self._handles.clear()
         since = utcnow() - timedelta(days=days or settings.backfill_days)
-        self.repo.sync_status = "syncing"
-        self.repo.sync_started_at = utcnow()
-        self.repo.sync_error = None
-        self.session.add(self.repo)
-        self.session.flush()
+        if self.owner_token is None:
+            self.owner_token = uuid.uuid4()
+            started_now = utcnow()
+            self.repo.sync_status = "syncing"
+            self.repo.sync_started_at = started_now
+            self.repo.sync_heartbeat_at = started_now
+            self.repo.sync_owner_token = self.owner_token
+            self.repo.sync_error = None
+            self.session.add(self.repo)
+            self.session.flush()
+            self.session.commit()
 
         issue_numbers: set[int] = set()
         pr_numbers: set[int] = set()
 
         try:
             issue_numbers = self._ingest_issues(since)
-            self.session.commit()
+            self._commit_owned()
+        except SyncOwnershipLostError:
+            raise
         except Exception as exc:  # noqa: BLE001 - isolate partial failures
             self.session.rollback()
             self.errors.append(f"issues: {type(exc).__name__}")
 
         try:
             pr_numbers = self._ingest_pull_requests(since)
-            self.session.commit()
+            self._commit_owned()
+        except SyncOwnershipLostError:
+            raise
         except Exception as exc:  # noqa: BLE001 - isolate partial failures
             self.session.rollback()
             self.errors.append(f"pull_requests: {type(exc).__name__}")
@@ -130,7 +163,9 @@ class BackfillService:
         for number in sorted(pr_numbers):
             try:
                 self._ingest_pr_files(number)
-                self.session.commit()
+                self._commit_owned()
+            except SyncOwnershipLostError:
+                raise
             except Exception as exc:  # noqa: BLE001 - isolate partial failures
                 self.session.rollback()
                 self.errors.append(f"pr_files {number}: {type(exc).__name__}")
@@ -139,14 +174,18 @@ class BackfillService:
             try:
                 self._ingest_reviews(number) if number in pr_numbers else None
                 self._ingest_comments(number)
-                self.session.commit()
+                self._commit_owned()
+            except SyncOwnershipLostError:
+                raise
             except Exception as exc:  # noqa: BLE001 - isolate partial failures
                 self.session.rollback()
                 self.errors.append(f"comments/reviews {number}: {type(exc).__name__}")
 
         try:
             self._ingest_commits(since)
-            self.session.commit()
+            self._commit_owned()
+        except SyncOwnershipLostError:
+            raise
         except Exception as exc:  # noqa: BLE001 - isolate partial failures
             self.session.rollback()
             self.errors.append(f"commits: {type(exc).__name__}")
@@ -154,33 +193,42 @@ class BackfillService:
         for number in sorted(pr_numbers):
             try:
                 self._ingest_pr_commits(number)
-                self.session.commit()
+                self._commit_owned()
+            except SyncOwnershipLostError:
+                raise
             except Exception as exc:  # noqa: BLE001 - isolate partial failures
                 self.session.rollback()
                 self.errors.append(f"pr_commits {number}: {type(exc).__name__}")
 
-        self.repo.last_synced_at = utcnow()
-        self.repo.sync_started_at = None
-        self.session.add(self.repo)
-        self.session.commit()
+        # Keep sync ownership (`sync_started_at`, `sync_heartbeat_at`, `sync_owner_token`)
+        # held throughout rule recomputation while recording `last_synced_at` (#347).
+        self._commit_owned(last_synced_at=utcnow())
         # Hook: recompute findings from the freshly synced facts. Rule
         # failures are isolated so a finished sync still reports its data.
         _result, rule_error = execute_rules(self.session, self.tenant_id)
         if rule_error is not None:
             self.errors.append(rule_error)
         if self.errors and any(self.counts.values()):
-            self.repo.sync_status = "partial"
-            self.repo.sync_error = "; ".join(self.errors)[:1000]
+            terminal_status = "partial"
+            terminal_error: str | None = "; ".join(self.errors)[:1000]
         elif self.errors:
-            self.repo.sync_status = "error"
-            self.repo.sync_error = "; ".join(self.errors)[:1000]
+            terminal_status = "error"
+            terminal_error = "; ".join(self.errors)[:1000]
         else:
-            self.repo.sync_status = "ready"
-            self.repo.sync_error = None
-        self.session.add(self.repo)
-        self.session.commit()
+            terminal_status = "ready"
+            terminal_error = None
+        complete_sync_ownership(
+            self.session,
+            tenant_id=self.tenant_id,
+            repo_id=self.repo.id,
+            owner_token=self.owner_token,
+            status=terminal_status,
+            sync_error=terminal_error,
+            last_synced_at=utcnow(),
+        )
+        self.session.refresh(self.repo)
         return BackfillResult(
-            status=self.repo.sync_status,
+            status=terminal_status,
             counts=self.counts,
             errors=self.errors,
             issue_title_undo_handles=list(self._handles.values()),
@@ -233,7 +281,7 @@ class BackfillService:
             self._audit("issues", len(page))
             # Commit per page to bound memory and release privacy locks before
             # the next network pagination fetch.
-            self.session.commit()
+            self._commit_owned()
             self._handles.update(pending)
             self.counts["issues"] += page_count
         self._touch_cursor("issues")
@@ -277,7 +325,7 @@ class BackfillService:
             self._audit("pull_requests", len(page))
             # Commit per page to bound memory and release privacy locks before
             # the next network pagination fetch.
-            self.session.commit()
+            self._commit_owned()
         self._touch_cursor("pull_requests")
         return numbers
 
@@ -350,7 +398,7 @@ class BackfillService:
                 self._store_raw_event("backfill.review", safe_item)
             # Commit per page to release privacy locks before the next
             # pagination fetch and before fetching comments for this PR.
-            self.session.commit()
+            self._commit_owned()
 
     def _ingest_comments(self, number: int) -> None:
         for page in self.client.paginate(
@@ -379,7 +427,7 @@ class BackfillService:
                 self._store_raw_event("backfill.comment", safe_item)
             # Commit per page to release privacy locks before the next
             # pagination fetch and before syncing the next issue/PR number.
-            self.session.commit()
+            self._commit_owned()
 
     def _apply_commit_redaction(
         self, item: dict[str, Any], actor_filter: WithdrawalActorFilter

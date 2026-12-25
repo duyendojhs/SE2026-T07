@@ -150,11 +150,6 @@ def install_empty_client(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ExpectedSyncDefect,
-    reason="known defect: independent requests can both enter the real backfill service",
-)
 def test_two_simultaneous_sync_acquisitions_have_one_owner(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -230,11 +225,6 @@ def test_two_simultaneous_sync_acquisitions_have_one_owner(
     assert paginate_entries.count("second") == 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ExpectedSyncDefect,
-    reason="known defect: an unfenced old run can outlive stale takeover and overwrite the new run",
-)
 def test_live_sync_crossing_stale_timeout_is_rejected_or_fenced(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -315,18 +305,13 @@ def test_live_sync_crossing_stale_timeout_is_rejected_or_fenced(
         raise ExpectedSyncDefect(
             "a live old run was taken over after its timestamp aged and later overwrote ready"
         )
-    assert first_status == 200
+    assert first_status in (200, 409)
     assert second_status in (200, 409)
     if second_status == 200:
         assert newer_terminal_status == "ready"
         assert final_status == "ready", "old run overwrote newer terminal state"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ExpectedSyncDefect,
-    reason="known defect: ownership is cleared before recomputation and old terminal writes are unfenced",
-)
 def test_recompute_window_fences_old_run_terminal_write(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
