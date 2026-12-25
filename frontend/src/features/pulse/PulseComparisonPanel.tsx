@@ -336,7 +336,7 @@ function LearningCard({
           learning directly.
         </p>
       </div>
-      <div className="text-right tabular-nums">
+      <div className="tabular-nums sm:text-right">
         {learningMean !== null && aggregate.status === "ready" ? (
           <>
             <p className="text-xl font-bold leading-tight">
@@ -413,7 +413,7 @@ export function PulseComparisonPanel({
           >
             Does how the team feels match what the data shows?
           </h2>
-          <p className="muted text-sm">
+          <p className="muted max-w-none text-sm">
             Each card answers one question for the team. Only directly
             comparable signals are subtracted.
           </p>
