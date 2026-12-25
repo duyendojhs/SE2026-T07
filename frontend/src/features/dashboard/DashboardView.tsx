@@ -21,6 +21,8 @@ import {
   metaNumber,
   metaString,
 } from "@/shared/lib/format";
+import { Button } from "@/shared/components/ui/Button";
+import { Badge } from "@/shared/components/ui/Badge";
 
 const KPI_ORDER: Array<{ key: keyof DashboardPayload["kpis"]; label: string }> =
   [
@@ -57,9 +59,7 @@ function kpiHelp(metric: MetricKpi): string | null {
 function WeakSignalBadge({ metric }: { metric: MetricKpi }): React.JSX.Element {
   return (
     <p className="mt-2 text-xs">
-      <span className="rounded bg-amber-100 px-2 py-1 font-semibold text-amber-900">
-        Weak signal
-      </span>{" "}
+      <Badge tone="warning">Weak signal</Badge>{" "}
       <span className="muted">n = {metric.n}</span>
     </p>
   );
@@ -150,9 +150,9 @@ interface RepoSyncFeedback {
 }
 
 const FEEDBACK_COLORS: Record<RepoSyncFeedback["kind"], string> = {
-  success: "text-emerald-700",
-  warning: "text-amber-800",
-  error: "text-red-700",
+  success: "text-[var(--success-text)]",
+  warning: "text-[var(--warning-text)]",
+  error: "text-[var(--danger-text)]",
 };
 
 const COUNT_NAMES: Record<string, string> = {
@@ -203,7 +203,7 @@ function CallbackNotice(): React.JSX.Element | null {
     window.history.replaceState(null, "", url);
   }, [notice]);
   return notice ? (
-    <p role="status" className="mb-4 text-sm text-emerald-700">
+    <p role="status" className="mb-4 text-sm text-[var(--success-text)]">
       {notice}
     </p>
   ) : null;
@@ -319,15 +319,15 @@ function LoadFailure({
           {message}
         </p>
       )}
-      <button
+      <Button
         ref={buttonRef}
         type="button"
         aria-disabled={retrying}
         onClick={retrying ? undefined : onRetry}
-        className="mt-3 rounded border border-[#7c8aa0] px-4 py-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+        className="mt-3"
       >
         {label}
-      </button>
+      </Button>
     </>
   );
 }
@@ -450,7 +450,7 @@ function RepositorySyncStatus({
 
   return (
     <Panel>
-      <h2 ref={headingRef} tabIndex={-1} className="text-xl font-semibold">
+      <h2 ref={headingRef} tabIndex={-1} className="text-base font-semibold">
         Repository sync status
       </h2>
       {loading ? (
@@ -505,15 +505,14 @@ function RepositorySyncStatus({
                       </p>
                     </div>
                     {canSync ? (
-                      <button
+                      <Button
                         type="button"
                         // Not `disabled`: that would drop keyboard focus.
                         aria-disabled={isSyncing}
                         onClick={() => void handleSync(repo.id)}
-                        className="rounded border border-[#7c8aa0] px-3 py-1.5 text-sm font-medium aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
                       >
                         {isSyncing ? "Syncing…" : "Sync now"}
-                      </button>
+                      </Button>
                     ) : null}
                   </div>
                   {feedback ? (
@@ -665,7 +664,7 @@ function DashboardContent({
       />
 
       <Panel>
-        <h2 className="text-xl font-semibold">Recommended actions</h2>
+        <h2 className="text-base font-semibold">Recommended actions</h2>
         {data.top_findings.length === 0 ? (
           <p className="muted mt-3">No open findings right now.</p>
         ) : (

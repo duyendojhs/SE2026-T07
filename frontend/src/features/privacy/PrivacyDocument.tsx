@@ -182,7 +182,7 @@ export function PrivacyDocument({
             key={`h-${blocks.length}`}
             id={id}
             tabIndex={-1}
-            className="mt-6 scroll-mt-4 text-xl font-semibold"
+            className="mt-6 scroll-mt-4 text-base font-semibold"
           >
             {renderInline(headingText)}
           </h2>,

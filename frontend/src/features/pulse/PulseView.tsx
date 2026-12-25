@@ -6,6 +6,7 @@ import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
 import { PulseAggregatePanel } from "./PulseAggregatePanel";
 import { PulseSurveyForm, type PulseConsentState } from "./PulseSurveyForm";
+import { Button } from "@/shared/components/ui/Button";
 
 function targetLabel(source: string): string {
   if (source === "agreement") return "Target: team agreement";
@@ -27,7 +28,7 @@ function PerceptionGapPanel({
 }): React.JSX.Element {
   return (
     <Panel>
-      <h2 className="text-xl font-semibold">Perception Gap</h2>
+      <h2 className="text-base font-semibold">Perception Gap</h2>
       <p className="muted mt-1 text-sm">
         Team-level signals from the last 21 days. Each score runs from 0 to 1;
         higher is better.
@@ -41,13 +42,9 @@ function PerceptionGapPanel({
           <p role="alert" className="break-words [overflow-wrap:anywhere]">
             {error}
           </p>
-          <button
-            type="button"
-            onClick={onRetry}
-            className="mt-3 rounded border border-[#7c8aa0] px-4 py-2 text-sm"
-          >
+          <Button type="button" onClick={onRetry} className="mt-3">
             Retry Perception Gap
-          </button>
+          </Button>
         </div>
       ) : !data ? (
         <p className="muted mt-3">Perception Gap data unavailable.</p>

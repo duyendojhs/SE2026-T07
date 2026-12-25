@@ -19,6 +19,8 @@ import {
   summarizeCollaborationGraph,
   type CollaborationSummary,
 } from "./model";
+import { Button } from "@/shared/components/ui/Button";
+import { Badge } from "@/shared/components/ui/Badge";
 
 function resolveNodeLabel(
   nodesById: ReadonlyMap<string, CollaborationNode>,
@@ -40,7 +42,7 @@ function GuardrailBanner({
           aria-label="No visible consented members notice"
           className="space-y-1 text-sm"
         >
-          <p className="inline-block rounded bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-900">
+          <p className="inline-block rounded bg-[var(--warning-soft)] px-2 py-1 text-xs font-semibold text-[var(--warning-text)]">
             No visible consented members
           </p>
           <p className="muted leading-relaxed">
@@ -62,7 +64,7 @@ function GuardrailBanner({
           aria-label="Small-team illustrative notice"
           className="space-y-1 text-sm"
         >
-          <p className="inline-block rounded bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-900">
+          <p className="inline-block rounded bg-[var(--warning-soft)] px-2 py-1 text-xs font-semibold text-[var(--warning-text)]">
             Illustrative only (3–5 visible consented members)
           </p>
           <p className="muted leading-relaxed">
@@ -84,7 +86,7 @@ function GuardrailBanner({
           aria-label="Limited sample notice"
           className="space-y-1 text-sm"
         >
-          <p className="inline-block rounded bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-900">
+          <p className="inline-block rounded bg-[var(--warning-soft)] px-2 py-1 text-xs font-semibold text-[var(--warning-text)]">
             Limited sample ({summary.visibleMemberCount} visible consented{" "}
             {summary.visibleMemberCount === 1 ? "member" : "members"})
           </p>
@@ -189,7 +191,7 @@ function CollaborationGraphContent({
     return (
       <Panel>
         <p role="alert">{graphApi.error}</p>
-        <button
+        <Button
           ref={graphRetryRef}
           type="button"
           onClick={() => {
@@ -197,10 +199,10 @@ function CollaborationGraphContent({
             graphApi.reload();
             readinessApi.reload();
           }}
-          className="mt-4 rounded border border-[var(--border)] px-4 py-2 text-sm"
+          className="mt-4"
         >
           Retry
-        </button>
+        </Button>
       </Panel>
     );
   }
@@ -252,14 +254,14 @@ function CollaborationGraphContent({
             <p role="alert" className="text-sm">
               Module readiness unavailable: {readinessApi.error}
             </p>
-            <button
+            <Button
               ref={readinessRetryRef}
               type="button"
               onClick={retryReadiness}
-              className="mt-3 rounded border border-[var(--border)] px-3 py-1.5 text-sm"
+              className="mt-3"
             >
               Retry readiness
-            </button>
+            </Button>
           </Panel>
         )}
       </div>
@@ -284,14 +286,13 @@ function CollaborationGraphContent({
               Module readiness could not be loaded ({readinessApi.error}).
               Single-touch highlighting is unavailable until readiness loads.
             </p>
-            <button
+            <Button
               ref={readinessRetryRef}
               type="button"
               onClick={retryReadiness}
-              className="rounded border border-[var(--border)] px-3 py-1.5 text-sm"
             >
               Retry readiness
-            </button>
+            </Button>
           </div>
         </Panel>
       )}
@@ -374,8 +375,8 @@ function CollaborationGraphContent({
                       isSelected
                         ? "border-[var(--primary)] bg-[var(--primary)] text-white"
                         : isRisk
-                          ? "border-amber-600 bg-amber-100 text-amber-900"
-                          : "border-[var(--border)] bg-white text-[var(--foreground)]"
+                          ? "border-[var(--warning)] bg-[var(--warning-soft)] text-[var(--warning-text)]"
+                          : "border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)]"
                     }`}
                   >
                     {node.kind === "module"
@@ -386,7 +387,7 @@ function CollaborationGraphContent({
                 );
               })}
               {activeSelectedId && (
-                <button
+                <Button
                   type="button"
                   onClick={(event) => {
                     // This button unmounts, so hand focus to the node's button.
@@ -397,10 +398,9 @@ function CollaborationGraphContent({
                       ?.focus();
                     setSelectedNodeId(null);
                   }}
-                  className="rounded border border-[var(--border)] px-3 py-1.5 text-xs"
                 >
                   Clear selection
-                </button>
+                </Button>
               )}
             </div>
           </div>
@@ -425,9 +425,7 @@ function CollaborationGraphContent({
                   </span>
                   {selectedNode.kind === "module" &&
                     summary.singleTouchModules.has(selectedNode.label) && (
-                      <span className="inline-block rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">
-                        Single-touch risk
-                      </span>
+                      <Badge tone="warning">Single-touch risk</Badge>
                     )}
                 </p>
                 {selectedEdges.length === 0 ? (
@@ -579,9 +577,7 @@ function CollaborationGraphContent({
                         {row.module}
                       </span>
                       {singleTouch ? (
-                        <span className="inline-block rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">
-                          Single-touch risk
-                        </span>
+                        <Badge tone="warning">Single-touch risk</Badge>
                       ) : (
                         <span className="muted text-xs">Shared / reviewed</span>
                       )}
@@ -624,9 +620,7 @@ function CollaborationGraphContent({
                         <td className="py-2 pr-4">{row.pr_count}</td>
                         <td className="whitespace-nowrap py-2">
                           {singleTouch ? (
-                            <span className="inline-block rounded bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-900">
-                              Single-touch risk
-                            </span>
+                            <Badge tone="warning">Single-touch risk</Badge>
                           ) : (
                             <span className="muted text-xs">
                               Shared / reviewed

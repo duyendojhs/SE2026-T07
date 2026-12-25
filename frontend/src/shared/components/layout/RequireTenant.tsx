@@ -6,6 +6,8 @@ import { useMe } from "@/shared/api/session";
 import type { MePayload } from "@/shared/api/types";
 import { DemoLoginButton } from "@/shared/components/layout/DemoLoginButton";
 import { Panel } from "@/shared/components/ui/Panel";
+import { Button } from "@/shared/components/ui/Button";
+import { ButtonLink } from "@/shared/components/ui/Button";
 
 export interface TenantContext {
   slug: string;
@@ -42,18 +44,18 @@ export function RequireTenant({
   if (state.status === "unauthorized") {
     return (
       <Panel>
-        <h2 ref={headingRef} tabIndex={-1} className="text-xl font-semibold">
+        <h2 ref={headingRef} tabIndex={-1} className="text-base font-semibold">
           Sign in required
         </h2>
         <p className="muted mt-3">
           Sign in with GitHub to open your team workspace.
         </p>
-        <a
-          className="mt-5 inline-block rounded bg-[var(--primary)] px-4 py-2 font-semibold text-white"
+        <ButtonLink
+          className="mt-5"
           href={`${apiOrigin()}/api/v1/auth/github/login`}
         >
           Sign in with GitHub
-        </a>
+        </ButtonLink>
         <DemoLoginButton onSuccess={reload} />
       </Panel>
     );
@@ -61,19 +63,19 @@ export function RequireTenant({
   if (state.status === "not-authorized") {
     return (
       <Panel>
-        <h2 ref={headingRef} tabIndex={-1} className="text-xl font-semibold">
+        <h2 ref={headingRef} tabIndex={-1} className="text-base font-semibold">
           No workspace authorized
         </h2>
         <p className="muted mt-3">
           Your GitHub account is signed in, but no team workspace is linked to
           it yet. Install the GitHub App on your repository to continue.
         </p>
-        <a
-          className="mt-5 inline-block rounded bg-[var(--primary)] px-4 py-2 font-semibold text-white"
+        <ButtonLink
+          className="mt-5"
           href={`${apiOrigin()}/api/v1/auth/github/install`}
         >
           Install the GitHub App
-        </a>
+        </ButtonLink>
       </Panel>
     );
   }
@@ -85,12 +87,12 @@ export function RequireTenant({
           key={retrying ? "retrying" : "failed"}
           role={retrying ? "status" : "alert"}
         >
-          <h2 className="text-xl font-semibold">Workspace unavailable</h2>
+          <h2 className="text-base font-semibold">Workspace unavailable</h2>
           <p className="muted mt-3">
             {state.status === "error" ? state.message : "Retrying…"}
           </p>
         </div>
-        <button
+        <Button
           type="button"
           aria-disabled={retrying || undefined}
           onClick={() => {
@@ -98,10 +100,10 @@ export function RequireTenant({
             setRetried(true);
             reload();
           }}
-          className="mt-5 rounded border border-[var(--border)] px-4 py-2 aria-disabled:opacity-50"
+          className="mt-5"
         >
           Retry
-        </button>
+        </Button>
       </Panel>
     );
   }
@@ -110,7 +112,7 @@ export function RequireTenant({
       {state.me.demo_mode ? (
         <div
           role="status"
-          className="mb-6 rounded border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-sm font-medium"
+          className="mb-6 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-sm font-medium"
         >
           Demo Workspace · Synthetic Data · Consent Pre-Seeded
         </div>

@@ -43,19 +43,19 @@ export function CollaborationGraphSvg({
   ): EdgeStyle => {
     if (kind === "review") {
       return {
-        stroke: isHighlighted ? "#1e3a8a" : "#244fba",
+        stroke: isHighlighted ? "var(--primary)" : "var(--primary)",
         markerEnd: `url(#${isHighlighted ? activeArrow : reviewArrow})`,
       };
     }
     if (kind === "authored_in_module") {
       return {
-        stroke: isHighlighted ? "#115e59" : "#0f766e",
+        stroke: isHighlighted ? "var(--chart-2)" : "var(--chart-2)",
         strokeDasharray: "6 4",
         markerEnd: `url(#${isHighlighted ? activeArrow : authoredArrow})`,
       };
     }
     return {
-      stroke: isHighlighted ? "#1e293b" : "#475569",
+      stroke: isHighlighted ? "var(--foreground)" : "var(--muted)",
       strokeDasharray: "2 4",
     };
   };
@@ -128,8 +128,8 @@ export function CollaborationGraphSvg({
               cx="8"
               cy="8"
               r="5.5"
-              fill="#eaf0ff"
-              stroke="#244fba"
+              fill="var(--primary-soft)"
+              stroke="var(--primary)"
               strokeWidth="2"
             />
           </svg>
@@ -143,8 +143,8 @@ export function CollaborationGraphSvg({
               width="11"
               height="11"
               rx="2.5"
-              fill="#f1f5f9"
-              stroke="#475569"
+              fill="var(--surface-subtle)"
+              stroke="var(--muted)"
               strokeWidth="2"
             />
           </svg>
@@ -158,8 +158,8 @@ export function CollaborationGraphSvg({
               width="11"
               height="11"
               rx="2.5"
-              fill="#fef3c7"
-              stroke="#b45309"
+              fill="var(--warning-soft)"
+              stroke="var(--warning-text)"
               strokeWidth="2"
             />
             <text
@@ -168,7 +168,7 @@ export function CollaborationGraphSvg({
               textAnchor="middle"
               fontSize="9"
               fontWeight="700"
-              fill="#92400e"
+              fill="var(--warning-text)"
             >
               !
             </text>
@@ -182,10 +182,10 @@ export function CollaborationGraphSvg({
               y1="6"
               x2="20"
               y2="6"
-              stroke="#244fba"
+              stroke="var(--primary)"
               strokeWidth="2"
             />
-            <polygon points="19,2.5 25,6 19,9.5" fill="#244fba" />
+            <polygon points="19,2.5 25,6 19,9.5" fill="var(--primary)" />
           </svg>
           {REVIEW_KIND_LABEL}
         </span>
@@ -196,11 +196,11 @@ export function CollaborationGraphSvg({
               y1="6"
               x2="20"
               y2="6"
-              stroke="#0f766e"
+              stroke="var(--chart-2)"
               strokeWidth="2"
               strokeDasharray="4 3"
             />
-            <polygon points="19,2.5 25,6 19,9.5" fill="#0f766e" />
+            <polygon points="19,2.5 25,6 19,9.5" fill="var(--chart-2)" />
           </svg>
           Authored in module (file changes)
         </span>
@@ -211,7 +211,7 @@ export function CollaborationGraphSvg({
               y1="6"
               x2="25"
               y2="6"
-              stroke="#475569"
+              stroke="var(--muted)"
               strokeWidth="2"
               strokeDasharray="2 3"
             />
@@ -225,7 +225,7 @@ export function CollaborationGraphSvg({
           Swipe horizontally to view the full diagram, or select a chip below.
         </p>
       )}
-      <div className="overflow-x-auto rounded-lg border border-[var(--border)] bg-white p-2 sm:p-4">
+      <div className="overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2 sm:p-4">
         <svg
           role="group"
           aria-label="Collaboration graph linking consented members and modules"
@@ -246,7 +246,7 @@ export function CollaborationGraphSvg({
               markerHeight="6"
               orient="auto-start-reverse"
             >
-              <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#244fba" />
+              <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--primary)" />
             </marker>
             <marker
               id={authoredArrow}
@@ -257,7 +257,7 @@ export function CollaborationGraphSvg({
               markerHeight="6"
               orient="auto-start-reverse"
             >
-              <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#0f766e" />
+              <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--chart-2)" />
             </marker>
             <marker
               id={activeArrow}
@@ -268,7 +268,7 @@ export function CollaborationGraphSvg({
               markerHeight="7"
               orient="auto-start-reverse"
             >
-              <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#17243a" />
+              <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--foreground)" />
             </marker>
           </defs>
 
@@ -279,7 +279,7 @@ export function CollaborationGraphSvg({
               textAnchor="end"
               fontSize="11"
               fontWeight="700"
-              fill="#526078"
+              fill="var(--muted)"
             >
               MEMBERS (A–Z)
             </text>
@@ -291,7 +291,7 @@ export function CollaborationGraphSvg({
               textAnchor="start"
               fontSize="11"
               fontWeight="700"
-              fill="#526078"
+              fill="var(--muted)"
             >
               MODULES (A–Z)
             </text>
@@ -357,8 +357,8 @@ export function CollaborationGraphSvg({
                     width={rect.width}
                     height={rect.height}
                     rx={rect.height / 2}
-                    fill="#ffffff"
-                    stroke={isIncident ? "#17243a" : "#cbd3df"}
+                    fill="var(--surface)"
+                    stroke={isIncident ? "var(--foreground)" : "var(--border)"}
                     strokeWidth={isIncident ? 1.5 : 1}
                   />
                   <text
@@ -367,7 +367,7 @@ export function CollaborationGraphSvg({
                     textAnchor="middle"
                     fontSize="11"
                     fontWeight="600"
-                    fill="#17243a"
+                    fill="var(--foreground)"
                   >
                     {label}
                   </text>
@@ -402,8 +402,8 @@ export function CollaborationGraphSvg({
                   cx={pos.x}
                   cy={pos.y}
                   r="14"
-                  fill={isSelected ? "#244fba" : "#eaf0ff"}
-                  stroke={isSelected ? "#17243a" : "#244fba"}
+                  fill={isSelected ? "var(--primary)" : "var(--primary-soft)"}
+                  stroke={isSelected ? "var(--foreground)" : "var(--primary)"}
                   strokeWidth={isSelected ? 3 : 2}
                 />
                 <text
@@ -412,7 +412,7 @@ export function CollaborationGraphSvg({
                   textAnchor={pos.textAnchor}
                   fontSize="12"
                   fontWeight={isSelected ? "700" : "500"}
-                  fill="#17243a"
+                  fill="var(--foreground)"
                 >
                   {pos.displayLabel}
                 </text>
@@ -429,16 +429,16 @@ export function CollaborationGraphSvg({
               !connectedNodeIds.has(pos.node.id);
             const fill = pos.isSingleTouch
               ? isSelected
-                ? "#92400e"
-                : "#fef3c7"
+                ? "var(--warning-text)"
+                : "var(--warning-soft)"
               : isSelected
-                ? "#334155"
-                : "#f1f5f9";
+                ? "var(--foreground)"
+                : "var(--surface-subtle)";
             const stroke = pos.isSingleTouch
-              ? "#92400e"
+              ? "var(--warning-text)"
               : isSelected
-                ? "#17243a"
-                : "#475569";
+                ? "var(--foreground)"
+                : "var(--muted)";
             return (
               <g
                 key={pos.node.id}
@@ -482,7 +482,7 @@ export function CollaborationGraphSvg({
                     textAnchor="middle"
                     fontSize="13"
                     fontWeight="700"
-                    fill={isSelected ? "#ffffff" : "#92400e"}
+                    fill={isSelected ? "var(--surface)" : "var(--warning-text)"}
                     aria-hidden="true"
                   >
                     !
@@ -494,7 +494,11 @@ export function CollaborationGraphSvg({
                   textAnchor={pos.textAnchor}
                   fontSize="12"
                   fontWeight={isSelected || pos.isSingleTouch ? "700" : "500"}
-                  fill={pos.isSingleTouch ? "#92400e" : "#17243a"}
+                  fill={
+                    pos.isSingleTouch
+                      ? "var(--warning-text)"
+                      : "var(--foreground)"
+                  }
                 >
                   {pos.displayLabel}
                 </text>

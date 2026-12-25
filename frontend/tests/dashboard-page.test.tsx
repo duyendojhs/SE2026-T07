@@ -416,7 +416,7 @@ describe("overview dashboard", () => {
       "Dashboard down",
     );
     const dashRetry = screen.getByRole("button", { name: "Retry" });
-    expect(dashRetry).toHaveClass("border-[#7c8aa0]");
+    expect(dashRetry).toHaveClass("border-[var(--control-border)]");
     dashRetry.focus();
     await user.keyboard("{Enter}");
     expect(await screen.findByRole("button", { name: "Retry" })).toHaveFocus();
@@ -429,7 +429,7 @@ describe("overview dashboard", () => {
     const syncRetry = screen.getByRole("button", {
       name: "Retry repository sync",
     });
-    expect(syncRetry).toHaveClass("border-[#7c8aa0]");
+    expect(syncRetry).toHaveClass("border-[var(--control-border)]");
     syncRetry.focus();
     await user.keyboard("{Enter}");
     expect(
@@ -620,7 +620,7 @@ describe("overview sync result", () => {
     );
     const warning = await screen.findByText(/^Sync incomplete\./);
     expect(warning).toHaveAttribute("role", "status");
-    expect(warning).toHaveClass("text-amber-800");
+    expect(warning).toHaveClass("text-[var(--warning-text)]");
     expect(warning.textContent).toBe(
       "Sync incomplete. Not fully synced: some issue titles; files of some pull requests; comments and reviews of some items; commits; commits of some pull requests. Findings were not updated.",
     );
@@ -653,7 +653,7 @@ describe("overview sync result", () => {
   it("does not show an unknown status as a success", async () => {
     await syncAnswering(() => result("queued", [], { issues: 3 }));
     const message = await screen.findByText(/unrecognised result/);
-    expect(message).toHaveClass("text-amber-800");
+    expect(message).toHaveClass("text-[var(--warning-text)]");
     expect(screen.queryByText(/^Synced/)).not.toBeInTheDocument();
   });
 

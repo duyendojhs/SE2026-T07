@@ -5,6 +5,8 @@ import { useApi } from "@/shared/api/useApi";
 import type { ContributionMapPayload } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
+import { Button } from "@/shared/components/ui/Button";
+import { Badge } from "@/shared/components/ui/Badge";
 
 // Stays put while the table scrolls sideways; the inset shadow is its right edge.
 const MEMBER_CELL =
@@ -56,14 +58,14 @@ function ContributionMapContent({ slug }: { slug: string }): React.JSX.Element {
     return (
       <Panel>
         <p role="alert">{error}</p>
-        <button
+        <Button
           ref={retryButtonRef}
           type="button"
           onClick={handleRetry}
-          className="mt-4 rounded border border-[var(--border)] px-4 py-2"
+          className="mt-4"
         >
           Retry
-        </button>
+        </Button>
       </Panel>
     );
   }
@@ -101,9 +103,7 @@ function ContributionMapContent({ slug }: { slug: string }): React.JSX.Element {
           <div>
             {data.members.length < 6 ? (
               <p className="mb-4 text-sm">
-                <span className="rounded bg-amber-100 px-2 py-1 font-semibold text-amber-900">
-                  Weak signal
-                </span>{" "}
+                <Badge tone="warning">Weak signal</Badge>{" "}
                 <span className="muted">
                   Participating members shown: {data.members.length}
                 </span>
