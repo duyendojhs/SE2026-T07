@@ -434,3 +434,46 @@ describe("avatar", () => {
     expect(document.querySelector("img")).toBeNull();
   });
 });
+
+describe("account in the phone bar across pages", () => {
+  async function open(logoutWorks: boolean) {
+    vi.stubGlobal("location", { replace: vi.fn() });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input?: RequestInfo | URL) =>
+        String(input).endsWith("/auth/logout") && !logoutWorks
+          ? Response.json({ detail: "x" }, { status: 500 })
+          : Response.json(ME_READY),
+      ),
+    );
+    const tree = (): React.JSX.Element => <AppShell>Content</AppShell>;
+    const view = render(tree());
+    const account = await screen.findByRole("button", {
+      name: `Signed in as ${ME_READY.login}`,
+    });
+    const user = userEvent.setup();
+    await user.click(account);
+    // As after Back or Forward: the page changes without a press.
+    const goBack = (): void => {
+      vi.mocked(usePathname).mockReturnValue("/progress");
+      view.rerender(tree());
+    };
+    return { account, user, goBack };
+  }
+  afterEach(() => vi.mocked(usePathname).mockReturnValue("/"));
+
+  it("closes the panel on a new page", async () => {
+    const { account, goBack } = await open(true);
+    goBack();
+    expect(account).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("keeps a failed sign-out in view on a new page", async () => {
+    const { account, user, goBack } = await open(false);
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    await screen.findByRole("alert");
+    goBack();
+    expect(account).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("alert")).toBeVisible();
+  });
+});

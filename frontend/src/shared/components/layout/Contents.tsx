@@ -61,6 +61,8 @@ export function Contents({
           <li key={id}>
             <a
               href={`#${id}`}
+              // A page that does not scroll moves no mark by itself.
+              onClick={() => setCurrent(id)}
               aria-current={id === current ? "location" : undefined}
               className="muted -ml-px block border-l-2 border-transparent py-1 pl-3 aria-[current]:border-[var(--primary)] aria-[current]:font-semibold aria-[current]:text-[var(--primary)]"
             >

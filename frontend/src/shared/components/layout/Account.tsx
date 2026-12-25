@@ -136,10 +136,10 @@ export function Account({
     setSeenFailed(failed);
     if (failed) setOpen(true);
   }
-  // The sidebar stays across pages: a new page, or the collapsed width, shows
-  // a failure again, and a new page closes the panel.
+  // The bar and the sidebar stay across pages: a new page closes the panel. A
+  // failure shows again, also when the sidebar changes its width.
   const pathname = usePathname();
-  const place = sidebar ? `${pathname} ${sidebar.collapsed}` : "";
+  const place = `${pathname} ${sidebar?.collapsed ?? ""}`;
   const [seenPlace, setSeenPlace] = useState(place);
   if (place !== seenPlace) {
     setSeenPlace(place);

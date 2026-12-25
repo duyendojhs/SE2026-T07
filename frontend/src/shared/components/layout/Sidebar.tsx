@@ -60,7 +60,9 @@ export function Sidebar({
     const to = event.relatedTarget;
     const onTooltip =
       to instanceof Element && to.closest("[data-tooltip]") !== null;
-    if (!onTooltip && to !== shown?.control) hide();
+    // A part of the control, such as its icon, is the control.
+    const onControl = to instanceof Node && shown?.control.contains(to);
+    if (!onTooltip && !onControl) hide();
   };
   const named = (label: string, more?: string) => ({
     onMouseEnter: show(label, more),

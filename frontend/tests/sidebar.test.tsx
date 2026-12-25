@@ -128,6 +128,22 @@ describe("sidebar", () => {
   });
 });
 
+describe("collapsed tooltip", () => {
+  it("stays when the pointer goes back onto a part of its control", async () => {
+    const user = userEvent.setup();
+    render(<AppShell>Content</AppShell>);
+    shortcut(document.body);
+    const link = sidebar().getByRole("link", { name: "Findings" });
+    await user.hover(link);
+    const tooltip = screen.getByRole("tooltip");
+
+    fireEvent.mouseOut(tooltip.parentElement!, {
+      relatedTarget: link.querySelector("svg"),
+    });
+    expect(screen.getByRole("tooltip")).toBe(tooltip);
+  });
+});
+
 describe("footer", () => {
   it("states what is read and links to the privacy pages", () => {
     render(<AppShell>Content</AppShell>);
@@ -194,5 +210,26 @@ describe("Contents", () => {
 
     unmount();
     expect(disconnect).toHaveBeenCalled();
+  });
+});
+
+describe("contents list", () => {
+  it("marks the entry that is chosen, also on a page that does not scroll", async () => {
+    render(
+      <Contents
+        items={[
+          { id: "one", label: "One" },
+          { id: "two", label: "Two" },
+        ]}
+      />,
+    );
+    await userEvent.click(screen.getByRole("link", { name: "Two" }));
+    expect(screen.getByRole("link", { name: "Two" })).toHaveAttribute(
+      "aria-current",
+      "location",
+    );
+    expect(screen.getByRole("link", { name: "One" })).not.toHaveAttribute(
+      "aria-current",
+    );
   });
 });
