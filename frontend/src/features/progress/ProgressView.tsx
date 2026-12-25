@@ -295,7 +295,7 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
                     <td className="py-2 pr-4">
                       {weeklyBar(week.prs_merged, "bg-[var(--chart-1)]")}
                     </td>
-                    <td className="whitespace-nowrap py-2 pr-4 tabular-nums">
+                    <td className="relative whitespace-nowrap py-2 pr-4 tabular-nums">
                       {week.first_review_n &&
                       typeof week.first_review_median_hours === "number" ? (
                         <>
