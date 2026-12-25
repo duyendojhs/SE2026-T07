@@ -184,7 +184,7 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
         {verify.loading ? (
           <Loading label="Checking the audit log…" className="mt-3 space-y-3">
             <Shape className="h-6 w-24" />
-            <Shape className="h-48 max-w-[72ch] sm:h-32" />
+            <Shape className="h-48 max-w-[72ch] sm:h-32 lg:h-20 xl:h-10" />
             <Shape className="h-8 w-40" />
           </Loading>
         ) : verify.error ? (
@@ -197,22 +197,24 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
             </Button>
           </div>
         ) : result ? (
-          <div className="mt-3 space-y-3 text-sm">
-            <p>
+          // From lg on two columns. The order in the document stays: the
+          // limits are read before the details.
+          <div className="mt-3 grid gap-x-8 gap-y-3 text-sm lg:grid-cols-2 lg:grid-rows-[auto_auto_1fr] lg:items-start">
+            <p className="lg:col-start-1">
               <Badge tone={result.tone} data-testid="audit-verdict">
                 {result.label}
               </Badge>
             </p>
-            <div className="max-w-[72ch] space-y-3" data-testid="audit-meaning">
-              <p>{result.meaning}</p>
-              <div>
+            <div className="contents" data-testid="audit-meaning">
+              <p className="max-w-[72ch] lg:col-start-1">{result.meaning}</p>
+              <div className="max-w-[72ch] lg:col-start-2 lg:row-span-3 lg:row-start-1">
                 <h3 className="font-semibold">
                   What this check does not cover
                 </h3>
                 <p className="muted">{result.limits}</p>
               </div>
             </div>
-            <details>
+            <details className="lg:col-start-1">
               <summary className="min-h-10 cursor-pointer py-2.5 font-semibold sm:min-h-8 sm:py-1">
                 Technical details
               </summary>
