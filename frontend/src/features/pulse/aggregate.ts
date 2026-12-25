@@ -8,6 +8,7 @@ export const PULSE_QUESTION_KEYS: readonly PulseQuestionKey[] = [
 
 export const PULSE_AGGREGATE_MIN_N = 3;
 export const PULSE_SMALL_SAMPLE_MAX_N = 5;
+export const PULSE_TREND_WEEKS = 6;
 
 export interface PulseQuestionMeta {
   key: PulseQuestionKey;
@@ -230,4 +231,235 @@ export function evaluatePulseAggregate(raw: unknown): EvaluatedPulseAggregate {
 
 export function formatPulseMean(value: number): string {
   return value.toFixed(2);
+}
+
+export function formatHours(value: number): string {
+  return `${value.toFixed(1)}h`;
+}
+
+export function formatWeekShortLabel(isoDate: string): string {
+  if (!isValidIsoDate(isoDate)) return isoDate;
+  const [year, month, day] = isoDate.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+/** Shifts a valid YYYY-MM-DD date by `days` in UTC. */
+export function shiftIsoDate(isoDate: string, days: number): string {
+  if (!isValidIsoDate(isoDate)) return isoDate;
+  const [year, month, day] = isoDate.split("-").map(Number);
+  const shifted = new Date(Date.UTC(year, month - 1, day + days));
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(shifted.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+/** Returns `totalWeeks` Monday ISO dates oldest-to-newest ending at `currentWeekStart`. */
+export function buildPriorWeekStarts(
+  currentWeekStart: string,
+  totalWeeks = PULSE_TREND_WEEKS,
+): string[] {
+  if (!isValidIsoDate(currentWeekStart) || totalWeeks <= 0) return [];
+  const weeks: string[] = [];
+  for (let offset = totalWeeks - 1; offset >= 0; offset -= 1) {
+    weeks.push(shiftIsoDate(currentWeekStart, -7 * offset));
+  }
+  return weeks;
+}
+
+export interface PulseTrendWeekInput {
+  weekStart: string;
+  raw?: unknown;
+  failed?: boolean;
+}
+
+export type PulseTrendWeekStatus =
+  "ready" | "suppressed" | "empty" | "unavailable" | "invalid";
+
+export interface PulseTrendWeek {
+  weekStart: string;
+  label: string;
+  status: PulseTrendWeekStatus;
+  /** Present only when `status === "ready"` (n >= 3). Never populated below 3. */
+  respondents: number | null;
+  isSmallSample: boolean;
+  gapReason: string | null;
+  /** Ratings on 1–5 scale when ready, or null (gap, never zero) otherwise. */
+  means: Record<PulseQuestionKey, number | null>;
+}
+
+const NULL_MEANS: Record<PulseQuestionKey, number | null> = {
+  satisfaction: null,
+  learning: null,
+  support: null,
+};
+
+/**
+ * Normalizes weekly pulse aggregates for the trend chart with strict
+ * k-anonymity: suppressed, empty, unavailable, mismatched, and invalid weeks
+ * always become `null` gaps and never carry respondent counts below 3.
+ */
+export function buildPulseTrendWeeks(
+  inputs: readonly PulseTrendWeekInput[],
+): PulseTrendWeek[] {
+  const seen = new Set<string>();
+  const unique = inputs.filter((item) => {
+    if (!isValidIsoDate(item.weekStart) || seen.has(item.weekStart)) {
+      return false;
+    }
+    seen.add(item.weekStart);
+    return true;
+  });
+
+  unique.sort((a, b) => a.weekStart.localeCompare(b.weekStart));
+
+  return unique.map((item) => {
+    const label = formatWeekShortLabel(item.weekStart);
+    if (item.failed || item.raw === undefined) {
+      return {
+        weekStart: item.weekStart,
+        label,
+        status: "unavailable",
+        respondents: null,
+        isSmallSample: false,
+        gapReason: "Data unavailable for this week",
+        means: { ...NULL_MEANS },
+      };
+    }
+
+    const evaluated = evaluatePulseAggregate(item.raw);
+    if (evaluated.status === "invalid") {
+      return {
+        weekStart: item.weekStart,
+        label,
+        status: "invalid",
+        respondents: null,
+        isSmallSample: false,
+        gapReason: "Hidden because privacy or format checks failed",
+        means: { ...NULL_MEANS },
+      };
+    }
+
+    // Never duplicate another week's response when a server ignores `week_start`.
+    if (evaluated.weekStart !== item.weekStart) {
+      return {
+        weekStart: item.weekStart,
+        label,
+        status: "unavailable",
+        respondents: null,
+        isSmallSample: false,
+        gapReason: "No separate data returned for this week",
+        means: { ...NULL_MEANS },
+      };
+    }
+
+    if (evaluated.status === "empty") {
+      return {
+        weekStart: item.weekStart,
+        label,
+        status: "empty",
+        respondents: null,
+        isSmallSample: false,
+        gapReason: "No responses yet",
+        means: { ...NULL_MEANS },
+      };
+    }
+
+    if (evaluated.status === "suppressed") {
+      return {
+        weekStart: item.weekStart,
+        label,
+        status: "suppressed",
+        respondents: null,
+        isSmallSample: false,
+        gapReason: evaluated.belowFloor
+          ? `Hidden for privacy (fewer than ${PULSE_AGGREGATE_MIN_N} responses)`
+          : "Hidden for privacy",
+        means: { ...NULL_MEANS },
+      };
+    }
+
+    return {
+      weekStart: item.weekStart,
+      label,
+      status: "ready",
+      respondents: evaluated.respondents,
+      isSmallSample: evaluated.isSmallSample,
+      gapReason: null,
+      means: {
+        satisfaction: evaluated.questions.satisfaction.suppressed
+          ? null
+          : evaluated.questions.satisfaction.mean,
+        learning: evaluated.questions.learning.suppressed
+          ? null
+          : evaluated.questions.learning.mean,
+        support: evaluated.questions.support.suppressed
+          ? null
+          : evaluated.questions.support.mean,
+      },
+    };
+  });
+}
+
+export function surveyMeanToHundred(mean: number): number {
+  return Math.round(Math.min(100, Math.max(0, (mean / 5) * 100)));
+}
+
+export function scoreToHundred(score: number): number {
+  return Math.round(Math.min(100, Math.max(0, score * 100)));
+}
+
+export interface ReferenceSourceInfo {
+  kind: "agreement" | "baseline" | "other";
+  shortLabel: string;
+  badgeText: string;
+}
+
+/** Describes the cycle-time reference without turning a baseline into a target. */
+export function describeReferenceSource(source: string): ReferenceSourceInfo {
+  if (source === "agreement") {
+    return {
+      kind: "agreement",
+      shortLabel: "team agreement",
+      badgeText: "Compared with team agreement",
+    };
+  }
+  if (source === "baseline_6w") {
+    return {
+      kind: "baseline",
+      shortLabel: "6-week baseline",
+      badgeText: "6-week baseline",
+    };
+  }
+  return {
+    kind: "other",
+    shortLabel: "recent reference",
+    badgeText: "Recent reference",
+  };
+}
+
+export function describeCyclePace(
+  medianHours: number,
+  referenceHours: number,
+  source: string,
+): string {
+  const ref = describeReferenceSource(source);
+  if (!Number.isFinite(referenceHours) || referenceHours <= 0) {
+    return `Median PR cycle time is ${formatHours(medianHours)}.`;
+  }
+  const deltaPct = Math.round(
+    ((medianHours - referenceHours) / referenceHours) * 100,
+  );
+  if (Math.abs(deltaPct) < 3) {
+    return `Close to the ${ref.shortLabel}.`;
+  }
+  if (deltaPct < 0) {
+    return `About ${Math.abs(deltaPct)}% faster than the ${ref.shortLabel}.`;
+  }
+  return `About ${deltaPct}% slower than the ${ref.shortLabel}.`;
 }
