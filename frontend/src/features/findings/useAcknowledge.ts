@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { ApiError, apiGet, apiPost } from "@/shared/api/http";
+import { acknowledgeError, acknowledgeFinding } from "@/shared/api/findings";
+import { ApiError, apiGet } from "@/shared/api/http";
 import type { Finding } from "@/shared/api/types";
 
 /** Text that belongs to the list on screen when it was written. */
@@ -64,9 +65,9 @@ export function useAcknowledge(slug: string, list: Finding[] | null) {
     say("Acknowledging finding…");
     const path = `/api/v1/tenants/${slug}/findings/${id}`;
     try {
-      const updated = await apiPost<Finding>(`${path}/acknowledge`);
+      const updated = await acknowledgeFinding(slug, id);
       if (!active.current) return null;
-      if (updated?.id !== id || updated.status !== "acknowledged") {
+      if (!updated) {
         say("");
         record(id, undefined, "Could not confirm finding acknowledgement.");
         return null;
@@ -77,10 +78,7 @@ export function useAcknowledge(slug: string, list: Finding[] | null) {
     } catch (reason) {
       if (!active.current) return null;
       say("");
-      const error =
-        reason instanceof ApiError
-          ? reason.message
-          : "Could not acknowledge finding.";
+      const error = acknowledgeError(reason);
       // Resolved in the meantime: show what the server has now.
       const latest =
         reason instanceof ApiError && reason.status === 409
