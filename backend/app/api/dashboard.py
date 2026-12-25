@@ -28,7 +28,7 @@ from app.api.pulse import team_today
 from app.auth.dependencies import require_role, require_session, require_tenant
 from app.metrics.analytics import flow_analytics, weekly_analytics
 from app.metrics.cache import (
-    DashboardWindow,
+    WeekWindow,
     dashboard_key,
     get_cached_json,
     progress_key,
@@ -39,9 +39,7 @@ from app.metrics.service import (
     IssueFact,
     all_milestones,
     issues_closed_per_week,
-    issues_opened_per_week,
     prs_awaiting_review,
-    prs_merged_per_week,
     scope_change,
     team_snapshot,
     throughput_per_week,
@@ -53,7 +51,6 @@ from app.rules.models import SEVERITY_BASE_SCORE
 router = APIRouter(prefix="/api/v1/tenants/{slug}", tags=["dashboard"])
 
 NO_MILESTONE_REASON = "No milestones found; showing weekly throughput instead."
-PROGRESS_WEEKS = 4
 FORECAST_WEEKS = 8
 
 
@@ -205,20 +202,12 @@ def _milestone_forecasts(
     return forecasts
 
 
-def _build_progress(session: DbSession, tenant_id: uuid.UUID, as_of: datetime) -> dict[str, Any]:
+def _build_progress(
+    session: DbSession, tenant_id: uuid.UUID, as_of: datetime, weeks: int
+) -> dict[str, Any]:
     facts = build_tenant_facts(session, tenant_id, as_of)
-    opened = issues_opened_per_week(facts.issue_facts, as_of, PROGRESS_WEEKS)
-    closed = issues_closed_per_week(facts.issue_facts, as_of, PROGRESS_WEEKS)
-    merged = prs_merged_per_week(facts.pr_facts, as_of, PROGRESS_WEEKS)
-    series = [
-        {
-            "week_start": opened[index].meta["week_start"],
-            "week_end": opened[index].as_of.isoformat(),
-            "issues_opened": int(opened[index].value or 0),
-            "issues_closed": int(closed[index].value or 0),
-            "prs_merged": int(merged[index].value or 0),
-        }
-        for index in range(len(opened))
+    series = weekly_analytics(facts.pr_facts, facts.issue_facts, facts.review_facts, as_of, weeks)[
+        "weekly"
     ]
     milestones = [metric.to_dict() for metric in all_milestones(facts.issue_facts, as_of)]
     has_milestones = bool(milestones)
@@ -231,7 +220,7 @@ def _build_progress(session: DbSession, tenant_id: uuid.UUID, as_of: datetime) -
         }
     return {
         "as_of": as_of.isoformat(),
-        "weeks": PROGRESS_WEEKS,
+        "weeks": weeks,
         "series": series,
         "milestones": milestones,
         "milestone_forecasts": _milestone_forecasts(facts.issue_facts, milestones, as_of),
@@ -247,7 +236,7 @@ def dashboard(
     request: Request,
     slug: str,
     as_of: Annotated[datetime | None, Query()] = None,
-    weeks: Annotated[DashboardWindow, Query()] = DashboardWindow.EIGHT,
+    weeks: Annotated[WeekWindow, Query()] = WeekWindow.EIGHT,
 ) -> dict[str, Any]:
     current = require_tenant(slug, require_session(request))
     require_role(current, "owner", "member", "viewer")
@@ -269,16 +258,17 @@ def progress(
     request: Request,
     slug: str,
     as_of: Annotated[datetime | None, Query()] = None,
+    weeks: Annotated[WeekWindow, Query()] = WeekWindow.FOUR,
 ) -> dict[str, Any]:
     current = require_tenant(slug, require_session(request))
     require_role(current, "owner", "member", "viewer")
     tenant_id = _tenant_id(session, slug)
     if as_of is not None:
-        return _build_progress(session, tenant_id, as_of.astimezone(UTC))
-    key = progress_key(tenant_id)
+        return _build_progress(session, tenant_id, as_of.astimezone(UTC), int(weeks))
+    key = progress_key(tenant_id, int(weeks))
     cached = get_cached_json(key)
     if cached is not None:
         return cached
-    payload = _build_progress(session, tenant_id, datetime.now(UTC))
+    payload = _build_progress(session, tenant_id, datetime.now(UTC), int(weeks))
     set_cached_json(key, payload)
     return payload
