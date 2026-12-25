@@ -673,7 +673,7 @@ describe("weekly summary page", () => {
 
     const summary = await screen.findByTestId("summary-text");
     const delivery = within(summary).getByRole("region", {
-      name: "Delivery and review speed",
+      name: "Team measures",
     });
     const risks = within(summary).getByRole("region", {
       name: "Risks and findings to address",
@@ -1119,4 +1119,38 @@ describe("Ask team facts", () => {
       expect(await screen.findByTestId("qa-status")).toHaveTextContent(kind);
     },
   );
+
+  it("keeps metrics, zero or not, out of the risks and lists only findings", async () => {
+    const facts = [
+      "There are 0 stale pull requests, based on 12 pull requests on record.",
+      "There are 3 stale issues, based on 9 issues on record.",
+      "Open finding, warning severity: Stale pull requests.",
+      "Acknowledged finding, high severity: Slow first reviews.",
+      "Finding with unknown status, low severity: Other finding type.",
+    ].map((text, index) => ({ fact_id: `F${index + 1}`, text }));
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/weekly-summary": () => ({
+        body: {
+          status: "template",
+          text: facts.map((f) => `${f.text} [${f.fact_id}]`).join("\n"),
+          provider: "mock",
+          citations: facts,
+        },
+      }),
+    });
+    render(<WeeklySummaryPage />);
+
+    const summary = await screen.findByTestId("summary-text");
+    const measures = within(summary).getByRole("region", {
+      name: "Team measures",
+    });
+    const risks = within(summary).getByRole("region", {
+      name: "Risks and findings to address",
+    });
+    expect(within(measures).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(risks).getAllByRole("listitem")).toHaveLength(3);
+    expect(risks).not.toHaveTextContent("0 stale");
+    expect(risks).not.toHaveTextContent("3 stale");
+  });
 });

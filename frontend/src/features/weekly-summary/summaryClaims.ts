@@ -11,13 +11,10 @@ const SAFE_FACT_ID_RE = /^[A-Za-z0-9_-]+$/;
 const UNTRUSTED_OPEN = "<untrusted>";
 const UNTRUSTED_CLOSE = "</untrusted>";
 
-const RISK_PATTERNS = [
-  /^(?:open|acknowledged|resolved)\s+finding\b/i,
-  /^finding\s+[a-z0-9_]+/i,
-  /\bfinding\b.*\bseverity\b/i,
-  /\b(?:stale\s+(?:pull\s+requests?|issues?|prs?)|too\s+many\s+open\s+pull\s+requests?|large\s+pull\s+request\s+approved\s+quickly|module\s+with\s+one\s+author|reviews?\s+concentrated\s+on\s+few\s+people|slow\s+first\s+reviews?|wip\s+limit|single-touch\s+module)\b/i,
-  /\b(?:issues?|pull\s+requests?|prs?)\s+(?:is|are)\s+stale\b/i,
-];
+// The fixed forms of finding_sentence in backend/app/ai/facts.py. Only a
+// recorded finding is a risk: a metric, zero or not, has no threshold.
+const FINDING_SENTENCE_RE =
+  /^(?:(?:open|acknowledged) finding|finding with unknown status), \w+ severity:/i;
 
 export const UNAVAILABLE_COPY = "No supported summary claims are available.";
 
@@ -182,22 +179,19 @@ export function isSupportedClaim(
   return matches.some((token) => targetIdByFactId.has(token.slice(1, -1)));
 }
 
-function isRiskText(text: string): boolean {
-  const trimmed = text.trim();
-  return RISK_PATTERNS.some((pattern) => pattern.test(trimmed));
-}
-
+/** The cited facts decide; the sentence itself only when it cites none. */
 export function classifyClaimSection(
   claim: string,
   citationByFactId: Map<string, Citation>,
 ): ClaimSection {
-  if (isRiskText(claim)) return "risks";
-  const matches = claim.match(CITATION_TOKEN_RE) ?? [];
-  for (const token of matches) {
+  const cited = (claim.match(CITATION_TOKEN_RE) ?? []).flatMap((token) => {
     const citation = citationByFactId.get(token.slice(1, -1));
-    if (citation && isRiskText(citation.text)) return "risks";
-  }
-  return "delivery";
+    return citation ? [citation.text] : [];
+  });
+  const texts = cited.length > 0 ? cited : [claim];
+  return texts.some((text) => FINDING_SENTENCE_RE.test(text.trim()))
+    ? "risks"
+    : "delivery";
 }
 
 export function formatCitationRangeHint(items: IndexedCitation[]): string {

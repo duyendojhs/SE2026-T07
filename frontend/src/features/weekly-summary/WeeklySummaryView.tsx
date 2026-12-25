@@ -321,12 +321,10 @@ function WeeklySummaryContent({ slug }: { slug: string }): React.JSX.Element {
             <div className="mt-4 space-y-4" data-testid="summary-text">
               {deliveryClaims.length > 0 ? (
                 <section
-                  aria-label="Delivery and review speed"
+                  aria-label="Team measures"
                   className="rounded-lg border border-[var(--border)] bg-[var(--background)] p-4"
                 >
-                  <h3 className="text-sm font-semibold">
-                    Delivery &amp; review speed
-                  </h3>
+                  <h3 className="text-sm font-semibold">Team measures</h3>
                   <ul className="mt-2 list-disc space-y-2 pl-5 text-sm leading-relaxed">
                     {deliveryClaims.map((claim, index) => (
                       <li
