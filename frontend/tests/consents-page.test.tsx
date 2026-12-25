@@ -668,3 +668,44 @@ describe("consent times", () => {
     expect(states[2].querySelector("time")).toBeNull();
   });
 });
+
+describe("consent rows", () => {
+  async function renderRows(): Promise<HTMLElement[]> {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/me/consents": () => ({ body: state({}) }),
+    });
+    render(<ConsentsPage />);
+    return screen.findAllByRole("checkbox");
+  }
+
+  it("says under the title that changes are recorded and agreeing is optional", async () => {
+    await renderRows();
+    expect(
+      screen.getByText(
+        "Every change is recorded in the audit log. Team pages work even if you agree to nothing.",
+      ),
+    ).toBeVisible();
+  });
+
+  it("names each row plainly and says what withdrawing does", async () => {
+    const boxes = await renderRows();
+    const names = [
+      "Repository activity",
+      "Contribution map",
+      "AI assistance labels",
+      "Weekly pulse",
+    ];
+    const effects = [
+      /membership is deactivated, and your pulse answers, login and name are removed from stored activity\. The target is 24 hours, which is not guaranteed, and some copies can remain/,
+      /leaves the contribution map/,
+      /off for the whole workspace/,
+      /past pulse answers are deleted right away/,
+    ];
+    boxes.forEach((box, index) => {
+      expect(box).toHaveAccessibleName(names[index]);
+      expect(box).not.toBeChecked();
+      expect(box.closest("li")).toHaveTextContent(effects[index]!);
+    });
+  });
+});
