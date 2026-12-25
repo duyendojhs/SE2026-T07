@@ -21,16 +21,19 @@ function useWidth(): [React.RefObject<HTMLDivElement>, number] {
 }
 
 /**
- * A plot with one value axis from zero and one slot per week. Children are
+ * A plot with one value axis, from zero unless `min` says otherwise, and one
+ * slot per week. Children are
  * placed in percentages of the plot.
  */
 export function WeekPlot({
   labels,
+  min = 0,
   max,
   unit = "",
   children,
 }: {
   labels: string[];
+  min?: number;
   max: number;
   unit?: string;
   children: React.ReactNode;
@@ -41,8 +44,12 @@ export function WeekPlot({
   const narrow = labels.length * 44 > width;
   return (
     <div className="mt-2 grid grid-cols-[2.5rem_minmax(0,1fr)] gap-x-2 text-xs">
-      <div aria-hidden="true" className="muted relative h-40 tabular-nums">
-        {[max, max / 2, 0].map((tick, index) => (
+      <div
+        aria-hidden="true"
+        data-testid="week-axis"
+        className="muted relative h-40 tabular-nums"
+      >
+        {[max, (min + max) / 2, min].map((tick, index) => (
           <span
             key={tick}
             className="absolute right-0 -translate-y-1/2"

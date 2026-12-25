@@ -239,3 +239,18 @@ test("submitted state uses accurate pseudonymous wording and respects reduced mo
   await expectNoSeriousAxe(page, "pulse submitted reduced-motion");
   expect(fixture.unexpectedRequests).toEqual([]);
 });
+
+test("the consent link of the survey is at least 24 px high", async ({
+  page,
+}) => {
+  await installMultiWeekFixture(page);
+  await page.route(`${API_ORIGIN}/api/v1/tenants/acme/me/consents`, (route) =>
+    route.fulfill({ headers: CORS, json: { version: 1, scopes: [] } }),
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/pulse");
+  const box = await page
+    .getByRole("link", { name: "Open consent settings" })
+    .boundingBox();
+  expect(box?.height ?? 0).toBeGreaterThanOrEqual(24);
+});

@@ -133,7 +133,7 @@ export function CollaborationGraphSvg({
               strokeWidth="2"
             />
           </svg>
-          Member (uniform size)
+          Member
         </span>
         <span className="inline-flex items-center gap-1.5">
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
@@ -222,13 +222,13 @@ export function CollaborationGraphSvg({
 
       {layout.width > 420 && (
         <p className="muted text-xs sm:hidden">
-          Swipe horizontally to view the full diagram, or select a chip below.
+          Swipe sideways to see the whole drawing, or select a name below.
         </p>
       )}
       <div className="overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2 sm:p-4">
         <svg
           role="group"
-          aria-label="Collaboration graph linking consented members and modules"
+          aria-label="Collaboration graph linking members and modules"
           viewBox={`0 0 ${layout.width} ${layout.height}`}
           className={`mx-auto h-auto w-full overflow-visible ${
             layout.width <= 420
@@ -513,8 +513,8 @@ export function CollaborationGraphSvg({
           {suppressedBadgeCount === 1 ? "label is" : "labels are"} hidden in the
           diagram to avoid ambiguity.{" "}
           {selectedNodeId === null
-            ? "Select a node or see Relationships below for exact counts."
-            : "See selected-node details or Relationships below for exact counts."}
+            ? "Select a member or module, or see Relationships below, for exact counts."
+            : "See the selection details or Relationships below for exact counts."}
         </p>
       )}
     </div>

@@ -280,7 +280,13 @@ class AuditService:
             return "checkpoint anchor mismatch"
         return None
 
-    def verify(self, session: Session, *, tenant_id: uuid.UUID) -> dict[str, Any]:
+    def verify(
+        self,
+        session: Session,
+        *,
+        tenant_id: uuid.UUID,
+        check_anchor: bool = True,
+    ) -> dict[str, Any]:
         entries = session.exec(
             select(AuditLog)
             .where(AuditLog.tenant_id == tenant_id)
@@ -382,21 +388,114 @@ class AuditService:
                 }
             prev_hash = entry.entry_hash
 
-        anchor_reason = self._verify_anchor(tenant_id, latest_checkpoint)
-        if anchor_reason is not None:
-            return {
-                "valid": False,
-                "checked_entries": 0,
-                "checkpoint_id": str(latest_checkpoint.id),
-                "reason": anchor_reason,
-            }
+        if check_anchor:
+            anchor_reason = self._verify_anchor(tenant_id, latest_checkpoint)
+            if anchor_reason is not None:
+                return {
+                    "valid": False,
+                    "checked_entries": 0,
+                    "checkpoint_id": str(latest_checkpoint.id),
+                    "reason": anchor_reason,
+                }
+            anchor_state = "verified" if self._anchor_file(tenant_id) else "not_configured"
+        else:
+            anchor_state = "skipped"
 
         return {
             "valid": True,
             "checked_entries": len(entries),
             "checkpoint_id": str(latest_checkpoint.id),
             "reason": "chain and checkpoint verified",
-            "anchor": "verified" if self._anchor_file(tenant_id) else "not_configured",
+            "anchor": anchor_state,
+        }
+
+    def backfill_missing_anchor(
+        self,
+        session: Session,
+        *,
+        tenant_id: uuid.UUID,
+        actor_id: str = "operator:audit-anchor-backfill",
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """Write a missing external checkpoint anchor after verifying the DB chain.
+
+        Operator-only one-time repair for workspaces that already had checkpoints
+        before ``AUDIT_CHECKPOINT_PATH`` was enabled (or after volume loss).
+        Never overwrites an existing anchor file and never writes an anchor when
+        chain verification fails. Records ``audit.anchor_backfilled`` in the
+        same transaction so the anchor and audit trail commit atomically.
+        """
+        path = self._anchor_file(tenant_id)
+        if path is None:
+            raise AuditIntegrityError("AUDIT_CHECKPOINT_PATH is not configured")
+
+        self._acquire_tenant_write_lock(session, tenant_id)
+        if path.exists():
+            return {
+                "tenant_id": str(tenant_id),
+                "status": "skipped_anchor_exists",
+                "checkpoint_id": None,
+                "anchor_path": str(path),
+            }
+
+        verdict = self.verify(session, tenant_id=tenant_id, check_anchor=False)
+        if verdict["reason"] == "empty chain":
+            return {
+                "tenant_id": str(tenant_id),
+                "status": "skipped_empty",
+                "checkpoint_id": None,
+                "anchor_path": str(path),
+            }
+        if verdict["valid"] is not True or verdict["checkpoint_id"] is None:
+            return {
+                "tenant_id": str(tenant_id),
+                "status": "failed_verification",
+                "reason": verdict["reason"],
+                "checkpoint_id": verdict["checkpoint_id"],
+                "anchor_path": str(path),
+            }
+
+        checkpoint = session.get(AuditCheckpoint, uuid.UUID(str(verdict["checkpoint_id"])))
+        if checkpoint is None or checkpoint.tenant_id != tenant_id:
+            return {
+                "tenant_id": str(tenant_id),
+                "status": "failed_verification",
+                "reason": "checkpoint record missing",
+                "checkpoint_id": verdict["checkpoint_id"],
+                "anchor_path": str(path),
+            }
+
+        if dry_run:
+            return {
+                "tenant_id": str(tenant_id),
+                "status": "would_backfill",
+                "checkpoint_id": str(checkpoint.id),
+                "checked_entries": verdict["checked_entries"],
+                "anchor_path": str(path),
+            }
+
+        # Schedule the verified checkpoint anchor first; if appending the audit
+        # entry crosses CHECKPOINT_EVERY, append() schedules the newer checkpoint
+        # after it so after_commit publishes the latest checkpoint last.
+        self._schedule_anchor(session, checkpoint)
+        self.append(
+            session,
+            tenant_id=tenant_id,
+            actor_id=actor_id,
+            action="audit.anchor_backfilled",
+            resource=f"checkpoint:{checkpoint.id}",
+            request_payload={
+                "checkpoint_id": str(checkpoint.id),
+                "upto_entry_id": str(checkpoint.upto_entry_id),
+                "checked_entries": verdict["checked_entries"],
+            },
+        )
+        return {
+            "tenant_id": str(tenant_id),
+            "status": "backfilled",
+            "checkpoint_id": str(checkpoint.id),
+            "checked_entries": verdict["checked_entries"],
+            "anchor_path": str(path),
         }
 
 
