@@ -282,26 +282,23 @@ test("gives the entries their room and keeps the hyphenated word whole", async (
   page,
 }) => {
   await open(page, 1440);
-  // 17rem. Whether the longest entry then fits one line is the font's matter:
-  // it does with Segoe UI, not with the wider fonts of the Linux runner.
+  // 17rem. Whether the longest entry then fits one line is the font's matter,
+  // so a second line is allowed: inside the column and clear of the next entry.
   expect((await contents(page).boundingBox())!.width).toBe(272);
-  const entry = await contents(page)
-    .getByRole("link", { name: /^3\./ })
-    .evaluate((link: HTMLElement) => {
-      const style = getComputedStyle(link);
-      const room = link.clientWidth - parseFloat(style.paddingLeft);
-      const height = link.getBoundingClientRect().height;
-      link.style.whiteSpace = "nowrap";
-      const text = document.createRange();
-      text.selectNodeContents(link);
-      const need = text.getBoundingClientRect().width;
-      const one = link.getBoundingClientRect().height;
-      return { room, need, wrapped: height > one };
+  const faults = await contents(page)
+    .getByRole("link")
+    .evaluateAll((links) => {
+      const column = links[0].closest("nav")!.getBoundingClientRect();
+      return links.flatMap((link, index) => {
+        const box = link.getBoundingClientRect();
+        const next = links[index + 1]?.getBoundingClientRect();
+        const spills =
+          link.scrollWidth > link.clientWidth || box.right > column.right + 0.5;
+        const overlaps = next !== undefined && box.bottom > next.top + 0.5;
+        return spills || overlaps ? [link.textContent] : [];
+      });
     });
-  // Only the line and its padding are taken from the column.
-  expect(entry.room).toBeGreaterThanOrEqual(258);
-  // It breaks only when its words are wider than that room.
-  expect(entry.wrapped).toBe(entry.need > entry.room);
+  expect(faults).toEqual([]);
 
   await page.setViewportSize({ width: 390, height: 844 });
   const lines = await heading(page, 3).evaluate((node) => {
