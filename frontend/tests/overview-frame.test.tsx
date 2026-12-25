@@ -4,6 +4,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import HomePage from "@/app/(workspace)/page";
 import { ME_READY } from "./mockApi";
 
+// The first choice of consents has its own tests; here only the dashboard asks.
+vi.mock("@/features/consents/ConsentOnboarding", () => ({
+  ConsentOnboarding: () => null,
+}));
+
 // The router keeps useSearchParams in step with history; this stands in for it.
 vi.mock("next/navigation", async () => {
   const { useSyncExternalStore } = await import("react");
