@@ -352,6 +352,14 @@ function RepositorySyncStatus({
                 aria-hidden="true"
                 className={`size-2 shrink-0 rounded-full ${data.every((repo) => repo.sync_status === "ready") ? "bg-[var(--success)]" : "bg-[var(--warning)]"}`}
               />
+              <span className="sr-only">
+                Sync state:{" "}
+                {only
+                  ? syncStatusName(only.sync_status)
+                  : data.every((repo) => repo.sync_status === "ready")
+                    ? "all synced"
+                    : "not all synced"}
+              </span>
               <span className="min-w-0 break-all font-semibold">
                 {only ? only.full_name : `${data.length} repositories`}
               </span>
@@ -368,7 +376,6 @@ function RepositorySyncStatus({
         ? createPortal(
             <Button
               type="button"
-              aria-label={`Sync now: ${only.full_name}`}
               aria-disabled={onlySyncing}
               onClick={() => {
                 setFromHeader(true);
@@ -381,6 +388,7 @@ function RepositorySyncStatus({
                 className={onlySyncing ? "motion-safe:animate-spin" : ""}
               />
               {onlySyncing ? "Syncing…" : "Sync now"}
+              <span className="sr-only"> for {only.full_name}</span>
             </Button>,
             header.sync,
           )
@@ -475,6 +483,29 @@ function RepositorySyncStatus({
         </>
       )}
     </Card>
+  );
+}
+
+/**
+ * The header and the page in one column, the contents list beside them. Its
+ * width is kept while the figures load, so that nothing jumps.
+ */
+function Columns({
+  contents,
+  list,
+  children,
+}: {
+  contents: boolean;
+  list?: React.ReactNode;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  return (
+    <div className="flex gap-6">
+      <div className="min-w-0 flex-1">{children}</div>
+      {contents ? (
+        <div className="hidden w-48 shrink-0 xl:block">{list}</div>
+      ) : null}
+    </div>
   );
 }
 
@@ -580,37 +611,33 @@ function DashboardContent({
       );
     }
     return (
-      <div className="flex items-start gap-6">
-        <div
-          ref={contentRef}
-          tabIndex={-1}
-          className="min-w-0 flex-1 space-y-8 rounded"
-        >
-          {failure}
-          <ActivitySummary data={data} />
-          <RecommendedActions data={data} />
-          <RepositorySyncStatus
-            key={slug}
-            slug={slug}
-            role={role}
-            members={data.analytics?.members?.active_n}
-            header={{ pill, sync, result }}
-            feedbackByRepo={feedbackByRepo}
-            onFeedback={handleSyncFeedback}
-            onSynced={reload}
-            pageFailed={error !== null}
-          />
-        </div>
-        {contents ? <Contents items={SECTIONS} /> : null}
+      <div ref={contentRef} tabIndex={-1} className="space-y-8 rounded">
+        {failure}
+        <ActivitySummary data={data} />
+        <RecommendedActions data={data} />
+        <RepositorySyncStatus
+          key={slug}
+          slug={slug}
+          role={role}
+          members={data.analytics?.members?.active_n}
+          header={{ pill, sync, result }}
+          feedbackByRepo={feedbackByRepo}
+          onFeedback={handleSyncFeedback}
+          onSynced={reload}
+          pageFailed={error !== null}
+        />
       </div>
     );
   }
 
   return (
-    <>
+    <Columns
+      contents={contents}
+      list={data ? <Contents items={SECTIONS} /> : null}
+    >
       {header}
       {body()}
-    </>
+    </Columns>
   );
 }
 
@@ -622,7 +649,13 @@ const SECTIONS = [
 
 export function DashboardView(): React.JSX.Element {
   return (
-    <RequireTenant header={<OverviewHeader />}>
+    <RequireTenant
+      header={
+        <Columns contents>
+          <OverviewHeader />
+        </Columns>
+      }
+    >
       {({ slug, me }) => (
         <>
           <CallbackNotice />
