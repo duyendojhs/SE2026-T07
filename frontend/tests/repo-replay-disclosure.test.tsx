@@ -142,3 +142,41 @@ describe("RepoReplay closure metric disclosure", () => {
     expect(lastRowCells[2]).toHaveTextContent("4");
   });
 });
+
+describe("RepoReplay while the page works", () => {
+  // Eight weeks, as the page asks by default: Replay is given a cut of them.
+  const earlier = historicalPayload.series as ReturnType<typeof week>[];
+  const eightWeeks = {
+    ...currentPayload,
+    weeks: 8,
+    series: [...earlier, ...(currentPayload.series as typeof earlier)],
+  };
+
+  it("stays open on its week when Export fails", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const url = new URL(input);
+        if (url.pathname === "/api/v1/me") return Response.json(ME_READY);
+        if (url.pathname.endsWith("/progress.md")) {
+          return Response.json({ detail: "x" }, { status: 500 });
+        }
+        return Response.json(
+          url.searchParams.has("as_of") ? historicalPayload : eightWeeks,
+        );
+      }),
+    );
+    render(<ProgressPage />);
+
+    const replay = await screen.findByRole("button", { name: "Repo Replay" });
+    await user.click(replay);
+    const radios = await screen.findAllByRole("radio", { name: /^Week/ });
+    await user.click(radios[1]);
+    await user.click(screen.getByRole("button", { name: "Export Markdown" }));
+    await screen.findByRole("alert");
+
+    expect(replay).toHaveAttribute("aria-expanded", "true");
+    expect(radios[1]).toBeChecked();
+  });
+});

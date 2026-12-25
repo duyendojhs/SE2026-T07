@@ -1,6 +1,6 @@
 import { forwardRef } from "react";
 
-export type ButtonVariant = "primary" | "secondary";
+export type ButtonVariant = "primary" | "secondary" | "danger";
 
 const BASE =
   "inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border px-4 py-2 text-sm font-semibold transition-colors duration-150 sm:min-h-9 " +
@@ -11,6 +11,9 @@ const VARIANTS: Record<ButtonVariant, string> = {
     "border-transparent bg-[var(--primary)] text-white hover:bg-[var(--primary-hover)]",
   secondary:
     "border-[var(--control-border)] bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--surface-subtle)]",
+  // For an action that deletes data.
+  danger:
+    "border-transparent bg-[var(--danger)] text-white hover:bg-[var(--danger-text)]",
 };
 
 export const Button = forwardRef<
