@@ -4,6 +4,7 @@ import Link from "next/link";
 import { createContext, useContext, useState } from "react";
 import { Button } from "@/shared/components/ui/Button";
 import { Dialog } from "@/shared/components/ui/Dialog";
+import { BROWSER_STORAGE } from "@/shared/lib/browserStorage";
 import {
   forgetPreference,
   readPreference,
@@ -39,6 +40,7 @@ function Settings({ onClose }: { onClose: () => void }): React.JSX.Element {
   const [preference] = useState(readPreference);
   const [allowed, setAllowed] = useState(preference.value !== null);
   const [refused, setRefused] = useState(!preference.available);
+  const [signIn, sidebar, tracking] = BROWSER_STORAGE;
 
   function save(): void {
     const done = allowed ? savePreference(collapsed) : forgetPreference();
@@ -51,19 +53,17 @@ function Settings({ onClose }: { onClose: () => void }): React.JSX.Element {
       <p className="muted">We only use cookies needed to sign you in.</p>
       <ul className="mt-3 space-y-2.5">
         <Row
-          title="Sign-in cookies"
+          title={signIn.title}
           side={
             <span className="rounded-full bg-[var(--success-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--success-text)]">
-              Always active
+              {signIn.status}
             </span>
           }
         >
-          One keeps you signed in for up to a day, or until you sign out.
-          Another protects the GitHub sign-in while it runs and lasts at most 10
-          minutes.
+          {signIn.text}
         </Row>
         <Row
-          title="Sidebar preference"
+          title={sidebar.title}
           side={
             <label className="inline-flex min-h-6 cursor-pointer items-center gap-1.5 font-medium">
               <input
@@ -77,18 +77,17 @@ function Settings({ onClose }: { onClose: () => void }): React.JSX.Element {
             </label>
           }
         >
-          Remembers whether the sidebar is collapsed. It is not a cookie: it
-          stays in this browser and is never sent to us.
+          {sidebar.text}
         </Row>
         <Row
-          title="Analytics & advertising cookies"
+          title={tracking.title}
           side={
             <span className="shell-border muted rounded-full border px-2 py-0.5 text-xs">
-              Not used
+              {tracking.status}
             </span>
           }
         >
-          We don’t use cookies to track your activity or show ads.
+          {tracking.text}
         </Row>
       </ul>
       {refused ? (

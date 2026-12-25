@@ -31,3 +31,15 @@ Object.defineProperty(window, "matchMedia", {
     removeEventListener: media.removeEventListener.bind(media),
   })),
 });
+// The contents list watches its sections; jsdom cannot.
+if (!("IntersectionObserver" in window)) {
+  Object.defineProperty(window, "IntersectionObserver", {
+    configurable: true,
+    writable: true,
+    value: class {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    },
+  });
+}

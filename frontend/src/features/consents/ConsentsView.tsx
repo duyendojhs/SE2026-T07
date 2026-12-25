@@ -12,17 +12,19 @@ import { consentName } from "@/shared/lib/labels";
 
 const SCOPE_INFO: Record<
   string,
-  { name: string; title: string; description: string; withdrawal?: string }
+  { name: string; description: string; onWithdraw: string; withdrawal?: string }
 > = {
   ingestion: {
     name: "repository activity",
-    title: "Repository activity — process my metadata",
+    onWithdraw:
+      "your other consents are withdrawn, your membership is deactivated, and your pulse answers, login and name are removed from stored activity. The target is 24 hours, which is not guaranteed, and some copies can remain.",
     description:
       "Allows the coach to process your GitHub logins on issues, pull requests, reviews, comments, and commits.",
   },
   contribution_map: {
     name: "contribution map",
-    title: "Contribution map — show my raw activity counts",
+    onWithdraw:
+      "your row leaves the contribution map, collaboration graph and module readiness at once.",
     description:
       "Shows your raw PR, review, closed-issue, and commit counts on the symmetric contribution map.",
     withdrawal:
@@ -30,7 +32,8 @@ const SCOPE_INFO: Record<
   },
   ai_signal: {
     name: "AI assistance labels",
-    title: "AI assistance labels — workspace setting",
+    onWithdraw:
+      "AI assistance labels go off for the whole workspace and stored labels are cleared.",
     description:
       "Shows self-declared AI assistance labels across the workspace. They are on only when every active member has granted this.",
     withdrawal:
@@ -38,7 +41,7 @@ const SCOPE_INFO: Record<
   },
   pulse: {
     name: "weekly pulse",
-    title: "Weekly pulse — separate weekly check-in",
+    onWithdraw: "your past pulse answers are deleted right away.",
     description:
       "Allows you to submit the optional pseudonymous weekly pulse survey. Team aggregates are shown only when at least 3 teammates respond.",
     withdrawal:
@@ -161,7 +164,7 @@ function ResultLine({
       ref={ref}
       role="status"
       data-testid={`result-${scope}`}
-      className={`pl-7 text-sm ${result ? "mt-2" : ""} ${result?.failed ? "text-[var(--danger-text)]" : ""}`}
+      className={`text-sm ${result ? "mt-2" : ""} ${result?.failed ? "text-[var(--danger-text)]" : ""}`}
     >
       {result?.text}
     </p>
@@ -222,7 +225,7 @@ function ConfirmWithdrawal({
       onKeyDown={(event) => {
         if (event.key === "Escape") onCancel();
       }}
-      className="mt-3 ml-7 rounded border border-[var(--border)] p-3 text-sm"
+      className="mt-3 rounded border border-[var(--border)] p-3 text-sm"
     >
       <p id={`${id}-question`} className="font-semibold">
         {question}
@@ -438,28 +441,37 @@ function ConsentsContent({
         <h2 ref={headingRef} tabIndex={-1} className="text-base font-semibold">
           My consents
         </h2>
-        <p className="muted mt-2 text-sm">
-          Nothing is consented by default. Withdrawal is immediate for the
-          contribution map and pulse responses. Deleting repository activity
-          data has a target of 24 hours, which is not guaranteed.
-        </p>
-        <ul className="mt-5 space-y-5">
+        <p className="muted mt-2 text-sm">Nothing is consented by default.</p>
+        <ul className="mt-4 space-y-3">
           {scopes.map((state) => {
             const info = SCOPE_INFO[state.scope];
             const running = busy[state.scope] === true;
             return (
               <li
                 key={state.scope}
-                className="border-t border-[var(--border)] pt-4 first:border-t-0 first:pt-0"
+                className="rounded-lg border border-[var(--border)] p-4"
               >
-                <label className="flex items-start gap-3">
+                <label className="flex items-start justify-between gap-3">
+                  <span className="min-w-0">
+                    <span className="block font-semibold">
+                      {consentName(state.scope)}
+                    </span>
+                    <span className="muted mt-1 block text-sm">
+                      {info?.description}
+                    </span>
+                    {info ? (
+                      <span className="muted mt-1 block text-sm">
+                        If you withdraw: {info.onWithdraw}
+                      </span>
+                    ) : null}
+                  </span>
                   <input
                     type="checkbox"
-                    className="mt-1 aria-disabled:opacity-50"
+                    className="h-6 w-6 shrink-0 accent-[var(--primary)] aria-disabled:opacity-50"
                     checked={state.granted}
                     disabled={readOnly}
                     aria-disabled={running || undefined}
-                    aria-label={info?.title ?? consentName(state.scope)}
+                    aria-label={consentName(state.scope)}
                     ref={(node) => {
                       toggleRefs.current[state.scope] = node;
                     }}
@@ -469,16 +481,8 @@ function ConsentsContent({
                       else askOrWithdraw(state.scope, event.target);
                     }}
                   />
-                  <span>
-                    <span className="block font-semibold">
-                      {info?.title ?? consentName(state.scope)}
-                    </span>
-                    <span className="muted mt-1 block text-sm">
-                      {info?.description}
-                    </span>
-                  </span>
                 </label>
-                <div className="mt-3 flex flex-wrap items-center gap-3 pl-7">
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                   <span className="muted text-xs" data-testid="consent-state">
                     {state.granted ? (
                       <>
@@ -529,7 +533,7 @@ function ConsentsContent({
                 ) : null}
                 <ResultLine scope={state.scope} result={results[state.scope]} />
                 {changed === state.scope && stale ? (
-                  <div className="mt-3 pl-7 text-sm">{stale}</div>
+                  <div className="mt-3 text-sm">{stale}</div>
                 ) : null}
               </li>
             );
