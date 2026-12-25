@@ -460,11 +460,10 @@ def run_rules_for_tenant(
         session, tenant_id, registry, facts, ai_flag=ai_flag, repos_by_id=repos_by_id
     ):
         cov_repo_id_str = payload.get("repo_id")
-        cov_repo_id = uuid.UUID(str(cov_repo_id_str)) if cov_repo_id_str else None
         cov_repo_name = (
             repos_by_id.get(str(cov_repo_id_str)) if cov_repo_id_str else single_repo_name
         )
-        payloads.append((payload, cov_repo_id, cov_repo_name))
+        payloads.append((payload, None, cov_repo_name))
 
     existing_rows = session.exec(select(Finding).where(Finding.tenant_id == tenant_id)).all()
     by_key = {row.dedupe_key: row for row in existing_rows}
