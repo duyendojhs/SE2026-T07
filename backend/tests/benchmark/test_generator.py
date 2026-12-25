@@ -7,7 +7,10 @@ import socket
 import subprocess
 import sys
 from collections import Counter
+from copy import deepcopy
+from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -21,6 +24,15 @@ from app.benchmark.generator import (
     validate_artifacts,
     write_dataset,
 )
+from app.benchmark.runner import _team_predictions
+from app.metrics.service import (
+    MetricResult,
+    PrFact,
+    ReviewFact,
+    review_concentration_hhi,
+    review_latency_hours,
+)
+from app.rules.registry import RuleRegistry
 
 
 def test_composition_and_scenario_labels() -> None:
@@ -287,3 +299,145 @@ def test_generation_succeeds_with_socket_access_blocked(monkeypatch: pytest.Monk
     monkeypatch.setattr(socket, "socket", blocked)
     artifacts = build_artifacts(MASTER_SEED + 2)
     validate_artifacts(artifacts)
+
+
+def _review_metrics(team: dict[str, Any]) -> tuple[MetricResult, MetricResult]:
+    """Compute the production review metrics used by the benchmark evaluator."""
+    repository = team["repository"]
+    prs_by_id = {pr["id"]: pr for pr in team["pull_requests"]}
+    prs = [
+        PrFact(
+            number=pr["number"],
+            state=pr["state"],
+            is_draft=pr["is_draft"],
+            created_at=datetime.fromisoformat(pr["created_at"]),
+            merged_at=None,
+            closed_at=None,
+            last_activity_at=None,
+            repo_id=repository["id"],
+        )
+        for pr in team["pull_requests"]
+    ]
+    reviews = [
+        ReviewFact(
+            pr_number=prs_by_id[review["pr_id"]]["number"],
+            reviewer_login=review["reviewer_login"],
+            submitted_at=datetime.fromisoformat(review["submitted_at"]),
+            state=review["state"],
+            repo_id=repository["id"],
+        )
+        for review in team["reviews"]
+        if review["submitted_at"] is not None
+    ]
+    as_of = datetime.fromisoformat(team["observation_window"]["end"])
+    return (
+        review_latency_hours(prs, reviews, as_of),
+        review_concentration_hhi(reviews, as_of),
+    )
+
+
+def _public_teams() -> list[dict[str, Any]]:
+    """Start all supplementary cases from validated public-generator output."""
+    artifacts = build_artifacts(MASTER_SEED)
+    validate_artifacts(artifacts)
+    return [json.loads(line) for line in artifacts["teams.jsonl"].splitlines()]
+
+
+def _rule_prediction_ids(team: dict[str, Any]) -> set[tuple[str, str]]:
+    rules_dir = Path(__file__).parents[2] / "app" / "rules" / "definitions"
+    predictions = _team_predictions(team, RuleRegistry.from_directory(rules_dir))
+    return {
+        (rule_id, unit_id)
+        for rule_id, evaluation_unit, unit_id in predictions
+        if evaluation_unit == "team" and rule_id in {"review_latency", "review_concentration"}
+    }
+
+
+def test_supplementary_sparse_history_is_ineligible_for_human_review_rules() -> None:
+    """No-review metadata reaches the real metrics and benchmark rule evaluator."""
+    team = deepcopy(_public_teams()[0])
+    team["reviews"] = []
+    team["comments"] = []
+
+    latency, concentration = _review_metrics(team)
+    assert latency.n == concentration.n == 0
+    assert latency.value is concentration.value is None
+    assert latency.weak_signal and concentration.weak_signal
+    assert _rule_prediction_ids(team) == set()
+
+
+def test_supplementary_bot_only_history_is_excluded_from_human_review_rules() -> None:
+    """Actual bot reviews are visible as excluded activity, not human evidence."""
+    team = next(
+        team
+        for team in _public_teams()
+        if any(member["login"].endswith("[bot]") for member in team["members"])
+    )
+    team = deepcopy(team)
+    bot_logins = {
+        member["login"] for member in team["members"] if member["login"].endswith("[bot]")
+    }
+    team["reviews"] = [
+        review for review in team["reviews"] if review["reviewer_login"] in bot_logins
+    ]
+    team["comments"] = [
+        comment for comment in team["comments"] if comment["author_login"] in bot_logins
+    ]
+
+    assert team["reviews"]
+    assert all(review["reviewer_login"] in bot_logins for review in team["reviews"])
+    assert all(comment["author_login"] in bot_logins for comment in team["comments"])
+    latency, concentration = _review_metrics(team)
+    assert latency.n == concentration.n == 0
+    assert latency.value is concentration.value is None
+    assert concentration.meta["bot_reviews_excluded"] == len(team["reviews"])
+    assert _rule_prediction_ids(team) == set()
+
+
+def test_supplementary_human_review_control_emits_both_findings() -> None:
+    """Sufficient delayed human reviews exercise both production rule predicates."""
+    team = deepcopy(_public_teams()[0])
+    human_login = next(
+        member["login"] for member in team["members"] if not member["login"].endswith("[bot]")
+    )
+    team["reviews"] = []
+    team["comments"] = []
+    for index, pr in enumerate(team["pull_requests"]):
+        submitted_at = datetime.fromisoformat(pr["created_at"]) + timedelta(hours=72)
+        review_id = f"supp-human-review-{index:02d}"
+        team["reviews"].append(
+            {
+                "id": review_id,
+                "tenant_id": team["tenant"]["id"],
+                "pr_id": pr["id"],
+                "github_id": 90000 + index,
+                "reviewer_login": human_login,
+                "state": "APPROVED",
+                "submitted_at": submitted_at.isoformat(),
+            }
+        )
+        team["comments"].append(
+            {
+                "id": f"supp-review-comment-{index:02d}",
+                "tenant_id": team["tenant"]["id"],
+                "repo_id": team["repository"]["id"],
+                "github_id": 91000 + index,
+                "parent_type": "pull_request",
+                "parent_id": pr["number"],
+                "author_login": human_login,
+                "created_at": submitted_at.isoformat(),
+                "updated_at": submitted_at.isoformat(),
+                "body_length": 32,
+                "has_code_block": False,
+            }
+        )
+
+    latency, concentration = _review_metrics(team)
+    assert latency.n == len(team["pull_requests"]) >= 6
+    assert latency.value is not None and latency.value > 48
+    assert concentration.n == len(team["pull_requests"]) >= 6
+    assert concentration.value == 1.0
+    assert _rule_prediction_ids(team) == {
+        ("review_latency", team["team_id"]),
+        ("review_concentration", team["team_id"]),
+    }
