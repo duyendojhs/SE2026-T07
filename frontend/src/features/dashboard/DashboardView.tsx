@@ -15,6 +15,7 @@ import { Panel } from "@/shared/components/ui/Panel";
 import {
   findingSubject,
   formatKpiValue,
+  formatTimestamp,
   isWeakSignal,
   metaBoolean,
   metaNumber,
@@ -28,17 +29,6 @@ const KPI_ORDER: Array<{ key: keyof DashboardPayload["kpis"]; label: string }> =
     { key: "milestone_completion", label: "Milestone completion" },
     { key: "review_concentration_hhi", label: "Review concentration (HHI)" },
   ];
-
-const timestamp = (value: string): string =>
-  new Intl.DateTimeFormat("en-US", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    timeZone: "UTC",
-    timeZoneName: "short",
-  }).format(new Date(value));
 
 // What the backend computes: app/metrics/service.py and snapshot.py.
 function kpiHelp(metric: MetricKpi): string | null {
@@ -509,7 +499,7 @@ function RepositorySyncStatus({
                         Last synced:{" "}
                         {repo.last_synced_at ? (
                           <time dateTime={repo.last_synced_at}>
-                            {timestamp(repo.last_synced_at)}
+                            {formatTimestamp(repo.last_synced_at)}
                           </time>
                         ) : (
                           "No recorded sync"
@@ -688,7 +678,7 @@ function DashboardContent({
           </ul>
         )}
         <p className="muted mt-4 text-sm">
-          As of {timestamp(data.as_of)}. KPIs are team-level only.
+          As of {formatTimestamp(data.as_of)}. KPIs are team-level only.
         </p>
       </Panel>
     </div>

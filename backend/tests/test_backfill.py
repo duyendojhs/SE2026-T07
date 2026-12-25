@@ -429,6 +429,7 @@ def test_process_interruption_after_committed_page_leaves_syncing_state(
 
     session.refresh(repo)
     assert repo.sync_status == "syncing"
+    assert repo.sync_started_at is not None
     assert session.exec(select(Issue)).one().number == 81
 
 

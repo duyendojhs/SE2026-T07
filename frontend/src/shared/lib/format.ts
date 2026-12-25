@@ -12,6 +12,21 @@ export function formatKpiValue(metric: MetricKpi): string {
   return formatNumber(metric.value);
 }
 
+/** A UTC time such as "Dec 20, 2026, 8:30 AM UTC"; other text stays as sent. */
+export function formatTimestamp(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "UTC",
+    timeZoneName: "short",
+  }).format(date);
+}
+
 export function metaString(metric: MetricKpi, key: string): string | null {
   const value = metric.meta?.[key];
   return typeof value === "string" ? value : null;
