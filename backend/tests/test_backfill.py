@@ -427,6 +427,9 @@ def test_process_interruption_after_committed_page_leaves_syncing_state(
             repo=repo,
         ).run()
 
+    # Simulate a fresh process/session after the interrupted run: discard any
+    # identity-map state before checking what the page commit actually persisted.
+    session.rollback()
     session.refresh(repo)
     assert repo.sync_status == "syncing"
     assert repo.sync_started_at is not None
@@ -449,6 +452,8 @@ def test_process_interruption_after_ingestion_before_terminal_status_leaves_sync
     ):
         BackfillService(session, FakeGitHubClient(), tenant_id=tenant.id, repo=repo).run()
 
+    # Read only the durable state left by the committed ingestion phases.
+    session.rollback()
     session.refresh(repo)
     assert repo.sync_status == "syncing"
     assert repo.last_synced_at is not None
