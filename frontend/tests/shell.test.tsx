@@ -207,7 +207,7 @@ describe("foundation shell", () => {
       screen.getByRole("button", { name: "Open navigation" }),
     );
     const dialog = navigationDialog();
-    fireEvent.pointerDown(within(dialog).getByText("GitHub Project Coach"));
+    fireEvent.pointerDown(within(dialog).getByText("Project Coach"));
     fireEvent.pointerUp(dialog);
     fireEvent.click(dialog);
     expect(dialog.open).toBe(true);
