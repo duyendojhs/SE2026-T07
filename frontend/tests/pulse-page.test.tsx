@@ -235,7 +235,7 @@ describe("pulse survey page", () => {
     expect(screen.getByText("4.00 / 5")).toBeInTheDocument();
     expect(screen.getByText("3.33 / 5")).toBeInTheDocument();
     expect(screen.getByText(/4\.67 \/ 5/)).toBeInTheDocument();
-    expect(screen.getByText("93/100")).toBeInTheDocument();
+    expect(screen.getByText("92/100")).toBeInTheDocument();
     expect(
       screen.getByText(/Small sample \(3–5 respondents\)/i),
     ).toBeInTheDocument();
@@ -1109,9 +1109,10 @@ describe("pulse survey page", () => {
         name: /3\. How much is the team learning and growing\?/i,
       }),
     ).toBeVisible();
-    expect(within(card).getByText("85/100")).toBeVisible();
+    expect(within(card).getByText("81/100")).toBeVisible();
     expect(within(card).getByText("64/100")).toBeVisible();
-    expect(within(card).getByText(/Gap \+21 pts/i)).toBeVisible();
+    expect(within(card).getByText(/Gap \+17 pts/i)).toBeVisible();
+    expect(card).toHaveTextContent("a rating of 1 counts as 0");
     expect(within(card).getByText("14.2h")).toBeVisible();
     expect(within(card).getByText("18.0h")).toBeVisible();
     expect(

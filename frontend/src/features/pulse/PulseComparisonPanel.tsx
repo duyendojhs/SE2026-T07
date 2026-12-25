@@ -165,7 +165,7 @@ function SupportComparisonCard({
                 </span>
               ) : null}
             </span>
-            <span>Both signals are shown out of 100.</span>
+            <span>Both are out of 100; a rating of 1 counts as 0.</span>
           </div>
         </div>
       ) : null}
