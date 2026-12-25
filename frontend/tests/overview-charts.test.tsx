@@ -184,7 +184,9 @@ describe("overview chart review points", () => {
         }}
       />,
     );
-    expect(chart("Where do pull requests wait?").getByText("Small sample"));
+    expect(
+      chart("Where do pull requests wait?").getByText(/Small sample \(n = 2\)/),
+    ).toBeVisible();
     expect(
       screen
         .getByText(/rest on only 2 pull requests/)
