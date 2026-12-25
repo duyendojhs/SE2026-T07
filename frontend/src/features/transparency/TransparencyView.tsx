@@ -30,49 +30,66 @@ const INVALID_REASONS: Record<string, string> = {
     "The latest checkpoint does not match its separate copy.",
 };
 
+/** Reasons the server can only give after every entry has passed. */
+const COPY_NOT_COMPARED = new Set([
+  "checkpoint anchor missing",
+  "checkpoint anchor unreadable",
+]);
+
 function verdict(data: AuditVerifyPayload & { anchor?: string }): {
   label: string;
   tone: BadgeTone;
   meaning: string;
+  limits: string;
 } {
   if (data.reason === "empty chain") {
     return {
       label: "Nothing to verify yet",
       tone: "neutral",
       meaning:
-        "The audit log for this workspace has no entries, so there was nothing to check. This is not a passed check.",
+        "The audit log for this workspace has no entries, so there was nothing to check.",
+      limits: "This is not a passed check.",
     };
   }
   if (data.valid === true) {
     // Checkpoints exist only at entry 1 and every 1,000th, and entry hashes are
     // unkeyed: a valid result cannot show that later entries are untouched.
-    const copy =
-      data.anchor === "verified"
-        ? " The checkpoint also matches a copy kept in a separate file. The copy covers only the checkpoint, not later entries."
-        : data.anchor === "not_configured"
-          ? " No separate copy of the checkpoint is set up, so someone with database access could also rewrite the checkpoint."
-          : "";
+    const copied = data.anchor === "verified";
     return {
       label: "Chain valid",
       tone: "success",
-      meaning: `Each entry matches its own fingerprint and links to the one before it, and the entry named by the latest checkpoint has the hash recorded there. Checkpoints are written only at the first entry and after every 1,000 entries, so someone with database access could change or remove later entries without this check noticing. It also does not prove that every action was recorded.${copy}`,
+      meaning: `Each entry matches its own fingerprint and links to the one before it, and the entry named by the latest checkpoint has the hash recorded there.${copied ? " The checkpoint also matches a copy kept in a separate file." : ""}`,
+      limits: `Checkpoints are written only at the first entry and after every 1,000 entries, so someone with database access could change or remove later entries without this check noticing. It also does not prove that every action was recorded.${
+        copied
+          ? " The copy covers only the checkpoint, not later entries."
+          : data.anchor === "not_configured"
+            ? " No separate copy of the checkpoint is set up, so someone with database access could also rewrite the checkpoint."
+            : ""
+      }`,
     };
   }
   if (data.valid === false) {
+    const reason = data.reason ?? "";
     const what =
-      INVALID_REASONS[data.reason ?? ""] ??
+      INVALID_REASONS[reason] ??
       "The check failed for a reason this page does not recognise.";
+    const rest = COPY_NOT_COMPARED.has(reason)
+      ? " The entries passed their own checks, but they could not be compared with that copy, so this is not a pass."
+      : "";
     return {
       label: "Chain invalid",
       tone: "danger",
-      meaning: `${what} The result alone does not show what happened, who did it or why. Tell the workspace owner.`,
+      meaning: `${what}${rest} Tell the workspace owner.`,
+      limits:
+        "The result alone does not show what happened, who did it or why.",
     };
   }
   return {
     label: "Unknown",
     tone: "warning",
     meaning:
-      "There is no checkpoint to compare the entries with, so they were not checked: this is neither a pass nor a failure. A checkpoint is normally written with the first entry, so tell the workspace owner.",
+      "There is no checkpoint to compare the entries with, so they were not checked. A checkpoint is normally written with the first entry, so tell the workspace owner.",
+    limits: "This is neither a pass nor a failure.",
   };
 }
 
@@ -160,11 +177,11 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
           tabIndex={-1}
           className="scroll-mt-6 text-base font-semibold"
         >
-          Audit chain verification
+          Audit log check
         </h2>
         {verify.loading ? (
           <p role="status" className="mt-3">
-            Verifying audit chain…
+            Checking the audit log…
           </p>
         ) : verify.error ? (
           <div role="alert" className="mt-3 space-y-3">
@@ -174,38 +191,47 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
             </Button>
           </div>
         ) : result ? (
-          <div className="mt-3 space-y-2 text-sm">
+          <div className="mt-3 space-y-3 text-sm">
             <p>
               <Badge tone={result.tone} data-testid="audit-verdict">
                 {result.label}
               </Badge>
             </p>
-            <p className="max-w-[72ch]" data-testid="audit-meaning">
-              {result.meaning}
-            </p>
-            {/* A count is only a finding when entries were actually checked. */}
-            {verify.data?.valid === true &&
-            verify.data.reason !== "empty chain" ? (
-              <p>
-                Checked entries:{" "}
-                <strong data-testid="audit-checked">
-                  {verify.data.checked_entries}
-                </strong>
-              </p>
-            ) : null}
-            {/* The sentence above covers every reason this page knows. */}
-            {verify.data?.valid === false &&
-            verify.data.reason &&
-            !Object.hasOwn(INVALID_REASONS, verify.data.reason) ? (
-              <p className="muted break-words">
-                Reported reason: {verify.data.reason.replace(/_/g, " ")}
-              </p>
-            ) : null}
-            {verify.data?.checkpoint_id ? (
-              <p className="muted break-words [overflow-wrap:anywhere]">
-                Latest checkpoint: {verify.data.checkpoint_id}
-              </p>
-            ) : null}
+            <div className="max-w-[72ch] space-y-3" data-testid="audit-meaning">
+              <p>{result.meaning}</p>
+              <div>
+                <h3 className="font-semibold">
+                  What this check does not cover
+                </h3>
+                <p className="muted">{result.limits}</p>
+              </div>
+            </div>
+            <details>
+              <summary className="min-h-8 cursor-pointer py-1 font-semibold">
+                Technical details
+              </summary>
+              <dl className="mt-1 grid grid-cols-1 gap-x-4 sm:grid-cols-[max-content_minmax(0,1fr)]">
+                <dt className="muted">Reason</dt>
+                <dd className="break-words">
+                  {verify.data?.reason || "None given"}
+                </dd>
+                <dt className="muted">Entries checked</dt>
+                {/* The server counts only for a check that passed. */}
+                <dd className="tabular-nums">
+                  {verify.data?.valid === true ? (
+                    <span data-testid="audit-checked">
+                      {verify.data.checked_entries}
+                    </span>
+                  ) : (
+                    "Not counted"
+                  )}
+                </dd>
+                <dt className="muted">Checkpoint</dt>
+                <dd className="break-words [overflow-wrap:anywhere]">
+                  {verify.data?.checkpoint_id ?? "None"}
+                </dd>
+              </dl>
+            </details>
           </div>
         ) : null}
       </Panel>
@@ -215,7 +241,7 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
           tabIndex={-1}
           className="text-base font-semibold"
         >
-          Recent audit entries
+          Recent actions
         </h2>
         {log.loading ? (
           <p role="status" className="mt-3">
@@ -233,44 +259,68 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
             className="mt-3 overflow-x-auto"
             tabIndex={0}
             role="region"
-            aria-label="Recent audit entries"
+            aria-label="Recent actions"
           >
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-[var(--border)]">
-                  <th scope="col" className="py-2 pr-4">
-                    When
-                  </th>
-                  <th scope="col" className="py-2 pr-4">
-                    Action
-                  </th>
-                  <th scope="col" className="py-2 pr-4">
-                    Resource
-                  </th>
-                  <th scope="col" className="py-2 pr-4">
-                    Actor (coded)
-                  </th>
+            {/* The roles keep it a table where CSS stacks the cells. */}
+            <table
+              role="table"
+              className="block w-full text-left sm:table text-sm"
+            >
+              <caption className="sr-only">Recent actions</caption>
+              <thead
+                role="rowgroup"
+                className="sr-only sm:not-sr-only sm:table-header-group"
+              >
+                <tr
+                  role="row"
+                  className="muted border-b border-[var(--border)]"
+                >
+                  {["When", "Action", "Subject", "Actor (coded)"].map(
+                    (heading) => (
+                      <th
+                        key={heading}
+                        role="columnheader"
+                        scope="col"
+                        className="py-2 pr-4 font-semibold"
+                      >
+                        {heading}
+                      </th>
+                    ),
+                  )}
                 </tr>
               </thead>
-              <tbody>
+              <tbody role="rowgroup" className="block sm:table-row-group">
                 {log.data.map((entry) => (
                   <tr
                     key={entry.id}
-                    className="border-b border-[var(--border)]"
+                    role="row"
+                    className="block border-b border-[var(--border)] py-3 sm:table-row sm:py-0"
                   >
-                    <td className="whitespace-nowrap py-2 pr-4">
+                    <td
+                      role="cell"
+                      className="muted block whitespace-nowrap text-xs sm:table-cell sm:py-3 sm:pr-4 sm:text-sm"
+                    >
                       <AuditTime value={entry.created_at} />
                     </td>
-                    <td className="py-2 pr-4">
+                    <td
+                      role="cell"
+                      className="block font-semibold sm:table-cell sm:py-3 sm:pr-4 sm:font-normal"
+                    >
                       {auditActionName(entry.action)}
                     </td>
-                    <td className="py-2 pr-4">
+                    <td
+                      role="cell"
+                      className="block break-words sm:table-cell sm:py-3 sm:pr-4"
+                    >
                       {auditResourceName(entry.action, entry.resource)}
                     </td>
-                    <td className="py-2 pr-4 font-mono text-xs">
-                      {entry.actor_hash.length > 16
-                        ? `${entry.actor_hash.slice(0, 16)}…`
-                        : entry.actor_hash}
+                    <td role="cell" className="block sm:table-cell sm:py-3">
+                      <span className="muted text-xs sm:hidden">Actor </span>
+                      <span className="break-all font-mono text-xs">
+                        {entry.actor_hash.length > 16
+                          ? `${entry.actor_hash.slice(0, 16)}…`
+                          : entry.actor_hash}
+                      </span>
                     </td>
                   </tr>
                 ))}
