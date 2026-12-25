@@ -116,7 +116,8 @@ describe("pages show plain names, not internal identifiers", () => {
     });
     render(<DashboardView />);
     await screen.findByRole("heading", { name: "Recommended actions" });
-    await screen.findByText("org/alpha");
+    // The header names the repository too.
+    await screen.findAllByText("org/alpha");
 
     expect(internalNames()).toEqual([]);
   });

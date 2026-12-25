@@ -139,7 +139,7 @@ export function Account(): React.JSX.Element | null {
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((value) => !value)}
-        className="flex min-h-10 max-w-40 items-center gap-1.5 rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 font-semibold hover:bg-[var(--surface-subtle)] lg:min-h-8 lg:max-w-56"
+        className="flex min-h-10 w-full max-w-40 items-center gap-1.5 rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 font-semibold hover:bg-[var(--surface-subtle)] lg:min-h-8 lg:max-w-56"
       >
         <span className="sr-only">Signed in as </span>
         <span className="truncate">{login}</span>
