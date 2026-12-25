@@ -72,7 +72,8 @@ export function Milestones({
                   done={done}
                   total={total}
                   marker={
-                    typeof elapsed === "number"
+                    // With everything closed the mark would read as late or early.
+                    typeof elapsed === "number" && done < total
                       ? { percent: elapsed, label: "Time passed" }
                       : null
                   }

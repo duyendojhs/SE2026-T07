@@ -45,23 +45,27 @@ export function ForecastSummary({
   const range = forecastRange(forecast);
   const complete = forecast.status === "complete";
   const short = !complete && isShort(forecast);
-  const label =
-    forecast.status === "ok" && !range && !short
-      ? "no estimate"
-      : forecast.status.replace(/_/g, " ");
-  const tone: BadgeTone = range
-    ? "success"
-    : complete
-      ? "info"
-      : short
-        ? "warning"
-        : "neutral";
+  const badge: { text: string; tone: BadgeTone } = complete
+    ? { text: "Complete", tone: "info" }
+    : short
+      ? { text: "Weak signal", tone: "warning" }
+      : forecast.status === "ok"
+        ? { text: "No estimate", tone: "neutral" }
+        : { text: "Not applicable", tone: "neutral" };
 
   return (
     <div className="min-w-0 text-sm">
-      <Badge tone={tone} className="capitalize">
-        {label}
-      </Badge>
+      {/* A range speaks for itself; a badge only says why there is none. */}
+      {range ? (
+        <p>
+          <strong className="text-base">
+            {range.p50Weeks}–{range.p80Weeks} weeks
+          </strong>{" "}
+          <span className="muted">to finish (P50–P80)</span>
+        </p>
+      ) : (
+        <Badge tone={badge.tone}>{badge.text}</Badge>
+      )}
       {complete ? (
         <p className="muted mt-1">{noRangeReason(forecast)}</p>
       ) : (
@@ -69,17 +73,7 @@ export function ForecastSummary({
           <p className="muted mt-1">
             Remaining issues: <strong>{forecast.remaining}</strong>
           </p>
-          {range ? (
-            <p>
-              Estimated finish:{" "}
-              <strong>
-                {range.p50Weeks}–{range.p80Weeks} weeks
-              </strong>{" "}
-              <span className="muted">(P50–P80)</span>
-            </p>
-          ) : (
-            <p>{noRangeReason(forecast)}</p>
-          )}
+          {range ? null : <p>{noRangeReason(forecast)}</p>}
           {range && forecast.prob_finish_by_deadline !== null ? (
             <p>
               Finish-by-deadline probability:{" "}

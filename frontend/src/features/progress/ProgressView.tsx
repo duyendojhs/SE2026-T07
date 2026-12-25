@@ -9,6 +9,7 @@ import { Button } from "@/shared/components/ui/Button";
 import { Panel } from "@/shared/components/ui/Panel";
 import { SegmentedControl } from "@/shared/components/ui/SegmentedControl";
 import {
+  formatDay,
   formatKpiValue,
   formatNumber,
   metaBoolean,
@@ -27,11 +28,6 @@ const API_WEEKS = 4;
 // Stays put while the table scrolls sideways; the inset shadow is its right edge.
 const WEEK_CELL =
   "sticky left-0 bg-[var(--surface)] py-2 pr-2 shadow-[inset_-1px_0_0_var(--border)]";
-
-function formatWeekStart(value: string): string {
-  const match = /^(\d{4}-\d{2}-\d{2})/.exec(value);
-  return match ? match[1] : value;
-}
 
 function describeScopeChange(scope: MetricKpi): string {
   const count = scope.value ?? 0;
@@ -269,7 +265,7 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
             </thead>
             <tbody>
               {data.series.map((week) => {
-                const weekLabel = formatWeekStart(week.week_start);
+                const weekLabel = formatDay(week.week_start);
                 const isIsoDate = weekLabel !== week.week_start;
                 return (
                   <tr
@@ -282,7 +278,10 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
                       <time dateTime={week.week_start} title={week.week_start}>
                         {weekLabel}
                         {isIsoDate ? (
-                          <span className="sr-only"> ({week.week_start})</span>
+                          <span className="sr-only">
+                            {" "}
+                            ({week.week_start.slice(0, 10)})
+                          </span>
                         ) : null}
                       </time>
                     </td>

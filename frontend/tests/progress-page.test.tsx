@@ -203,6 +203,13 @@ function assertSeriesRows(expected: typeof backendPopulatedPayload.series) {
     expect(timeEl).toHaveAttribute("datetime", item.week_start);
     expect(timeEl).toHaveAttribute("title", item.week_start);
     expect(timeEl).toHaveTextContent(item.week_start.slice(0, 10));
+    expect(timeEl).toHaveTextContent(
+      new Date(item.week_start).toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        timeZone: "UTC",
+      }),
+    );
     expect(cells.slice(1).map((cell) => cell.textContent)).toEqual([
       String(item.issues_opened),
       String(item.issues_closed),
@@ -702,13 +709,13 @@ describe("progress page", () => {
     expect(
       within(section).getByText("Sprint 1", { selector: "p" }),
     ).toBeVisible();
-    expect(within(section).getByText("ok")).toBeVisible();
+    expect(within(section).queryByText(/^ok$/i)).not.toBeInTheDocument();
     expect(within(section).getByText("2–4 weeks")).toBeVisible();
     expect(within(section).getByText("75%")).toBeVisible();
     expect(
       within(section).getByText("Sprint 2", { selector: "p" }),
     ).toBeVisible();
-    expect(within(section).getByText("weak signal")).toBeVisible();
+    expect(within(section).getByText("Weak signal")).toBeVisible();
     expect(within(section).queryByText("3–5 weeks")).not.toBeInTheDocument();
     expect(
       within(section).getByText(
@@ -752,7 +759,7 @@ describe("progress forecasts without a finish estimate", () => {
     expect(item).toHaveTextContent(
       "Too few issues of this milestone were closed in the last 8 weeks to estimate a finish.",
     );
-    expect(within(item).getByText("no estimate")).not.toHaveClass(
+    expect(within(item).getByText("No estimate")).not.toHaveClass(
       "bg-[var(--success-soft)]",
     );
     expect(within(item).queryByText("ok")).not.toBeInTheDocument();

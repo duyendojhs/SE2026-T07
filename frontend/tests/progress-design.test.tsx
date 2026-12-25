@@ -298,6 +298,29 @@ describe("progress burn-up", () => {
     expect(screen.getAllByTestId("progress-marker")).toHaveLength(1);
   });
 
+  it("shows the range instead of a status, and no mark once all is closed", async () => {
+    serve({
+      milestones: [milestone("Done", 3, 3), milestone("Sprint 2", 1, 6)],
+      milestone_forecasts: [
+        forecast("Done", { status: "complete", remaining: 0 }),
+        forecast("Sprint 2"),
+      ],
+      burnup: [burnup("Done"), burnup("Sprint 2")],
+    });
+    render(<ProgressPage />);
+
+    const [done, open] = await screen.findAllByRole("progressbar");
+    expect(done).toHaveAttribute("aria-valuetext", "3 of 3 done (100%)");
+    expect(open.getAttribute("aria-valuetext")).toContain("Time passed");
+    expect(screen.getAllByTestId("progress-marker")).toHaveLength(1);
+    expect(screen.getByText("2–3 weeks")).toBeVisible();
+    expect(screen.queryByText(/^ok$/i)).not.toBeInTheDocument();
+    expect(screen.getByText("Complete")).toBeVisible();
+    expect(
+      within(table()).getAllByRole("row")[1].querySelector("time"),
+    ).toHaveTextContent(/^[A-Z][a-z]{2} \d{1,2} \(\d{4}-\d{2}-\d{2}\)$/);
+  });
+
   it("has no chart without a milestone", async () => {
     serve({
       milestones: [],
