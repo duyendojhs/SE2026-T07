@@ -6,6 +6,7 @@ import { useApi } from "@/shared/api/useApi";
 import type { AuditEntry, AuditVerifyPayload } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
+import { auditActionName, auditResourceName } from "@/shared/lib/labels";
 
 /** One plain sentence per reason `AuditService.verify` can return. */
 const INVALID_REASONS: Record<string, string> = {
@@ -198,8 +199,12 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
                 </strong>
               </p>
             ) : null}
-            {verify.data?.reason ? (
-              <p className="muted break-words">Reason: {verify.data.reason}</p>
+            {/* The sentence above covers every reason this page knows. */}
+            {verify.data?.valid === false &&
+            !Object.hasOwn(INVALID_REASONS, verify.data.reason ?? "") ? (
+              <p className="muted break-words">
+                Reported reason: {verify.data.reason?.replace(/_/g, " ")}
+              </p>
             ) : null}
             {verify.data?.checkpoint_id ? (
               <p className="muted break-words [overflow-wrap:anywhere]">
@@ -249,7 +254,7 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
                     Resource
                   </th>
                   <th scope="col" className="py-2 pr-4">
-                    Actor hash
+                    Actor (coded)
                   </th>
                 </tr>
               </thead>
@@ -262,8 +267,12 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
                     <td className="whitespace-nowrap py-2 pr-4">
                       <AuditTime value={entry.created_at} />
                     </td>
-                    <td className="py-2 pr-4">{entry.action}</td>
-                    <td className="py-2 pr-4">{entry.resource}</td>
+                    <td className="py-2 pr-4">
+                      {auditActionName(entry.action)}
+                    </td>
+                    <td className="py-2 pr-4">
+                      {auditResourceName(entry.action, entry.resource)}
+                    </td>
                     <td className="py-2 pr-4 font-mono text-xs">
                       {entry.actor_hash.length > 16
                         ? `${entry.actor_hash.slice(0, 16)}…`
@@ -278,9 +287,9 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
           <p className="muted mt-3">No audit entries yet.</p>
         )}
         <p className="muted mt-4 text-sm">
-          The application only adds audit entries and chains them with SHA-256
-          hashes. Actor identities are stored as HMAC hashes, never raw logins.
-          Read the{" "}
+          The application only adds audit entries, and links each one to the one
+          before it with a fingerprint. Who did something is stored as a coded
+          value, never as a raw login. Read the{" "}
           <Link href="/privacy" className="text-[var(--primary)] underline">
             privacy statement
           </Link>
