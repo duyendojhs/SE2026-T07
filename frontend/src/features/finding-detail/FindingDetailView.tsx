@@ -43,7 +43,7 @@ const STATUS_TONE: Record<string, BadgeTone> = {
 // One plain sentence for each rule in backend/app/rules/definitions.
 const WHY_IT_MATTERS: Record<string, string> = {
   module_coverage_risk:
-    "With one author and no reviews, the team has no second person who knows this code.",
+    "With one author and no reviews, the team may have no second person who knows this code.",
   review_concentration:
     "When few reviewers carry most reviews, changes wait for them and what they learn stays with them.",
   review_latency:

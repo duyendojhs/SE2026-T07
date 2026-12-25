@@ -593,3 +593,35 @@ it.each([
     screen.queryByRole("button", { name: /Acknowledg/i }),
   ).not.toBeInTheDocument();
 });
+
+it.each([
+  ["module_coverage_risk", /the team may have no second person/],
+  ["stale_pr", /can fall behind/],
+])("does not claim more than %s shows", async (rule_id, sentence) => {
+  stubApi({
+    "GET /api/v1/me": () => ({ body: ME_READY }),
+    "GET /api/v1/tenants/acme/findings/f-1": () => ({
+      body: { ...finding, rule_id },
+    }),
+  });
+  render(<FindingDetailView findingId="f-1" />);
+  expect(await screen.findByText(sentence)).toBeVisible();
+});
+
+it("does not take an answer for another finding as done", async () => {
+  stubApi({
+    "GET /api/v1/me": () => ({ body: ME_READY }),
+    "GET /api/v1/tenants/acme/findings/f-1": () => ({ body: finding }),
+    "POST /api/v1/tenants/acme/findings/f-1/acknowledge": () => ({
+      body: { ...finding, id: "f-2", status: "acknowledged" },
+    }),
+  });
+  const user = userEvent.setup();
+  render(<FindingDetailView findingId="f-1" />);
+  await user.click(
+    await screen.findByRole("button", { name: "Acknowledge finding" }),
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Could not confirm finding acknowledgement.",
+  );
+});

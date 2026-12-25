@@ -14,7 +14,7 @@ function isFinding(value: unknown): value is Finding {
   );
 }
 
-/** Null when the answer does not show the finding as acknowledged. */
+/** Null when the answer does not show this finding as acknowledged. */
 export async function acknowledgeFinding(
   slug: string,
   id: string,
@@ -22,7 +22,9 @@ export async function acknowledgeFinding(
   const updated = await apiPost<Finding>(
     `/api/v1/tenants/${slug}/findings/${id}/acknowledge`,
   );
-  return isFinding(updated) && updated.status === "acknowledged"
+  return isFinding(updated) &&
+    updated.id === id &&
+    updated.status === "acknowledged"
     ? updated
     : null;
 }
