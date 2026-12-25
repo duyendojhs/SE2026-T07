@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { apiGet, ApiError, apiUrl } from "@/shared/api/http";
 import { useMe } from "@/shared/api/session";
 import { Button } from "@/shared/components/ui/Button";
@@ -26,12 +27,53 @@ async function endSession(): Promise<boolean> {
   }
 }
 
-/** The signed-in account. Nothing while it is unknown or signed out. */
+/**
+ * The signed-in account: a button that opens the role and "Sign out".
+ * Nothing while the account is unknown or signed out.
+ */
 export function Account(): React.JSX.Element | null {
   const { state } = useMe();
+  const [open, setOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [failed, setFailed] = useState(false);
   const inFlightRef = useRef(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    const root = rootRef.current;
+    const close = (): void => {
+      const focused = document.activeElement;
+      setOpen(false);
+      // Focus the person moved elsewhere stays there.
+      if (!focused || focused === document.body || root?.contains(focused)) {
+        triggerRef.current?.focus();
+      }
+    };
+    // As in the dialog: a drag that leaves the panel is not a press outside.
+    let pressedOutside = false;
+    const press = (event: Event): void => {
+      pressedOutside = !root?.contains(event.target as Node);
+    };
+    const click = (event: Event): void => {
+      if (pressedOutside && !root?.contains(event.target as Node)) close();
+      pressedOutside = false;
+    };
+    const key = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") close();
+    };
+    document.addEventListener("pointerdown", press, true);
+    document.addEventListener("click", click, true);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("pointerdown", press, true);
+      document.removeEventListener("click", click, true);
+      document.removeEventListener("keydown", key);
+    };
+  }, [open]);
+
   if (state.status !== "ready" && state.status !== "not-authorized")
     return null;
   const { login, role } = state.me;
@@ -49,32 +91,53 @@ export function Account(): React.JSX.Element | null {
     inFlightRef.current = false;
     setSigningOut(false);
     setFailed(true);
+    // The message must be seen, also if the panel was closed meanwhile.
+    setOpen(true);
   }
 
   return (
-    <>
-      <div className="ml-auto flex max-w-full items-center gap-3">
-        <p className="min-w-0 text-right text-sm leading-tight">
-          <span className="sr-only">Signed in as </span>
-          <span className="block font-semibold [overflow-wrap:anywhere]">
-            {login}
-          </span>
-          <span className="muted block">{role}</span>
-        </p>
+    <div
+      ref={rootRef}
+      className="relative min-w-0 text-sm font-normal"
+      // Tabbing out closes the panel and leaves the focus where it went.
+      onBlur={(event) => {
+        const next = event.relatedTarget;
+        if (next && !event.currentTarget.contains(next)) setOpen(false);
+      }}
+    >
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen((value) => !value)}
+        className="flex min-h-10 max-w-40 items-center gap-1.5 rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 font-semibold hover:bg-[var(--surface-subtle)] lg:min-h-8 lg:max-w-56"
+      >
+        <span className="sr-only">Signed in as </span>
+        <span className="truncate">{login}</span>
+        <ChevronDown aria-hidden="true" size={14} className="shrink-0" />
+      </button>
+      <div
+        id={panelId}
+        hidden={!open}
+        className="surface shell-border absolute right-0 top-full z-30 mt-1 w-60 max-w-[calc(100vw-2rem)] rounded-xl border p-3 text-left shadow-lg"
+      >
+        <p className="font-semibold [overflow-wrap:anywhere]">{login}</p>
+        <p className="muted">{role}</p>
         <Button
           type="button"
           aria-disabled={signingOut || undefined}
           onClick={() => void signOut()}
-          className="shrink-0"
+          className="mt-3 w-full"
         >
           {signingOut ? "Signing out…" : "Sign out"}
         </Button>
+        {failed ? (
+          <p role="alert" className="mt-2">
+            Could not sign out. You may still be signed in.
+          </p>
+        ) : null}
       </div>
-      {failed ? (
-        <p role="alert" className="w-full text-right text-sm">
-          Could not sign out. You may still be signed in.
-        </p>
-      ) : null}
-    </>
+    </div>
   );
 }
