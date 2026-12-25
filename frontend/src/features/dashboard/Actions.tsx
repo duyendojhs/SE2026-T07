@@ -39,7 +39,7 @@ function FindingRow({ finding }: { finding: Finding }): React.JSX.Element {
         </p>
       </div>
       <Link
-        href="/coaching"
+        href={`/coaching?finding=${encodeURIComponent(finding.id)}`}
         className="inline-flex min-h-10 items-center rounded-lg border border-[var(--control-border)] px-3 text-sm font-semibold hover:bg-[var(--surface-subtle)] sm:min-h-9"
       >
         Plan intervention<span className="sr-only"> for {finding.title}</span>
