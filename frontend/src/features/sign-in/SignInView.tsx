@@ -76,14 +76,15 @@ export function SignInView({
               <p className="muted mt-1">
                 We only use cookies needed to sign you in.
               </p>
-              <p className="mt-1 flex flex-wrap gap-x-4">
+              {/* Not a paragraph: the dialog is drawn inside. */}
+              <div className="mt-1 flex flex-wrap gap-x-4">
                 <Link href="/privacy" className={link}>
                   Read the privacy policy
                 </Link>
                 <CookieSettingsButton className={link}>
                   Cookie details
                 </CookieSettingsButton>
-              </p>
+              </div>
             </div>
           </div>
           <div className="border-t border-[var(--border)] bg-[var(--primary-soft)] p-6 sm:p-8 lg:border-r lg:border-t-0">
