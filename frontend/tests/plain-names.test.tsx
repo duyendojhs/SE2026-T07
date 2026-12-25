@@ -6,6 +6,7 @@ import { ConsentsView } from "@/features/consents/ConsentsView";
 import { DashboardView } from "@/features/dashboard/DashboardView";
 import { FindingDetailView } from "@/features/finding-detail/FindingDetailView";
 import { FindingsListView } from "@/features/findings/FindingsListView";
+import { PulseView } from "@/features/pulse/PulseView";
 import { TransparencyView } from "@/features/transparency/TransparencyView";
 import { WeeklySummaryView } from "@/features/weekly-summary/WeeklySummaryView";
 import { ME_READY, stubApi } from "./mockApi";
@@ -245,6 +246,21 @@ describe("pages show plain names, not internal identifiers", () => {
 
     expect(internalNames()).toEqual([]);
     expect(document.body).not.toHaveTextContent(/provider|LLM/i);
+  });
+
+  it("Pulse asks for the consent by the name Consents shows", async () => {
+    stubApi({
+      ...ME,
+      [`GET ${BASE}/me/consents`]: get({
+        version: 1,
+        scopes: [{ scope: "pulse", granted: false }],
+      }),
+    });
+    render(<PulseView />);
+
+    expect(await screen.findByRole("note")).toHaveTextContent(
+      "Grant “Weekly pulse” in consent settings",
+    );
   });
 
   it("Privacy, outside the published policy", () => {

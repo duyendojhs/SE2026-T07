@@ -274,8 +274,8 @@ export function PulseSurveyForm({
             <p className="font-semibold">Pulse consent required</p>
             <p>
               The weekly pulse needs your separate consent before you can
-              submit. Grant &ldquo;Pulse survey (d)&rdquo; in consent settings,
-              then return here.
+              submit. Grant &ldquo;Weekly pulse&rdquo; in consent settings, then
+              return here.
             </p>
             <a
               href="/settings/consents"
