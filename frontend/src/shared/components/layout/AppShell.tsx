@@ -97,12 +97,14 @@ export function AppShell({
         <div className="min-h-dvh">
           <a
             href="#main-content"
-            className="surface sr-only z-50 rounded p-3 focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
+            className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:border focus:border-[var(--control-border)] focus:bg-[var(--surface)] focus:px-3 focus:py-2 focus:shadow-lg"
           >
             Skip to content
           </a>
           <aside
-            className={`app-sidebar surface shell-border fixed inset-y-0 left-0 hidden overflow-y-auto border-r transition-[width] duration-200 lg:block ${collapsed ? "w-[58px]" : "w-[244px]"}`}
+            // Only the menu inside scrolls, so that the account panel can leave
+            // the sidebar. Above the page, which comes later in the document.
+            className={`app-sidebar surface shell-border fixed inset-y-0 left-0 z-20 hidden border-r transition-[width] duration-200 lg:block ${collapsed ? "w-[58px]" : "w-[244px]"}`}
           >
             <Sidebar
               collapsed={collapsed}
@@ -123,7 +125,7 @@ export function AppShell({
                 autoFocus
                 aria-label="Close navigation"
                 onClick={() => setOpen(false)}
-                className="absolute right-3 top-3 rounded p-2"
+                className="absolute right-3 top-3 rounded-lg p-2 hover:bg-[var(--surface-subtle)]"
               >
                 <X aria-hidden="true" />
               </button>

@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CardShape, Loading } from "@/shared/components/ui/Loading";
 import { apiUrl } from "@/shared/api/http";
 import { useKeptApi } from "@/shared/api/useKeptApi";
 import type { MetricKpi, ProgressPayload } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
+import { ScrollableTableRegion } from "@/shared/components/ui/ScrollableTableRegion";
 import { Button } from "@/shared/components/ui/Button";
 import { Panel } from "@/shared/components/ui/Panel";
 import { SegmentedControl } from "@/shared/components/ui/SegmentedControl";
@@ -57,6 +58,8 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
     useKeptApi<ProgressPayload>(
       `/api/v1/tenants/${slug}/progress${weeks === API_WEEKS ? "" : `?weeks=${weeks}`}`,
     );
+  // Replay starts over when it is given a new object, so the cut is kept.
+  const replayData = useMemo(() => data && lastFourWeeks(data), [data]);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const retryButtonRef = useRef<HTMLButtonElement>(null);
@@ -240,12 +243,11 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
             No activity is recorded in these weeks.
           </p>
         ) : null}
-        <div
-          className="mt-4 overflow-x-auto"
-          data-testid="weekly-table-scroll"
-          tabIndex={0}
-          role="region"
-          aria-label="Weekly progress table"
+        <ScrollableTableRegion
+          label="Weekly progress table"
+          hint="Scroll sideways to see all columns."
+          framed={false}
+          testId="weekly-table-scroll"
         >
           <table
             className="w-full text-left text-sm"
@@ -323,7 +325,7 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
               })}
             </tbody>
           </table>
-        </div>
+        </ScrollableTableRegion>
       </Panel>
 
       {data.throughput_fallback ? (
@@ -364,7 +366,7 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
       <RepoReplay
         key={`${slug}:${data.as_of}`}
         slug={slug}
-        current={lastFourWeeks(data)}
+        current={replayData!}
       />
     </div>
   );

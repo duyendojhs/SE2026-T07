@@ -4,9 +4,9 @@ Evergreen state summary for new agent and contributor sessions. Contains no secr
 
 ## Baseline
 - **Architecture:** Modular monolith (ADR-001). Backend (`backend/`): FastAPI, Pydantic v2, SQLModel, PostgreSQL 16, Redis 7, ARQ. Frontend (`frontend/`): Next.js 16.4.5 App Router, TypeScript, Tailwind CSS, Vitest.
-- **Latest Alembic head:** `a8d7c6e5f401` (`issue_title_undo`).
+- **Latest Alembic head:** `b9e8d7c6a502` (`repo_sync_started_at`).
 - **Contract:** `docs/BUILD-CONTRACT.md` (`I-01`..`I-14`, `D-01`..`D-22`). Do not edit directly.
-- **ADR status:** See `docs/adr/README.md`. `ADR-015` (frontend module boundaries) remains `Proposed` pending team acceptance vote.
+- **ADR status:** See `docs/adr/README.md`. `ADR-015` (frontend module boundaries) is `Accepted` (2026-12-26).
 
 ## Delivery Surfaces
 - **Online production:** Coolify runs `compose.coolify.yml`, pulling prebuilt GHCR images (`ghcr.io/duyendojhs/se2026-t07-backend`, `ghcr.io/duyendojhs/se2026-t07-web`, tagged `sha-<7>`) with runtime `API_ORIGIN`, `BACKFILL_DAYS=150` (full semester history), and `SYNC_COOLDOWN_SECONDS=300` (v2.1 immutable CD chain: `CI Gate` → `Release & Multi-Arch Images` → `Deploy Production`).

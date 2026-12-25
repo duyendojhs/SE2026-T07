@@ -4,6 +4,14 @@ import type { Page, Route } from "@playwright/test";
 export const APP_ORIGIN = "http://127.0.0.1:4173";
 export const API_ORIGIN = "http://127.0.0.1:4174";
 
+// The sidebar asks GitHub for the picture of the signed-in person (ME_READY).
+export const AVATAR_URL = "https://avatars.githubusercontent.com/u/42?s=64&v=4";
+// A synthetic picture: one blue pixel.
+const AVATAR_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+  "base64",
+);
+
 export const ME_READY = {
   github_id: 42,
   login: "browser-fixture",
@@ -258,6 +266,10 @@ export async function installApiFixture(
         `${request.method()} ${url.pathname}${url.search}`,
       );
       await route.abort();
+      return;
+    }
+    if (request.url() === AVATAR_URL) {
+      await route.fulfill({ contentType: "image/png", body: AVATAR_PNG });
       return;
     }
     if (url.origin === APP_ORIGIN) {

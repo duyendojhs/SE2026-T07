@@ -425,4 +425,52 @@ describe("collaboration graph model", () => {
       2,
     );
   });
+
+  it("sorts names without regard to capitals", () => {
+    const summary = summarizeCollaborationGraph(
+      {
+        nodes: ["carol", "Bob", "alice"].map((label) => ({
+          id: `member:${label}`,
+          kind: "member" as const,
+          label,
+        })),
+        edges: [],
+      },
+      null,
+    );
+    expect(summary.memberNodes.map((node) => node.label)).toEqual([
+      "alice",
+      "Bob",
+      "carol",
+    ]);
+  });
+
+  it("keeps long names that are cut the same way apart in the drawing", () => {
+    const labels = [
+      "member-with-long-name-one",
+      "member-with-long-name-two",
+      // Differ only where a middle cut removes text.
+      "student-number-1-of-the-second-team",
+      "student-number-2-of-the-second-team",
+    ];
+    const layout = buildBipartiteLayout(
+      summarizeCollaborationGraph(
+        {
+          nodes: labels.map((label) => ({
+            id: `member:${label}`,
+            kind: "member" as const,
+            label,
+          })),
+          edges: [],
+        },
+        null,
+      ),
+    );
+    const shown = layout.memberNodes.map((node) => node.displayLabel);
+    expect(new Set(shown).size).toBe(labels.length);
+    for (const label of shown) {
+      expect(label.length).toBeLessThanOrEqual(18);
+    }
+    expect(shown[0]).toMatch(/one$/);
+  });
 });

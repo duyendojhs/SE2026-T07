@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Figure, Legend } from "@/shared/components/charts/Figure";
+import { Figure } from "@/shared/components/charts/Figure";
 import { Marks } from "@/shared/components/charts/Marks";
 import {
   linePaths,
@@ -25,7 +25,6 @@ const SERIES = [
     label: "Overall satisfaction",
     stroke: "var(--chart-1)",
     dash: undefined,
-    legendKind: "solid" as const,
     dotClass: "h-2.5 w-2.5 rounded-full bg-[var(--chart-1)]",
   },
   {
@@ -33,7 +32,6 @@ const SERIES = [
     label: "Learning & growth",
     stroke: "var(--chart-2-strong)",
     dash: "5 3",
-    legendKind: "second" as const,
     dotClass: "h-2 w-2 rotate-45 bg-[var(--chart-2-strong)]",
   },
   {
@@ -41,11 +39,24 @@ const SERIES = [
     label: "Support & collaboration",
     stroke: "var(--success)",
     dash: undefined,
-    legendKind: "success" as const,
     dotClass:
       "h-2.5 w-2.5 rounded-full border-2 border-[var(--success)] bg-[var(--surface)]",
   },
 ] as const;
+
+/** Survey answers run from 1 to 5, so the value axis does too. */
+function plotMeans(
+  weeks: PulseTrendWeek[],
+  key: (typeof SERIES)[number]["key"],
+) {
+  return plotPoints(
+    weeks.map((week) => {
+      const value = week.means[key];
+      return value === null ? null : value - 1;
+    }),
+    4,
+  );
+}
 
 export function PulseTrendPanel({
   weeks,
@@ -122,9 +133,8 @@ export function PulseTrendPanel({
           {readyWeeks.length === 1 ? (
             <>
               Currently 1 week has {PULSE_AGGREGATE_MIN_N} or more responses (
-              {readyWeeks[0].weekStart}, {readyWeeks[0].respondents}{" "}
-              respondents). Trend lines appear once a second week meets the
-              minimum.
+              {readyWeeks[0].label}, {readyWeeks[0].respondents} respondents).
+              Trend lines appear once a second week meets the minimum.
             </>
           ) : (
             <>
@@ -179,13 +189,34 @@ export function PulseTrendPanel({
               }),
             }}
           >
-            <Legend
-              items={SERIES.map((series) => ({
-                kind: series.legendKind,
-                label: series.label,
-              }))}
-            />
-            <WeekPlot labels={weeks.map((week) => week.label)} max={5}>
+            <ul
+              aria-label="Lines"
+              className="muted mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs"
+            >
+              {SERIES.map((series) => (
+                <li key={series.key} className="flex items-center gap-1.5">
+                  <span
+                    aria-hidden="true"
+                    className="relative flex w-6 items-center justify-center"
+                  >
+                    <svg width="24" height="12">
+                      <line
+                        x1="0"
+                        y1="6"
+                        x2="24"
+                        y2="6"
+                        stroke={series.stroke}
+                        strokeWidth="2"
+                        strokeDasharray={series.dash}
+                      />
+                    </svg>
+                    <span className={`absolute ${series.dotClass}`} />
+                  </span>
+                  {series.label}
+                </li>
+              ))}
+            </ul>
+            <WeekPlot labels={weeks.map((week) => week.label)} min={1} max={5}>
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0"
@@ -238,10 +269,7 @@ export function PulseTrendPanel({
                   preserveAspectRatio="none"
                 >
                   {SERIES.map((series) => {
-                    const plotted = plotPoints(
-                      weeks.map((week) => week.means[series.key]),
-                      5,
-                    );
+                    const plotted = plotMeans(weeks, series.key);
                     return linePaths(plotted).map((d) => (
                       <path
                         key={`${series.key}-${d}`}
@@ -259,10 +287,7 @@ export function PulseTrendPanel({
                   })}
                 </svg>
                 {SERIES.map((series) => {
-                  const plotted = plotPoints(
-                    weeks.map((week) => week.means[series.key]),
-                    5,
-                  );
+                  const plotted = plotMeans(weeks, series.key);
                   return plotted.map((point, index) =>
                     point ? (
                       <span
