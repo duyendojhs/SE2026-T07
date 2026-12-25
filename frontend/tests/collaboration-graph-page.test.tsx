@@ -243,7 +243,7 @@ describe("collaboration graph page", () => {
 
     expect(await screen.findByText(/Illustrative only/i)).toBeInTheDocument();
     expect(
-      screen.getByText(/Absence of a member may reflect missing/i),
+      screen.getByText(/A member who is missing may not have agreed/i),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("group", { name: /Collaboration graph/i }),
@@ -320,7 +320,7 @@ describe("collaboration graph page", () => {
       [2, /Limited sample/i, false],
       [3, /Illustrative only/i, true],
       [5, /Illustrative only/i, true],
-      [6, /Showing 6 visible consented members/i, false],
+      [6, /Showing 6 members/i, false],
     ] as const) {
       stubApi({
         "GET /api/v1/me": () => ({ body: ME_READY }),
@@ -572,7 +572,7 @@ describe("collaboration graph page", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "alice-a" })).toBeNull();
     expect(screen.queryByText("stale-acme-mod")).toBeNull();
-    expect(screen.getByRole("status")).toHaveTextContent("No node selected.");
+    expect(screen.getByRole("status")).toHaveTextContent("Nothing selected.");
   });
 
   it("ignores delayed stale graph payload from previous tenant after fast switch", async () => {
@@ -872,9 +872,7 @@ describe("collaboration graph page", () => {
     });
     render(<CollaborationGraphPage />);
     await openNetwork();
-    expect(
-      await screen.findByText("No visible consented members"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("No members to show")).toBeInTheDocument();
     expect(
       screen.getByText(/No human-authored module metadata is available/i),
     ).toBeInTheDocument();
@@ -916,6 +914,52 @@ describe("collaboration graph page", () => {
     await user.click(screen.getByRole("button", { name: "Clear selection" }));
     expect(screen.getByRole("status")).not.toHaveClass("sticky");
     expect(document.documentElement.style.scrollPaddingBottom).toBe("");
+  });
+
+  it("clears the selection with Escape from the details and returns to its button", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/collaboration-graph": () => ({
+        body: fullFourMemberGraph(),
+      }),
+      "GET /api/v1/tenants/acme/readiness-map": () => ({
+        body: fullReadiness(),
+      }),
+    });
+    const user = userEvent.setup();
+    render(<CollaborationGraphPage />);
+    await openNetwork();
+    const alice = await screen.findByRole("button", { name: "alice" });
+    await user.click(alice);
+    screen.getByRole("region", { name: "Selection details" }).focus();
+    await user.keyboard("{Escape}");
+    expect(alice).toHaveAttribute("aria-pressed", "false");
+    expect(alice).toHaveFocus();
+  });
+
+  it("uses plain words and names the relationships table for the keyboard", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/collaboration-graph": () => ({
+        body: fullFourMemberGraph(),
+      }),
+      "GET /api/v1/tenants/acme/readiness-map": () => ({
+        body: fullReadiness(),
+      }),
+    });
+    render(<CollaborationGraphPage />);
+    await openNetwork();
+    expect(
+      screen.getByRole("region", { name: "Relationships" }),
+    ).toHaveAttribute("tabindex", "0");
+    const text = document.body.innerHTML;
+    expect(text).not.toMatch(
+      /Node sizes|changed-file|Centrality|consented|\bnodes?\b(?!-)|chip below/,
+    );
+    expect(document.body).toHaveTextContent("No one is ranked or scored.");
+    expect(document.body).toHaveTextContent(
+      "“Authored in module” counts changed files",
+    );
   });
 
   it("updates the scroll padding when the panel changes size", async () => {
