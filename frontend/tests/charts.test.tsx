@@ -146,11 +146,11 @@ describe("trend line", () => {
 
   it("marks a small sample", () => {
     const { unmount } = render(trend([10], 3));
-    expect(screen.getByText("Small sample")).toBeInTheDocument();
+    expect(screen.getByText("Small sample (n = 3)")).toBeInTheDocument();
     expect(screen.queryByTestId("trend-line")).toBeNull();
     unmount();
     render(trend([10, 12], 3));
-    expect(screen.queryByText("Small sample")).toBeNull();
+    expect(screen.queryByText(/Small sample/)).toBeNull();
   });
 
   it("has its own empty state when no week has a value", () => {
@@ -179,6 +179,9 @@ describe("phase bar", () => {
     expect(widths).toEqual(["25%", "12.5%"]);
     expect(screen.getByTestId("mark-P50").style.left).toBe("40%");
     expect(screen.getByTestId("mark-P90").style.left).toBe("95%");
+    for (const name of ["P50", "P75", "P90"]) {
+      expect(screen.getByTestId(`mark-${name}`)).toHaveTextContent(name);
+    }
     expect(screen.getByText(/do not add up/)).toBeInTheDocument();
     expect(cells("Cycle time")[3]).toEqual(["P50 of the whole", "16 h"]);
   });
@@ -190,7 +193,7 @@ describe("phase bar", () => {
     ).toBeInTheDocument();
     unmount();
     render(phases(3, 16));
-    expect(screen.getByText("Small sample")).toBeInTheDocument();
+    expect(screen.getByText("Small sample (n = 3)")).toBeInTheDocument();
   });
 });
 

@@ -92,7 +92,7 @@ export function PhaseBar({
           </li>
         ))}
       </ul>
-      <div className="relative h-14">
+      <div className="relative h-[5.25rem]">
         <div aria-hidden="true" className="absolute inset-x-0 top-0 h-7">
           {spans.map((span, i) => (
             <span
@@ -109,19 +109,28 @@ export function PhaseBar({
         </div>
         <div
           aria-hidden="true"
-          className="absolute inset-x-0 top-9 h-5 border-b border-[var(--chart-grid)]"
+          className="absolute inset-x-0 top-9 h-12 border-b border-[var(--chart-grid)]"
         >
           {marks.map((mark, i) =>
             mark.value === null ? null : (
               <span
                 key={mark.key}
                 data-testid={`mark-${mark.key}`}
-                className="absolute inset-y-0 -translate-x-1/2 border-l-2 border-[var(--foreground)]"
+                className="absolute inset-y-0 border-l-2 border-[var(--foreground)]"
                 style={{
                   left: `${percent(mark.value, max)}%`,
                   borderLeftStyle: LINES[i],
                 }}
-              />
+              >
+                {/* One row each, so that close marks keep their names apart;
+                    near the end the name turns to the left of its line. */}
+                <span
+                  className={`absolute whitespace-nowrap bg-[var(--surface)] px-1 text-xs leading-4 ${percent(mark.value, max) > 85 ? "right-full" : "left-0"}`}
+                  style={{ top: `${i}rem` }}
+                >
+                  {mark.key}
+                </span>
+              </span>
             ),
           )}
         </div>

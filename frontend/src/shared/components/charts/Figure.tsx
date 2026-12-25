@@ -36,7 +36,7 @@ export function Figure({
     <figure aria-label={name} className="min-w-0">
       {sample !== undefined && sample < SMALL_SAMPLE ? (
         <p className="mb-2 text-xs">
-          <Badge tone="warning">Small sample</Badge>{" "}
+          <Badge tone="warning">Small sample (n = {sample})</Badge>{" "}
           <span className="muted">read these figures with care</span>
         </p>
       ) : null}
