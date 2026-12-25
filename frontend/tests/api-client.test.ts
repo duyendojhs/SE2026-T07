@@ -84,7 +84,7 @@ describe("api client", () => {
     );
   });
 
-  it("throws ApiError with backend detail on HTTP failures", async () => {
+  it("throws ApiError with a plain sentence on HTTP failures", async () => {
     vi.stubEnv("NEXT_PUBLIC_API_ORIGIN", "http://backend.test");
     stubApi({
       "GET /api/v1/me": () => ({
@@ -95,7 +95,7 @@ describe("api client", () => {
     await expect(apiGet("/api/v1/me")).rejects.toMatchObject({
       name: "ApiError",
       status: 401,
-      message: "not authenticated",
+      message: "Your session has ended. Sign in again.",
     });
   });
 

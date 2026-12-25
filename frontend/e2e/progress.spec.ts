@@ -45,7 +45,9 @@ test("a failed first load is an alert and Retry keeps focus", async ({
   await page.goto("/progress");
   // Next.js keeps its own alert element on the page.
   const alert = page.getByRole("main").getByRole("alert");
-  await expect(alert).toHaveText("Progress is unavailable");
+  await expect(alert).toHaveText(
+    "The server had a problem. Try again in a moment.",
+  );
 
   const retry = page.getByRole("button", { name: "Retry" });
   await retry.focus();

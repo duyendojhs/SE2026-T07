@@ -54,6 +54,9 @@ describe("transparency page", () => {
     expect(screen.getByText("Findings checked")).toBeVisible();
     expect(screen.getByText("This workspace")).toBeVisible();
     expect(screen.getByText("abcdef0123456789…")).toBeVisible();
+    // The whole code opens by tap or keyboard, not by pointing only.
+    await userEvent.click(screen.getByText("abcdef0123456789…"));
+    expect(screen.getByText("abcdef0123456789abcdef0123456789")).toBeVisible();
 
     const table = screen.getByRole("table");
     for (const header of within(table).getAllByRole("columnheader")) {
@@ -338,12 +341,12 @@ describe("transparency page", () => {
       render(<TransparencyPage />);
 
       const first = await screen.findByRole("alert");
-      await user.click(within(first).getByRole("button", { name: "Retry" }));
+      await user.click(screen.getByRole("button", { name: "Retry" }));
       await waitFor(() => expect(attempts).toBe(2));
       const second = await screen.findByRole("alert");
       // A new alert element, so the repeated failure is announced again.
       expect(second).not.toBe(first);
-      const retry = within(second).getByRole("button", { name: "Retry" });
+      const retry = screen.getByRole("button", { name: "Retry" });
       await waitFor(() => expect(retry).toHaveFocus());
 
       await user.click(retry);
@@ -390,13 +393,17 @@ describe("transparency page", () => {
       const user = userEvent.setup();
       render(<TransparencyPage />);
 
-      const alert = await screen.findByRole("alert");
-      await user.click(within(alert).getByRole("button", { name: "Retry" }));
+      await screen.findByRole("alert");
+      await user.click(screen.getAllByRole("button", { name: "Retry" })[0]);
       const link = screen.getByRole("link", { name: "privacy statement" });
       link.focus();
       await act(async () => release());
 
-      await screen.findByText(status === 200 ? "Chain valid" : "outage");
+      await screen.findByText(
+        status === 200
+          ? "Chain valid"
+          : "The server had a problem. Try again in a moment.",
+      );
       expect(link).toHaveFocus();
     },
   );
@@ -425,8 +432,8 @@ describe("transparency page", () => {
     render(<TransparencyPage />);
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("verify unavailable");
-    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(alert).toHaveTextContent(/The server had a problem/);
+    await user.click(screen.getAllByRole("button", { name: "Retry" })[0]);
     await waitFor(() =>
       expect(screen.getByTestId("audit-verdict")).toHaveTextContent(
         "Chain valid",

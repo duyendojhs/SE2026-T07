@@ -184,7 +184,7 @@ describe("progress time window", () => {
     await userEvent.click(window_("22w"));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "These figures could not be refreshed. Down",
+      "These figures could not be refreshed. The server had a problem.",
     );
     expect(
       screen.getByRole("heading", { name: /^Last 8 weeks/ }),
