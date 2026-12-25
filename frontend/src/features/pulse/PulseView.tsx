@@ -1,105 +1,24 @@
 "use client";
 
-import { useApi } from "@/shared/api/useApi";
+import { useEffect, useMemo, useState } from "react";
+import { apiGet } from "@/shared/api/http";
 import type { ConsentsPayload, PerceptionGapPayload } from "@/shared/api/types";
+import { useApi } from "@/shared/api/useApi";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
-import { Panel } from "@/shared/components/ui/Panel";
-import { PulseAggregatePanel } from "./PulseAggregatePanel";
+import {
+  buildPriorWeekStarts,
+  buildPulseTrendWeeks,
+  evaluatePulseAggregate,
+  PULSE_TREND_WEEKS,
+  type PulseTrendWeekInput,
+} from "./aggregate";
+import { PulseComparisonPanel } from "./PulseComparisonPanel";
 import { PulseSurveyForm, type PulseConsentState } from "./PulseSurveyForm";
-import { Button } from "@/shared/components/ui/Button";
+import { PulseTrendPanel } from "./PulseTrendPanel";
 
-function targetLabel(source: string): string {
-  if (source === "agreement") return "Target: team agreement";
-  if (source === "baseline_6w")
-    return "Target: 6-week median (no agreement set)";
-  return `Target: ${source}`;
-}
-
-function PerceptionGapPanel({
-  data,
-  loading,
-  error,
-  onRetry,
-}: {
-  data: PerceptionGapPayload | null;
-  loading: boolean;
-  error: string | null;
-  onRetry: () => void;
-}): React.JSX.Element {
-  return (
-    <Panel>
-      <h2 className="text-base font-semibold">Perception Gap</h2>
-      <p className="muted mt-1 text-sm">
-        Team-level signals from the last 21 days. Each score runs from 0 to 1;
-        higher is better.
-      </p>
-      {loading ? (
-        <p role="status" className="muted mt-3">
-          Loading Perception Gap…
-        </p>
-      ) : error ? (
-        <div className="mt-3">
-          <p role="alert" className="break-words [overflow-wrap:anywhere]">
-            {error}
-          </p>
-          <Button type="button" onClick={onRetry} className="mt-3">
-            Retry Perception Gap
-          </Button>
-        </div>
-      ) : !data ? (
-        <p className="muted mt-3">Perception Gap data unavailable.</p>
-      ) : data.status === "insufficient_data" ? (
-        <div className="mt-3 space-y-1 text-sm">
-          <p className="font-medium">Insufficient data</p>
-          <p className="muted">
-            Need at least {data.min_n} merged PRs and {data.min_n} reviews in
-            the last 21 days to compute flow and collaboration scores.
-          </p>
-          <p className="muted">
-            Currently counted: {data.merged_prs} merged PRs ·{" "}
-            {data.reviews_counted} reviews · {targetLabel(data.target_source)}
-          </p>
-        </div>
-      ) : (
-        <div className="mt-4 space-y-4">
-          <dl className="grid gap-4 sm:grid-cols-3">
-            <div className="surface shell-border rounded-lg border p-3">
-              <dt className="muted text-xs">Flow score</dt>
-              <dd className="mt-1 text-2xl font-bold tabular-nums">
-                {data.flow_score !== null ? data.flow_score.toFixed(2) : "—"}
-              </dd>
-              <dd className="muted mt-1 text-xs">
-                How far the median PR cycle time is below the target. 0 means at
-                or above the target.
-              </dd>
-            </div>
-            <div className="surface shell-border rounded-lg border p-3">
-              <dt className="muted text-xs">Collaboration score</dt>
-              <dd className="mt-1 text-2xl font-bold tabular-nums">
-                {data.collab_score !== null
-                  ? data.collab_score.toFixed(2)
-                  : "—"}
-              </dd>
-              <dd className="muted mt-1 text-xs">
-                How evenly reviews are shared across the team.
-              </dd>
-            </div>
-            <div className="surface shell-border rounded-lg border p-3">
-              <dt className="muted text-xs">Composite</dt>
-              <dd className="mt-1 text-2xl font-bold tabular-nums">
-                {data.composite !== null ? data.composite.toFixed(2) : "—"}
-              </dd>
-              <dd className="muted mt-1 text-xs">Average of the two scores.</dd>
-            </div>
-          </dl>
-          <p className="muted text-xs">
-            {targetLabel(data.target_source)} · {data.merged_prs} merged PRs ·{" "}
-            {data.reviews_counted} reviews counted
-          </p>
-        </div>
-      )}
-    </Panel>
-  );
+interface LoadedHistory {
+  key: string;
+  entries: PulseTrendWeekInput[];
 }
 
 function PulseContent({
@@ -119,6 +38,68 @@ function PulseContent({
   const consentsApi = useApi<ConsentsPayload>(
     canSubmit ? `/api/v1/tenants/${slug}/me/consents` : null,
   );
+  const [historyNonce, setHistoryNonce] = useState(0);
+  const [loadedHistory, setLoadedHistory] = useState<LoadedHistory | null>(
+    null,
+  );
+
+  const currentEvaluated = useMemo(() => {
+    if (aggregateApi.loading || aggregateApi.error) return null;
+    const evaluated = evaluatePulseAggregate(aggregateApi.data);
+    return evaluated.status === "invalid" ? null : evaluated;
+  }, [aggregateApi.data, aggregateApi.error, aggregateApi.loading]);
+
+  const currentWeekStart = currentEvaluated?.weekStart ?? null;
+  const priorWeeks = useMemo(
+    () =>
+      currentWeekStart
+        ? buildPriorWeekStarts(currentWeekStart, PULSE_TREND_WEEKS).slice(0, -1)
+        : [],
+    [currentWeekStart],
+  );
+  const historyKey = currentWeekStart
+    ? `${slug}:${currentWeekStart}:${historyNonce}`
+    : null;
+
+  useEffect(() => {
+    if (!currentWeekStart || !historyKey || priorWeeks.length === 0) return;
+    let active = true;
+    Promise.all(
+      priorWeeks.map(async (weekStart): Promise<PulseTrendWeekInput> => {
+        try {
+          const raw = await apiGet<unknown>(
+            `/api/v1/tenants/${slug}/pulse/aggregate?week_start=${encodeURIComponent(weekStart)}`,
+          );
+          return { weekStart, raw };
+        } catch {
+          return { weekStart, failed: true };
+        }
+      }),
+    ).then((entries) => {
+      if (!active) return;
+      setLoadedHistory({ key: historyKey, entries });
+    });
+    return () => {
+      active = false;
+    };
+  }, [currentWeekStart, historyKey, priorWeeks, slug]);
+
+  const historyReady = historyKey !== null && loadedHistory?.key === historyKey;
+  const trendLoading =
+    aggregateApi.loading || (currentWeekStart !== null && !historyReady);
+
+  const trendWeeks = useMemo(() => {
+    if (!currentWeekStart || !historyReady || !loadedHistory) return [];
+    return buildPulseTrendWeeks([
+      ...loadedHistory.entries,
+      { weekStart: currentWeekStart, raw: aggregateApi.data },
+    ]);
+  }, [aggregateApi.data, currentWeekStart, historyReady, loadedHistory]);
+
+  const handleRefreshAll = (): void => {
+    aggregateApi.reload();
+    setHistoryNonce((value) => value + 1);
+  };
 
   let pulseConsent: PulseConsentState;
   if (!canSubmit) {
@@ -136,25 +117,26 @@ function PulseContent({
 
   return (
     <div className="space-y-6">
-      <PulseSurveyForm
-        slug={slug}
-        role={role}
-        pulseConsent={pulseConsent}
-        onRetryConsent={consentsApi.reload}
-        onSubmitted={aggregateApi.reload}
-      />
-      <PulseAggregatePanel
+      <PulseComparisonPanel
         data={aggregateApi.data}
         loading={aggregateApi.loading}
         error={aggregateApi.error}
-        onRetry={aggregateApi.reload}
+        onRetry={handleRefreshAll}
+        gapData={perceptionGapApi.data}
+        gapLoading={perceptionGapApi.loading}
+        gapError={perceptionGapApi.error}
+        onRetryGap={perceptionGapApi.reload}
       />
-      <PerceptionGapPanel
-        data={perceptionGapApi.data}
-        loading={perceptionGapApi.loading}
-        error={perceptionGapApi.error}
-        onRetry={perceptionGapApi.reload}
-      />
+      <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
+        <PulseTrendPanel weeks={trendWeeks} loading={trendLoading} />
+        <PulseSurveyForm
+          slug={slug}
+          role={role}
+          pulseConsent={pulseConsent}
+          onRetryConsent={consentsApi.reload}
+          onSubmitted={handleRefreshAll}
+        />
+      </div>
     </div>
   );
 }

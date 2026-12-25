@@ -9,7 +9,7 @@ export default function PulsePage(): React.JSX.Element {
     <>
       <PageHeader
         title="Weekly pulse"
-        description="Optional 3-question team check-in. Results are shown as team-level averages only when at least 3 teammates respond."
+        description="Compare team feedback with the last 21 days of team activity. Results appear only when at least 3 teammates respond."
       />
       <PulseView />
     </>
