@@ -617,3 +617,36 @@ describe("consents page", () => {
     expect(sent(calls, "ai_signal/withdraw")).toBe(1);
   });
 });
+
+describe("consent times", () => {
+  it("shows readable times with the exact value and never Invalid Date", async () => {
+    const rows = state({});
+    Object.assign(rows.scopes[0], {
+      granted: true,
+      granted_at: "2026-12-20T15:30:11.482913+07:00",
+    });
+    // The server stores UTC; a value without a zone must not be read as local.
+    Object.assign(rows.scopes[1], {
+      withdrawn_at: "2026-12-20T08:30:11.482913",
+    });
+    Object.assign(rows.scopes[2], { withdrawn_at: "not a time" });
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/me/consents": () => ({ body: rows }),
+    });
+    render(<ConsentsPage />);
+
+    const states = await screen.findAllByTestId("consent-state");
+    expect(states.map((node) => node.textContent)).toEqual([
+      "Granted at Dec 20, 2026, 8:30 AM UTC",
+      "Withdrawn at Dec 20, 2026, 8:30 AM UTC",
+      "Withdrawn at not a time",
+      "Not granted",
+    ]);
+    expect(states[0].querySelector("time")).toHaveAttribute(
+      "datetime",
+      "2026-12-20T15:30:11.482913+07:00",
+    );
+    expect(states[2].querySelector("time")).toBeNull();
+  });
+});

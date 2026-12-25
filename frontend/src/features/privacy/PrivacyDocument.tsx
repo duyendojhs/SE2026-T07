@@ -105,6 +105,11 @@ function parseTableRow(line: string): string[] {
   return trimmed.split("|").map((cell) => cell.trim());
 }
 
+/** Heading or link text without Markdown delimiters. */
+function plainText(text: string): string {
+  return text.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/`|\*\*/g, "");
+}
+
 /** Minimal safe Markdown renderer for the committed privacy statement. */
 export function PrivacyDocument({
   markdown,
@@ -116,6 +121,9 @@ export function PrivacyDocument({
   let bullets: string[] = [];
   let paragraph: string[] = [];
   let lastHeading = "Privacy table";
+  const idCounts = new Map<string, number>();
+  const sections: { id: string; title: string }[] = [];
+  let contentsIndex = -1;
 
   const flushBullets = (): void => {
     if (bullets.length === 0) return;
@@ -156,16 +164,37 @@ export function PrivacyDocument({
       flushParagraph();
       const level = heading[1].length;
       const headingText = heading[2].trim();
-      lastHeading = headingText.replace(/`([^`]+)`/g, "$1");
+      lastHeading = plainText(headingText);
+      const slug = lastHeading
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "");
+      const seen = (idCounts.get(slug) ?? 0) + 1;
+      idCounts.set(slug, seen);
+      const id = seen > 1 ? `${slug}-${seen}` : slug;
+      if (level === 2) {
+        if (contentsIndex < 0) contentsIndex = blocks.length;
+        sections.push({ id, title: lastHeading });
+      }
       if (level <= 2) {
         blocks.push(
-          <h2 key={`h-${blocks.length}`} className="mt-6 text-xl font-semibold">
+          <h2
+            key={`h-${blocks.length}`}
+            id={id}
+            tabIndex={-1}
+            className="mt-6 scroll-mt-4 text-xl font-semibold"
+          >
             {renderInline(headingText)}
           </h2>,
         );
       } else {
         blocks.push(
-          <h3 key={`h-${blocks.length}`} className="mt-4 text-lg font-semibold">
+          <h3
+            key={`h-${blocks.length}`}
+            id={id}
+            tabIndex={-1}
+            className="mt-4 scroll-mt-4 text-lg font-semibold"
+          >
             {renderInline(headingText)}
           </h3>,
         );
@@ -192,12 +221,24 @@ export function PrivacyDocument({
           label={lastHeading}
           hint="Scroll horizontally to view all consent details."
         >
-          <table className="w-full min-w-[44rem] border-collapse text-left text-sm">
-            <thead>
-              <tr className="border-b border-[var(--border)] bg-[var(--background)]">
+          {/* In a container too narrow for the 44rem table each row stacks;
+              explicit roles keep it a table. */}
+          <table
+            role="table"
+            className="w-full border-collapse text-left text-sm [@container(max-width:767.9px)]:block [@container(min-width:768px)]:min-w-[44rem]"
+          >
+            <thead
+              role="rowgroup"
+              className="[@container(max-width:767.9px)]:sr-only"
+            >
+              <tr
+                role="row"
+                className="border-b border-[var(--border)] bg-[var(--background)]"
+              >
                 {headers.map((cell, cellIndex) => (
                   <th
                     key={cellIndex}
+                    role="columnheader"
                     scope="col"
                     className={`px-3 py-2 align-top font-semibold ${cellIndex <= 1 ? "whitespace-nowrap" : ""}`}
                   >
@@ -206,17 +247,29 @@ export function PrivacyDocument({
                 ))}
               </tr>
             </thead>
-            <tbody>
+            <tbody
+              role="rowgroup"
+              className="[@container(max-width:767.9px)]:block"
+            >
               {rows.map((row, rIndex) => (
                 <tr
                   key={rIndex}
-                  className="border-b border-[var(--border)] last:border-b-0"
+                  role="row"
+                  className="border-b border-[var(--border)] last:border-b-0 [@container(max-width:767.9px)]:block [@container(max-width:767.9px)]:py-2"
                 >
-                  {headers.map((_, cellIndex) => (
+                  {headers.map((header, cellIndex) => (
                     <td
                       key={cellIndex}
-                      className={`px-3 py-2 align-top leading-relaxed ${cellIndex <= 1 ? "whitespace-nowrap" : ""}`}
+                      role="cell"
+                      className={`px-3 py-2 align-top leading-relaxed [@container(max-width:767.9px)]:block [@container(max-width:767.9px)]:py-1 [@container(max-width:767.9px)]:[overflow-wrap:anywhere] [@container(max-width:767.9px)]:[&_code]:[overflow-wrap:anywhere] ${cellIndex <= 1 ? "[@container(min-width:768px)]:whitespace-nowrap" : ""}`}
                     >
+                      {/* The column header already names the cell for screen readers. */}
+                      <span
+                        aria-hidden="true"
+                        className="block text-xs font-semibold [@container(min-width:768px)]:hidden"
+                      >
+                        {renderInline(header, true)}
+                      </span>
                       {renderInline(row[cellIndex] ?? "", true)}
                     </td>
                   ))}
@@ -245,6 +298,28 @@ export function PrivacyDocument({
   }
   flushBullets();
   flushParagraph();
+
+  if (sections.length > 1) {
+    blocks.splice(
+      contentsIndex,
+      0,
+      <nav key="contents" aria-label="Contents">
+        <p className="font-semibold">Contents</p>
+        <ul className="mt-1">
+          {sections.map((section) => (
+            <li key={section.id}>
+              <a
+                href={`#${section.id}`}
+                className="inline-block py-1 text-[var(--primary)] underline underline-offset-2"
+              >
+                {section.title}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </nav>,
+    );
+  }
 
   return <div className="min-w-0 space-y-3 text-sm sm:text-base">{blocks}</div>;
 }

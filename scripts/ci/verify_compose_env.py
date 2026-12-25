@@ -18,6 +18,11 @@ SYNTHETIC_ENV = {
     "WITHDRAWAL_MARKER_PREVIOUS_SECRETS": json.dumps(
         {"ci-v1": "ci-synthetic-prev-secret-32b!!!!"}
     ),
+    "AUDIT_CHECKPOINT_PATH": "/tmp/ci-audit-anchors",
+}
+BACKEND_ONLY_SYNTHETIC_ENV = {
+    "SYNC_COOLDOWN_SECONDS": "420",
+    "COOKIE_SECURE": "true",
 }
 
 
@@ -25,15 +30,20 @@ def check_compose_services(
     services: dict[str, Any],
     expected: dict[str, str],
     compose_file: str,
+    *,
+    backend_expected: dict[str, str] | None = None,
 ) -> tuple[bool, list[str]]:
     """Return (ok, messages) verifying expected env vars exist on target services."""
     ok = True
     messages: list[str] = []
     for service in TARGET_SERVICES:
+        required = dict(expected)
+        if service == "backend" and backend_expected:
+            required.update(backend_expected)
         resolved_env = services.get(service, {}).get("environment", {})
-        missing = [k for k, v in expected.items() if resolved_env.get(k) != v]
-        matched = len(expected) - len(missing)
-        messages.append(f"{compose_file} {service}: {matched}/{len(expected)}")
+        missing = [k for k, v in required.items() if resolved_env.get(k) != v]
+        matched = len(required) - len(missing)
+        messages.append(f"{compose_file} {service}: {matched}/{len(required)}")
         if missing:
             ok = False
             messages.append(f"ERROR: {compose_file} {service} missing: {', '.join(missing)}")
@@ -48,7 +58,7 @@ def verify_compose_files(files: tuple[str, ...] = COMPOSE_FILES) -> int:
             print(f"ERROR: {dockerfile} is missing")
             failed = True
 
-    env = dict(os.environ, **SYNTHETIC_ENV)
+    env = dict(os.environ, **SYNTHETIC_ENV, **BACKEND_ONLY_SYNTHETIC_ENV)
     for compose_file in files:
         cfg_proc = subprocess.run(
             ["docker", "compose", "--env-file", ".env.example", "-f", compose_file, "config", "-q"],
@@ -86,7 +96,12 @@ def verify_compose_files(files: tuple[str, ...] = COMPOSE_FILES) -> int:
             continue
 
         services = json.loads(json_proc.stdout)["services"]
-        ok, messages = check_compose_services(services, SYNTHETIC_ENV, compose_file)
+        ok, messages = check_compose_services(
+            services,
+            SYNTHETIC_ENV,
+            compose_file,
+            backend_expected=BACKEND_ONLY_SYNTHETIC_ENV,
+        )
         for line in messages:
             print(line)
         if not ok:
@@ -96,16 +111,31 @@ def verify_compose_files(files: tuple[str, ...] = COMPOSE_FILES) -> int:
 
 
 def _self_test() -> int:
-    good = {svc: {"environment": dict(SYNTHETIC_ENV)} for svc in TARGET_SERVICES}
-    ok, _ = check_compose_services(good, SYNTHETIC_ENV, "good.yml")
+    good = {
+        "backend": {"environment": {**SYNTHETIC_ENV, **BACKEND_ONLY_SYNTHETIC_ENV}},
+        "worker": {"environment": dict(SYNTHETIC_ENV)},
+    }
+    ok, _ = check_compose_services(
+        good,
+        SYNTHETIC_ENV,
+        "good.yml",
+        backend_expected=BACKEND_ONLY_SYNTHETIC_ENV,
+    )
     assert ok, "expected good compose services to pass"
 
     bad = {
         "backend": {"environment": dict(SYNTHETIC_ENV)},
         "worker": {"environment": {"WITHDRAWAL_MARKER_KEY_ID": "ci-v2"}},
     }
-    ok, msgs = check_compose_services(bad, SYNTHETIC_ENV, "bad.yml")
+    ok, msgs = check_compose_services(
+        bad,
+        SYNTHETIC_ENV,
+        "bad.yml",
+        backend_expected=BACKEND_ONLY_SYNTHETIC_ENV,
+    )
     assert not ok and any("worker missing" in m for m in msgs), "expected missing env to fail"
+    assert any("backend missing" in m and "SYNC_COOLDOWN_SECONDS" in m for m in msgs)
+    assert any("backend missing" in m and "COOKIE_SECURE" in m for m in msgs)
     print("verify_compose_env self-test: ok")
     return 0
 

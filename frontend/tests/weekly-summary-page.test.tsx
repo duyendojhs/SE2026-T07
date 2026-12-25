@@ -711,6 +711,39 @@ describe("Ask team facts", () => {
     delete (Element.prototype as Partial<Element>).scrollIntoView;
   });
 
+  it.each([
+    ["a starter question", true],
+    ["something outside the panel", false],
+  ])(
+    "brings %s back into view after the result only if it is in the panel",
+    async (_name, inPanel) => {
+      const asked = holdAsks();
+      const scrolled: Element[] = [];
+      Element.prototype.scrollIntoView = function (this: Element) {
+        scrolled.push(this);
+      };
+      const user = userEvent.setup();
+      render(<WeeklySummaryPage />);
+
+      await screen.findByRole("heading", { name: "Ask team facts" });
+      await user.click(chip("Stale PRs"));
+      const outside = document.createElement("button");
+      document.body.append(outside);
+      const focused = inPanel ? chip("Stale PRs") : outside;
+      focused.focus();
+      scrolled.length = 0;
+      await asked[0]();
+
+      const result = screen.getByTestId("qa-answer").closest("[role=status]")!;
+      expect(scrolled).toEqual(
+        inPanel ? [result.parentElement, focused] : [result.parentElement],
+      );
+      expect(focused).toHaveFocus();
+      outside.remove();
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    },
+  );
+
   it("sends nothing on a second press while a question runs", async () => {
     const asked = holdAsks();
     const user = userEvent.setup();

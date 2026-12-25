@@ -269,9 +269,12 @@ def has_active_consent(
     member_id: uuid.UUID,
     scope: str,
     *,
+    tenant_id: uuid.UUID | None = None,
     version: int = CONSENT_VERSION,
 ) -> bool:
-    return active_consent(session, member_id, scope, version=version) is not None
+    return (
+        active_consent(session, member_id, scope, tenant_id=tenant_id, version=version) is not None
+    )
 
 
 def _iso(value: Any) -> str | None:

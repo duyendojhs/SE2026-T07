@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { usePathname } from "next/navigation";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "@/shared/components/layout/AppShell";
 import { navigation } from "@/shared/config/navigation";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
@@ -16,6 +16,14 @@ function navigationDialog(): HTMLDialogElement {
   if (!dialog) throw new Error("Mobile navigation dialog is missing");
   return dialog;
 }
+
+// The header asks who is signed in; keep that request off the network.
+beforeEach(() => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => new Promise<Response>(() => {})),
+  );
+});
 
 describe("foundation shell", () => {
   it("renders landmarks, content and the valid active destination", () => {

@@ -1630,3 +1630,18 @@ def test_withdrawing_ingestion_still_deletes_pulse_rows_inline(
     assert body["scope"] == SCOPE_INGESTION
     assert body["purge"] == "completed"
     assert session.exec(select(PulseResponse)).all() == []
+
+
+def test_has_active_consent_respects_tenant_id_filter(session: Session) -> None:
+    from app.consents.service import grant_consent, has_active_consent
+
+    tenant_a, _ = _seed_tenant(session, slug="consent-tenant-a")
+    tenant_b = Tenant(slug="consent-tenant-b", name="Tenant B")
+    session.add(tenant_b)
+    session.commit()
+    alice = _seed_member(session, tenant_a, 9101, "alice")
+    grant_consent(session, tenant_a.id, alice.id, SCOPE_PULSE)
+    session.commit()
+
+    assert has_active_consent(session, alice.id, SCOPE_PULSE, tenant_id=tenant_a.id) is True
+    assert has_active_consent(session, alice.id, SCOPE_PULSE, tenant_id=tenant_b.id) is False
