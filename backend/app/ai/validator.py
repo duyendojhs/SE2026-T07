@@ -14,7 +14,6 @@ from app.ai.facts import CitedFact
 
 CITATION_RE = re.compile(r"\[F(\d+)\]")
 NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?")
-CLAIM_SPLIT_RE = re.compile(r"(?:(?<=\])\.?|(?<=[.!?]))\s+(?!\[F\d+\])")
 
 NEGATIVE_PERSON_PHRASES = (
     "silent member",
@@ -66,17 +65,47 @@ def label_numbers(text: str) -> set[float]:
     return values | {abs(value) for value in values}
 
 
+def _starts_with_citation(line: str, index: int) -> bool:
+    """Return True if ``line[index:]`` begins with ``[F<digits>]``."""
+    return CITATION_RE.match(line, index) is not None
+
+
 def _split_claims(text: str) -> list[str]:
-    """Split output into claim units while keeping trailing citations attached."""
+    """Split output into claim units in linear O(n) time with trailing citations kept."""
     claims: list[str] = []
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped:
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
             continue
-        for part in CLAIM_SPLIT_RE.split(stripped):
-            claim = part.strip()
-            if claim:
-                claims.append(claim)
+        length = len(line)
+        start = 0
+        index = 0
+        while index < length:
+            ch = line[index]
+            boundary_end = -1
+            if ch == "]":
+                boundary_end = index + 1
+                if boundary_end < length and line[boundary_end] == ".":
+                    boundary_end += 1
+            elif ch in ".!?":
+                boundary_end = index + 1
+            if boundary_end != -1 and boundary_end < length and line[boundary_end].isspace():
+                next_idx = boundary_end
+                while next_idx < length and line[next_idx].isspace():
+                    next_idx += 1
+                if next_idx < length and not _starts_with_citation(line, next_idx):
+                    segment = line[start:boundary_end].strip()
+                    if segment:
+                        claims.append(segment)
+                    start = next_idx
+                    index = next_idx
+                    continue
+                index = next_idx
+                continue
+            index += 1
+        tail = line[start:].strip()
+        if tail:
+            claims.append(tail)
     return claims
 
 
