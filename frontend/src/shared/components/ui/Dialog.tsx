@@ -17,6 +17,10 @@ export function Dialog({
 }): React.JSX.Element {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  // A drag between the content and the backdrop ends in a click on the dialog,
+  // so a click only closes when it was pressed and released on the backdrop.
+  const pressedOutside = useRef(false);
+  const releasedOutside = useRef(false);
 
   useEffect(() => {
     const element = dialog.current;
@@ -44,8 +48,16 @@ export function Dialog({
       onClose={(event) => {
         if (open && !event.currentTarget.open) onClose();
       }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
+      onPointerDown={(event) => {
+        pressedOutside.current = event.target === event.currentTarget;
+      }}
+      onPointerUp={(event) => {
+        releasedOutside.current = event.target === event.currentTarget;
+      }}
+      onClick={() => {
+        if (pressedOutside.current && releasedOutside.current) onClose();
+        pressedOutside.current = false;
+        releasedOutside.current = false;
       }}
       className="surface m-auto w-[32rem] max-w-[calc(100vw-2rem)] rounded-xl border-0 p-0 text-[var(--foreground)] shadow-xl"
     >

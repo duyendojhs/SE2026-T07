@@ -29,7 +29,14 @@ function open(): { opener: HTMLElement; dialog: HTMLElement } {
 describe("Dialog", () => {
   it.each([
     ["Escape", (dialog: HTMLElement) => fireEvent(dialog, new Event("cancel"))],
-    ["a click outside", (dialog: HTMLElement) => fireEvent.click(dialog)],
+    [
+      "a click outside",
+      (dialog: HTMLElement) => {
+        fireEvent.pointerDown(dialog);
+        fireEvent.pointerUp(dialog);
+        fireEvent.click(dialog);
+      },
+    ],
     ["the close button", () => fireEvent.click(screen.getByLabelText("Close"))],
   ])("closes on %s and returns focus", (_name, close) => {
     const { opener, dialog } = open();
@@ -40,6 +47,22 @@ describe("Dialog", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(document.body.style.overflow).toBe("");
     expect(opener).toHaveFocus();
+  });
+
+  // A drag between the content and the backdrop sends the click to the dialog.
+  it.each([
+    ["starts inside and ends outside", "inside", "outside"],
+    ["starts outside and ends inside", "outside", "inside"],
+  ])("stays open when a drag %s", (_name, from, to) => {
+    const { dialog } = open();
+    const at = (place: string): HTMLElement =>
+      place === "inside" ? screen.getByText("Dialog body") : dialog;
+
+    fireEvent.pointerDown(at(from));
+    fireEvent.pointerUp(at(to));
+    fireEvent.click(dialog);
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
   it("stays open on a click inside", () => {
