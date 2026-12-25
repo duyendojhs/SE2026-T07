@@ -68,7 +68,7 @@ for (const width of [320, 390, 768, 1024, 1280, 1440]) {
   });
 }
 
-test("keeps a line at 80 characters or fewer at 1440px", async ({ page }) => {
+test("keeps a line at 92 characters or fewer at 1440px", async ({ page }) => {
   await open(page, 1440);
   const longest = await page
     .getByRole("article", { name: "Privacy statement" })
@@ -95,8 +95,8 @@ test("keeps a line at 80 characters or fewer at 1440px", async ({ page }) => {
       }
       return most;
     });
-  expect(longest).toBeGreaterThan(55);
-  expect(longest).toBeLessThanOrEqual(80);
+  expect(longest).toBeGreaterThan(70);
+  expect(longest).toBeLessThanOrEqual(92);
 });
 
 for (const width of [1440, 390]) {
@@ -218,4 +218,78 @@ test("has no automatic accessibility fault with the list hidden", async ({
   await toggle(page).click();
   const { violations } = await new AxeBuilder({ page }).analyze();
   expect(violations).toEqual([]);
+});
+
+const article = (page: Page) =>
+  page.getByRole("article", { name: "Privacy statement" });
+
+/** The text column, the contents beside it, and what is left on each side. */
+async function pair(page: Page) {
+  const card = (await article(page).boundingBox())!;
+  const text = (await heading(page, 1).boundingBox())!;
+  const beside = (await contents(page).boundingBox())!;
+  return {
+    gap: beside.x - (text.x + text.width),
+    left: text.x - card.x,
+    right: card.x + card.width - (beside.x + beside.width),
+  };
+}
+
+for (const width of [1440, 1536, 1920]) {
+  test(`keeps the contents by the text at ${width}px`, async ({ page }) => {
+    await open(page, width);
+    for (const sidebar of ["open", "collapsed"]) {
+      if (sidebar === "collapsed") {
+        await page.getByRole("button", { name: "Collapse sidebar" }).click();
+        await expect(
+          page.getByRole("button", { name: "Expand sidebar" }),
+        ).toBeVisible();
+        // The page takes the room over a short transition.
+        await page.waitForTimeout(400);
+      }
+      const { gap, left, right } = await pair(page);
+      expect(gap, sidebar).toBeCloseTo(64, 0);
+      expect(Math.abs(left - right), sidebar).toBeLessThanOrEqual(2);
+    }
+  });
+}
+
+for (const [width, size, section, title] of [
+  [1440, 18, 22, 24],
+  [390, 16, 22, 24],
+] as const) {
+  test(`sets the text at ${size}px on a ${width}px screen`, async ({
+    page,
+  }) => {
+    await open(page, width);
+    const px = (selector: string) =>
+      article(page)
+        .locator(selector)
+        .first()
+        .evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+    for (const block of ["section p", "section li", "td div"]) {
+      expect(await px(block), block).toBe(size);
+    }
+    expect(await px("h2")).toBe(title);
+    expect(await px("section h2")).toBe(section);
+    expect(await px("td [data-cell-label].block")).toBe(16);
+    expect(await px("code")).toBeCloseTo(size * 0.85, 1);
+    expect(await px("nav a")).toBe(14);
+  });
+}
+
+test("keeps each entry and the hyphenated word on one line", async ({
+  page,
+}) => {
+  await open(page, 1440);
+  const entry = contents(page).getByRole("link", { name: /^3\./ });
+  expect((await entry.boundingBox())!.height).toBeLessThanOrEqual(32);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const lines = await heading(page, 3).evaluate((node) => {
+    const word = [...node.querySelectorAll("span")].find((span) =>
+      span.textContent!.includes("opt-in"),
+    )!;
+    return word.getClientRects().length;
+  });
+  expect(lines).toBe(1);
 });

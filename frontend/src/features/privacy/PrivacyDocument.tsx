@@ -119,6 +119,19 @@ function renderBlock(text: string): ReactNode {
   ));
 }
 
+/** A heading breaks between words, not at the hyphen inside one. */
+function renderHeading(text: string): ReactNode {
+  return text.split(/(\S+-\S+)/).map((piece, index) =>
+    index % 2 ? (
+      <span key={index} className="whitespace-nowrap">
+        {piece}
+      </span>
+    ) : (
+      renderInline(piece)
+    ),
+  );
+}
+
 /** Minimal safe Markdown renderer for the committed privacy statement. */
 export function PrivacyDocument({
   markdown,
@@ -137,10 +150,7 @@ export function PrivacyDocument({
   const flushBullets = (): void => {
     if (bullets.length === 0) return;
     blocks.push(
-      <ul
-        key={`ul-${blocks.length}`}
-        className="list-disc space-y-3 pl-6 leading-relaxed"
-      >
+      <ul key={`ul-${blocks.length}`} className="list-disc space-y-3 pl-6">
         {bullets.map((item, index) => (
           <li key={index}>{renderBlock(item)}</li>
         ))}
@@ -154,7 +164,7 @@ export function PrivacyDocument({
     const text = paragraph.join(" ");
     const Tag = splitParagraphs(text).length > 1 ? "div" : "p";
     blocks.push(
-      <Tag key={`p-${blocks.length}`} className="leading-relaxed text-pretty">
+      <Tag key={`p-${blocks.length}`} className="text-pretty">
         {renderBlock(text)}
       </Tag>,
     );
@@ -195,7 +205,7 @@ export function PrivacyDocument({
             tabIndex={-1}
             className="scroll-mt-4 text-2xl font-bold text-balance"
           >
-            {renderInline(headingText)}
+            {renderHeading(headingText)}
           </h2>,
         );
       } else if (level === 2) {
@@ -204,9 +214,9 @@ export function PrivacyDocument({
             key={`h-${blocks.length}`}
             id={id}
             tabIndex={-1}
-            className="scroll-mt-4 text-xl font-bold text-balance"
+            className="scroll-mt-4 text-[1.375rem] leading-snug font-bold text-balance"
           >
-            {renderInline(headingText)}
+            {renderHeading(headingText)}
           </h2>,
         );
       } else {
@@ -215,9 +225,9 @@ export function PrivacyDocument({
             key={`h-${blocks.length}`}
             id={id}
             tabIndex={-1}
-            className="mt-6 scroll-mt-4 text-base font-semibold text-balance"
+            className="mt-6 scroll-mt-4 text-lg font-semibold text-balance sm:text-xl"
           >
-            {renderInline(headingText)}
+            {renderHeading(headingText)}
           </h3>,
         );
       }
@@ -272,9 +282,9 @@ export function PrivacyDocument({
                     <td
                       key={cellIndex}
                       role="cell"
-                      className={`min-w-0 px-4 leading-relaxed [overflow-wrap:anywhere] ${
+                      className={`min-w-0 px-4 [overflow-wrap:anywhere] ${
                         cellIndex === 0
-                          ? "col-start-2 row-start-1 flex items-center justify-end gap-1 border-b border-[var(--border)] bg-[var(--background)] py-2 text-sm"
+                          ? "col-start-2 row-start-1 flex items-center justify-end gap-1 border-b border-[var(--border)] bg-[var(--background)] py-2"
                           : cellIndex === 1
                             ? "col-start-1 row-start-1 flex items-center border-b border-[var(--border)] bg-[var(--background)] py-2 font-semibold"
                             : "col-span-2 pt-4"
@@ -289,7 +299,7 @@ export function PrivacyDocument({
                             ? "muted"
                             : cellIndex === 1
                               ? "hidden"
-                              : "block text-sm font-semibold"
+                              : "block text-base font-semibold"
                         }
                       >
                         {renderInline(header)}
@@ -329,9 +339,9 @@ export function PrivacyDocument({
   flushBullets();
   flushParagraph();
 
-  const flow = "min-w-0 max-w-[60ch] space-y-3";
+  const flow = "mx-auto min-w-0 max-w-[44rem] space-y-3";
   if (sections.length < 2) {
-    return <div className={`${flow} text-sm sm:text-base`}>{blocks}</div>;
+    return <div className={`${flow} text-base sm:text-lg`}>{blocks}</div>;
   }
   // One contents list, between the introduction and the sections.
   return (
