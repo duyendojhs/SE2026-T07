@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import LoginPage from "@/app/(workspace)/login/page";
+import LoginPage from "@/app/login/page";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { ME_READY, stubApi } from "./mockApi";
 
