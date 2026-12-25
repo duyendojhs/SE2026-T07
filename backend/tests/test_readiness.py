@@ -189,3 +189,17 @@ def test_multi_repo_same_pr_number_does_not_leak_reviews_across_repos() -> None:
     assert matrix["modules"]["frontend"].review_count == 1
     assert matrix["modules"]["backend"].review_count == 0
     assert coverage_risk_modules(matrix) == ["backend"]
+
+
+def test_multi_repo_same_module_name_is_disambiguated_per_repo() -> None:
+    files = [
+        PrFileFact(1, "src/auth.ts", "alice", repo_id="repo-a", repo_full_name="org/repo-a"),
+        PrFileFact(2, "src/index.ts", "bob", repo_id="repo-b", repo_full_name="org/repo-b"),
+    ]
+    # Only org/repo-b src/ is reviewed; org/repo-a src/ must still trigger coverage risk.
+    reviews = [PrReviewFact(2, "carol", repo_id="repo-b")]
+    matrix = build_readiness_matrix(files, reviews, MEMBERS)
+    assert set(matrix["modules"]) == {"org/repo-a/src", "org/repo-b/src"}
+    assert matrix["modules"]["org/repo-a/src"].review_count == 0
+    assert matrix["modules"]["org/repo-b/src"].review_count == 1
+    assert coverage_risk_modules(matrix) == ["org/repo-a/src"]

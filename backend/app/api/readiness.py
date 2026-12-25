@@ -17,7 +17,7 @@ from sqlmodel import select
 from app.api.contribution_map import _consented_member_logins
 from app.api.deps import DbSession
 from app.auth.dependencies import require_role, require_session, require_tenant
-from app.models import PrFile, PullRequest, Review, Tenant
+from app.models import PrFile, PullRequest, Repository, Review, Tenant
 from app.readiness.service import (
     PrFileFact,
     PrReviewFact,
@@ -42,6 +42,8 @@ def readiness_map(session: DbSession, request: Request, slug: str) -> dict[str, 
     tenant_id = _tenant_id(session, slug)
     logins = _consented_member_logins(session, tenant_id)
 
+    repos = session.exec(select(Repository).where(Repository.tenant_id == tenant_id)).all()
+    repo_names = {repo.id: repo.full_name for repo in repos}
     prs = session.exec(select(PullRequest).where(PullRequest.tenant_id == tenant_id)).all()
     pr_by_id = {pr.id: pr for pr in prs}
 
@@ -52,6 +54,7 @@ def readiness_map(session: DbSession, request: Request, slug: str) -> dict[str, 
             path=pr_file.path,
             author_login=pr_by_id[pr_file.pr_id].author_login or "",
             repo_id=str(pr_by_id[pr_file.pr_id].repo_id),
+            repo_full_name=repo_names.get(pr_by_id[pr_file.pr_id].repo_id),
         )
         for pr_file in pr_files
         if pr_file.pr_id in pr_by_id and pr_by_id[pr_file.pr_id].author_login is not None

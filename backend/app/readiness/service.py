@@ -22,6 +22,7 @@ class PrFileFact:
     path: str
     author_login: str
     repo_id: str | None = None
+    repo_full_name: str | None = None
 
     @property
     def pr_key(self) -> tuple[str | None, int]:
@@ -46,6 +47,7 @@ class ModuleActivity:
     reviewed_counts: Mapping[str, int] = field(default_factory=dict)
     review_count: int = 0
     pr_count: int = 0
+    repo_id: str | None = None
 
     @property
     def author_count(self) -> int:
@@ -60,21 +62,40 @@ def build_readiness_matrix(
     """Return {enabled, modules: {module: ModuleActivity}}.
 
     `enabled` is False when no file paths are available. Bot logins
-    are excluded from member cells and review counts.
+    are excluded from member cells and review counts. When the same
+    top-level module path appears in multiple repositories, entries are
+    disambiguated as `<repo>/<module>` so reviews in one repository
+    cannot mask unreviewed modules in another.
     """
     if not files:
         return {"enabled": False, "modules": {}}
     members = {login for login in member_logins if not is_bot(login)}
 
-    modules_by_pr: dict[tuple[str | None, int], set[str]] = {}
-    authored: dict[str, dict[str, set[tuple[str | None, int]]]] = {}
+    repos_by_module: dict[str, set[str]] = {}
     for file_fact in files:
         if is_bot(file_fact.author_login):
             continue
-        module = module_of_path(file_fact.path)
+        if file_fact.repo_id is not None:
+            repos_by_module.setdefault(module_of_path(file_fact.path), set()).add(file_fact.repo_id)
+    colliding_modules = {mod for mod, repo_ids in repos_by_module.items() if len(repo_ids) > 1}
+
+    modules_by_pr: dict[tuple[str | None, int], set[str]] = {}
+    authored: dict[str, dict[str, set[tuple[str | None, int]]]] = {}
+    module_repo_id: dict[str, str | None] = {}
+    for file_fact in files:
+        if is_bot(file_fact.author_login):
+            continue
+        raw_module = module_of_path(file_fact.path)
+        if raw_module in colliding_modules and file_fact.repo_id is not None:
+            repo_label = file_fact.repo_full_name or file_fact.repo_id
+            module = f"{repo_label}/{raw_module}"
+        else:
+            module = raw_module
         key = file_fact.pr_key
         modules_by_pr.setdefault(key, set()).add(module)
         authored.setdefault(module, {}).setdefault(file_fact.author_login, set()).add(key)
+        if module not in module_repo_id and file_fact.repo_id is not None:
+            module_repo_id[module] = file_fact.repo_id
 
     reviewed: dict[str, dict[str, int]] = {}
     review_totals: dict[str, int] = {}
@@ -101,6 +122,7 @@ def build_readiness_matrix(
             reviewed_counts=dict(sorted(reviewed.get(module, {}).items())),
             review_count=review_totals.get(module, 0),
             pr_count=len(pr_counts.get(module, set())),
+            repo_id=module_repo_id.get(module),
         )
     return {"enabled": True, "modules": modules}
 
@@ -169,6 +191,8 @@ def evaluate_coverage_risks(
             continue
         payload = finding.to_dict()
         payload["module"] = module
+        if activity.repo_id is not None:
+            payload["repo_id"] = activity.repo_id
         payload["ai_annotation"] = (
             reasons.get(module) if ai_flag_enabled and module in reasons else None
         )

@@ -74,7 +74,9 @@ export function ForecastSummary({
             Remaining issues: <strong>{forecast.remaining}</strong>
           </p>
           {range ? null : <p>{noRangeReason(forecast)}</p>}
-          {range && forecast.prob_finish_by_deadline !== null ? (
+          {forecast.status === "ok" &&
+          !short &&
+          forecast.prob_finish_by_deadline !== null ? (
             <p>
               Finish-by-deadline probability:{" "}
               <strong>

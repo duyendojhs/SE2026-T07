@@ -189,9 +189,24 @@ def test_validator_binds_numbers_to_their_cited_fact_and_requires_per_claim_cita
     assert uncited_second.ok is False
     assert "missing citation" in uncited_second.errors
 
-    # Citing both facts in the same claim permits numbers from both cited facts.
-    combined = validate_summary("There are 2 stale issues and 9 merged PRs [F1] [F2].", facts)
-    assert combined.ok is True
+    # Uncited qualitative sentence without numbers must also fail when facts exist.
+    uncited_prose = validate_summary(
+        "There are 2 stale issues [F1]. The team missed its sprint goal.", facts
+    )
+    assert uncited_prose.ok is False
+    assert "missing citation" in uncited_prose.errors
+
+    # Combining multiple citations in one numeric claim (which allows cross-fact number swaps)
+    # must be rejected; each numeric claim must bind to a single fact.
+    swapped_multi = validate_summary("There are 9 stale issues and 2 merged PRs [F1] [F2].", facts)
+    assert swapped_multi.ok is False
+    assert "multiple citations in numeric claim" in swapped_multi.errors
+
+    # Separate single-fact sentences pass cleanly.
+    separate = validate_summary(
+        "There are 2 stale issues [F1]. 9 pull requests were merged [F2].", facts
+    )
+    assert separate.ok is True
 
     # Mock-style trailing citations after periods pass cleanly.
     mock_style = validate_summary(

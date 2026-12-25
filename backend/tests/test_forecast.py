@@ -69,3 +69,12 @@ def test_low_finished_fraction_does_not_fabricate_p50_or_p80() -> None:
     assert 0.0 < result.finished_fraction < 0.50
     assert result.p50_weeks is None
     assert result.p80_weeks is None
+
+
+def test_finishing_on_exact_max_simulation_week_counts_as_finished() -> None:
+    # Constant 1 close/week with 520 remaining finishes on exact week 520.
+    result = forecast_milestone([1] * 8, 520, AS_OF)
+    assert result.status == "ok"
+    assert result.finished_fraction == 1.0
+    assert result.p50_weeks == 520.0
+    assert result.p80_weeks == 520.0

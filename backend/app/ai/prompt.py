@@ -10,7 +10,8 @@ MAX_PROMPT_CHARS = 12000
 
 INSTRUCTION = (
     "Write a weekly summary using only the numbered facts below. "
-    "Cite every sentence with fact ids like [F1]. "
+    "Cite every sentence with exactly one fact id like [F1]; "
+    "never combine numbers from multiple facts in one sentence. "
     "Use only numbers that appear in the facts or the week label. "
     "Never count findings or estimate totals; restate only stated facts. "
     "Never name a person. "

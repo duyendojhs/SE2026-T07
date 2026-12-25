@@ -782,3 +782,59 @@ def test_progress_disambiguates_same_milestone_title_across_repositories(
     burnups = {b["milestone"]: b for b in body["burnup"]}
     assert burnups["acme/backend: Sprint 1"]["points"][-1]["completed"] == 2
     assert burnups["acme/frontend: Sprint 1"]["points"][-1]["completed"] == 0
+
+
+def test_progress_forecast_deadline_uses_team_timezone(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import date
+
+    _install_fake_redis(monkeypatch)
+    # 2026-12-10T18:00:00Z is 2026-12-11 01:00 in Asia/Ho_Chi_Minh: local due date
+    # 2026-12-10 has already ended, even though 23:59:59 UTC has not yet passed.
+    as_of = datetime(2026, 12, 10, 18, 0, tzinfo=UTC)
+    tenant, repo = _seed_tenant(session, "dash-tz-fc", 8501, "acme/tz")
+    tenant.timezone = "Asia/Ho_Chi_Minh"
+    session.add(tenant)
+    session.commit()
+
+    due = date(2026, 12, 10)
+    for w in range(7):
+        session.add(
+            Issue(
+                tenant_id=tenant.id,
+                repo_id=repo.id,
+                github_id=8600 + w,
+                number=8600 + w,
+                title=f"closed {w}",
+                state="closed",
+                created_at=as_of - timedelta(days=70),
+                updated_at=as_of - timedelta(days=w * 7 + 1),
+                closed_at=as_of - timedelta(days=w * 7 + 1),
+                milestone_title="Sprint TZ",
+                milestone_due_on=due,
+            )
+        )
+    session.add(
+        Issue(
+            tenant_id=tenant.id,
+            repo_id=repo.id,
+            github_id=8699,
+            number=8699,
+            title="still open",
+            state="open",
+            created_at=as_of - timedelta(days=70),
+            updated_at=as_of - timedelta(days=1),
+            milestone_title="Sprint TZ",
+            milestone_due_on=due,
+        )
+    )
+    session.commit()
+    _login(client, "dash-tz-fc")
+
+    body = client.get(
+        "/api/v1/tenants/dash-tz-fc/progress", params={"as_of": as_of.isoformat()}
+    ).json()
+
+    assert body["burnup"][0]["time_elapsed_percent"] == 100.0
+    assert body["milestone_forecasts"][0]["prob_finish_by_deadline"] == 0.0

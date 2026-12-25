@@ -16,8 +16,9 @@ from __future__ import annotations
 
 import math
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time, timedelta
 from typing import Annotated, Any, cast
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from sqlalchemy import and_
@@ -198,7 +199,10 @@ def _build_dashboard(
 
 
 def _milestone_forecasts(
-    issues: list[IssueFact], milestones: list[dict[str, Any]], as_of: datetime
+    issues: list[IssueFact],
+    milestones: list[dict[str, Any]],
+    as_of: datetime,
+    team_zone: str = "Asia/Ho_Chi_Minh",
 ) -> list[dict[str, Any]]:
     forecasts: list[dict[str, Any]] = []
     for item in milestones:
@@ -220,9 +224,9 @@ def _milestone_forecasts(
         deadline: datetime | None = None
         if due_dates:
             latest_due = max(due_dates)
-            deadline = datetime(
-                latest_due.year, latest_due.month, latest_due.day, 23, 59, 59, tzinfo=UTC
-            )
+            deadline = datetime.combine(
+                latest_due + timedelta(days=1), time.min, ZoneInfo(team_zone)
+            ).astimezone(UTC)
         result = forecast_milestone(history, meta["total"] - meta["done"], as_of, deadline=deadline)
         forecasts.append(
             {
@@ -256,18 +260,21 @@ def _build_progress(
             "metric": throughput_per_week(facts.pr_facts, as_of).to_dict(),
             "reason": NO_MILESTONE_REASON,
         }
+    team_zone = tenant.timezone or "Asia/Ho_Chi_Minh"
     return {
         "as_of": as_of.isoformat(),
         "weeks": weeks,
         "series": series,
         "milestones": milestones,
-        "milestone_forecasts": _milestone_forecasts(facts.issue_facts, milestones, as_of),
+        "milestone_forecasts": _milestone_forecasts(
+            facts.issue_facts, milestones, as_of, team_zone
+        ),
         "burnup": milestone_burnup(
             facts.issue_facts,
             [item["meta"] for item in milestones],
             as_of,
             weeks,
-            tenant.timezone or "Asia/Ho_Chi_Minh",
+            team_zone,
         ),
         "has_milestones": has_milestones,
         "scope_change": scope,
