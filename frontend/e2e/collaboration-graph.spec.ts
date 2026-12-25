@@ -5,7 +5,12 @@ import { CORS, installPagesFixture } from "./fixtures/pages";
 
 const TENANT = `${API_ORIGIN}/api/v1/tenants/acme`;
 
-async function openGraph(page: Page, logins: string[], width: number) {
+async function openGraph(
+  page: Page,
+  logins: string[],
+  width: number,
+  modules: string[] = [],
+) {
   await installPagesFixture(page);
   const members = logins.map((label) => ({
     id: `member:${label}`,
@@ -16,13 +21,29 @@ async function openGraph(page: Page, logins: string[], width: number) {
     route.fulfill({
       headers: CORS,
       json: {
-        nodes: members,
-        edges: members.map((member, index) => ({
-          source: member.id,
-          target: members[(index + 1) % members.length].id,
-          kind: "review",
-          count: index + 1,
-        })),
+        nodes: [
+          ...members,
+          ...modules.map((label) => ({
+            id: `module:${label}`,
+            kind: "module",
+            label,
+          })),
+        ],
+        edges: [
+          ...members.map((member, index) => ({
+            source: member.id,
+            target: members[(index + 1) % members.length].id,
+            kind: "review",
+            count: index + 1,
+          })),
+          // Each module changes with the next one.
+          ...modules.slice(1).map((label, index) => ({
+            source: `module:${modules[index]}`,
+            target: `module:${label}`,
+            kind: "co_change",
+            count: 2,
+          })),
+        ],
       },
     }),
   );
@@ -57,11 +78,11 @@ for (const size of [10, 30]) {
 test("the relationships table scrolls by keyboard while it overflows", async ({
   page,
 }) => {
-  await openGraph(
-    page,
-    team(6).map((login) => `${login}-with-a-very-long-login`),
-    1024,
+  // A directory name without a place to wrap makes the table wider than its box.
+  const modules = [0, 1].map(
+    (n) => `${"longtopleveldirectory_".repeat(3)}${n}`,
   );
+  await openGraph(page, team(6), 1024, modules);
   await page.getByRole("button", { name: "Show network graph" }).click();
   const box = page.getByRole("region", { name: "Relationships" });
   await expect(box).toBeVisible();
