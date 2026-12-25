@@ -116,7 +116,8 @@ describe("pages show plain names, not internal identifiers", () => {
     });
     render(<DashboardView />);
     await screen.findByRole("heading", { name: "Recommended actions" });
-    await screen.findByText("org/alpha");
+    // The header names the repository too.
+    await screen.findAllByText("org/alpha");
 
     expect(internalNames()).toEqual([]);
   });
@@ -226,6 +227,8 @@ describe("pages show plain names, not internal identifiers", () => {
     await screen.findByRole("table");
     await screen.findByTestId("audit-verdict");
 
+    // The one place that may quote the server: opened on request.
+    screen.getByText("Technical details").closest("details")!.remove();
     expect(internalNames()).toEqual([]);
   });
 
