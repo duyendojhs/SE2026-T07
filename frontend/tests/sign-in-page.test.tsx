@@ -59,6 +59,21 @@ describe("sign-in page", () => {
     );
   });
 
+  it("leads with the design's headline and marks the GitHub button", () => {
+    renderPage();
+
+    expect(
+      screen.getByRole("heading", {
+        name: "Calm, evidence-first visibility for student teams.",
+      }),
+    ).toBeVisible();
+    // The mark is decoration: the link keeps its name.
+    const github = screen.getByRole("link", { name: "Sign in with GitHub" });
+    expect(github.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+    expect(screen.getByText("PC")).toHaveAttribute("aria-hidden", "true");
+    expect(screen.getByText("Project Coach")).toBeVisible();
+  });
+
   it("says that the figures are an example", () => {
     renderPage();
 
