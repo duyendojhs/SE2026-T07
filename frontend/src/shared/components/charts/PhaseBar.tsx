@@ -4,7 +4,7 @@ import { EmptyState } from "@/shared/components/ui/EmptyState";
 import { formatNumber } from "@/shared/lib/format";
 import { Figure, FILLS, Legend, type SwatchKind } from "./Figure";
 import { Marks, type Mark } from "./Marks";
-import { axisMax, percent } from "./scale";
+import { axisMax, highest, percent } from "./scale";
 
 const KINDS: SwatchKind[] = ["solid", "second"];
 // Told apart by their line style as well as by the label above.
@@ -41,7 +41,7 @@ export function PhaseBar({
     return <EmptyState title="No merged pull requests to measure yet" />;
   }
   const together = (phases[0].hours ?? 0) + (phases[1].hours ?? 0);
-  const max = axisMax(Math.max(together, ...marks.map((m) => m.value ?? 0)));
+  const max = axisMax(highest([together, ...marks.map((m) => m.value ?? 0)]));
   const first = percent(phases[0].hours ?? 0, max);
   const spans = [
     { left: 0, width: first },

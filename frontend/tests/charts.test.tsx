@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AgeBars } from "@/shared/components/charts/AgeBars";
 import { BurnUp } from "@/shared/components/charts/BurnUp";
 import { PhaseBar } from "@/shared/components/charts/PhaseBar";
@@ -423,5 +423,30 @@ describe("reading by touch", () => {
   it("adds no button where every mark is large enough", () => {
     render(trend([10, 12]));
     expect(screen.queryByRole("button", { name: "Show numbers" })).toBeNull();
+  });
+});
+
+describe("a value that is no number", () => {
+  it("leaves the other weeks to scale and repeats no key", () => {
+    const errors = vi.spyOn(console, "error");
+    const { container } = render(
+      <WeeklyBars
+        name="Weekly work"
+        weeks={weeks}
+        series={[
+          { name: "Pull requests", values: [4, 8, 2] },
+          {
+            name: "Issues",
+            values: [undefined as unknown as number, NaN, 3],
+          },
+        ]}
+      />,
+    );
+    const heights = screen.getAllByTestId("bar").map((b) => b.style.height);
+    expect(heights).toEqual(["50%", "0%", "100%", "0%", "25%", "37.5%"]);
+    // The ticks of an axis that ends at 8.
+    expect(container).toHaveTextContent("840");
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
   });
 });

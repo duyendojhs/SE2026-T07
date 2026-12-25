@@ -4,7 +4,7 @@ import { EmptyState } from "@/shared/components/ui/EmptyState";
 import { Figure, FILLS, Legend, type SwatchKind } from "./Figure";
 import { Marks } from "./Marks";
 import { WeekPlot } from "./WeekPlot";
-import { axisMax, percent, slotCentre } from "./scale";
+import { axisMax, highest, percent, slotCentre } from "./scale";
 
 export interface Series {
   name: string;
@@ -25,7 +25,7 @@ export function WeeklyBars({
   series: [Series, Series];
 }): React.JSX.Element {
   if (weeks.length === 0) return <EmptyState title="No weekly data yet" />;
-  const max = axisMax(Math.max(...series.flatMap(({ values }) => values)));
+  const max = axisMax(highest(series.flatMap(({ values }) => values)));
   const slot = 100 / weeks.length;
   return (
     <Figure
