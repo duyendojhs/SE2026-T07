@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { forwardRef } from "react";
 
 export type ButtonVariant = "primary" | "secondary" | "danger";
@@ -32,7 +33,17 @@ export const Button = forwardRef<
   );
 });
 
-/** A link that looks like a button, for places the browser navigates to. */
+/** A page of this application. The API, also under this origin, is not one. */
+const isPage = (href: string | undefined): href is string =>
+  href !== undefined &&
+  href.startsWith("/") &&
+  !href.startsWith("//") &&
+  !href.startsWith("/api/");
+
+/**
+ * A link that looks like a button. A page of this application opens through
+ * the router; any other address is left to the browser.
+ */
 export function ButtonLink({
   variant = "primary",
   className = "",
@@ -40,7 +51,11 @@ export function ButtonLink({
 }: React.AnchorHTMLAttributes<HTMLAnchorElement> & {
   variant?: ButtonVariant;
 }): React.JSX.Element {
-  return (
-    <a {...props} className={`${BASE} ${VARIANTS[variant]} ${className}`} />
-  );
+  const classes = `${BASE} ${VARIANTS[variant]} ${className}`;
+  const { href } = props;
+  // No prefetch: the pages ahead are for signed-in people.
+  if (isPage(href)) {
+    return <Link {...props} href={href} prefetch={false} className={classes} />;
+  }
+  return <a {...props} className={classes} />;
 }
