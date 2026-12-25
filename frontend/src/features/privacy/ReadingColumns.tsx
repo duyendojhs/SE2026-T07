@@ -24,14 +24,14 @@ export function ReadingColumns({
   const [open, setOpen] = useState(true);
   // Hidden, the text keeps the width it has beside the contents: the pair
   // less the 17rem column and the 4rem gap.
-  const text = `mx-auto w-full min-w-0 max-w-[44rem] xl:col-start-1 ${
-    open ? "" : "xl:col-span-2 xl:max-w-[min(44rem,calc(100%-21rem))]"
+  const text = `mx-auto w-full min-w-0 max-w-[42rem] xl:col-start-1 ${
+    open ? "" : "xl:col-span-2 xl:max-w-[min(42rem,calc(100%-21rem))]"
   }`;
   return (
-    <div className="text-base leading-[1.65] sm:text-lg xl:grid xl:grid-cols-[minmax(0,44rem)_17rem] xl:justify-center xl:gap-x-16">
+    <div className="text-base leading-[1.65] sm:text-[1.0625rem] xl:grid xl:grid-cols-[minmax(0,42rem)_17rem] xl:justify-center xl:gap-x-16">
       <div className={`${text} space-y-3 xl:row-start-1`}>{introduction}</div>
       <div
-        className={`mx-auto mt-6 max-w-[44rem] xl:col-start-2 xl:row-span-2 xl:row-start-1 xl:mx-0 xl:mt-0 xl:w-full ${
+        className={`mx-auto mt-6 max-w-[42rem] xl:col-start-2 xl:row-span-2 xl:row-start-1 xl:mx-0 xl:mt-0 xl:w-full ${
           open ? "" : "xl:pointer-events-none"
         }`}
       >

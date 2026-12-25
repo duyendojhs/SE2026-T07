@@ -68,7 +68,7 @@ for (const width of [320, 390, 768, 1024, 1280, 1440]) {
   });
 }
 
-test("keeps a line at 92 characters or fewer at 1440px", async ({ page }) => {
+test("keeps a line at 93 characters or fewer at 1440px", async ({ page }) => {
   await open(page, 1440);
   const longest = await page
     .getByRole("article", { name: "Privacy statement" })
@@ -96,7 +96,7 @@ test("keeps a line at 92 characters or fewer at 1440px", async ({ page }) => {
       return most;
     });
   expect(longest).toBeGreaterThan(70);
-  expect(longest).toBeLessThanOrEqual(92);
+  expect(longest).toBeLessThanOrEqual(93);
 });
 
 for (const width of [1440, 390]) {
@@ -229,6 +229,7 @@ async function pair(page: Page) {
   const text = (await heading(page, 1).boundingBox())!;
   const beside = (await contents(page).boundingBox())!;
   return {
+    column: text.width,
     gap: beside.x - (text.x + text.width),
     left: text.x - card.x,
     right: card.x + card.width - (beside.x + beside.width),
@@ -247,7 +248,8 @@ for (const width of [1440, 1536, 1920]) {
         // The page takes the room over a short transition.
         await page.waitForTimeout(400);
       }
-      const { gap, left, right } = await pair(page);
+      const { column, gap, left, right } = await pair(page);
+      expect(column, sidebar).toBeCloseTo(672, 0);
       expect(gap, sidebar).toBeCloseTo(64, 0);
       expect(Math.abs(left - right), sidebar).toBeLessThanOrEqual(2);
     }
@@ -255,7 +257,7 @@ for (const width of [1440, 1536, 1920]) {
 }
 
 for (const [width, size, section, title] of [
-  [1440, 18, 22, 24],
+  [1440, 17, 21, 23],
   [390, 16, 22, 24],
 ] as const) {
   test(`sets the text at ${size}px on a ${width}px screen`, async ({
