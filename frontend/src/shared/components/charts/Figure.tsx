@@ -11,6 +11,13 @@ export interface TableData {
   rows: Array<Array<string | number>>;
 }
 
+/** A number that is no number, or a missing cell, has nothing to show. */
+function shownCell(cell: string | number | undefined): string | number {
+  return typeof cell === "string" || Number.isFinite(cell)
+    ? (cell as string | number)
+    : "no data";
+}
+
 /** A named chart with the same numbers as a table for screen readers. */
 export function Figure({
   name,
@@ -76,7 +83,7 @@ export function Figure({
               <tr key={row}>
                 <th scope="row">{head}</th>
                 {cells.map((cell, index) => (
-                  <td key={index}>{Number.isNaN(cell) ? "no data" : cell}</td>
+                  <td key={index}>{shownCell(cell)}</td>
                 ))}
               </tr>
             ))}

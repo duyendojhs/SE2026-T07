@@ -331,3 +331,10 @@ describe("privacy overview", () => {
     }
   });
 });
+
+it("colours Always active as the cookie dialog does", () => {
+  render(<PrivacyPage />);
+  for (const badge of screen.getAllByText("Always active")) {
+    expect(badge.className).toContain("--success-soft");
+  }
+});
