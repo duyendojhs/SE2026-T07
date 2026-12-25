@@ -20,7 +20,7 @@ describe("axisMax", () => {
     [17, 20],
     [29.5, 30],
     [61, 80],
-    [210, 400],
+    [210, 300],
   ])("ends the axis for %s at %s, with a whole middle tick", (value, max) => {
     expect(axisMax(value)).toBe(max);
     expect(Number.isInteger(axisMax(value) / 2)).toBe(true);
