@@ -54,9 +54,13 @@ test("Back and Back to findings return to the filtered list", async ({
   const fixture = await mockFindings(page);
   await page.goto("/findings");
   const status = page.getByLabel("Status");
-  const open = page.getByRole("link", { name: "Open synthetic finding" });
+  const open = page.getByRole("link", {
+    name: "Open synthetic finding",
+    exact: true,
+  });
   const resolved = page.getByRole("link", {
     name: "Resolved synthetic finding",
+    exact: true,
   });
   await expect(resolved).toBeVisible();
   await status.focus();
