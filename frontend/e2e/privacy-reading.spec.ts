@@ -138,3 +138,84 @@ test("lists the contents without a script", async ({ browser }) => {
   await expect(heading(page, 7)).toBeInViewport();
   await context.close();
 });
+
+const toggle = (page: Page) =>
+  page.getByRole("button", { name: "Contents list" });
+const list = (page: Page) => contents(page).getByRole("list");
+
+test("marks the right section when scrolling up", async ({ page }) => {
+  await open(page, 1440);
+  await reach(page, 7);
+  await expect(current(page)).toHaveText(/^7\./);
+  // Back over the end of section 6, its heading far above the window.
+  await page.mouse.move(600, 450);
+  await page.mouse.wheel(0, -500);
+  await expect(current(page)).toHaveText(/^6\./);
+  await reach(page, 3);
+  await expect(current(page)).toHaveText(/^3\./);
+  await page.mouse.wheel(0, -500);
+  await expect(current(page)).toHaveText(/^2\./);
+});
+
+test("hides and shows the list, keeping the focus and the place", async ({
+  page,
+}) => {
+  await open(page, 1440);
+  await expect(toggle(page)).toHaveAttribute("aria-pressed", "true");
+  await expect(list(page)).toBeVisible();
+
+  await reach(page, 5);
+  await page.mouse.move(600, 450);
+  await page.mouse.wheel(0, 200);
+  await expect(current(page)).toHaveText(/^5\./);
+  const line = heading(page, 6);
+  const before = (await line.boundingBox())!;
+  const button = (await toggle(page).boundingBox())!;
+
+  await toggle(page).click();
+  await expect(toggle(page)).toHaveAttribute("aria-pressed", "false");
+  await expect(toggle(page)).toBeFocused();
+  await expect(list(page)).toBeHidden();
+  const hidden = (await line.boundingBox())!;
+  expect(hidden.y).toBe(before.y);
+  expect(hidden.width).toBe(before.width);
+  expect(await toggle(page).boundingBox()).toEqual(button);
+  // The text stands in the middle of the card.
+  const card = (await page
+    .getByRole("article", { name: "Privacy statement" })
+    .boundingBox())!;
+  expect(
+    Math.abs(
+      hidden.x - card.x - (card.x + card.width - hidden.x - hidden.width),
+    ),
+  ).toBeLessThanOrEqual(2);
+
+  await reach(page, 7);
+  await toggle(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(toggle(page)).toBeFocused();
+  await expect(current(page)).toHaveText(/^7\./);
+  await page.keyboard.press("Space");
+  await expect(list(page)).toBeHidden();
+
+  // Nothing is stored: every visit opens with the list.
+  await page.reload();
+  await expect(list(page)).toBeVisible();
+});
+
+test("has no button below xl, and the list is always there", async ({
+  page,
+}) => {
+  await open(page, 1024);
+  await expect(toggle(page)).toBeHidden();
+  await expect(list(page)).toBeVisible();
+});
+
+test("has no automatic accessibility fault with the list hidden", async ({
+  page,
+}) => {
+  await open(page, 1440);
+  await toggle(page).click();
+  const { violations } = await new AxeBuilder({ page }).analyze();
+  expect(violations).toEqual([]);
+});

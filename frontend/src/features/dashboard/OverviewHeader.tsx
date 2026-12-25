@@ -1,6 +1,6 @@
 "use client";
 
-import { PanelRight } from "lucide-react";
+import { ContentsButton } from "@/shared/components/layout/ContentsButton";
 import { SegmentedControl } from "@/shared/components/ui/SegmentedControl";
 import { WINDOWS, type Weeks } from "@/shared/lib/useWeeks";
 
@@ -54,15 +54,10 @@ export function OverviewHeader({
             {window.shownWeeks !== null ? (
               <p className="muted">Last {window.shownWeeks} weeks</p>
             ) : null}
-            <button
-              type="button"
-              aria-label="Contents list"
-              aria-pressed={window.contents}
+            <ContentsButton
+              open={window.contents}
               onClick={window.onContents}
-              className="hidden size-9 items-center justify-center rounded-lg border border-[var(--control-border)] bg-[var(--surface)] hover:bg-[var(--surface-subtle)] aria-pressed:text-[var(--primary)] xl:flex"
-            >
-              <PanelRight aria-hidden="true" size={18} />
-            </button>
+            />
           </div>
         </div>
       ) : null}

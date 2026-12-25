@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { ScrollableTableRegion } from "@/shared/components/ui/ScrollableTableRegion";
-import { ContentsNav } from "./ContentsNav";
+import { ReadingColumns } from "./ReadingColumns";
 import { splitParagraphs } from "./splitParagraphs";
 
 const INLINE_TOKEN_RE = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)]+\))/g;
@@ -131,8 +131,8 @@ export function PrivacyDocument({
   let paragraph: string[] = [];
   let lastHeading = "Privacy table";
   const idCounts = new Map<string, number>();
-  const sections: { id: string; title: string }[] = [];
-  let contentsIndex = -1;
+  const sections: { id: string; label: string }[] = [];
+  const starts: number[] = [];
 
   const flushBullets = (): void => {
     if (bullets.length === 0) return;
@@ -184,8 +184,8 @@ export function PrivacyDocument({
       idCounts.set(slug, seen);
       const id = seen > 1 ? `${slug}-${seen}` : slug;
       if (level === 2) {
-        if (contentsIndex < 0) contentsIndex = blocks.length;
-        sections.push({ id, title: lastHeading });
+        starts.push(blocks.length);
+        sections.push({ id, label: lastHeading });
       }
       if (level === 1) {
         blocks.push(
@@ -204,7 +204,7 @@ export function PrivacyDocument({
             key={`h-${blocks.length}`}
             id={id}
             tabIndex={-1}
-            className="mt-10 scroll-mt-4 border-t border-[var(--border)] pt-8 text-xl font-bold text-balance first:mt-0"
+            className="scroll-mt-4 text-xl font-bold text-balance"
           >
             {renderInline(headingText)}
           </h2>,
@@ -333,19 +333,19 @@ export function PrivacyDocument({
   if (sections.length < 2) {
     return <div className={`${flow} text-sm sm:text-base`}>{blocks}</div>;
   }
-  // One contents list, between the introduction and the sections; on a wide
-  // screen it stands beside both and stays in view.
+  // One contents list, between the introduction and the sections.
   return (
-    <div className="min-w-0 text-sm sm:text-base xl:grid xl:grid-cols-[minmax(0,1fr)_15rem] xl:gap-x-10">
-      <div className={`${flow} xl:col-start-1 xl:row-start-1`}>
-        {blocks.slice(0, contentsIndex)}
-      </div>
-      <div className="mt-6 max-w-[60ch] xl:col-start-2 xl:row-span-2 xl:row-start-1 xl:mt-0">
-        <ContentsNav sections={sections} />
-      </div>
-      <div className={`${flow} mt-8 xl:col-start-1 xl:row-start-2`}>
-        {blocks.slice(contentsIndex)}
-      </div>
-    </div>
+    <ReadingColumns
+      items={sections}
+      introduction={blocks.slice(0, starts[0])}
+      sections={starts.map((start, index) => (
+        <section
+          key={sections[index].id}
+          className="space-y-3 border-t border-[var(--border)] pt-8"
+        >
+          {blocks.slice(start, starts[index + 1])}
+        </section>
+      ))}
+    />
   );
 }
