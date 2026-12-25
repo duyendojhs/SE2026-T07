@@ -280,7 +280,7 @@ function WeeklySummaryContent({ slug }: { slug: string }): React.JSX.Element {
             className={`rounded px-2 py-1 text-xs font-semibold ${STATUS_CLASS[data.status]}`}
             data-testid="summary-status"
           >
-            {answerKind(data.status)}
+            {answerKind(data.status, data.provider)}
           </span>
         </div>
         {data.status === "refusal" ? (

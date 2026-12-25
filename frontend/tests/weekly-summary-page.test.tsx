@@ -806,4 +806,40 @@ describe("Ask team facts", () => {
     expect(screen.queryByText("Asking: Median cycle time")).toBeNull();
     expect(field()).toHaveValue("Median cycle time");
   });
+
+  // The built-in mock writes no AI text, yet its summary arrives as "llm".
+  it.each([
+    ["mock", "Team metrics"],
+    ["openai", "AI-assisted"],
+  ])(
+    "marks an llm summary and answer from %s as %s",
+    async (provider, kind) => {
+      const written = {
+        status: "llm",
+        text: "Reviews were steady [F1].",
+        provider,
+        citations: [{ fact_id: "F1", text: "Reviews were steady." }],
+      };
+      stubApi({
+        "GET /api/v1/me": () => ({ body: ME_READY }),
+        "GET /api/v1/tenants/acme/weekly-summary": () => ({ body: written }),
+        "POST /api/v1/tenants/acme/ask": () => ({
+          body: {
+            ...written,
+            tool: null,
+            as_of: "2026-12-24T00:00:00Z",
+            citations: [{ ...written.citations[0], source: "findings:active" }],
+          },
+        }),
+      });
+      const user = userEvent.setup();
+      render(<WeeklySummaryPage />);
+
+      expect(await screen.findByTestId("summary-status")).toHaveTextContent(
+        kind,
+      );
+      await user.click(screen.getByRole("button", { name: "Active findings" }));
+      expect(await screen.findByTestId("qa-status")).toHaveTextContent(kind);
+    },
+  );
 });

@@ -296,7 +296,9 @@ export function sourceName(source: string): string {
 }
 
 /** How a summary or an answer was written. */
-export function answerKind(status: string): string {
+export function answerKind(status: string, provider: string): string {
+  // The built-in mock only repeats the facts, though it answers as "llm".
+  if (status === "llm" && provider === "mock") return "Team metrics";
   return named(
     { llm: "AI-assisted", template: "Team metrics", refusal: "Not answered" },
     status,

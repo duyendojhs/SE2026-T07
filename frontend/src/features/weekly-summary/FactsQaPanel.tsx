@@ -162,7 +162,7 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
                   }`}
                   data-testid="qa-status"
                 >
-                  {answerKind(answer.status)}
+                  {answerKind(answer.status, answer.provider)}
                 </span>
               </div>
               <p className="mt-2 break-words text-sm leading-relaxed [overflow-wrap:anywhere]">
