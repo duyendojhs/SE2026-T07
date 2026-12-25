@@ -8,6 +8,11 @@ import type { Finding } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
 import { findingSubject } from "@/shared/lib/format";
+import {
+  findingStatusName,
+  ruleName,
+  severityName,
+} from "@/shared/lib/labels";
 
 const FILTERS: Record<string, string[]> = {
   severity: ["critical", "high", "warning", "medium", "low", "info"],
@@ -188,7 +193,9 @@ function FindingsListContent({ slug }: { slug: string }): React.JSX.Element {
                     ) : null}
                   </Link>
                   <p className="muted mt-1 text-sm">
-                    {finding.severity} · {finding.status} · {finding.rule_id}
+                    {severityName(finding.severity)} severity ·{" "}
+                    {findingStatusName(finding.status)} ·{" "}
+                    {ruleName(finding.rule_id)}
                     {detectedTime(finding.detected_at) ? (
                       <>
                         {" · detected "}

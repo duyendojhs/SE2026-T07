@@ -8,7 +8,22 @@ import { useApi } from "@/shared/api/useApi";
 import type { Finding } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
-import { findingSubject, isWeakSignal, metaNumber } from "@/shared/lib/format";
+import {
+  findingSubject,
+  formatNumber,
+  isWeakSignal,
+  metaNumber,
+} from "@/shared/lib/format";
+import {
+  confidenceName,
+  findingSample,
+  findingStatusName,
+  metricName,
+  ruleClearsWhen,
+  ruleName,
+  scopeName,
+  severityName,
+} from "@/shared/lib/labels";
 
 function isFindingPayload(value: unknown): value is Finding {
   if (typeof value !== "object" || value === null) return false;
@@ -34,7 +49,10 @@ function resolvedSentence(resolvedAt: string | null): string {
 }
 
 function MetricList({ finding }: { finding: Finding }): React.JSX.Element {
-  const entries = Object.entries(finding.metrics);
+  // The sample size and the weak-signal flag are shown above the list.
+  const entries = Object.entries(finding.metrics).filter(
+    ([key]) => key !== "n" && key !== "weak_signal",
+  );
   const n = metaNumber(
     { key: "n", value: null, as_of: "", n: 0, unit: "", meta: finding.metrics },
     "n",
@@ -53,7 +71,7 @@ function MetricList({ finding }: { finding: Finding }): React.JSX.Element {
     <div className="mt-3 space-y-2 text-sm">
       {n !== null ? (
         <p className="muted">
-          n = {n}
+          {findingSample(finding.rule_id, n)}
           {weak ? (
             <>
               {" "}
@@ -72,12 +90,10 @@ function MetricList({ finding }: { finding: Finding }): React.JSX.Element {
               className="grid min-w-0 grid-cols-1 gap-x-4 sm:grid-cols-2"
             >
               <dt className="muted min-w-0 break-words [overflow-wrap:anywhere]">
-                {key}
+                {metricName(key)}
               </dt>
               <dd className="min-w-0 break-words [overflow-wrap:anywhere]">
-                {typeof value === "object" && value !== null
-                  ? JSON.stringify(value)
-                  : String(value)}
+                {typeof value === "number" ? formatNumber(value) : "—"}
               </dd>
             </div>
           ))}
@@ -275,9 +291,11 @@ function FindingDetailContent({
           </p>
         ) : null}
         <p className="muted mt-2 break-words text-sm [overflow-wrap:anywhere]">
-          {activeData.severity} · {activeData.status} · {activeData.rule_id}@v
-          {activeData.rule_version} · scope: {activeData.scope ?? "n/a"} ·
-          confidence: {activeData.confidence}
+          {severityName(activeData.severity)} severity ·{" "}
+          {findingStatusName(activeData.status)} ·{" "}
+          {ruleName(activeData.rule_id)} ·{" "}
+          {activeData.scope ? `${scopeName(activeData.scope)} · ` : ""}
+          {confidenceName(activeData.confidence)}
         </p>
         {activeData.description !== activeData.action ? (
           <p className="mt-4 break-words leading-relaxed [overflow-wrap:anywhere]">
@@ -336,9 +354,12 @@ function FindingDetailContent({
             </dd>
           </div>
           <div className="min-w-0">
-            <dt className="font-semibold">Falsification</dt>
+            <dt className="font-semibold">When this no longer applies</dt>
             <dd className="muted mt-1 min-w-0 break-words [overflow-wrap:anywhere]">
-              {activeData.falsification ?? "Not available."}
+              {/* The API sends one only for a definition it still ships. */}
+              {activeData.falsification
+                ? ruleClearsWhen(activeData.rule_id, activeData.evidence)
+                : "Not available."}
             </dd>
           </div>
           <div className="min-w-0">
