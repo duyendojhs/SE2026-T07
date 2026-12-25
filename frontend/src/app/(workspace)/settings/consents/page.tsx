@@ -9,7 +9,7 @@ export default function ConsentsPage(): React.JSX.Element {
     <>
       <PageHeader
         title="Consents"
-        description="Opt in or withdraw each consent scope. Nothing is granted by default and every change is audited."
+        description="Every change is recorded in the audit log. Team pages work even if you agree to nothing."
       />
       <ConsentsView />
     </>
