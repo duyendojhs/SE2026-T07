@@ -29,7 +29,14 @@ import {
   useLinkedFinding,
 } from "./useFindingChoice";
 
-const COMPARATORS = ["<=", ">=", "<", ">", "=="] as const;
+// The request sends the symbol; people read the words.
+const COMPARATORS: Record<string, string> = {
+  "<=": "at most",
+  ">=": "at least",
+  "<": "less than",
+  ">": "more than",
+  "==": "exactly",
+};
 const CUSTOM_METRIC_VALUE = "__custom__";
 const METRICS_LOADING_ERROR = "The metric list is still loading.";
 const FIELD =
@@ -274,8 +281,8 @@ function AgreementRow({
           </p>
           <p className="muted mt-1 text-sm break-words [overflow-wrap:anywhere]">
             {metric
-              ? `${metric.label} ${agreement.comparator} ${agreement.target} ${metric.unit}`
-              : `${customMetricName(agreement.metric_key)} ${agreement.comparator} ${agreement.target}`}
+              ? `${metric.label} ${COMPARATORS[agreement.comparator] ?? agreement.comparator} ${agreement.target} ${metric.unit}`
+              : `${customMetricName(agreement.metric_key)} ${COMPARATORS[agreement.comparator] ?? agreement.comparator} ${agreement.target}`}
           </p>
           <p className="muted mt-1 text-xs">
             {period === "upcoming"
@@ -542,9 +549,9 @@ function AgreementsSection({
                 onChange={(e) => setComparator(e.target.value)}
                 className={FIELD}
               >
-                {COMPARATORS.map((op) => (
-                  <option key={op} value={op}>
-                    {op}
+                {Object.entries(COMPARATORS).map(([symbol, words]) => (
+                  <option key={symbol} value={symbol}>
+                    {words}
                   </option>
                 ))}
               </select>

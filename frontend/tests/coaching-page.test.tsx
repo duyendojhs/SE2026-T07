@@ -476,7 +476,7 @@ describe("coaching page", () => {
     expect(within(active).getByText("Fast review SLA")).toBeVisible();
     expect(within(active).getByText("Checked automatically")).toBeVisible();
     expect(
-      await within(active).findByText("Median review latency <= 48 hours"),
+      await within(active).findByText("Median review latency at most 48 hours"),
     ).toBeVisible();
 
     const historical = screen.getByTestId("historical-agreements");
@@ -1015,5 +1015,47 @@ describe("intervention errors", () => {
       "Some details were not accepted. Check the fields and try again.",
     );
     expect(screen.getByLabelText("Action")).toHaveValue("Review daily");
+  });
+});
+
+describe("comparators in words", () => {
+  it("shows words in the list and the form, and still sends the symbol", async () => {
+    const sent: unknown[] = [];
+    stubPage({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/agreements/metrics": () => ({
+        body: METRICS_CATALOG,
+      }),
+      "GET /api/v1/tenants/acme/agreements": () => ({
+        body: [{ ...INITIAL_AGREEMENTS[1], comparator: ">=", active_to: null }],
+      }),
+      "GET /api/v1/tenants/acme/interventions": () => ({ body: [] }),
+      "POST /api/v1/tenants/acme/agreements": (init) => {
+        sent.push(jsonBody(init));
+        return { status: 201, body: {} };
+      },
+    });
+    const user = userEvent.setup();
+    render(<CoachingPage />);
+    await openForms();
+
+    expect(
+      await screen.findByText(/docs freshness days at least 14/),
+    ).toBeVisible();
+    const comparator = screen.getByLabelText<HTMLSelectElement>("Comparator");
+    expect(
+      [...comparator.options].map((option) => [option.value, option.text]),
+    ).toEqual([
+      ["<=", "at most"],
+      [">=", "at least"],
+      ["<", "less than"],
+      [">", "more than"],
+      ["==", "exactly"],
+    ]);
+    await user.selectOptions(comparator, "more than");
+    await user.type(screen.getByLabelText("Agreement name"), "Kept");
+    await user.click(screen.getByRole("button", { name: "Create agreement" }));
+    await screen.findByText(/"Kept" saved\.$/);
+    expect(sent).toMatchObject([{ comparator: ">" }]);
   });
 });
