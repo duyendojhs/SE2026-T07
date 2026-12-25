@@ -9,7 +9,7 @@ export default function CollaborationGraphPage(): React.JSX.Element {
     <>
       <PageHeader
         title="Collaboration graph"
-        description="Consented member and module relationships with single-touch readiness highlighting. No personal scores, rankings, or centrality below 6 members."
+        description="See who reviews each other’s work and which modules rely on a single contributor."
       />
       <CollaborationGraphView />
     </>

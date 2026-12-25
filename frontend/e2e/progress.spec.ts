@@ -30,7 +30,7 @@ test("a failed first load is an alert and Retry keeps focus", async ({
 }) => {
   const fixture = await installApiFixture(page);
   let calls = 0;
-  await page.route(`${API_ORIGIN}/api/v1/tenants/acme/progress`, (route) =>
+  await page.route(`${API_ORIGIN}/api/v1/tenants/acme/progress?*`, (route) =>
     ++calls > 2
       ? route.fallback()
       : route.fulfill({

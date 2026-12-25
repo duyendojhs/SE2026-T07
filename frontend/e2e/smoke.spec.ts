@@ -19,12 +19,18 @@ test("loads the production dashboard with fixture data and assets", async ({
   });
 
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Overview" }),
+  ).toBeVisible();
   await expect(page.getByTestId("kpi-prs_awaiting_review")).toHaveText("3");
   await expect(page.getByText("No open findings right now.")).toBeVisible();
-  await expect(page.getByText("fixture/example")).toBeVisible();
-  await expect(page.getByRole("link", { name: "Progress" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Consents" })).toBeVisible();
+  await expect(
+    page.locator("#repositories").getByText("fixture/example"),
+  ).toBeVisible();
+  // The footer has links with some of the same names as the menu.
+  const menu = page.getByRole("navigation", { name: "Main navigation" });
+  await expect(menu.getByRole("link", { name: "Progress" })).toBeVisible();
+  await expect(menu.getByRole("link", { name: "Consents" })).toBeVisible();
 
   expect(loadedAssets).toEqual(new Set(["stylesheet", "script"]));
   expect(failedAssets).toEqual([]);
@@ -72,13 +78,15 @@ test("opens consent settings without mutating read-only state", async ({
     me: ME_READY,
   });
   await page.goto("/settings/consents");
-  await expect(page.getByRole("heading", { name: "Consents" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Consents" }),
+  ).toBeVisible();
   await expect(page.getByRole("checkbox")).toHaveCount(4);
   await expect(
     page.getByRole("checkbox", { name: /Contribution map/ }),
   ).toBeChecked();
   await expect(
-    page.getByRole("checkbox", { name: /Ingestion/ }),
+    page.getByRole("checkbox", { name: /Repository activity/ }),
   ).not.toBeChecked();
   await expect(page.getByRole("button", { name: /Withdraw/ })).toHaveCount(1);
   expect(fixture.unexpectedRequests).toEqual([]);
@@ -116,7 +124,7 @@ test("shows a failed sync as an alert without moving the page", async ({
     },
   });
   await page.goto("/");
-  const button = page.getByRole("button", { name: "Sync now" });
+  const button = page.getByRole("button", { name: "Sync now", exact: true });
   await button.scrollIntoViewIfNeeded();
   await button.focus();
   const before = await page.evaluate(() => window.scrollY);

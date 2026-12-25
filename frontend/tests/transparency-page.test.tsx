@@ -9,6 +9,12 @@ afterEach(() => {
   window.location.hash = "";
 });
 
+/** The value shown for one term under "Technical details". */
+function detail(term: string): HTMLElement {
+  const label = screen.getByText(term, { selector: "dt" });
+  return label.nextElementSibling as HTMLElement;
+}
+
 describe("transparency page", () => {
   it("shows a valid audit chain, recent entries, scope headers, and privacy backlink", async () => {
     stubApi({
@@ -44,8 +50,9 @@ describe("transparency page", () => {
       ),
     );
     expect(screen.getByTestId("audit-checked")).toHaveTextContent("12");
-    expect(screen.getByText("rules.evaluated")).toBeVisible();
-    expect(screen.getByText("tenant:acme")).toBeVisible();
+    expect(detail("Checkpoint")).toHaveTextContent("cp-1");
+    expect(screen.getByText("Findings checked")).toBeVisible();
+    expect(screen.getByText("This workspace")).toBeVisible();
     expect(screen.getByText("abcdef0123456789…")).toBeVisible();
 
     const table = screen.getByRole("table");
@@ -77,7 +84,7 @@ describe("transparency page", () => {
         "Chain invalid",
       ),
     );
-    expect(screen.getByText(/hash mismatch/)).toBeVisible();
+    expect(detail("Reason")).toHaveTextContent("hash mismatch");
   });
 
   it("shows the unknown verdict when no checkpoint is available", async () => {
@@ -98,7 +105,7 @@ describe("transparency page", () => {
     await waitFor(() =>
       expect(screen.getByTestId("audit-verdict")).toHaveTextContent("Unknown"),
     );
-    expect(screen.getByText(/no checkpoint available/)).toBeVisible();
+    expect(screen.getByText(/neither a pass nor a failure/)).toBeVisible();
     expect(screen.getByText("No audit entries yet.")).toBeVisible();
   });
 
@@ -144,12 +151,12 @@ describe("transparency page", () => {
 
   it("does not call the audit entries unchangeable below the table", async () => {
     await stubVerify({ valid: true, reason: "empty chain" });
-    const note = screen.getByText(/SHA-256 hashes/);
+    const note = screen.getByText(/with a fingerprint/);
     expect(note).toHaveTextContent("The application only adds audit entries");
     expect(note).not.toHaveTextContent("append-only");
     // The page description must not promise it either.
-    expect(screen.getByText(/inspect recent audit actions/)).toHaveTextContent(
-      "Check the audit hash chain and inspect recent audit actions.",
+    expect(screen.getByText(/see what was done recently/)).toHaveTextContent(
+      "Check that the audit log still fits together and see what was done recently.",
     );
     expect(document.body).not.toHaveTextContent("append-only");
   });
@@ -173,8 +180,71 @@ describe("transparency page", () => {
       "does not show what happened, who did it or why",
     );
     expect(meaning).toHaveTextContent("Tell the workspace owner");
-    expect(screen.getByText(`Reason: ${reason}`)).toBeVisible();
-    expect(screen.queryByText(/Checked entries/)).toBeNull();
+    // The server's own words are only under "Technical details".
+    expect(detail("Reason")).toHaveTextContent(reason);
+    expect(detail("Entries checked")).toHaveTextContent("Not counted");
+    expect(screen.queryByTestId("audit-checked")).toBeNull();
+  });
+
+  it.each([null, ""])(
+    "says so when a failed check gives no reason (%j)",
+    async (reason) => {
+      await stubVerify({ valid: false, reason });
+      expect(screen.getByTestId("audit-meaning")).toHaveTextContent(
+        "does not recognise",
+      );
+      expect(detail("Reason")).toHaveTextContent("None given");
+    },
+  );
+
+  it.each(["checkpoint anchor missing", "checkpoint anchor unreadable"])(
+    "does not alarm or reassure when the copy cannot be used (%s)",
+    async (reason) => {
+      await stubVerify({ valid: false, reason });
+      expect(screen.getByTestId("audit-verdict")).toHaveTextContent(
+        "Chain invalid",
+      );
+      const meaning = screen.getByTestId("audit-meaning");
+      // The copy is compared only after every entry has passed.
+      expect(meaning).toHaveTextContent(
+        "The entries passed their own checks, but the checkpoint could not be compared with its copy, so this is not a pass.",
+      );
+      expect(meaning).toHaveTextContent(
+        "Without that copy, someone with database access could have rewritten the entries and the checkpoint together without this check noticing. The result alone does not show what happened, who did it or why.",
+      );
+      expect(meaning).toHaveTextContent("Tell the workspace owner");
+    },
+  );
+
+  it.each(["checkpoint anchor mismatch", "seq mismatch", "something new"])(
+    "keeps the lost-copy limit off other failed results (%s)",
+    async (reason) => {
+      await stubVerify({ valid: false, reason });
+      expect(screen.getByTestId("audit-meaning")).not.toHaveTextContent(
+        "Without that copy",
+      );
+    },
+  );
+
+  it("does not say the entries passed when the copy differs", async () => {
+    await stubVerify({ valid: false, reason: "checkpoint anchor mismatch" });
+    expect(screen.getByTestId("audit-meaning")).not.toHaveTextContent(
+      "passed their own checks",
+    );
+  });
+
+  it.each([
+    [{ valid: true, reason: "chain and checkpoint verified" }],
+    [{ valid: true, reason: "empty chain" }],
+    [{ valid: "unknown", reason: "no checkpoint available" }],
+    [{ valid: false, reason: "seq mismatch" }],
+  ])("keeps the technical details closed but there (%j)", async (body) => {
+    await stubVerify(body);
+    const details = screen.getByText("Technical details").closest("details")!;
+    expect(details).not.toHaveAttribute("open");
+    expect(detail("Reason")).toHaveTextContent(body.reason);
+    // The limits of the check are not inside it.
+    expect(details).not.toContainElement(screen.getByTestId("audit-meaning"));
   });
 
   it("says that a missing checkpoint is not a failure", async () => {
@@ -242,8 +312,8 @@ describe("transparency page", () => {
   });
 
   it.each([
-    ["verify", "Audit chain verification"],
-    ["log", "Recent audit entries"],
+    ["verify", "Audit log check"],
+    ["log", "Recent actions"],
   ])(
     "keeps focus through a failed %s retry and moves it to the heading on success",
     async (failing, headingName) => {
@@ -416,7 +486,7 @@ describe("transparency page", () => {
       render(<TransparencyPage />);
 
       const heading = await screen.findByRole("heading", {
-        name: "Audit chain verification",
+        name: "Audit log check",
       });
       expect(heading).toHaveAttribute("id", "audit-verification");
       await waitFor(() => expect(heading).toHaveFocus());

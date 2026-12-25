@@ -45,6 +45,61 @@ export interface DashboardPayload {
   has_milestones: boolean;
   milestone_fallback: FallbackMetric | null;
   top_findings: Finding[];
+  /** Absent in answers from before #318. */
+  analytics?: DashboardAnalytics;
+}
+
+export interface AnalyticsWeek {
+  week_start: string;
+  week_end: string;
+  prs_merged: number;
+  issues_opened: number;
+  issues_closed: number;
+  first_review_median_hours: number | null;
+  first_review_n: number;
+}
+
+export interface OpenAgeGroups {
+  under_7: number;
+  from_7_to_14: number;
+  over_14: number;
+}
+
+export interface DashboardAnalytics {
+  weeks: number;
+  window_start: string;
+  window_end: string;
+  weekly: AnalyticsWeek[];
+  totals: { prs_merged: number; issues_opened: number; issues_closed: number };
+  first_review_target_hours?: number | null;
+  cycle_time?: {
+    n: number;
+    weak_signal: boolean;
+    p50_hours: number | null;
+    p75_hours: number | null;
+    p90_hours: number | null;
+    open_n: number;
+    paired_n: number;
+    first_review_wait_p50_hours: number | null;
+    review_to_merge_p50_hours: number | null;
+  };
+  pr_sizes?: {
+    n: number;
+    unknown_n: number;
+    threshold_lines: number;
+    buckets: Array<{ key: string; count: number }>;
+  };
+  open_age?: {
+    stale_after_days: number;
+    prs: OpenAgeGroups;
+    issues: OpenAgeGroups;
+  };
+  findings_by_rule?: Array<{
+    rule_id: string;
+    severity: string;
+    count: number;
+  }>;
+  members?: { active_n: number; activity_consent_n: number };
 }
 
 export interface ProgressWeek {
@@ -53,6 +108,19 @@ export interface ProgressWeek {
   issues_opened: number;
   issues_closed: number;
   prs_merged: number;
+  /** Median hours to the first review by a person; null without one. */
+  first_review_median_hours?: number | null;
+  first_review_n?: number;
+}
+
+export interface MilestoneBurnup {
+  milestone: string;
+  due_on: string | null;
+  /** Share of the time to the due date that has passed; null without one. */
+  time_elapsed_percent: number | null;
+  /** Closed issues without a usable close time: only the last point has them. */
+  undated_closed_n: number;
+  points: Array<{ week_end: string; scope: number; completed: number }>;
 }
 
 export interface MilestoneForecast {
@@ -72,6 +140,7 @@ export interface ProgressPayload {
   series: ProgressWeek[];
   milestones: MetricKpi[];
   milestone_forecasts?: MilestoneForecast[];
+  burnup?: MilestoneBurnup[];
   has_milestones: boolean;
   scope_change: MetricKpi;
   throughput_fallback: FallbackMetric | null;
