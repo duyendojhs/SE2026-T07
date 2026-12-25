@@ -1,7 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { Account } from "./Account";
+import { Account, type SidebarPlace } from "./Account";
 
 const DESKTOP = "(min-width: 1024px)";
 
@@ -12,18 +12,21 @@ function subscribe(onChange: () => void): () => void {
 }
 
 /**
- * The account button has two places, the top bar and the page header. Only the
- * one for this screen width is rendered.
+ * The account button has two places, the top bar on a phone and the sidebar on
+ * a desktop. Only the one for this screen width is rendered.
  */
 export function AccountSlot({
-  place,
+  sidebar,
 }: {
-  place: "bar" | "page";
+  /** Given by the sidebar; without it this is the top bar. */
+  sidebar?: SidebarPlace;
 }): React.JSX.Element | null {
   const desktop = useSyncExternalStore(
     subscribe,
     () => window.matchMedia(DESKTOP).matches,
     () => false,
   );
-  return desktop === (place === "page") ? <Account /> : null;
+  return desktop === (sidebar !== undefined) ? (
+    <Account sidebar={sidebar} />
+  ) : null;
 }

@@ -1,5 +1,11 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { API_ORIGIN, APP_ORIGIN, installApiFixture } from "./fixtures/api";
+import {
+  API_ORIGIN,
+  APP_ORIGIN,
+  installApiFixture,
+  ME_READY,
+} from "./fixtures/api";
 
 /** Logout and /me as the backend does them; `works` false keeps the session. */
 async function mockSession(page: Page, works: boolean) {
@@ -80,4 +86,73 @@ test("a failed sign-out keeps the page and says so", async ({ page }) => {
   await expect(page).toHaveURL(/\/privacy$/);
   await expect(button).toBeFocused();
   await expect(page.getByText("Signed in as")).toBeAttached();
+});
+
+// GitHub logins have at most 39 characters.
+const LONGEST = "a-very-long-login-".padEnd(39, "x");
+
+test.describe("desktop sidebar", () => {
+  // A short window: the menu scrolls and the bar below it does not.
+  test.use({ viewport: { width: 1024, height: 600 } });
+
+  for (const state of ["open", "collapsed"] as const) {
+    test(`the account opens upwards, fully on screen, sidebar ${state}`, async ({
+      page,
+    }) => {
+      const { fixture } = await mockSession(page, true);
+      await page.route(`${API_ORIGIN}/api/v1/me`, (route) =>
+        route.fulfill({
+          headers: {
+            "access-control-allow-credentials": "true",
+            "access-control-allow-origin": APP_ORIGIN,
+          },
+          json: { ...ME_READY, login: LONGEST },
+        }),
+      );
+      await page.goto("/privacy");
+      const sidebar = page.locator("aside");
+      const account = sidebar.getByRole("button", { name: /^Signed in as/ });
+      await expect(account).toBeVisible();
+      if (state === "collapsed") {
+        await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
+        await expect(sidebar).toHaveCSS("width", "58px");
+      }
+      await expect(
+        page.getByRole("button", { name: /^Signed in as/ }),
+      ).toHaveCount(1);
+
+      // The menu links come first, then the account, then the toggle.
+      await sidebar.getByRole("link", { name: "Privacy" }).focus();
+      await page.keyboard.press("Tab");
+      await expect(account).toBeFocused();
+      await expect(account).toBeInViewport({ ratio: 1 });
+      await page.keyboard.press("Enter");
+
+      const button = page.getByRole("button", { name: "Sign out" });
+      await expect(button).toBeInViewport({ ratio: 1 });
+      const full = sidebar.getByText(LONGEST, { exact: true }).last();
+      await expect(full).toBeInViewport({ ratio: 1 });
+      const trigger = (await account.boundingBox())!;
+      const last = (await button.boundingBox())!;
+      expect(last.y + last.height).toBeLessThanOrEqual(trigger.y);
+      // Nothing clips or covers it: a press there reaches the button.
+      await button.click({ trial: true });
+
+      const results = await new AxeBuilder({ page }).analyze();
+      expect(
+        results.violations
+          .filter((v) => v.impact === "serious" || v.impact === "critical")
+          .map((v) => v.id),
+      ).toEqual([]);
+
+      await page.keyboard.press("Escape");
+      await expect(button).toBeHidden();
+      await expect(account).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(
+        sidebar.getByRole("button", { name: /sidebar$/ }),
+      ).toBeFocused();
+      expect(fixture.unexpectedRequests).toEqual([]);
+    });
+  }
 });

@@ -1,7 +1,6 @@
 "use client";
 
 import { PanelRight } from "lucide-react";
-import { AccountSlot } from "@/shared/components/layout/AccountSlot";
 import { SegmentedControl } from "@/shared/components/ui/SegmentedControl";
 import { WINDOWS, type Weeks } from "@/shared/lib/useWeeks";
 
@@ -34,10 +33,7 @@ export function OverviewHeader({
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h1 className="text-2xl font-bold tracking-tight">Overview</h1>
         <div ref={slots?.pill} className="min-w-0" />
-        <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-          <div ref={slots?.sync} />
-          <AccountSlot place="page" />
-        </div>
+        <div ref={slots?.sync} className="sm:ml-auto" />
       </div>
       <div ref={slots?.result} />
       {window ? (

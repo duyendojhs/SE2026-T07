@@ -102,7 +102,9 @@ export function AppShell({
             Skip to content
           </a>
           <aside
-            className={`app-sidebar surface shell-border fixed inset-y-0 left-0 hidden overflow-y-auto border-r transition-[width] duration-200 lg:block ${collapsed ? "w-[58px]" : "w-[244px]"}`}
+            // Only the menu inside scrolls, so that the account panel can leave
+            // the sidebar. Above the page, which comes later in the document.
+            className={`app-sidebar surface shell-border fixed inset-y-0 left-0 z-20 hidden border-r transition-[width] duration-200 lg:block ${collapsed ? "w-[58px]" : "w-[244px]"}`}
           >
             <Sidebar
               collapsed={collapsed}

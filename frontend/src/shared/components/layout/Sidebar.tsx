@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useId, useState } from "react";
 import { ChevronDown, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { navigationGroups } from "@/shared/config/navigation";
+import { AccountSlot } from "./AccountSlot";
 
 interface Tooltip {
   label: string;
@@ -17,7 +18,7 @@ export function Sidebar({
 }: {
   /** Icons only. The names stay as accessible names and tooltips. */
   collapsed?: boolean;
-  /** Shows the collapse button. The mobile drawer has none. */
+  /** Shows the desktop bottom bar. The mobile drawer has none. */
   onToggle?: () => void;
   onNavigate?: () => void;
 }): React.JSX.Element {
@@ -60,9 +61,9 @@ export function Sidebar({
   const toggleLabel = collapsed ? "Expand sidebar" : "Collapse sidebar";
 
   return (
-    <div className="flex min-h-full flex-col">
+    <div className={`flex flex-col ${onToggle ? "h-full" : "min-h-full"}`}>
       <div
-        className={`shell-border flex items-center gap-3 border-b py-3 ${collapsed ? "justify-center px-2" : onToggle ? "px-4" : "pl-4 pr-11"}`}
+        className={`shell-border flex shrink-0 items-center gap-3 overflow-hidden border-b py-3 ${collapsed ? "justify-center px-2" : onToggle ? "px-4" : "pl-4 pr-11"}`}
       >
         <span
           aria-hidden="true"
@@ -84,7 +85,12 @@ export function Sidebar({
           </span>
         </span>
       </div>
-      <nav aria-label="Main navigation" className="flex-1 px-2 py-2">
+      <nav
+        aria-label="Main navigation"
+        className={`flex-1 px-2 py-2 ${onToggle ? "min-h-0 overflow-y-auto" : ""}`}
+        // A tooltip is fixed to the window and would stay behind.
+        onScroll={hide}
+      >
         {navigationGroups.map((group, index) => {
           const open = collapsed || !closed.has(group.title);
           const listId = `${id}-${index}`;
@@ -140,8 +146,11 @@ export function Sidebar({
       </nav>
       {onToggle ? (
         <div
-          className={`surface shell-border sticky bottom-0 flex border-t p-2 ${collapsed ? "justify-center" : "justify-end"}`}
+          className={`shell-border flex items-center gap-2 border-t p-2 ${collapsed ? "flex-col" : "justify-end"}`}
         >
+          <AccountSlot
+            sidebar={{ collapsed, tooltip: named, hideTooltip: hide }}
+          />
           <button
             type="button"
             aria-label={toggleLabel}
@@ -152,7 +161,7 @@ export function Sidebar({
               onToggle();
             }}
             {...(collapsed ? named(`${toggleLabel} (Ctrl+B)`) : {})}
-            className="muted rounded-lg p-2 hover:bg-[var(--surface-subtle)]"
+            className="muted shrink-0 rounded-lg p-2 hover:bg-[var(--surface-subtle)]"
           >
             <Toggle aria-hidden="true" size={18} />
           </button>
