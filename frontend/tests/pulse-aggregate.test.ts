@@ -356,7 +356,10 @@ describe("pulse trend and comparison helpers", () => {
   });
 
   it("keeps baseline wording neutral and converts scores to 0–100 scale", () => {
-    expect(surveyMeanToHundred(4.25)).toBe(85);
+    expect(surveyMeanToHundred(1)).toBe(0);
+    expect(surveyMeanToHundred(3)).toBe(50);
+    expect(surveyMeanToHundred(4.25)).toBe(81);
+    expect(surveyMeanToHundred(5)).toBe(100);
     expect(scoreToHundred(0.654)).toBe(65);
 
     const baseline = describeReferenceSource("baseline_6w");
