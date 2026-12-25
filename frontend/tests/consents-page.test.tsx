@@ -697,7 +697,7 @@ describe("consent rows", () => {
       "Weekly pulse",
     ];
     const effects = [
-      /membership is deactivated.*target of 24 hours, which is not guaranteed/,
+      /membership is deactivated, and your pulse answers, login and name are removed from stored activity\. The target is 24 hours, which is not guaranteed, and some copies can remain/,
       /leaves the contribution map/,
       /off for the whole workspace/,
       /past pulse answers are deleted right away/,

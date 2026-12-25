@@ -17,7 +17,7 @@ const SCOPE_INFO: Record<
   ingestion: {
     name: "repository activity",
     onWithdraw:
-      "your other consents are withdrawn, your membership is deactivated, and your personal data is deleted with a target of 24 hours, which is not guaranteed.",
+      "your other consents are withdrawn, your membership is deactivated, and your pulse answers, login and name are removed from stored activity. The target is 24 hours, which is not guaranteed, and some copies can remain.",
     description:
       "Allows the coach to process your GitHub logins on issues, pull requests, reviews, comments, and commits.",
   },
