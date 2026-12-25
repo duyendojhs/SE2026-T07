@@ -114,35 +114,60 @@ const LONG = [
   "a-very-long-github-login-of-39-chars-xx",
 ];
 
-for (const size of [4, 5, 10, 30]) {
+const reviewTable = (page: Page) =>
+  page.getByRole("table", { name: "Reviews by author and reviewer" });
+const reviewBox = (page: Page) =>
+  page.getByRole("region", { name: "Who reviews whom" });
+const hidden = (page: Page) =>
+  reviewBox(page).evaluate((box) => box.scrollWidth - box.clientWidth);
+
+for (const size of [4, 5, 6, 12]) {
   for (const kind of ["short", "long"] as const) {
-    test(`review table with ${size} ${kind} names keeps them whole`, async ({
+    test(`the review table shows all of ${size} members with ${kind} names`, async ({
       page,
     }) => {
       const logins = team(size);
       if (kind === "long") logins.splice(0, 2, ...LONG);
-      await openGraph(page, logins, 1440);
-      const table = page.getByRole("table", {
-        name: "Reviews by author and reviewer",
-      });
-      await expect(table).toBeVisible();
-      const widths = await table
-        .locator("thead th")
-        .evaluateAll((cells) =>
-          cells.slice(1).map((cell) => cell.getBoundingClientRect().width),
+      for (const width of [1440, 1366, 1024]) {
+        await openGraph(page, logins, width);
+        await expect(reviewTable(page)).toBeVisible();
+        expect(await hidden(page), `${width}px`).toBeLessThanOrEqual(0);
+        const widths = await reviewTable(page)
+          .locator("thead th")
+          .evaluateAll((cells) =>
+            cells.slice(1).map((cell) => cell.getBoundingClientRect().width),
+          );
+        expect(Math.max(...widths) - Math.min(...widths)).toBeLessThanOrEqual(
+          1,
         );
-      expect(Math.max(...widths) - Math.min(...widths)).toBeLessThanOrEqual(1);
-      // One line each: a broken name would be two.
-      const lines = await table
-        .locator("thead th [data-name], tbody th [data-name]")
-        .evaluateAll((names) =>
-          names.map((name) => name.getClientRects()[0].height < 24),
-        );
-      expect(lines).toEqual(Array(size * 2).fill(true));
-      expect(await overflow(page)).toBe(0);
+        // One line each, upright or not: a broken name would take two.
+        const lines = await reviewTable(page)
+          .locator("[data-name]")
+          .evaluateAll((names) =>
+            names.map((name) => {
+              const { width, height } = name.getBoundingClientRect();
+              return Math.min(width, height) < 24;
+            }),
+          );
+        expect(lines).toEqual(Array(size * 2).fill(true));
+        await expect(page.getByText(/Scroll sideways/)).toHaveCount(0);
+        expect(await overflow(page)).toBe(0);
+      }
     });
   }
 }
+
+test("a review table that cannot fit says that it scrolls", async ({
+  page,
+}) => {
+  await openGraph(page, team(30), 390);
+  await expect(reviewTable(page)).toBeVisible();
+  expect(await hidden(page)).toBeGreaterThan(0);
+  await expect(
+    page.getByText("Scroll sideways to see all reviewers."),
+  ).toBeVisible();
+  expect(await overflow(page)).toBe(0);
+});
 
 test("the consent link keeps the app loaded and the chips have a clear border", async ({
   page,

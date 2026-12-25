@@ -12,7 +12,7 @@ import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
 import { CollaborationGraphSvg } from "./CollaborationGraphSvg";
 import { ModuleReadiness } from "./ModuleReadiness";
-import { ReviewTable } from "./ReviewTable";
+import { needsFullWidth, ReviewTable } from "./ReviewTable";
 import {
   edgeCountText,
   edgeKindLabel,
@@ -255,7 +255,10 @@ function CollaborationGraphContent({
     <div className="space-y-6">
       <GuardrailBanner summary={summary} />
 
-      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
+      {/* One column when the review table needs the whole width. */}
+      <div
+        className={`grid grid-cols-1 items-start gap-6 ${needsFullWidth(summary.memberNodes) ? "" : "xl:grid-cols-2"}`}
+      >
         <div ref={reviewRef} className="min-w-0">
           <ReviewTable members={summary.memberNodes} edges={summary.edges} />
         </div>

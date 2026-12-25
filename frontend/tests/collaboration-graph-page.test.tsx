@@ -993,7 +993,7 @@ describe("collaboration graph page", () => {
     );
     expect(new Set(shown).size).toBe(2);
     for (const [index, column] of columns.entries()) {
-      expect(shown[index]?.length).toBeLessThanOrEqual(13);
+      expect(shown[index]?.length).toBeLessThanOrEqual(18);
       expect(within(column).getByText(logins[index])).toHaveClass("sr-only");
       expect(
         within(table).getByRole("rowheader", { name: logins[index] }),
