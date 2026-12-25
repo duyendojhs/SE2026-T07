@@ -2,6 +2,7 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { FINDING, installPagesFixture } from "./fixtures/pages";
+import { LOADING_MESSAGE } from "./fixtures/routes";
 
 // Read from the source tree so that a new page is covered without editing this.
 const APP_DIR = join(__dirname, "..", "src", "app");
@@ -109,9 +110,7 @@ for (const route of ROUTES) {
       main.getByRole("heading", { level: 1, name: heading, exact: true }),
     ).toBeVisible();
     await expect(content(page)).toBeVisible();
-    await expect(main.getByText(/^(Loading|Checking|Verifying) /)).toHaveCount(
-      0,
-    );
+    await expect(main.getByText(LOADING_MESSAGE)).toHaveCount(0);
     await expect(main.getByRole("alert")).toHaveCount(0);
     expect(errors, `errors on ${route}`).toEqual([]);
     expect(fixture.unexpectedRequests).toEqual([]);

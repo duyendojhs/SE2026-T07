@@ -18,6 +18,8 @@ import type {
 } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
+import { Button } from "@/shared/components/ui/Button";
+import { Badge } from "@/shared/components/ui/Badge";
 
 const COMPARATORS = ["<=", ">=", "<", ">", "=="] as const;
 const CUSTOM_METRIC_VALUE = "__custom__";
@@ -108,17 +110,12 @@ function LoadError({
 }): React.JSX.Element {
   return (
     <div className="mt-4">
-      <p role="alert" className="text-sm text-red-700">
+      <p role="alert" className="text-sm text-[var(--danger-text)]">
         {message}
       </p>
-      <button
-        ref={buttonRef}
-        type="button"
-        onClick={onRetry}
-        className="mt-2 rounded border border-[#7c8aa0] px-3 py-1.5 text-sm font-medium"
-      >
+      <Button ref={buttonRef} type="button" onClick={onRetry} className="mt-2">
         Retry
-      </button>
+      </Button>
     </div>
   );
 }
@@ -129,17 +126,9 @@ function EnforcedBadge({
   enforcedBy: string | null;
 }): React.JSX.Element {
   if (enforcedBy) {
-    return (
-      <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-900">
-        Checked automatically
-      </span>
-    );
+    return <Badge tone="success">Checked automatically</Badge>;
   }
-  return (
-    <span className="rounded bg-slate-200 px-2 py-0.5 text-xs font-semibold text-slate-800">
-      Recorded only
-    </span>
-  );
+  return <Badge tone="neutral">Recorded only</Badge>;
 }
 
 function EffectSummary({
@@ -159,7 +148,10 @@ function EffectSummary({
   }
   if (effect.status === "insufficient_data") {
     return (
-      <p className="mt-2 text-sm text-amber-900" data-testid="effect-result">
+      <p
+        className="mt-2 text-sm text-[var(--warning-text)]"
+        data-testid="effect-result"
+      >
         Insufficient data ({effect.window_days}-day window, min n={effect.min_n}
         ): baseline n={effect.baseline?.n ?? 0}, post n={effect.post?.n ?? 0}.
       </p>
@@ -173,7 +165,7 @@ function EffectSummary({
     : null;
   return (
     <div
-      className="mt-2 rounded bg-slate-50 px-3 py-2 text-sm"
+      className="mt-2 rounded bg-[var(--surface-subtle)] px-3 py-2 text-sm"
       data-testid="effect-result"
     >
       <p className="font-medium">
@@ -184,10 +176,12 @@ function EffectSummary({
       </p>
       <p className="muted mt-1">
         Delta:{" "}
-        <span className="font-semibold text-slate-900">{signedDelta}</span>
+        <span className="font-semibold text-[var(--foreground)]">
+          {signedDelta}
+        </span>
       </p>
       {windowEnd && checkedAt < windowEnd.getTime() ? (
-        <p className="mt-1 text-amber-900">
+        <p className="mt-1 text-[var(--warning-text)]">
           Provisional: the {effect.window_days}-day window ends{" "}
           {localIsoDate(windowEnd)}.
         </p>
@@ -375,7 +369,7 @@ function AgreementsSection({
 
   return (
     <Panel>
-      <h2 ref={headingRef} tabIndex={-1} className="text-xl font-semibold">
+      <h2 ref={headingRef} tabIndex={-1} className="text-base font-semibold">
         Working agreements
       </h2>
       <p className="muted mt-1 text-sm">
@@ -390,7 +384,7 @@ function AgreementsSection({
             // A later successful retry must not switch what is being filled in.
             if (metricsApi.error) setSelectedMetric(CUSTOM_METRIC_VALUE);
           }}
-          className="mt-4 space-y-3 rounded border border-[var(--border)] bg-slate-50 p-4"
+          className="mt-4 space-y-3 rounded border border-[var(--border)] bg-[var(--surface-subtle)] p-4"
           aria-label="Create working agreement"
         >
           <div className="grid gap-3 md:grid-cols-2">
@@ -403,7 +397,7 @@ function AgreementsSection({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. Review PRs within 48 hours"
-                className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
+                className="mt-1 w-full rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 text-sm"
               />
             </label>
             {metricsApi.loading ? (
@@ -423,7 +417,7 @@ function AgreementsSection({
                   ref={metricRef}
                   value={effectiveSelection}
                   onChange={(e) => handleMetricChange(e.target.value)}
-                  className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
+                  className="mt-1 w-full rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 text-sm"
                 >
                   {catalog.map((item) => (
                     <option key={item.metric_key} value={item.metric_key}>
@@ -448,7 +442,7 @@ function AgreementsSection({
                 value={customMetricKey}
                 onChange={(e) => setCustomMetricKey(e.target.value)}
                 placeholder="e.g. docs_freshness_days"
-                className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
+                className="mt-1 w-full rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 text-sm"
               />
               <span className="muted mt-1 block text-xs">
                 Recorded only, not auto-evaluated.
@@ -469,7 +463,7 @@ function AgreementsSection({
               <select
                 value={comparator}
                 onChange={(e) => setComparator(e.target.value)}
-                className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
+                className="mt-1 w-full rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 text-sm"
               >
                 {COMPARATORS.map((op) => (
                   <option key={op} value={op}>
@@ -486,7 +480,7 @@ function AgreementsSection({
                 required
                 value={target}
                 onChange={(e) => setTarget(e.target.value)}
-                className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
+                className="mt-1 w-full rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 text-sm"
               />
             </label>
             <label className="block text-sm">
@@ -497,32 +491,28 @@ function AgreementsSection({
                 value={activeFrom}
                 aria-describedby="replacement-notice"
                 onChange={(e) => setActiveFrom(e.target.value)}
-                className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
+                className="mt-1 w-full rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 text-sm"
               />
             </label>
           </div>
           <p
             id="replacement-notice"
             aria-live="polite"
-            className="text-sm text-amber-900 break-words [overflow-wrap:anywhere]"
+            className="text-sm text-[var(--warning-text)] break-words [overflow-wrap:anywhere]"
           >
             {replacementNotice()}
           </p>
 
           {submitError ? (
-            <p role="alert" className="text-sm text-red-700">
+            <p role="alert" className="text-sm text-[var(--danger-text)]">
               {submitError}
             </p>
           ) : null}
 
-          <button
-            type="submit"
-            aria-disabled={submitting}
-            className="rounded bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-white aria-disabled:opacity-60"
-          >
+          <Button type="submit" aria-disabled={submitting} variant="primary">
             {submitting ? "Saving…" : "Create agreement"}
-          </button>
-          <p role="status" className="text-sm text-emerald-800">
+          </Button>
+          <p role="status" className="text-sm text-[var(--success-text)]">
             {saved}
           </p>
         </form>
@@ -552,7 +542,7 @@ function AgreementsSection({
           {groups.map(({ period, items }) =>
             period !== "active" && items.length === 0 ? null : (
               <div key={period}>
-                <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-600">
+                <h3 className="text-sm font-semibold uppercase tracking-wide text-[var(--muted)]">
                   {PERIOD_HEADINGS[period]}
                 </h3>
                 {items.length === 0 ? (
@@ -684,7 +674,7 @@ function InterventionsSection({
 
   return (
     <Panel>
-      <h2 ref={headingRef} tabIndex={-1} className="text-xl font-semibold">
+      <h2 ref={headingRef} tabIndex={-1} className="text-base font-semibold">
         Intervention ledger
       </h2>
       <p className="muted mt-1 text-sm">
@@ -695,7 +685,7 @@ function InterventionsSection({
         <form
           onSubmit={handleSubmit}
           onChange={() => setSaved("")}
-          className="mt-4 space-y-3 rounded border border-[var(--border)] bg-slate-50 p-4"
+          className="mt-4 space-y-3 rounded border border-[var(--border)] bg-[var(--surface-subtle)] p-4"
           aria-label="Record intervention"
         >
           <label className="block text-sm">
@@ -707,7 +697,7 @@ function InterventionsSection({
               value={action}
               onChange={(e) => setAction(e.target.value)}
               placeholder="e.g. Rotate daily PR review duty across reviewers"
-              className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
+              className="mt-1 w-full rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 text-sm"
             />
           </label>
           <div className="grid gap-3 md:grid-cols-3">
@@ -729,14 +719,14 @@ function InterventionsSection({
                     findingIdInvalid ? "finding-id-error" : undefined
                   }
                   placeholder="UUID"
-                  className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm aria-[invalid=true]:border-red-700"
+                  className="mt-1 w-full rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 text-sm aria-[invalid=true]:border-[var(--danger)]"
                 />
               </label>
               {findingIdInvalid ? (
                 <p
                   id="finding-id-error"
                   role="alert"
-                  className="mt-1 text-red-700 break-words [overflow-wrap:anywhere]"
+                  className="mt-1 text-[var(--danger-text)] break-words [overflow-wrap:anywhere]"
                 >
                   Enter the finding ID as a UUID, like
                   123e4567-e89b-12d3-a456-426614174000, or leave it empty.
@@ -749,7 +739,7 @@ function InterventionsSection({
                 type="datetime-local"
                 value={plannedAt}
                 onChange={(e) => setPlannedAt(e.target.value)}
-                className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
+                className="mt-1 w-full rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 text-sm"
               />
             </label>
             <label className="block min-w-0 text-sm">
@@ -760,23 +750,19 @@ function InterventionsSection({
                 value={expectedEffect}
                 onChange={(e) => setExpectedEffect(e.target.value)}
                 placeholder="e.g. Lower median cycle time by 20%"
-                className="mt-1 w-full rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
+                className="mt-1 w-full rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 text-sm"
               />
             </label>
           </div>
           {submitError ? (
-            <p role="alert" className="text-sm text-red-700">
+            <p role="alert" className="text-sm text-[var(--danger-text)]">
               {submitError}
             </p>
           ) : null}
-          <button
-            type="submit"
-            aria-disabled={submitting}
-            className="rounded bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-white aria-disabled:opacity-60"
-          >
+          <Button type="submit" aria-disabled={submitting} variant="primary">
             {submitting ? "Saving…" : "Record intervention"}
-          </button>
-          <p role="status" className="text-sm text-emerald-800">
+          </Button>
+          <p role="status" className="text-sm text-[var(--success-text)]">
             {saved}
           </p>
         </form>
@@ -824,7 +810,7 @@ function InterventionsSection({
                       {item.finding_id ? (
                         <Link
                           href={`/findings/${encodeURIComponent(item.finding_id)}`}
-                          className="inline-block rounded bg-blue-100 px-2 py-1 font-medium text-blue-900 underline"
+                          className="inline-block rounded bg-[var(--primary-soft)] px-2 py-1 font-medium text-[var(--primary)] underline"
                         >
                           View linked finding
                         </Link>
@@ -841,17 +827,19 @@ function InterventionsSection({
                       </span>
                     </div>
                   </div>
-                  <button
+                  <Button
                     type="button"
                     onClick={() => checkEffect(item.id)}
                     aria-disabled={isLoading}
-                    className="rounded border border-[#7c8aa0] px-3 py-1.5 text-sm font-medium aria-disabled:opacity-60"
                   >
                     {isLoading ? "Checking…" : "Check 21-day effect"}
-                  </button>
+                  </Button>
                 </div>
                 {effectError ? (
-                  <p role="alert" className="mt-2 text-sm text-red-700">
+                  <p
+                    role="alert"
+                    className="mt-2 text-sm text-[var(--danger-text)]"
+                  >
                     {effectError}
                   </p>
                 ) : null}

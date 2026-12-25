@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { ApiError, apiGet, apiPost } from "@/shared/api/http";
+import { Button } from "@/shared/components/ui/Button";
 
 export function DemoLoginButton({
   onSuccess,
@@ -51,18 +52,13 @@ export function DemoLoginButton({
 
   return (
     <div className="mt-4">
-      <button
-        type="button"
-        disabled={submitting}
-        onClick={enterDemo}
-        className="rounded border border-[var(--border)] bg-[var(--surface)] px-4 py-2 font-semibold disabled:opacity-60"
-      >
+      <Button type="button" disabled={submitting} onClick={enterDemo}>
         {submitting
           ? "Entering demo workspace…"
           : "Enter Demo Workspace (Synthetic Data)"}
-      </button>
+      </Button>
       {error ? (
-        <p role="alert" className="mt-2 text-sm text-red-700">
+        <p role="alert" className="mt-2 text-sm text-[var(--danger-text)]">
           {error}
         </p>
       ) : null}
