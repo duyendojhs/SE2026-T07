@@ -54,6 +54,9 @@ describe("transparency page", () => {
     expect(screen.getByText("Findings checked")).toBeVisible();
     expect(screen.getByText("This workspace")).toBeVisible();
     expect(screen.getByText("abcdef0123456789…")).toBeVisible();
+    // The whole code opens by tap or keyboard, not by pointing only.
+    await userEvent.click(screen.getByText("abcdef0123456789…"));
+    expect(screen.getByText("abcdef0123456789abcdef0123456789")).toBeVisible();
 
     const table = screen.getByRole("table");
     for (const header of within(table).getAllByRole("columnheader")) {

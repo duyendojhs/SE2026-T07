@@ -273,7 +273,7 @@ function FindingDetailContent({
   const backLink = (
     <Link
       href={listQuery ? `/findings?${listQuery}` : "/findings"}
-      className="mt-5 inline-flex min-h-[24px] items-center text-sm text-[var(--primary)] underline"
+      className="mt-5 inline-flex min-h-10 items-center text-sm text-[var(--primary)] underline sm:min-h-6"
     >
       Back to findings
     </Link>
@@ -330,7 +330,7 @@ function FindingDetailContent({
     <div className="space-y-5">
       <Link
         href={listQuery ? `/findings?${listQuery}` : "/findings"}
-        className="inline-flex min-h-6 items-center text-sm text-[var(--primary)] underline"
+        className="inline-flex min-h-10 items-center text-sm text-[var(--primary)] underline sm:min-h-6"
       >
         ← Findings
       </Link>
@@ -438,7 +438,7 @@ function FindingDetailContent({
                 <li key={link} className="min-w-0 break-all">
                   {isWebAddress(link) ? (
                     <a
-                      className="inline-block min-h-[24px] break-all py-1 text-[var(--primary)] underline [overflow-wrap:anywhere]"
+                      className="inline-block min-h-10 break-all py-2.5 text-[var(--primary)] underline [overflow-wrap:anywhere] sm:min-h-6 sm:py-1"
                       href={link}
                       target="_blank"
                       rel="noopener noreferrer"

@@ -210,7 +210,7 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
               </div>
             </div>
             <details>
-              <summary className="min-h-8 cursor-pointer py-1 font-semibold">
+              <summary className="min-h-10 cursor-pointer py-2.5 font-semibold sm:min-h-8 sm:py-1">
                 Technical details
               </summary>
               <dl className="mt-1 grid grid-cols-1 gap-x-4 sm:grid-cols-[max-content_minmax(0,1fr)]">
@@ -321,11 +321,18 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
                     </td>
                     <td role="cell" className="block sm:table-cell sm:py-3">
                       <span className="muted text-xs sm:hidden">Actor </span>
-                      <span className="break-all font-mono text-xs">
-                        {entry.actor_hash.length > 16
-                          ? `${entry.actor_hash.slice(0, 16)}…`
-                          : entry.actor_hash}
-                      </span>
+                      {entry.actor_hash.length > 16 ? (
+                        <details className="inline-block align-middle font-mono text-xs">
+                          <summary className="min-h-10 cursor-pointer py-3 sm:min-h-6 sm:py-1">
+                            {`${entry.actor_hash.slice(0, 16)}…`}
+                          </summary>
+                          <span className="break-all">{entry.actor_hash}</span>
+                        </details>
+                      ) : (
+                        <span className="break-all font-mono text-xs">
+                          {entry.actor_hash}
+                        </span>
+                      )}
                     </td>
                   </tr>
                 ))}
