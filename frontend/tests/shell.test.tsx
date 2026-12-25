@@ -264,7 +264,7 @@ describe("session check", () => {
     await answer(failure);
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent("Workspace unavailable");
-    expect(alert).toHaveTextContent("Database unavailable");
+    expect(alert).toHaveTextContent("Your workspace could not be opened.");
     expect(document.body).toHaveFocus();
 
     const user = userEvent.setup();

@@ -1,11 +1,12 @@
 "use client";
 
+import { FolderGit2, Loader, LogIn, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { apiOrigin } from "@/shared/api/http";
 import { useMe } from "@/shared/api/session";
 import type { MePayload } from "@/shared/api/types";
 import { DemoLoginButton } from "@/shared/components/layout/DemoLoginButton";
-import { Panel } from "@/shared/components/ui/Panel";
+import { StatePanel } from "@/shared/components/ui/StatePanel";
 import { Button, ButtonLink } from "@/shared/components/ui/Button";
 
 export interface TenantContext {
@@ -40,9 +41,9 @@ export function RequireTenant({
     return (
       <>
         {header}
-        <Panel>
+        <StatePanel icon={Loader}>
           <p role="status">Loading workspace…</p>
-        </Panel>
+        </StatePanel>
       </>
     );
   }
@@ -50,7 +51,7 @@ export function RequireTenant({
     return (
       <>
         {header}
-        <Panel>
+        <StatePanel icon={LogIn}>
           <h2
             ref={headingRef}
             tabIndex={-1}
@@ -59,7 +60,8 @@ export function RequireTenant({
             Sign in required
           </h2>
           <p className="muted mt-3">
-            Sign in with GitHub to open your team workspace.
+            You are signed out, or your session has ended. Sign in with GitHub
+            to open your team workspace.
           </p>
           <ButtonLink
             className="mt-5"
@@ -68,7 +70,7 @@ export function RequireTenant({
             Sign in with GitHub
           </ButtonLink>
           <DemoLoginButton onSuccess={reload} />
-        </Panel>
+        </StatePanel>
       </>
     );
   }
@@ -76,7 +78,7 @@ export function RequireTenant({
     return (
       <>
         {header}
-        <Panel>
+        <StatePanel icon={FolderGit2}>
           <h2
             ref={headingRef}
             tabIndex={-1}
@@ -94,7 +96,7 @@ export function RequireTenant({
           >
             Install the GitHub App
           </ButtonLink>
-        </Panel>
+        </StatePanel>
       </>
     );
   }
@@ -102,7 +104,7 @@ export function RequireTenant({
     return (
       <>
         {header}
-        <Panel>
+        <StatePanel icon={TriangleAlert}>
           {/* A new element for each failure, so that it is announced again. */}
           <div
             key={retrying ? "retrying" : "failed"}
@@ -115,6 +117,7 @@ export function RequireTenant({
           </div>
           <Button
             type="button"
+            variant="primary"
             aria-disabled={retrying || undefined}
             onClick={() => {
               if (retrying) return;
@@ -125,7 +128,7 @@ export function RequireTenant({
           >
             Retry
           </Button>
-        </Panel>
+        </StatePanel>
       </>
     );
   }
