@@ -1,29 +1,29 @@
 """Disposable PostgreSQL diagnostics for the #309 sync ownership race.
 
 Run only against a disposable database as documented in
-docs/qa/POSTGRES_SYNC_OWNERSHIP_DIAGNOSTICS.md. A conditional xfail is emitted
-only after its specific current defect signature is observed; setup and other
-assertion failures remain failures. This module is not in the backend CI suite.
+docs/qa/POSTGRES_SYNC_OWNERSHIP_DIAGNOSTICS.md. The three known-defect tests
+use strict xfail markers: observed defects are reported as expected failures,
+and a fixed test becomes a strict XPASS until its marker is removed. Setup and
+other assertion failures remain failures. This module is not in backend CI.
 """
 
 from __future__ import annotations
 
 import os
-import re
 import threading
 import uuid
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 from typing import Any, Self
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy.engine import Engine, make_url
-from sqlalchemy.exc import ArgumentError
+from sqlalchemy import event
+from sqlalchemy.engine import Engine
 from sqlmodel import Session, create_engine, select
 from starlette.requests import Request
+from sync_diagnostic_url import parse_diagnostic_database_url
 
 from app import models  # noqa: F401
 from app.api import tenants as tenant_api
@@ -39,17 +39,15 @@ if not _URL:
         allow_module_level=True,
     )
 try:
-    _DATABASE_URL = make_url(_URL)
-except ArgumentError as exc:
-    pytest.exit(f"invalid SYNC_DIAGNOSTIC_DATABASE_URL: {exc}", returncode=2)
-if _DATABASE_URL.drivername != "postgresql+psycopg" or _DATABASE_URL.host != "127.0.0.1":
-    pytest.exit("refusing a database unless it uses postgresql+psycopg on 127.0.0.1", returncode=2)
-if not _DATABASE_URL.database or not re.fullmatch(
-    r"se_sync_qa_[a-zA-Z0-9_]+", _DATABASE_URL.database
-):
-    pytest.exit("refusing a database outside the se_sync_qa_* disposable namespace", returncode=2)
+    _DATABASE_URL = parse_diagnostic_database_url(_URL)
+except ValueError as exc:
+    pytest.exit(str(exc), returncode=2)
 
 engine: Engine = create_engine(_URL, pool_pre_ping=True)
+
+
+class ExpectedSyncDefect(AssertionError):
+    """Raised only for a verified defect signature, not setup/test failures."""
 
 
 @pytest.fixture(autouse=True)
@@ -152,61 +150,100 @@ def install_empty_client(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def test_expected_defect_two_simultaneous_sync_acquisitions(
+@pytest.mark.xfail(
+    strict=True,
+    raises=ExpectedSyncDefect,
+    reason="known defect: independent requests can both enter the real backfill service",
+)
+def test_two_simultaneous_sync_acquisitions_have_one_owner(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     slug, repo_id = seed_repo()
-    install_empty_client(monkeypatch)
     first_entered = threading.Event()
     release_first = threading.Event()
-    lock = threading.Lock()
-    entries = 0
+    second_repo_read_started = threading.Event()
+    roles = threading.local()
+    paginate_entries: list[str] = []
+    entries_lock = threading.Lock()
 
-    class GatedService:
-        def __init__(self, *_args: Any, **_kwargs: Any) -> None:
-            pass
+    def observe_second_claim(
+        _connection: Any,
+        _cursor: Any,
+        statement: str,
+        _parameters: Any,
+        _context: Any,
+        _executemany: bool,
+    ) -> None:
+        normalized = statement.lstrip().upper()
+        if (
+            getattr(roles, "value", None) == "second"
+            and normalized.startswith("SELECT")
+            and "REPOSITORY" in normalized
+        ):
+            second_repo_read_started.set()
 
-        def run(self) -> SimpleNamespace:
-            nonlocal entries
-            with lock:
-                entries += 1
-                call_number = entries
-            if call_number == 1:
+    event.listen(engine, "before_cursor_execute", observe_second_claim)
+
+    class GatedClient(EmptyGitHubClient):
+        def paginate(
+            self, path: str, *, params: dict[str, Any] | None = None
+        ) -> Iterator[list[dict[str, Any]]]:
+            with entries_lock:
+                paginate_entries.append(getattr(roles, "value", "unknown"))
+            if getattr(roles, "value", None) == "first" and path.endswith("/issues"):
                 first_entered.set()
                 assert release_first.wait(timeout=20), "first synthetic run was not released"
-            return SimpleNamespace(
-                status="ready", counts={}, errors=[], issue_title_undo_handles=[]
-            )
+            yield from super().paginate(path, params=params)
 
-    monkeypatch.setattr(tenant_api, "BackfillService", GatedService)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        first = pool.submit(call_sync, slug, repo_id)
-        assert first_entered.wait(timeout=20), "first request did not enter backfill"
-        second = pool.submit(call_sync, slug, repo_id)
+    monkeypatch.setattr(tenant_api, "build_github_client", lambda _id: GatedClient())
+
+    def call_as(role: str) -> int:
+        roles.value = role
         try:
-            second_status = second.result(timeout=20)
+            return call_sync(slug, repo_id)
         finally:
-            release_first.set()
-        first_status = first.result(timeout=20)
+            del roles.value
 
-    if entries == 2 and sorted((first_status, second_status)) == [200, 200]:
-        pytest.xfail(
-            "expected defect reproduced: both independent requests entered backfill and returned HTTP 200"
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(call_as, "first")
+            assert first_entered.wait(timeout=20), "first request did not enter real pagination"
+            second = pool.submit(call_as, "second")
+            try:
+                assert second_repo_read_started.wait(timeout=20), (
+                    "second request did not reach its repository read"
+                )
+            finally:
+                release_first.set()
+            first_status = first.result(timeout=30)
+            second_status = second.result(timeout=30)
+    finally:
+        release_first.set()
+        event.remove(engine, "before_cursor_execute", observe_second_claim)
+
+    if sorted((first_status, second_status)) == [200, 200] and paginate_entries.count("second"):
+        raise ExpectedSyncDefect(
+            "both independent requests entered the real backfill service and returned HTTP 200"
         )
-    assert entries == 1, f"expected at most one sync owner, observed {entries}"
     assert sorted((first_status, second_status)) == [200, 409]
+    assert paginate_entries.count("first") > 0
+    assert paginate_entries.count("second") == 0
 
 
-def test_expected_defect_live_sync_can_be_stolen_after_stale_timeout(
+@pytest.mark.xfail(
+    strict=True,
+    raises=ExpectedSyncDefect,
+    reason="known defect: an unfenced old run can outlive stale takeover and overwrite the new run",
+)
+def test_live_sync_crossing_stale_timeout_is_rejected_or_fenced(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     started = datetime(2026, 12, 25, 0, 0, tzinfo=UTC)
     slug, repo_id = seed_repo()
-    install_empty_client(monkeypatch)
-    entered = threading.Event()
-    release = threading.Event()
-    calls = 0
-    lock = threading.Lock()
+    old_run_paused = threading.Event()
+    release_old_run = threading.Event()
+    roles = threading.local()
+    monkeypatch.setattr(backfill_module, "utcnow", lambda: started)
 
     class FrozenDateTime(datetime):
         @classmethod
@@ -228,52 +265,70 @@ def test_expected_defect_live_sync_can_be_stolen_after_stale_timeout(
 
     monkeypatch.setattr(tenant_api, "datetime", FrozenDateTime)
 
-    class ControlledService:
-        def __init__(
-            self, session: Session, _client: Any, *, repo: Repository, **_kwargs: Any
-        ) -> None:
-            self.session = session
-            self.repo = repo
+    class GatedClient(EmptyGitHubClient):
+        def paginate(
+            self, path: str, *, params: dict[str, Any] | None = None
+        ) -> Iterator[list[dict[str, Any]]]:
+            if getattr(roles, "value", None) == "old" and path.endswith("/issues"):
+                # BackfillService commits the first page before asking for the
+                # next. Another session can now observe the aged sync row.
+                yield []
+                old_run_paused.set()
+                assert release_old_run.wait(timeout=20), "old live run was not released"
+                return
+            yield from super().paginate(path, params=params)
 
-        def run(self) -> SimpleNamespace:
-            nonlocal calls
-            with lock:
-                calls += 1
-                call_number = calls
-            self.repo.sync_status = "syncing"
-            self.repo.sync_started_at = started
-            self.session.add(self.repo)
-            self.session.commit()
-            if call_number == 1:
-                entered.set()
-                assert release.wait(timeout=20)
-            self.repo.sync_status = "ready"
-            self.repo.sync_started_at = None
-            self.session.add(self.repo)
-            self.session.commit()
-            return SimpleNamespace(
-                status="ready", counts={}, errors=[], issue_title_undo_handles=[]
-            )
+    monkeypatch.setattr(tenant_api, "build_github_client", lambda _id: GatedClient())
 
-    monkeypatch.setattr(tenant_api, "BackfillService", ControlledService)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        old_run = pool.submit(call_sync, slug, repo_id)
-        assert entered.wait(timeout=20), "first run did not acquire the synthetic gate"
+    def controlled_rules(_session: Session, _tenant_id: uuid.UUID) -> tuple[None, str | None]:
+        if getattr(roles, "value", None) == "old":
+            return None, "synthetic old-run recomputation failure"
+        return None, None
+
+    monkeypatch.setattr(backfill_module, "execute_rules", controlled_rules)
+
+    def call_as(role: str) -> int:
+        roles.value = role
         try:
-            second_status = call_sync(slug, repo_id)
+            return call_sync(slug, repo_id)
         finally:
-            release.set()
-        first_status = old_run.result(timeout=20)
+            del roles.value
 
-    if second_status == 200 and calls == 2:
-        pytest.xfail(
-            "expected defect reproduced: second request recovered a still-live run past the timeout"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        old_run = pool.submit(call_as, "old")
+        try:
+            assert old_run_paused.wait(timeout=20), "old run did not persist and reach the barrier"
+            second_status = call_as("new")
+            with Session(engine) as session:
+                newer = session.get(Repository, repo_id)
+                assert newer is not None
+                newer_terminal_status = newer.sync_status
+        finally:
+            release_old_run.set()
+        first_status = old_run.result(timeout=30)
+
+    with Session(engine) as session:
+        final = session.get(Repository, repo_id)
+        assert final is not None
+        final_status = final.sync_status
+    if second_status == 200 and newer_terminal_status == "ready" and final_status == "error":
+        raise ExpectedSyncDefect(
+            "a live old run was taken over after its timestamp aged and later overwrote ready"
         )
-    assert second_status == 409
     assert first_status == 200
+    assert second_status in (200, 409)
+    if second_status == 200:
+        with Session(engine) as session:
+            assert newer_terminal_status == "ready"
+            assert final_status == "ready", "old run overwrote newer terminal state"
 
 
-def test_expected_defect_recompute_window_allows_old_run_overwrite(
+@pytest.mark.xfail(
+    strict=True,
+    raises=ExpectedSyncDefect,
+    reason="known defect: ownership is cleared before recomputation and old terminal writes are unfenced",
+)
+def test_recompute_window_fences_old_run_terminal_write(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     slug, repo_id = seed_repo()
@@ -318,13 +373,18 @@ def test_expected_defect_recompute_window_allows_old_run_overwrite(
         final_status = final.sync_status
 
     if newer_status == 200 and newer_terminal_status == "ready" and final_status == "error":
-        pytest.xfail(
-            "expected defect reproduced: a second run acquired while the old run was paused in "
-            f"rule recomputation (observed sync_started_at={observed_sync_started_at!r}); "
-            "the newer run reached ready, then the old run overwrote it with error"
+        raise ExpectedSyncDefect(
+            "old run overwrote the newer terminal state after recomputation; "
+            f"observed sync_started_at={observed_sync_started_at!r}"
         )
-    assert newer_status == 409
+    assert newer_status in (200, 409)
     assert old_status == 200
+    if newer_status == 200:
+        assert newer_terminal_status == "ready"
+        assert final_status == "ready", (
+            "old run overwrote the newer terminal state after recomputation; "
+            f"observed sync_started_at={observed_sync_started_at!r}"
+        )
 
 
 def test_interrupted_run_without_live_owner_can_recover(

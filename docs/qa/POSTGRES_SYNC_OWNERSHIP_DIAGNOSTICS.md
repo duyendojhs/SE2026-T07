@@ -1,6 +1,6 @@
 # PostgreSQL sync ownership diagnostic procedure
 
-Version 1.0 — 2026-12-25
+Version 1.1 — 2026-12-25
 
 This procedure runs the isolated synchronization ownership diagnostics in
 `backend/tests/test_sync_ownership_postgres.py`. It uses a newly created local
@@ -79,20 +79,38 @@ finally {
 ```
 
 The diagnostic module parses and validates the connection URL before connecting:
-it requires `postgresql+psycopg`, host `127.0.0.1`, and a database name matching
-`se_sync_qa_*`. Invalid or non-disposable connection targets stop the test run.
+it requires `postgresql+psycopg`, host `127.0.0.1`, a database name matching
+`se_sync_qa_*`, and no URL query parameters. Query parameters are rejected
+because psycopg options such as `host`, `hostaddr`, or `dbname` could override
+the parsed loopback/database values. Invalid or non-disposable targets stop the test run.
 The script creates no Docker volume or shared network. It removes only the
 container name it generated.
 
 ## Interpreting results
 
-The current implementation has known synchronization races. A test reports an
-expected-defect `XFAIL` only after it observes that test's specific race
-signature. Setup errors, barrier/event timeouts, unexpected statuses, and other
-assertion failures remain failures. A corrected implementation should satisfy
-the ordinary regression assertions and report those tests as passed; an
-unexpected pass is not treated as failure.
+The first three tests use the real `BackfillService`. Synthetic clients pause
+the run at pagination/recomputation boundaries, while independent sessions
+observe the persisted repository state. The simultaneous-acquisition test
+signals when the second request reaches its repository read before it releases
+the first run; it does not replace the service with a test double.
 
-The diagnostics are not a production fix. They intentionally pause service
-execution at deterministic events and do not imply that a simulated or
-database-only observation proves all distributed-process failure modes.
+The live-run timeout test distinguishes an actual held run from an interrupted
+row: the old run commits its first synthetic page, then waits at a deterministic
+barrier while another session observes the aged `sync_started_at`. A second
+request may be rejected, or may take over only if the old run is fenced. When
+takeover occurs, the old run is forced to report a synthetic recomputation error
+after release, and the test requires the newer terminal state to remain `ready`.
+The separate interrupted-run test covers a `syncing` row with no live run.
+
+The three known-defect tests use `pytest.mark.xfail(strict=True,
+raises=ExpectedSyncDefect)` with specific reasons. Only the test's explicit,
+verified defect signature raises `ExpectedSyncDefect`; setup assertions, event
+timeouts, and other exceptions remain ordinary failures. When the production
+correction makes a test satisfy its safe assertions, strict XPASS makes the
+command fail until the corresponding XFAIL marker and defect-signature branch
+are removed. After marker removal, a future regression fails normally.
+
+These diagnostics are not a production fix. A run can establish the particular
+barrier-controlled PostgreSQL behavior above; it does not establish every
+distributed-process failure mode or prove that a proposed production design is
+safe without the implementation's own fencing/ownership tests.
