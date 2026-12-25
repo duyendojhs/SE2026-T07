@@ -207,9 +207,22 @@ describe("transparency page", () => {
       const meaning = screen.getByTestId("audit-meaning");
       // The copy is compared only after every entry has passed.
       expect(meaning).toHaveTextContent(
-        "The entries passed their own checks, but they could not be compared with that copy, so this is not a pass.",
+        "The entries passed their own checks, but the checkpoint could not be compared with its copy, so this is not a pass.",
+      );
+      expect(meaning).toHaveTextContent(
+        "Without that copy, someone with database access could have rewritten the entries and the checkpoint together without this check noticing. The result alone does not show what happened, who did it or why.",
       );
       expect(meaning).toHaveTextContent("Tell the workspace owner");
+    },
+  );
+
+  it.each(["checkpoint anchor mismatch", "seq mismatch", "something new"])(
+    "keeps the lost-copy limit off other failed results (%s)",
+    async (reason) => {
+      await stubVerify({ valid: false, reason });
+      expect(screen.getByTestId("audit-meaning")).not.toHaveTextContent(
+        "Without that copy",
+      );
     },
   );
 

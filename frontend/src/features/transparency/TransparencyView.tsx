@@ -73,15 +73,15 @@ function verdict(data: AuditVerifyPayload & { anchor?: string }): {
     const what =
       INVALID_REASONS[reason] ??
       "The check failed for a reason this page does not recognise.";
-    const rest = COPY_NOT_COMPARED.has(reason)
-      ? " The entries passed their own checks, but they could not be compared with that copy, so this is not a pass."
+    const noCopy = COPY_NOT_COMPARED.has(reason);
+    const rest = noCopy
+      ? " The entries passed their own checks, but the checkpoint could not be compared with its copy, so this is not a pass."
       : "";
     return {
       label: "Chain invalid",
       tone: "danger",
       meaning: `${what}${rest} Tell the workspace owner.`,
-      limits:
-        "The result alone does not show what happened, who did it or why.",
+      limits: `${noCopy ? "Without that copy, someone with database access could have rewritten the entries and the checkpoint together without this check noticing. " : ""}The result alone does not show what happened, who did it or why.`,
     };
   }
   return {
