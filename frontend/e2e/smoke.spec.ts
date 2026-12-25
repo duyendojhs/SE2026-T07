@@ -19,7 +19,9 @@ test("loads the production dashboard with fixture data and assets", async ({
   });
 
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Overview" }),
+  ).toBeVisible();
   await expect(page.getByTestId("kpi-prs_awaiting_review")).toHaveText("3");
   await expect(page.getByText("No open findings right now.")).toBeVisible();
   await expect(
@@ -76,7 +78,9 @@ test("opens consent settings without mutating read-only state", async ({
     me: ME_READY,
   });
   await page.goto("/settings/consents");
-  await expect(page.getByRole("heading", { name: "Consents" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Consents" }),
+  ).toBeVisible();
   await expect(page.getByRole("checkbox")).toHaveCount(4);
   await expect(
     page.getByRole("checkbox", { name: /Contribution map/ }),
