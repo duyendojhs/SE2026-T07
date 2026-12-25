@@ -8,7 +8,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, ChevronUp } from "lucide-react";
+import { usePathname } from "next/navigation";
 import { apiGet, ApiError, apiUrl } from "@/shared/api/http";
 import { useMe } from "@/shared/api/session";
 import { Button } from "@/shared/components/ui/Button";
@@ -67,10 +68,63 @@ export function useSignOutState(): SignOut {
 }
 
 /**
- * The signed-in account: a button that opens the role and "Sign out".
- * Nothing while the account is unknown or signed out.
+ * The signed-in person's GitHub picture, with their first letter until it has
+ * loaded and whenever it cannot be had. The browser asks GitHub for it.
  */
-export function Account(): React.JSX.Element | null {
+function Avatar({
+  githubId,
+  login,
+}: {
+  /** Undefined: ask for nothing. */
+  githubId: number | undefined;
+  login: string;
+}): React.JSX.Element {
+  const [shown, setShown] = useState<"loading" | "loaded" | "failed">(
+    "loading",
+  );
+  const known = Number.isSafeInteger(githubId) && githubId! > 0;
+  return (
+    <span
+      aria-hidden="true"
+      className="relative flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--primary-soft)] text-xs font-bold text-[var(--primary)]"
+    >
+      {shown === "loaded" ? null : login.charAt(0).toUpperCase()}
+      {known && shown !== "failed" ? (
+        // A plain img: the image optimizer would fetch it through our server.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={`https://avatars.githubusercontent.com/u/${githubId}?s=64&v=4`}
+          alt=""
+          width={24}
+          height={24}
+          referrerPolicy="no-referrer"
+          onLoad={() => setShown("loaded")}
+          onError={() => setShown("failed")}
+          className={`absolute inset-0 ${shown === "loaded" ? "" : "opacity-0"}`}
+        />
+      ) : null}
+    </span>
+  );
+}
+
+/** What the desktop sidebar tells the account about itself. */
+export interface SidebarPlace {
+  collapsed: boolean;
+  /** The sidebar's tooltip for an icon that shows no text. */
+  tooltip: (label: string) => React.DOMAttributes<HTMLElement>;
+  hideTooltip: () => void;
+}
+
+/**
+ * The signed-in account: a button that opens the role and "Sign out".
+ * Nothing while the account is unknown or signed out. In the top bar the panel
+ * opens downwards, in the sidebar's bottom bar upwards.
+ */
+export function Account({
+  sidebar,
+}: {
+  sidebar?: SidebarPlace;
+}): React.JSX.Element | null {
   const { state } = useMe();
   const shared = useContext(SignOutContext);
   const own = useSignOutState();
@@ -81,6 +135,16 @@ export function Account(): React.JSX.Element | null {
   if (failed !== seenFailed) {
     setSeenFailed(failed);
     if (failed) setOpen(true);
+  }
+  // The bar and the sidebar stay across pages: a new page closes the panel. A
+  // failure shows again, also when the sidebar changes its width.
+  const pathname = usePathname();
+  const place = `${pathname} ${sidebar?.collapsed ?? ""}`;
+  const [seenPlace, setSeenPlace] = useState(place);
+  if (place !== seenPlace) {
+    setSeenPlace(place);
+    if (failed) setOpen(true);
+    else if (!seenPlace.startsWith(`${pathname} `)) setOpen(false);
   }
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -121,12 +185,16 @@ export function Account(): React.JSX.Element | null {
 
   if (state.status !== "ready" && state.status !== "not-authorized")
     return null;
-  const { login, role } = state.me;
+  const { login, role, github_id, demo_mode } = state.me;
+  // Demo ids are made up and can be those of real people on GitHub.
+  const githubId = demo_mode ? undefined : github_id;
+  const collapsed = sidebar?.collapsed ?? false;
+  const Chevron = sidebar ? ChevronUp : ChevronDown;
 
   return (
     <div
       ref={rootRef}
-      className="relative min-w-0 text-sm font-normal"
+      className={`relative min-w-0 text-sm font-normal ${sidebar && !collapsed ? "flex-1" : ""}`}
       // Tabbing out closes the panel and leaves the focus where it went.
       onBlur={(event) => {
         const next = event.relatedTarget;
@@ -138,20 +206,36 @@ export function Account(): React.JSX.Element | null {
         type="button"
         aria-expanded={open}
         aria-controls={panelId}
-        onClick={() => setOpen((value) => !value)}
-        className="flex min-h-10 w-full max-w-40 items-center gap-1.5 rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 font-semibold hover:bg-[var(--surface-subtle)] lg:min-h-8 lg:max-w-56"
+        {...(collapsed && !open
+          ? sidebar?.tooltip(`Signed in as ${login}`)
+          : {})}
+        onClick={() => {
+          sidebar?.hideTooltip();
+          setOpen((value) => !value);
+        }}
+        className={
+          collapsed
+            ? "muted block rounded-lg p-1.5 hover:bg-[var(--surface-subtle)]"
+            : `flex w-full items-center gap-1.5 rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 font-semibold hover:bg-[var(--surface-subtle)] ${sidebar ? "min-h-8" : "min-h-10 max-w-40"}`
+        }
       >
+        {/* The top bar has no room for it beside the login. */}
+        {sidebar ? (
+          <Avatar key={githubId} githubId={githubId} login={login} />
+        ) : null}
         <span className="sr-only">Signed in as </span>
-        <span className="truncate">{login}</span>
-        <ChevronDown aria-hidden="true" size={14} className="shrink-0" />
+        <span className={collapsed ? "sr-only" : "truncate"}>{login}</span>
+        {collapsed ? null : (
+          <Chevron aria-hidden="true" size={14} className="ml-auto shrink-0" />
+        )}
       </button>
       <div
         id={panelId}
         hidden={!open}
-        className="surface shell-border absolute right-0 top-full z-30 mt-1 w-60 max-w-[calc(100vw-2rem)] rounded-xl border p-3 text-left shadow-lg"
+        className={`surface shell-border absolute z-30 max-w-[calc(100vw-2rem)] rounded-xl border p-3 text-left shadow-lg ${sidebar ? "bottom-full left-0 mb-1 w-56" : "right-0 top-full mt-1 w-60"}`}
       >
         <p className="font-semibold [overflow-wrap:anywhere]">{login}</p>
-        <p className="muted">{role}</p>
+        <p className="muted capitalize">{role}</p>
         <Button
           type="button"
           aria-disabled={signingOut || undefined}
