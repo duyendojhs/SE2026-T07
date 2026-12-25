@@ -97,7 +97,7 @@ function KpiCard({
       </p>
       <details className="muted mt-2 text-xs">
         <summary className="min-h-6 cursor-pointer py-1">
-          What it counts
+          What it counts<span className="sr-only"> for {label}</span>
         </summary>
         <p className="[overflow-wrap:anywhere]">{kpiHelp(metric)}</p>
       </details>

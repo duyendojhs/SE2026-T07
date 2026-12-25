@@ -42,7 +42,7 @@ function FindingRow({ finding }: { finding: Finding }): React.JSX.Element {
         href="/coaching"
         className="inline-flex min-h-10 items-center rounded-lg border border-[var(--control-border)] px-3 text-sm font-semibold hover:bg-[var(--surface-subtle)] sm:min-h-9"
       >
-        Plan intervention
+        Plan intervention<span className="sr-only"> for {finding.title}</span>
       </Link>
     </li>
   );
@@ -61,12 +61,18 @@ export function RecommendedActions({
     <Card id="recommended-actions">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold">Recommended actions</h2>
-        <Link
-          href="/findings"
-          className="inline-flex min-h-6 items-center text-sm text-[var(--primary)] underline"
-        >
-          {total ? `View all ${total} findings` : "View all findings"} →
-        </Link>
+        <p className="flex flex-wrap items-center gap-x-3 text-sm">
+          {/* The list behind the link also has resolved findings. */}
+          {total === undefined ? null : (
+            <span className="muted">{total} active</span>
+          )}
+          <Link
+            href="/findings"
+            className="inline-flex min-h-6 items-center text-[var(--primary)] underline"
+          >
+            View all findings →
+          </Link>
+        </p>
       </div>
       {data.top_findings.length === 0 ? (
         <p className="muted mt-3">No open findings right now.</p>

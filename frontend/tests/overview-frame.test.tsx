@@ -198,7 +198,7 @@ describe("overview header", () => {
     render(<HomePage />);
     expect(await screen.findByText("· 4 members")).toBeVisible();
     await userEvent.click(
-      screen.getByRole("button", { name: "Sync now: org/alpha" }),
+      screen.getByRole("button", { name: "Sync now for org/alpha" }),
     );
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Sync is already in progress");
@@ -253,8 +253,10 @@ describe("overview activity summary", () => {
       screen.getByTestId("total-issues-closed").parentElement,
     ).toHaveTextContent("7 opened in the same weeks");
     expect(screen.queryByTestId("members-sharing")).toBeNull();
+    // Open and acknowledged only; the list also shows resolved ones.
+    expect(screen.getByText("5 active")).toBeVisible();
     expect(
-      screen.getByRole("link", { name: "View all 5 findings →" }),
+      screen.getByRole("link", { name: "View all findings →" }),
     ).toHaveAttribute("href", "/findings");
   });
 
@@ -277,5 +279,33 @@ describe("overview activity summary", () => {
     expect(
       screen.getByRole("link", { name: "View all findings →" }),
     ).toBeVisible();
+    expect(screen.queryByText(/active$/)).toBeNull();
+  });
+});
+
+describe("overview names for assistive technology", () => {
+  it("says what each repeated control is about and what the dot means", async () => {
+    stub({ sync: () => new Response(null) });
+    render(<HomePage />);
+    await screen.findByText("Sync state: Synced");
+    for (const label of ["PRs awaiting review", "Stale issues"]) {
+      expect(screen.getByText(`for ${label}`, { exact: false })).toBeTruthy();
+    }
+    const header = screen.getByRole("button", {
+      name: "Sync now for org/alpha",
+    });
+    vi.mocked(fetch).mockImplementationOnce(() => new Promise(() => {}));
+    await userEvent.click(header);
+    expect(header).toHaveAccessibleName("Syncing… for org/alpha");
+  });
+
+  it("keeps the contents column while the figures load", async () => {
+    stub({ dashboard: () => new Promise<Response>(() => {}) });
+    render(<HomePage />);
+    await screen.findByText("Loading dashboard…");
+    const title = screen.getByRole("heading", { level: 1 });
+    const column = title.closest(".flex-1")!.nextElementSibling!;
+    expect(column).toHaveClass("w-48");
+    expect(column).toBeEmptyDOMElement();
   });
 });

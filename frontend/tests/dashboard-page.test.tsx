@@ -140,10 +140,12 @@ describe("overview dashboard", () => {
       .getByRole("heading", { name: "Recommended actions" })
       .closest("section")!;
     const row = within(recommendations).getByRole("listitem");
-    const link = within(row).getByRole("link", { name: /Stale open/ });
+    const link = within(row).getByRole("link", {
+      name: /^Review the oldest PR/,
+    });
     expect(link).toHaveAttribute("href", "/findings/finding-1");
     expect(
-      within(row).getByRole("link", { name: "Plan intervention" }),
+      within(row).getByRole("link", { name: /^Plan intervention/ }),
     ).toHaveAttribute("href", "/coaching");
     expect(within(link).getByText("Review the oldest PR.")).toBeVisible();
     expect(within(link).getByText("Stale open pull requests")).toBeVisible();
@@ -323,7 +325,7 @@ describe("overview dashboard", () => {
     expect(rows).toHaveLength(3);
     for (const [index, row] of rows.entries()) {
       const number = index + 1;
-      const link = within(row).getByRole("link", { name: /Finding/ });
+      const link = within(row).getByRole("link", { name: /^Action/ });
       expect(link).toHaveAttribute("href", `/findings/finding-${number}`);
       expect(within(link).getByText(`Action ${number}`)).toBeVisible();
       expect(within(link).getByText(`Finding ${number}`)).toBeVisible();
@@ -355,7 +357,7 @@ describe("overview dashboard", () => {
         "listitem",
       );
       const link = within(row).getByRole("link", {
-        name: "Stale open pull requests",
+        name: /^Stale open pull requests/,
       });
       expect(link).toHaveAttribute("href", "/findings/finding-1");
       expect(
@@ -894,7 +896,7 @@ describe("overview explanations", () => {
       login: "someone",
     };
     await renderOverview(payload);
-    const link = screen.getByRole("link", { name: /Stale open pull requests/ });
+    const link = screen.getByRole("link", { name: /^Review the oldest PR/ });
     expect(link).toHaveTextContent("Module: backend/app/api · PR #12");
     expect(link).not.toHaveTextContent("someone");
   });
