@@ -34,10 +34,21 @@ def _sync(client: TestClient, repo: Repository):
     return client.post(f"/api/v1/tenants/{SLUG}/repos/{repo.id}/sync")
 
 
-def test_sync_rejects_concurrent_run_with_409(client: TestClient, session: Session) -> None:
-    repo = _repo(session, sync_status="syncing", sync_started_at=datetime.now(UTC))
+def test_sync_rejects_fresh_syncing_run_even_when_last_sync_is_old(
+    client: TestClient, session: Session
+) -> None:
+    # Freshness belongs to this run's start time. An old completed-sync
+    # timestamp cannot make a currently active run stale.
+    repo = _repo(
+        session,
+        sync_status="syncing",
+        sync_started_at=datetime.now(UTC),
+        last_synced_at=datetime.now(UTC) - timedelta(days=30),
+    )
     _login(client)
-    assert _sync(client, repo).status_code == 409
+    response = _sync(client, repo)
+    assert response.status_code == 409
+    assert response.json() == {"detail": "sync already in progress"}
 
 
 @pytest.mark.parametrize("aware", [True, False])

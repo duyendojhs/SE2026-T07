@@ -1,5 +1,9 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
 import type { CollaborationEdge, CollaborationNode } from "@/shared/api/types";
 import { Panel } from "@/shared/components/ui/Panel";
+import { distinctLabels } from "./model";
 
 // Darker for more reviews, relative to the largest number in the table.
 const TONES = [
@@ -10,6 +14,32 @@ const TONES = [
 
 const ROW_HEAD =
   "sticky left-0 bg-[var(--surface)] py-2 pr-2 text-left font-mono text-xs font-semibold";
+
+/** Whether a box has more content than it shows. */
+function useOverflows(
+  columns: number,
+): [React.RefObject<HTMLDivElement>, boolean] {
+  const ref = useRef<HTMLDivElement>(null);
+  const [overflows, setOverflows] = useState(false);
+  useEffect(() => {
+    const box = ref.current;
+    if (!box || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() =>
+      setOverflows(box.scrollWidth > box.clientWidth),
+    );
+    // The table too: it can grow while its box stays the same.
+    for (const element of [box, ...box.children]) observer.observe(element);
+    return () => observer.disconnect();
+  }, [columns]);
+  return [ref, overflows];
+}
+
+/** Whether the table needs more than half of a two-column page. */
+export function needsFullWidth(members: CollaborationNode[]): boolean {
+  const longest = Math.max(0, ...members.map((member) => member.label.length));
+  // About 7 px per character of a name, 30 px per column.
+  return Math.min(40, longest) * 7.2 + members.length * 30 > 440;
+}
 
 /**
  * Review counts with pull request authors as rows and reviewers as columns,
@@ -29,6 +59,10 @@ export function ReviewTable({
     }
   }
   const largest = Math.max(1, ...counts.values());
+  // Column headings stand upright so that the columns stay narrow. Long ones
+  // are shortened; the rows below show every name in full.
+  const short = distinctLabels(members.map((member) => member.label));
+  const [boxRef, overflows] = useOverflows(members.length);
 
   return (
     <Panel>
@@ -45,13 +79,19 @@ export function ReviewTable({
             Rows are pull request authors, columns are reviewers. Each number
             counts reviews submitted; a dashed cell means none on record.
           </p>
+          {overflows && (
+            <p className="muted mt-2 text-xs">
+              Scroll sideways to see all reviewers.
+            </p>
+          )}
           <div
+            ref={boxRef}
             role="region"
             aria-label="Who reviews whom"
             tabIndex={0}
-            className="mt-3 overflow-x-auto rounded focus-visible:outline-offset-2"
+            className="relative mt-3 overflow-x-auto rounded focus-visible:outline-offset-2"
           >
-            <table className="w-full border-separate border-spacing-0.5 text-sm tabular-nums">
+            <table className="border-separate border-spacing-0.5 text-sm tabular-nums">
               <caption className="sr-only">
                 Reviews by author and reviewer
               </caption>
@@ -63,25 +103,38 @@ export function ReviewTable({
                   >
                     Author ↓ / Reviewer →
                   </th>
-                  {members.map((reviewer) => (
-                    <th
-                      key={reviewer.id}
-                      scope="col"
-                      className="px-0.5 pb-1 text-center align-bottom font-mono text-xs font-semibold"
-                    >
-                      {/* Turned on a phone, so that whole names fit. */}
-                      <span className="inline-block max-h-36 rotate-180 break-all text-left [writing-mode:vertical-rl] sm:max-h-none sm:rotate-0 sm:text-center sm:[writing-mode:horizontal-tb]">
-                        {reviewer.label}
-                      </span>
-                    </th>
-                  ))}
+                  {members.map((reviewer, index) => {
+                    const cut = short[index] !== reviewer.label;
+                    return (
+                      <th
+                        key={reviewer.id}
+                        scope="col"
+                        title={reviewer.label}
+                        className="w-7 min-w-7 pb-1 text-center align-bottom font-mono text-xs font-semibold"
+                      >
+                        <span
+                          data-name
+                          aria-hidden={cut || undefined}
+                          className="inline-block rotate-180 whitespace-nowrap [writing-mode:vertical-rl]"
+                        >
+                          {short[index]}
+                        </span>
+                        {cut && (
+                          <span className="sr-only">{reviewer.label}</span>
+                        )}
+                      </th>
+                    );
+                  })}
                 </tr>
               </thead>
               <tbody>
                 {members.map((author) => (
                   <tr key={author.id}>
                     <th scope="row" className={ROW_HEAD}>
-                      <span className="block w-max max-w-[5rem] break-all sm:max-w-[11rem]">
+                      <span
+                        data-name
+                        className="block w-max max-w-[9rem] break-words sm:max-w-[18rem]"
+                      >
                         {author.label}
                       </span>
                     </th>
@@ -90,7 +143,7 @@ export function ReviewTable({
                         return (
                           <td
                             key={reviewer.id}
-                            className="muted h-9 min-w-7 rounded bg-[var(--surface-subtle)] text-center"
+                            className="muted h-9 w-7 min-w-7 rounded bg-[var(--surface-subtle)] text-center"
                           >
                             <span aria-hidden="true">—</span>
                             <span className="sr-only">

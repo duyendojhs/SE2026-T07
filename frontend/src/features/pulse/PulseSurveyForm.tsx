@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { apiOrigin, apiPost, ApiError } from "@/shared/api/http";
 import type {
@@ -11,6 +12,7 @@ import { Button } from "@/shared/components/ui/Button";
 import { Card } from "@/shared/components/ui/Card";
 import { Notice } from "@/shared/components/ui/Notice";
 import {
+  formatWeekShortLabel,
   isValidIsoDate,
   PULSE_QUESTIONS,
   PULSE_SCALE_OPTIONS,
@@ -79,6 +81,17 @@ export function PulseSurveyForm({
   const resultRef = useRef<HTMLDivElement | null>(null);
   const refused = error?.refused === true;
   const pendingResultFocusRef = useRef(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const consentRetryRef = useRef<HTMLButtonElement>(null);
+  const pendingConsentFocusRef = useRef(false);
+
+  // The pressed retry button unmounts while consent is checked again.
+  useEffect(() => {
+    if (!pendingConsentFocusRef.current || pulseConsent === "loading") return;
+    pendingConsentFocusRef.current = false;
+    if (document.activeElement !== document.body) return;
+    (consentRetryRef.current ?? headingRef.current)?.focus();
+  }, [pulseConsent]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -158,7 +171,7 @@ export function PulseSurveyForm({
       setSubmittedWeek(response.week_start);
       setNotice({
         tone: "success",
-        message: `Your pulse response for the week of ${response.week_start} has been recorded. Responses are pseudonymous on the server and are never shown individually to the team.`,
+        message: `Your pulse response for the week of ${formatWeekShortLabel(response.week_start)} has been recorded. Responses are pseudonymous on the server and are never shown individually to the team.`,
       });
       onSubmitted();
     } catch (reason: unknown) {
@@ -219,7 +232,7 @@ export function PulseSurveyForm({
   return (
     <Card className="space-y-4">
       <div className="space-y-1">
-        <h2 className="text-base font-semibold">
+        <h2 ref={headingRef} tabIndex={-1} className="text-base font-semibold">
           Submit this week&rsquo;s check-in
         </h2>
         <p className="muted text-xs leading-relaxed">
@@ -254,7 +267,15 @@ export function PulseSurveyForm({
             Could not check your pulse consent right now. The survey is
             unavailable until consent is verified.
           </p>
-          <Button type="button" onClick={onRetryConsent} className="mt-2">
+          <Button
+            ref={consentRetryRef}
+            type="button"
+            onClick={() => {
+              pendingConsentFocusRef.current = true;
+              onRetryConsent();
+            }}
+            className="mt-2"
+          >
             Retry consent check
           </Button>
         </Notice>
@@ -273,12 +294,12 @@ export function PulseSurveyForm({
             Grant &ldquo;Weekly pulse&rdquo; in consent settings, then return
             here.
           </p>
-          <a
+          <Link
             href="/settings/consents"
-            className="inline-block font-semibold underline"
+            className="inline-flex min-h-6 items-center font-semibold underline"
           >
             Open consent settings
-          </a>
+          </Link>
         </Notice>
       )}
 

@@ -216,7 +216,7 @@ describe("pulse survey page", () => {
 
     expect(
       await screen.findByText(
-        /Your pulse response for the week of 2026-12-21 has been recorded/i,
+        /Your pulse response for the week of Dec 21 has been recorded/i,
       ),
     ).toBeInTheDocument();
     expect(capturedBody).toEqual({ satisfaction: 1, learning: 5, support: 1 });
@@ -672,7 +672,7 @@ describe("pulse survey page", () => {
     rerender(<PulsePage />);
 
     expect(await screen.findByText("5 respondents")).toBeInTheDocument();
-    expect(screen.getByText(/Week of 2026-12-14/i)).toBeInTheDocument();
+    expect(screen.getByText(/Week of Dec 14/i)).toBeInTheDocument();
     // Answers cleared and submit button unlocked for beta.
     for (const radio of screen.getAllByRole("radio")) {
       expect(radio).not.toBeChecked();
@@ -1053,6 +1053,88 @@ describe("pulse survey page", () => {
     expect(screen.getAllByRole("radio")).toHaveLength(15);
   });
 
+  it.each([
+    ["perception-gap", "Retry activity", "Refresh results"],
+    ["consents", "Retry consent check", "Submit weekly pulse"],
+  ])(
+    "keeps keyboard focus through retries of %s",
+    async (failing, name, loaded) => {
+      let fail = true;
+      const answer = (body: unknown) => () =>
+        fail ? { status: 500, body: {} } : { body };
+      stubApi({
+        "GET /api/v1/me": () => ({ body: ME_READY }),
+        "GET /api/v1/tenants/acme/me/consents":
+          failing === "consents"
+            ? answer(consentsBody())
+            : () => ({ body: consentsBody() }),
+        "GET /api/v1/tenants/acme/pulse/perception-gap":
+          failing === "perception-gap"
+            ? answer(INSUFFICIENT_GAP)
+            : () => ({ body: INSUFFICIENT_GAP }),
+        "GET /api/v1/tenants/acme/pulse/aggregate": () => ({
+          body: makeAggregate({ respondents: 4 }),
+        }),
+      });
+      const user = userEvent.setup();
+      render(<PulsePage />);
+      const retry = () => screen.findByRole("button", { name });
+      (await retry()).focus();
+      await user.keyboard("{Enter}");
+      await waitFor(async () => expect(await retry()).toHaveFocus());
+
+      fail = false;
+      await user.keyboard("{Enter}");
+      await screen.findByRole("button", { name: loaded });
+      await waitFor(() => {
+        expect(screen.queryByRole("button", { name })).toBeNull();
+        expect(document.activeElement?.tagName).toMatch(/^H[23]$/);
+      });
+    },
+  );
+
+  it("reloads the team activity on Refresh results", async () => {
+    let activity = 0;
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/me/consents": () => ({ body: consentsBody() }),
+      "GET /api/v1/tenants/acme/pulse/perception-gap": () => {
+        activity += 1;
+        return { body: { ...INSUFFICIENT_GAP, reviews_counted: activity + 1 } };
+      },
+      "GET /api/v1/tenants/acme/pulse/aggregate": () => ({
+        body: makeAggregate({ respondents: 4 }),
+      }),
+    });
+    const user = userEvent.setup();
+    render(<PulsePage />);
+    await screen.findByText(/merged PRs · 2 reviews ·/);
+    await user.click(
+      await screen.findByRole("button", { name: "Refresh results" }),
+    );
+    expect(
+      await screen.findByText(/merged PRs · 3 reviews ·/),
+    ).toBeInTheDocument();
+  });
+
+  it("counts one merged pull request and one review in the singular", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/me/consents": () => ({ body: consentsBody() }),
+      "GET /api/v1/tenants/acme/pulse/perception-gap": () => ({
+        body: { ...INSUFFICIENT_GAP, merged_prs: 1, reviews_counted: 1 },
+      }),
+      "GET /api/v1/tenants/acme/pulse/aggregate": () => ({
+        body: makeAggregate({ respondents: 4 }),
+      }),
+    });
+    render(<PulsePage />);
+    await screen.findByText(/Week of Dec 21/);
+    await screen.findByText(/1 merged PR · 1 review ·/);
+    expect(document.body).not.toHaveTextContent(/\b1 (merged PRs|reviews)\b/);
+    expect(document.body).not.toHaveTextContent("assigned by server");
+  });
+
   it("renders question-based team comparisons without Flow/Collaboration/Composite labels", async () => {
     stubApi({
       "GET /api/v1/me": () => ({ body: ME_READY }),
@@ -1111,10 +1193,16 @@ describe("pulse survey page", () => {
     ).toBeVisible();
     expect(within(card).getByText("81/100")).toBeVisible();
     expect(within(card).getByText("64/100")).toBeVisible();
-    expect(within(card).getByText(/Gap \+17 pts/i)).toBeVisible();
+    // The two figures are shown, never subtracted or set on one scale.
+    expect(card).not.toHaveTextContent(/Gap|Difference|Close match|\bpts\b/);
+    expect(card).not.toHaveTextContent(/subtract|comparable/i);
+    expect(card).toHaveTextContent(
+      "These are not compared: even a perfectly even split cannot reach 100 on review spread (two reviewers give 50, four give 75), while the support rating can.",
+    );
+    expect(card.querySelectorAll("[data-bar]")).toHaveLength(2);
     expect(card).toHaveTextContent("a rating of 1 counts as 0");
-    expect(within(card).getByText("14.2h")).toBeVisible();
-    expect(within(card).getByText("18.0h")).toBeVisible();
+    expect(within(card).getByText("14.2 h")).toBeVisible();
+    expect(within(card).getByText("18.0 h")).toBeVisible();
     expect(
       within(card).getByText("Compared with team agreement"),
     ).toBeVisible();
@@ -1341,6 +1429,18 @@ describe("pulse survey page", () => {
       name: "Weekly pulse trend, by week",
     });
     expect(marks.innerHTML).not.toMatch(/\b[12] respondents?\b/i);
+
+    // The axis is the survey's scale, and the legend draws what the chart draws.
+    expect(
+      [...within(trend).getByTestId("week-axis").children].map(
+        (tick) => tick.textContent,
+      ),
+    ).toEqual(["5", "3", "1"]);
+    const legend = within(trend).getByRole("list", { name: "Lines" });
+    expect(
+      legend.querySelector('line[stroke-dasharray="5 3"]'),
+    ).toBeInTheDocument();
+    expect(legend.querySelectorAll("line")).toHaveLength(3);
   });
 
   /** Serves the trend per week; a week without a payload answers 500. */

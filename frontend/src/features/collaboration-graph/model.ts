@@ -81,7 +81,11 @@ const EDGE_ORDER: Record<CollaborationEdgeKind, number> = {
   co_change: 2,
 };
 
+/** Code point order, but capitals sort with their small letters. */
 function compareText(a: string, b: string): number {
+  const x = a.toLowerCase();
+  const y = b.toLowerCase();
+  if (x !== y) return x < y ? -1 : 1;
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
@@ -102,6 +106,29 @@ export function truncateLabel(
 ): string {
   if (label.length <= maxChars) return label;
   return `${label.slice(0, Math.max(1, maxChars - 1))}…`;
+}
+
+/**
+ * Short labels for one column of the drawing. Names that would be cut to the
+ * same text keep their ends, and are numbered if that does not separate them.
+ */
+export function distinctLabels(
+  labels: readonly string[],
+  max: number = NODE_LABEL_MAX_CHARS,
+): string[] {
+  const count = (list: string[], item: string): number =>
+    list.filter((other) => other === item).length;
+  const short = labels.map((label) => truncateLabel(label, max));
+  const ends = labels.map((label, index) => {
+    if (count(short, short[index]) === 1) return short[index];
+    const half = (max - 1) / 2;
+    return `${label.slice(0, Math.ceil(half))}…${label.slice(-Math.floor(half))}`;
+  });
+  return ends.map((label, index) => {
+    if (count(ends, label) === 1) return label;
+    const number = ` (${ends.slice(0, index + 1).filter((other) => other === label).length})`;
+    return `${label.slice(0, max - number.length)}${number}`;
+  });
 }
 
 export function edgeKindLabel(kind: CollaborationEdgeKind): string {
@@ -294,6 +321,9 @@ export function buildBipartiteLayout(
     return start + index * ROW_STEP;
   };
 
+  const memberLabels = distinctLabels(summary.memberNodes.map((n) => n.label));
+  const moduleLabels = distinctLabels(summary.moduleNodes.map((n) => n.label));
+
   const memberNodes: PositionedNode[] = summary.memberNodes.map(
     (node, index) => {
       const y = columnY(index, summary.memberNodes.length);
@@ -304,7 +334,7 @@ export function buildBipartiteLayout(
         labelX: memberX - 22,
         labelY: y + 4,
         textAnchor: "end",
-        displayLabel: truncateLabel(node.label),
+        displayLabel: memberLabels[index],
         isSingleTouch: false,
       };
     },
@@ -320,7 +350,7 @@ export function buildBipartiteLayout(
         labelX: moduleX + 24,
         labelY: y + 4,
         textAnchor: "start",
-        displayLabel: truncateLabel(node.label),
+        displayLabel: moduleLabels[index],
         isSingleTouch: summary.singleTouchModules.has(node.label),
       };
     },

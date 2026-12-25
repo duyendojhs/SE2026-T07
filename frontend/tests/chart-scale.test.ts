@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   areaPaths,
   axisMax,
+  highest,
   labelledIndexes,
   linePaths,
   percent,
@@ -117,4 +118,17 @@ describe("labelledIndexes", () => {
   it("has nothing to label without data", () => {
     expect(labelledIndexes(0, 320)).toEqual([]);
   });
+});
+
+describe("values that are no number", () => {
+  it.each([NaN, Infinity, -Infinity, undefined as unknown as number])(
+    "do not break the scale: %s",
+    (value) => {
+      expect(axisMax(value)).toBe(2);
+      expect(percent(value, 10)).toBe(0);
+      expect(percent(5, value)).toBe(0);
+      expect(highest([4, value, 7])).toBe(7);
+      expect(plotPoints([value], 10)).toEqual([null]);
+    },
+  );
 });

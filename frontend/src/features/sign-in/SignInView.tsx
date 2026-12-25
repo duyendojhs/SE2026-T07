@@ -67,7 +67,7 @@ export function SignInView({
     <SidebarCollapsedContext.Provider value={collapsed}>
       <a
         href="#main-content"
-        className="surface sr-only z-50 rounded p-3 focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:border focus:border-[var(--control-border)] focus:bg-[var(--surface)] focus:px-3 focus:py-2 focus:shadow-lg"
       >
         Skip to content
       </a>
