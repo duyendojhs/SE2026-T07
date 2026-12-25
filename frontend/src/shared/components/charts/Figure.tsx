@@ -1,3 +1,6 @@
+"use client";
+
+import { useId, useState } from "react";
 import { Badge } from "@/shared/components/ui/Badge";
 
 /** Fewer observations than this make a small sample (backend WEAK_SIGNAL_MIN_N). */
@@ -13,14 +16,22 @@ export function Figure({
   name,
   table,
   sample,
+  smallMarks = false,
   children,
 }: {
   name: string;
   table: TableData;
   /** Number of observations behind the chart, when it has one. */
   sample?: number;
+  /**
+   * Its marks can be too small for a finger. On a phone the numbers can then
+   * be shown as a table instead.
+   */
+  smallMarks?: boolean;
   children: React.ReactNode;
 }): React.JSX.Element {
+  const [shown, setShown] = useState(false);
+  const tableId = useId();
   return (
     <figure aria-label={name} className="min-w-0">
       {sample !== undefined && sample < SMALL_SAMPLE ? (
@@ -30,7 +41,25 @@ export function Figure({
         </p>
       ) : null}
       {children}
-      <div className="sr-only">
+      {smallMarks ? (
+        <button
+          type="button"
+          aria-expanded={shown}
+          aria-controls={tableId}
+          onClick={() => setShown(!shown)}
+          className="mt-2 inline-flex min-h-10 items-center rounded-lg border border-[var(--control-border)] px-3 text-sm font-semibold sm:hidden"
+        >
+          {shown ? "Hide numbers" : "Show numbers"}
+        </button>
+      ) : null}
+      <div
+        id={tableId}
+        className={
+          shown
+            ? "mt-2 text-xs tabular-nums sm:sr-only [&_table]:w-full [&_td]:p-1 [&_th]:p-1 [&_th]:text-left [&_tr]:border-b [&_tr]:border-[var(--border)]"
+            : "sr-only"
+        }
+      >
         <table>
           <caption>{name}</caption>
           <thead>

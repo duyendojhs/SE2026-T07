@@ -62,6 +62,7 @@ export function BurnUp({
   return (
     <Figure
       name={name}
+      smallMarks
       table={{
         columns: ["Week", "Completed", "Scope"],
         rows: [

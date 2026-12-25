@@ -67,8 +67,10 @@ describe("weekly bars", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByTestId("chart-tooltip")).toBeNull();
 
+    // The chart was one stop. jsdom applies no CSS, so the phone-only button
+    // is the next one here; wider screens do not show it.
     await user.tab();
-    expect(document.body).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Show numbers" })).toHaveFocus();
   });
 
   it("shows the values on a tap and closes on a tap elsewhere", () => {
@@ -379,5 +381,47 @@ describe("progress bar", () => {
     expect(
       screen.getByText("No issues in this milestone yet"),
     ).toBeInTheDocument();
+  });
+});
+
+describe("reading by touch", () => {
+  const age = (
+    <AgeBars
+      name="Open work by age"
+      groups={["Under 7 days", "7 to 14 days", "Over 14 days"]}
+      rows={[{ label: "Pull requests", counts: [99, 0, 1] }]}
+    />
+  );
+  const burn = (
+    <BurnUp
+      name="Burn-up"
+      weeks={[{ label: "Dec 11", scope: 8, completed: 2 }]}
+      forecast={null}
+    />
+  );
+
+  it.each([
+    ["Weekly work", bars],
+    ["Burn-up", burn],
+    ["Open work by age", age],
+  ])("can show the numbers of %s on a phone", async (name, chart) => {
+    const user = userEvent.setup();
+    render(chart);
+    const table = screen.getByRole("table", { name });
+    const show = screen.getByRole("button", { name: "Show numbers" });
+    expect(show).toHaveClass("min-h-10", "sm:hidden");
+    expect(show).toHaveAttribute("aria-expanded", "false");
+    expect(table.parentElement).toHaveClass("sr-only");
+    await user.click(show);
+    expect(show).toHaveAttribute("aria-expanded", "true");
+    expect(show).toHaveTextContent("Hide numbers");
+    expect(table.parentElement).not.toHaveClass("sr-only");
+    // Wider screens have pointers that fit the marks: the table hides again.
+    expect(table.parentElement).toHaveClass("sm:sr-only");
+  });
+
+  it("adds no button where every mark is large enough", () => {
+    render(trend([10, 12]));
+    expect(screen.queryByRole("button", { name: "Show numbers" })).toBeNull();
   });
 });

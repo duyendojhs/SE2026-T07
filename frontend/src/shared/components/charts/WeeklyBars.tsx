@@ -30,6 +30,7 @@ export function WeeklyBars({
   return (
     <Figure
       name={name}
+      smallMarks
       table={{
         columns: ["Week", ...series.map((s) => s.name)],
         rows: weeks.map((week, i) => [week, ...series.map((s) => s.values[i])]),
