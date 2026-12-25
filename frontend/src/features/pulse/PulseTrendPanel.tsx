@@ -101,6 +101,11 @@ export function PulseTrendPanel({
         <p role="status" className="muted text-sm">
           Loading weekly trend…
         </p>
+      ) : weeks.length === 0 ? (
+        // No current week to build from. The card above has the error and retry.
+        <EmptyState title="The trend could not be loaded">
+          Use Retry in the team results above.
+        </EmptyState>
       ) : readyWeeks.length < 2 && hasFailed ? (
         <EmptyState
           title="Earlier weeks could not be loaded"

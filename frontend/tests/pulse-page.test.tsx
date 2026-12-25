@@ -1476,6 +1476,55 @@ describe("pulse survey page", () => {
     ).toBeNull();
   });
 
+  const NO_CURRENT_WEEK: [
+    string,
+    Record<string, Partial<PulseAggregatePayload>>,
+  ][] = [
+    ["fails to load", {}],
+    [
+      "is invalid",
+      // Unsuppressed below the reporting minimum contradicts itself.
+      { "2026-12-21": { respondents: 1, suppressed: false } },
+    ],
+  ];
+
+  it.each(NO_CURRENT_WEEK)(
+    "says the trend could not be loaded when the current week %s",
+    async (_, weeks) => {
+      stubWeeks(() => weeks);
+      const trend = await findTrend();
+      expect(
+        await within(trend).findByText("The trend could not be loaded"),
+      ).toBeVisible();
+      expect(trend).not.toHaveTextContent("Requires at least 2 weeks");
+      expect(trend).not.toHaveTextContent(/earlier weeks|privacy|format/i);
+      expect(within(trend).queryByRole("alert")).toBeNull();
+      expect(within(trend).queryByRole("button")).toBeNull();
+    },
+  );
+
+  it("moves focus to the trend heading when a retry then loses the current week", async () => {
+    let served: Record<string, Partial<PulseAggregatePayload>> = {
+      "2026-12-21": {},
+    };
+    stubWeeks(() => served);
+    const user = userEvent.setup();
+    const trend = await findTrend();
+    const retry = await within(trend).findByRole("button", {
+      name: "Retry earlier weeks",
+    });
+    served = {};
+    await user.click(retry);
+    expect(
+      await within(trend).findByText("The trend could not be loaded"),
+    ).toBeVisible();
+    await waitFor(() =>
+      expect(
+        within(trend).getByRole("heading", { name: "Weekly pulse trend" }),
+      ).toHaveFocus(),
+    );
+  });
+
   it("draws the loaded weeks and still says when others failed", async () => {
     stubWeeks(() => ({ "2026-12-21": {}, "2026-12-14": {} }));
     const trend = await findTrend();
