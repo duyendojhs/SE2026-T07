@@ -14,6 +14,7 @@ import { Panel } from "@/shared/components/ui/Panel";
 import { formatTimestamp } from "@/shared/lib/format";
 import { Button } from "@/shared/components/ui/Button";
 import { RecommendedActions } from "./Actions";
+import { FlowSection, QualitySection } from "./Charts";
 import { OverviewHeader, type HeaderSlots } from "./OverviewHeader";
 import { ActivitySummary } from "./Summary";
 import { DEFAULT_WEEKS, useWeeks } from "./useWeeks";
@@ -614,6 +615,12 @@ function DashboardContent({
       <div ref={contentRef} tabIndex={-1} className="space-y-8 rounded">
         {failure}
         <ActivitySummary data={data} />
+        {data.analytics ? (
+          <>
+            <FlowSection analytics={data.analytics} />
+            <QualitySection analytics={data.analytics} />
+          </>
+        ) : null}
         <RecommendedActions data={data} />
         <RepositorySyncStatus
           key={slug}
@@ -633,7 +640,13 @@ function DashboardContent({
   return (
     <Columns
       contents={contents}
-      list={data ? <Contents items={SECTIONS} /> : null}
+      list={
+        data ? (
+          <Contents
+            items={data.analytics ? SECTIONS : SECTIONS_WITHOUT_CHARTS}
+          />
+        ) : null
+      }
     >
       {header}
       {body()}
@@ -643,9 +656,14 @@ function DashboardContent({
 
 const SECTIONS = [
   { id: "activity-summary", label: "Activity summary" },
+  { id: "flow", label: "Flow & cycle time" },
+  { id: "quality", label: "Quality & aging" },
   { id: "recommended-actions", label: "Recommended actions" },
   { id: "repositories", label: "Repositories" },
 ] as const;
+const SECTIONS_WITHOUT_CHARTS = SECTIONS.filter(
+  ({ id }) => id !== "flow" && id !== "quality",
+);
 
 export function DashboardView(): React.JSX.Element {
   return (

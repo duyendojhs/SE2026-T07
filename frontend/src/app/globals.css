@@ -100,7 +100,7 @@ table {
   background: var(--primary);
 }
 /* The page is wide; running text keeps a reading width. Utilities override. */
-:where(main p) {
+:where(main p:not(.flex)) {
   max-width: 75ch;
 }
 /* A stored collapsed sidebar, before the page knows it: right width, no
