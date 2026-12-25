@@ -43,6 +43,8 @@ const finding = (id: string, title: string) => ({
   rule_id: "stale_pr",
   rule_version: 1,
   detected_at: "2026-12-10T00:00:00Z",
+  metrics: {},
+  evidence_links: [],
 });
 const first = finding(
   "11111111-1111-4111-8111-111111111111",

@@ -146,7 +146,7 @@ describe("overview dashboard", () => {
     expect(link).toHaveAttribute("href", "/findings/finding-1");
     expect(
       within(row).getByRole("link", { name: /^Plan intervention/ }),
-    ).toHaveAttribute("href", "/coaching");
+    ).toHaveAttribute("href", "/coaching?finding=finding-1");
     expect(within(link).getByText("Review the oldest PR.")).toBeVisible();
     expect(within(link).getByText("Stale open pull requests")).toBeVisible();
     await waitFor(() =>

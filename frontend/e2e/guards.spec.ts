@@ -39,6 +39,7 @@ test("Coaching: a five-digit year keeps the page and the input", async ({
   await page.goto("/coaching");
   // The open agreement for the selected metric is what reads the date.
   await expect(page.getByTestId("active-agreements")).toBeVisible();
+  await page.getByRole("button", { name: "New agreement" }).click();
   const date = page.getByLabel("Active from");
 
   // Month, day, then a year with one digit too many, typed key by key.
