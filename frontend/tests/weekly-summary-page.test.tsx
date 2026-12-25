@@ -543,7 +543,7 @@ describe("weekly summary page", () => {
       "Summary outage",
     );
     const retry = screen.getByRole("button", { name: "Retry" });
-    expect(retry).toHaveClass("border-[#7c8aa0]");
+    expect(retry).toHaveClass("border-[var(--control-border)]");
     retry.focus();
     await user.keyboard("{Enter}");
     expect(await screen.findByRole("button", { name: "Retry" })).toHaveFocus();

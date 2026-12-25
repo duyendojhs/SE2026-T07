@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { apiPost, ApiError } from "@/shared/api/http";
 import type { QAResponse } from "@/shared/api/types";
 import { Panel } from "@/shared/components/ui/Panel";
+import { Button } from "@/shared/components/ui/Button";
 import { answerKind, sourceName } from "@/shared/lib/labels";
 
 const STARTER_CHIPS = [
@@ -82,7 +83,7 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
 
   return (
     <Panel>
-      <h2 className="text-xl font-semibold">Ask team facts</h2>
+      <h2 className="text-base font-semibold">Ask team facts</h2>
       <p className="muted mt-1 text-sm">
         Allowlisted questions grounded only in code-computed team metrics and
         active findings.
@@ -99,7 +100,7 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
             type="button"
             aria-disabled={loading}
             onClick={() => handleChipClick(chip)}
-            className="scroll-my-4 rounded-full border border-[#7c8aa0] bg-white px-3 py-1 text-xs font-medium hover:bg-slate-50 aria-disabled:opacity-60"
+            className="scroll-my-4 rounded-full border border-[var(--control-border)] bg-[var(--surface)] px-3 py-1 text-xs font-medium hover:bg-[var(--surface-subtle)] aria-disabled:opacity-60"
           >
             {chip}
           </button>
@@ -118,15 +119,16 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
           onChange={(e) => setQuestion(e.target.value)}
           placeholder="Ask about active findings, PRs awaiting review, cycle time, or stale PRs…"
           aria-label="Ask a question about team facts"
-          className="min-w-0 flex-1 scroll-my-4 rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
+          className="min-w-0 flex-1 scroll-my-4 rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 text-sm"
         />
-        <button
+        <Button
           type="submit"
           aria-disabled={loading || !question.trim()}
-          className="scroll-my-4 rounded bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-white aria-disabled:opacity-60"
+          variant="primary"
+          className="scroll-my-4"
         >
           {loading ? "Asking…" : "Ask"}
-        </button>
+        </Button>
       </form>
 
       {/* The scroll margin keeps the result off the edge of the screen. */}
@@ -143,8 +145,8 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
             <div
               className={`mt-4 rounded border p-4 ${
                 answer.status === "refusal"
-                  ? "border-slate-300 bg-slate-100 text-slate-900"
-                  : "border-[var(--border)] bg-slate-50"
+                  ? "border-[var(--control-border)] bg-[var(--surface-subtle)] text-[var(--foreground)]"
+                  : "border-[var(--border)] bg-[var(--surface-subtle)]"
               }`}
               data-testid="qa-answer"
             >
@@ -155,10 +157,10 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
                 <span
                   className={`rounded px-2 py-0.5 font-semibold ${
                     answer.status === "refusal"
-                      ? "bg-slate-300 text-slate-900"
+                      ? "bg-[var(--border)] text-[var(--foreground)]"
                       : answer.status === "llm"
-                        ? "bg-emerald-100 text-emerald-900"
-                        : "bg-blue-100 text-blue-900"
+                        ? "bg-[var(--success-soft)] text-[var(--success-text)]"
+                        : "bg-[var(--primary-soft)] text-[var(--primary)]"
                   }`}
                   data-testid="qa-status"
                 >
@@ -189,7 +191,7 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
         {error ? (
           <p
             role="alert"
-            className="mt-3 break-words text-sm text-red-700 [overflow-wrap:anywhere]"
+            className="mt-3 break-words text-sm text-[var(--danger-text)] [overflow-wrap:anywhere]"
           >
             No answer for: {sent}. {error}
           </p>

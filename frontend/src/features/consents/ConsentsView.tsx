@@ -7,6 +7,7 @@ import type { ConsentsPayload, ConsentScopeState } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
 import { formatTimestamp } from "@/shared/lib/format";
+import { Button } from "@/shared/components/ui/Button";
 import { consentName } from "@/shared/lib/labels";
 
 const SCOPE_INFO: Record<
@@ -160,7 +161,7 @@ function ResultLine({
       ref={ref}
       role="status"
       data-testid={`result-${scope}`}
-      className={`pl-7 text-sm ${result ? "mt-2" : ""} ${result?.failed ? "text-red-700" : ""}`}
+      className={`pl-7 text-sm ${result ? "mt-2" : ""} ${result?.failed ? "text-[var(--danger-text)]" : ""}`}
     >
       {result?.text}
     </p>
@@ -186,14 +187,14 @@ function LoadFailure({
           {message}
         </p>
       )}
-      <button
+      <Button
         type="button"
         aria-disabled={retrying || undefined}
         onClick={retrying ? undefined : onRetry}
-        className="mt-3 rounded border border-[var(--border)] px-4 py-2 aria-disabled:opacity-50"
+        className="mt-3"
       >
         Retry
-      </button>
+      </Button>
     </>
   );
 }
@@ -232,20 +233,12 @@ function ConfirmWithdrawal({
         ))}
       </ul>
       <div className="mt-3 flex flex-wrap gap-3">
-        <button
-          type="button"
-          onClick={onConfirm}
-          className="rounded border border-[var(--border)] px-3 py-1 font-semibold"
-        >
+        <Button type="button" onClick={onConfirm}>
           Confirm withdrawal
-        </button>
-        <button
-          type="button"
-          onClick={onCancel}
-          className="rounded border border-[var(--border)] px-3 py-1"
-        >
+        </Button>
+        <Button type="button" onClick={onCancel}>
           Cancel
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -442,7 +435,7 @@ function ConsentsContent({
     <div className="space-y-6">
       {changed === null && stale ? <Panel>{stale}</Panel> : null}
       <Panel>
-        <h2 ref={headingRef} tabIndex={-1} className="text-xl font-semibold">
+        <h2 ref={headingRef} tabIndex={-1} className="text-base font-semibold">
           My consents
         </h2>
         <p className="muted mt-2 text-sm">
@@ -507,7 +500,7 @@ function ConsentsContent({
                     )}
                   </span>
                   {state.granted ? (
-                    <button
+                    <Button
                       type="button"
                       disabled={readOnly}
                       aria-disabled={running || undefined}
@@ -516,10 +509,9 @@ function ConsentsContent({
                           askOrWithdraw(state.scope, event.currentTarget);
                         }
                       }}
-                      className="rounded border border-[var(--border)] px-3 py-1 text-sm aria-disabled:opacity-50"
                     >
                       Withdraw {info?.name ?? "this consent"}
-                    </button>
+                    </Button>
                   ) : null}
                 </div>
                 {confirming === state.scope ? (

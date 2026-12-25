@@ -49,7 +49,7 @@ export default function PrivacyPage(): React.JSX.Element {
           </article>
         </Panel>
         <Panel>
-          <h2 className="text-xl font-semibold">Related records</h2>
+          <h2 className="text-base font-semibold">Related records</h2>
           <nav
             aria-label="Privacy related links"
             className="mt-3 space-y-2 text-sm sm:text-base"

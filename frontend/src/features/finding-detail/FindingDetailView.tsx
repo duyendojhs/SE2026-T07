@@ -24,6 +24,8 @@ import {
   scopeName,
   severityName,
 } from "@/shared/lib/labels";
+import { Button } from "@/shared/components/ui/Button";
+import { Badge } from "@/shared/components/ui/Badge";
 
 function isFindingPayload(value: unknown): value is Finding {
   if (typeof value !== "object" || value === null) return false;
@@ -75,9 +77,7 @@ function MetricList({ finding }: { finding: Finding }): React.JSX.Element {
           {weak ? (
             <>
               {" "}
-              <span className="rounded bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-900">
-                Weak signal
-              </span>
+              <Badge tone="warning">Weak signal</Badge>
             </>
           ) : null}
         </p>
@@ -250,14 +250,14 @@ function FindingDetailContent({
             : error}
         </p>
         {missing ? null : (
-          <button
+          <Button
             ref={retryButtonRef}
             type="button"
             onClick={handleRetry}
-            className="mr-4 mt-4 rounded border border-[var(--border)] px-4 py-2"
+            className="mr-4 mt-4"
           >
             Retry
-          </button>
+          </Button>
         )}
         {backLink}
       </Panel>
@@ -281,7 +281,7 @@ function FindingDetailContent({
         <h2
           ref={headingRef}
           tabIndex={-1}
-          className="break-words text-2xl font-semibold [overflow-wrap:anywhere]"
+          className="break-words text-base font-semibold [overflow-wrap:anywhere]"
         >
           {activeData.title}
         </h2>
@@ -309,18 +309,17 @@ function FindingDetailContent({
           </p>
         ) : null}
         {activeData.status === "open" && canAcknowledge ? (
-          <button
+          <Button
             type="button"
             aria-disabled={busy}
             aria-busy={busy}
             aria-describedby={actionError ? actionErrorId : undefined}
             onClick={() => void acknowledge()}
-            className={`mt-5 rounded bg-[var(--primary)] px-4 py-2 font-semibold text-white${
-              busy ? " cursor-wait opacity-70" : ""
-            }`}
+            variant="primary"
+            className={busy ? "mt-5 cursor-wait" : "mt-5"}
           >
             {busy ? "Acknowledging…" : "Acknowledge finding"}
-          </button>
+          </Button>
         ) : null}
         <p
           role="status"
@@ -345,7 +344,7 @@ function FindingDetailContent({
         ) : null}
       </Panel>
       <Panel>
-        <h2 className="text-xl font-semibold">Why this finding exists</h2>
+        <h2 className="text-base font-semibold">Why this finding exists</h2>
         <dl className="mt-3 space-y-3 text-sm">
           <div className="min-w-0">
             <dt className="font-semibold">Suggested action</dt>

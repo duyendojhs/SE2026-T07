@@ -6,6 +6,8 @@ import { useApi } from "@/shared/api/useApi";
 import type { AuditEntry, AuditVerifyPayload } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
+import { Button } from "@/shared/components/ui/Button";
+import { Badge, type BadgeTone } from "@/shared/components/ui/Badge";
 import { auditActionName, auditResourceName } from "@/shared/lib/labels";
 
 /** One plain sentence per reason `AuditService.verify` can return. */
@@ -30,13 +32,13 @@ const INVALID_REASONS: Record<string, string> = {
 
 function verdict(data: AuditVerifyPayload & { anchor?: string }): {
   label: string;
-  tone: string;
+  tone: BadgeTone;
   meaning: string;
 } {
   if (data.reason === "empty chain") {
     return {
       label: "Nothing to verify yet",
-      tone: "bg-slate-100 text-slate-900",
+      tone: "neutral",
       meaning:
         "The audit log for this workspace has no entries, so there was nothing to check. This is not a passed check.",
     };
@@ -52,7 +54,7 @@ function verdict(data: AuditVerifyPayload & { anchor?: string }): {
           : "";
     return {
       label: "Chain valid",
-      tone: "bg-emerald-100 text-emerald-900",
+      tone: "success",
       meaning: `Each entry matches its own fingerprint and links to the one before it, and the entry named by the latest checkpoint has the hash recorded there. Checkpoints are written only at the first entry and after every 1,000 entries, so someone with database access could change or remove later entries without this check noticing. It also does not prove that every action was recorded.${copy}`,
     };
   }
@@ -62,13 +64,13 @@ function verdict(data: AuditVerifyPayload & { anchor?: string }): {
       "The check failed for a reason this page does not recognise.";
     return {
       label: "Chain invalid",
-      tone: "bg-red-100 text-red-900",
+      tone: "danger",
       meaning: `${what} The result alone does not show what happened, who did it or why. Tell the workspace owner.`,
     };
   }
   return {
     label: "Unknown",
-    tone: "bg-amber-100 text-amber-900",
+    tone: "warning",
     meaning:
       "There is no checkpoint to compare the entries with, so they were not checked: this is neither a pass nor a failure. A checkpoint is normally written with the first entry, so tell the workspace owner.",
   };
@@ -156,7 +158,7 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
           id="audit-verification"
           ref={verifyHeadingRef}
           tabIndex={-1}
-          className="scroll-mt-6 text-xl font-semibold"
+          className="scroll-mt-6 text-base font-semibold"
         >
           Audit chain verification
         </h2>
@@ -167,24 +169,16 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
         ) : verify.error ? (
           <div role="alert" className="mt-3 space-y-3">
             <p>{verify.error}</p>
-            <button
-              ref={verifyButtonRef}
-              type="button"
-              onClick={retryVerify}
-              className="rounded border border-[var(--border)] px-4 py-2 text-sm"
-            >
+            <Button ref={verifyButtonRef} type="button" onClick={retryVerify}>
               Retry
-            </button>
+            </Button>
           </div>
         ) : result ? (
           <div className="mt-3 space-y-2 text-sm">
             <p>
-              <span
-                className={`rounded px-2 py-1 text-xs font-semibold ${result.tone}`}
-                data-testid="audit-verdict"
-              >
+              <Badge tone={result.tone} data-testid="audit-verdict">
                 {result.label}
-              </span>
+              </Badge>
             </p>
             <p className="max-w-[72ch]" data-testid="audit-meaning">
               {result.meaning}
@@ -215,7 +209,11 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
         ) : null}
       </Panel>
       <Panel>
-        <h2 ref={logHeadingRef} tabIndex={-1} className="text-xl font-semibold">
+        <h2
+          ref={logHeadingRef}
+          tabIndex={-1}
+          className="text-base font-semibold"
+        >
           Recent audit entries
         </h2>
         {log.loading ? (
@@ -225,14 +223,9 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
         ) : log.error ? (
           <div role="alert" className="mt-3 space-y-3">
             <p>{log.error}</p>
-            <button
-              ref={logButtonRef}
-              type="button"
-              onClick={retryLog}
-              className="rounded border border-[var(--border)] px-4 py-2 text-sm"
-            >
+            <Button ref={logButtonRef} type="button" onClick={retryLog}>
               Retry
-            </button>
+            </Button>
           </div>
         ) : log.data && log.data.length > 0 ? (
           <div
