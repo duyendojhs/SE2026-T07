@@ -10,10 +10,9 @@ import { Badge } from "@/shared/components/ui/Badge";
 
 // Stays put while the table scrolls sideways; the inset shadow is its right edge.
 const MEMBER_CELL =
-  "sticky left-0 bg-[var(--surface)] py-3 pr-2 text-left shadow-[inset_-1px_0_0_var(--border)] sm:shadow-none";
+  "sticky left-0 bg-[var(--surface)] py-3 pr-1.5 text-left shadow-[inset_-1px_0_0_var(--border)] sm:shadow-none";
 
-const NUMBER_CELL =
-  "whitespace-nowrap py-3 pl-3 pr-1 text-right tabular-nums sm:pl-4 sm:pr-2";
+const NUMBER_CELL = "py-3 pl-1.5 text-right tabular-nums sm:pl-4 sm:pr-2";
 
 // Codes from _commit_reliability in the API; an unknown one is shown as it is.
 const REASON_TEXT: Record<string, string> = {
@@ -119,16 +118,13 @@ function ContributionMapContent({ slug }: { slug: string }): React.JSX.Element {
               tabIndex={0}
               className="overflow-x-auto rounded focus-visible:outline-offset-2"
             >
-              <table className="w-full text-sm">
+              <table className="w-full text-xs sm:text-sm">
                 <caption className="sr-only">
                   Contribution map activity counts
                 </caption>
                 <thead>
                   <tr className="muted border-b border-[var(--border)]">
-                    <th
-                      scope="col"
-                      className={`${MEMBER_CELL} whitespace-nowrap`}
-                    >
+                    <th scope="col" className={MEMBER_CELL}>
                       Member (A–Z)
                     </th>
                     <th scope="col" className={NUMBER_CELL}>
@@ -155,10 +151,10 @@ function ContributionMapContent({ slug }: { slug: string }): React.JSX.Element {
                     >
                       <th
                         scope="row"
-                        className={`${MEMBER_CELL} break-words font-mono text-xs font-semibold sm:text-sm [overflow-wrap:anywhere]`}
+                        className={`${MEMBER_CELL} break-words font-mono font-semibold [overflow-wrap:anywhere]`}
                       >
                         {/* Narrow enough at 320 px to leave two number columns. */}
-                        <span className="block w-max max-w-[7.5rem] sm:max-w-[20rem]">
+                        <span className="block w-max max-w-[5.25rem] sm:max-w-[20rem]">
                           {member.login}
                         </span>
                       </th>
