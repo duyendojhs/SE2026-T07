@@ -41,10 +41,10 @@ describe("weekly summary page", () => {
 
     await waitFor(() =>
       expect(screen.getByTestId("summary-status")).toHaveTextContent(
-        "Template",
+        "Team metrics",
       ),
     );
-    expect(screen.getByText("Provider: failing")).toBeVisible();
+    expect(screen.queryByText(/Provider:/)).toBeNull();
 
     const summary = screen.getByTestId("summary-text");
     const bullets = within(summary).getAllByRole("listitem");
@@ -104,9 +104,11 @@ describe("weekly summary page", () => {
     render(<WeeklySummaryPage />);
 
     await waitFor(() =>
-      expect(screen.getByTestId("summary-status")).toHaveTextContent("LLM"),
+      expect(screen.getByTestId("summary-status")).toHaveTextContent(
+        "AI-assisted",
+      ),
     );
-    expect(screen.getByText("Provider: recording")).toBeVisible();
+    expect(screen.queryByText(/Provider:/)).toBeNull();
 
     const summary = screen.getByTestId("summary-text");
     const bullets = within(summary).getAllByRole("listitem");
@@ -162,7 +164,9 @@ describe("weekly summary page", () => {
     render(<WeeklySummaryPage />);
 
     await waitFor(() =>
-      expect(screen.getByTestId("summary-status")).toHaveTextContent("LLM"),
+      expect(screen.getByTestId("summary-status")).toHaveTextContent(
+        "AI-assisted",
+      ),
     );
 
     const summary = screen.getByTestId("summary-text");
@@ -199,9 +203,11 @@ describe("weekly summary page", () => {
     render(<WeeklySummaryPage />);
 
     await waitFor(() =>
-      expect(screen.getByTestId("summary-status")).toHaveTextContent("LLM"),
+      expect(screen.getByTestId("summary-status")).toHaveTextContent(
+        "AI-assisted",
+      ),
     );
-    expect(screen.getByText("Provider: recording")).toBeVisible();
+    expect(screen.queryByText(/Provider:/)).toBeNull();
     expect(screen.getByTestId("summary-text")).toHaveTextContent(
       "No supported summary claims are available.",
     );
@@ -233,7 +239,9 @@ describe("weekly summary page", () => {
     render(<WeeklySummaryPage />);
 
     await waitFor(() =>
-      expect(screen.getByTestId("summary-status")).toHaveTextContent("LLM"),
+      expect(screen.getByTestId("summary-status")).toHaveTextContent(
+        "AI-assisted",
+      ),
     );
 
     const summary = screen.getByTestId("summary-text");
@@ -275,7 +283,9 @@ describe("weekly summary page", () => {
     render(<WeeklySummaryPage />);
 
     await waitFor(() =>
-      expect(screen.getByTestId("summary-status")).toHaveTextContent("LLM"),
+      expect(screen.getByTestId("summary-status")).toHaveTextContent(
+        "AI-assisted",
+      ),
     );
 
     const summary = screen.getByTestId("summary-text");
@@ -311,7 +321,9 @@ describe("weekly summary page", () => {
     render(<WeeklySummaryPage />);
 
     await waitFor(() =>
-      expect(screen.getByTestId("summary-status")).toHaveTextContent("LLM"),
+      expect(screen.getByTestId("summary-status")).toHaveTextContent(
+        "AI-assisted",
+      ),
     );
 
     const summary = screen.getByTestId("summary-text");
@@ -346,7 +358,9 @@ describe("weekly summary page", () => {
     render(<WeeklySummaryPage />);
 
     await waitFor(() =>
-      expect(screen.getByTestId("summary-status")).toHaveTextContent("LLM"),
+      expect(screen.getByTestId("summary-status")).toHaveTextContent(
+        "AI-assisted",
+      ),
     );
 
     const summary = screen.getByTestId("summary-text");
@@ -378,7 +392,9 @@ describe("weekly summary page", () => {
     render(<WeeklySummaryPage />);
 
     await waitFor(() =>
-      expect(screen.getByTestId("summary-status")).toHaveTextContent("LLM"),
+      expect(screen.getByTestId("summary-status")).toHaveTextContent(
+        "AI-assisted",
+      ),
     );
 
     const summary = screen.getByTestId("summary-text");
@@ -417,7 +433,9 @@ describe("weekly summary page", () => {
     render(<WeeklySummaryPage />);
 
     await waitFor(() =>
-      expect(screen.getByTestId("summary-status")).toHaveTextContent("LLM"),
+      expect(screen.getByTestId("summary-status")).toHaveTextContent(
+        "AI-assisted",
+      ),
     );
 
     const summary = screen.getByTestId("summary-text");
@@ -447,7 +465,9 @@ describe("weekly summary page", () => {
     render(<WeeklySummaryPage />);
 
     await waitFor(() =>
-      expect(screen.getByTestId("summary-status")).toHaveTextContent("Refusal"),
+      expect(screen.getByTestId("summary-status")).toHaveTextContent(
+        "Not answered",
+      ),
     );
     expect(screen.getByTestId("summary-text")).toHaveTextContent(
       "not enough data",
@@ -455,7 +475,7 @@ describe("weekly summary page", () => {
     expect(
       screen.getByText("No facts were cited in this summary."),
     ).toBeVisible();
-    expect(screen.getByText("Provider: none")).toBeVisible();
+    expect(screen.queryByText(/Provider:/)).toBeNull();
   });
 
   it("shows a loading failure and reloads on retry", async () => {
@@ -488,7 +508,7 @@ describe("weekly summary page", () => {
     await user.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() =>
       expect(screen.getByTestId("summary-status")).toHaveTextContent(
-        "Template",
+        "Team metrics",
       ),
     );
     expect(attempts).toBe(2);
@@ -523,7 +543,7 @@ describe("weekly summary page", () => {
       "Summary outage",
     );
     const retry = screen.getByRole("button", { name: "Retry" });
-    expect(retry).toHaveClass("border-[#7c8aa0]");
+    expect(retry).toHaveClass("border-[var(--control-border)]");
     retry.focus();
     await user.keyboard("{Enter}");
     expect(await screen.findByRole("button", { name: "Retry" })).toHaveFocus();
@@ -531,10 +551,8 @@ describe("weekly summary page", () => {
     await user.keyboard("{Enter}");
     const statusBadge = await screen.findByTestId("summary-status");
     expect(statusBadge.closest("div[tabindex='-1']")).toHaveFocus();
-    expect(screen.getByText(`Provider: ${longProvider}`)).toHaveClass(
-      "break-words",
-      "[overflow-wrap:anywhere]",
-    );
+    // The provider's name is not shown at all.
+    expect(screen.queryByText(new RegExp(longProvider))).toBeNull();
     expect(
       within(screen.getByTestId("summary-text")).getByRole("listitem"),
     ).toHaveClass("break-words", "[overflow-wrap:anywhere]");
@@ -572,7 +590,7 @@ describe("weekly summary page", () => {
                 {
                   fact_id: "F1",
                   text: "Finding stale_pr (warning, open): PR #12 stale.",
-                  source: "findings:stale_pr",
+                  source: "finding:stale_pr",
                 },
               ],
             },
@@ -598,10 +616,12 @@ describe("weekly summary page", () => {
 
     const answer = await screen.findByTestId("qa-answer");
     expect(within(answer).getByTestId("qa-status")).toHaveTextContent(
-      "Template",
+      "Team metrics",
     );
-    expect(within(answer).getByText("Provider: mock")).toBeVisible();
-    expect(within(answer).getByText(/\(findings:stale_pr\)/)).toBeVisible();
+    expect(within(answer).queryByText(/Provider:/)).toBeNull();
+    expect(
+      within(answer).getByText(/\(Finding: Stale pull requests\)/),
+    ).toBeVisible();
     expect(
       within(answer).getByText(/Finding stale_pr \(warning, open\)/),
     ).toBeVisible();
@@ -612,7 +632,7 @@ describe("weekly summary page", () => {
     await user.click(screen.getByRole("button", { name: "Ask" }));
 
     await waitFor(() =>
-      expect(screen.getByTestId("qa-status")).toHaveTextContent("Refusal"),
+      expect(screen.getByTestId("qa-status")).toHaveTextContent("Not answered"),
     );
     expect(screen.getByTestId("qa-answer")).toHaveTextContent(
       "allowlisted team metrics",
@@ -786,4 +806,40 @@ describe("Ask team facts", () => {
     expect(screen.queryByText("Asking: Median cycle time")).toBeNull();
     expect(field()).toHaveValue("Median cycle time");
   });
+
+  // The built-in mock writes no AI text, yet its summary arrives as "llm".
+  it.each([
+    ["mock", "Team metrics"],
+    ["openai", "AI-assisted"],
+  ])(
+    "marks an llm summary and answer from %s as %s",
+    async (provider, kind) => {
+      const written = {
+        status: "llm",
+        text: "Reviews were steady [F1].",
+        provider,
+        citations: [{ fact_id: "F1", text: "Reviews were steady." }],
+      };
+      stubApi({
+        "GET /api/v1/me": () => ({ body: ME_READY }),
+        "GET /api/v1/tenants/acme/weekly-summary": () => ({ body: written }),
+        "POST /api/v1/tenants/acme/ask": () => ({
+          body: {
+            ...written,
+            tool: null,
+            as_of: "2026-12-24T00:00:00Z",
+            citations: [{ ...written.citations[0], source: "findings:active" }],
+          },
+        }),
+      });
+      const user = userEvent.setup();
+      render(<WeeklySummaryPage />);
+
+      expect(await screen.findByTestId("summary-status")).toHaveTextContent(
+        kind,
+      );
+      await user.click(screen.getByRole("button", { name: "Active findings" }));
+      expect(await screen.findByTestId("qa-status")).toHaveTextContent(kind);
+    },
+  );
 });

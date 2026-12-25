@@ -21,6 +21,15 @@ import {
   metaNumber,
   metaString,
 } from "@/shared/lib/format";
+import { Button } from "@/shared/components/ui/Button";
+import { Badge } from "@/shared/components/ui/Badge";
+import {
+  findingStatusName,
+  kpiSample,
+  ruleName,
+  severityName,
+  syncStatusName,
+} from "@/shared/lib/labels";
 
 const KPI_ORDER: Array<{ key: keyof DashboardPayload["kpis"]; label: string }> =
   [
@@ -34,21 +43,21 @@ const KPI_ORDER: Array<{ key: keyof DashboardPayload["kpis"]; label: string }> =
 function kpiHelp(metric: MetricKpi): string | null {
   switch (metric.key) {
     case "prs_awaiting_review":
-      return "Open, non-draft pull requests that no person has reviewed yet. n counts all pull requests on record.";
+      return "Open, non-draft pull requests that no person has reviewed yet.";
     case "stale_issue_count": {
       const days = metaNumber(metric, "stale_after_days");
       const span =
         days === null
           ? "no recent comment"
           : `no comment for ${days} days or more`;
-      return `Open issues with ${span}, counting from when they were opened. n counts all issues on record.`;
+      return `Open issues with ${span}, counting from when they were opened.`;
     }
     case "milestone_completion": {
       const name = metaString(metric, "milestone");
-      return `Closed issues out of all issues in ${name ? `the milestone ${name}` : "the milestone"}. n counts the issues in it.`;
+      return `Closed issues out of all issues in ${name ? `the milestone ${name}` : "the milestone"}.`;
     }
     case "review_concentration_hhi":
-      return "1 means one person did every review; the lower the value, the more evenly reviews are shared. n counts reviews by people.";
+      return "1 means one person did every review; the lower the value, the more evenly reviews are shared.";
     default:
       return null;
   }
@@ -57,10 +66,8 @@ function kpiHelp(metric: MetricKpi): string | null {
 function WeakSignalBadge({ metric }: { metric: MetricKpi }): React.JSX.Element {
   return (
     <p className="mt-2 text-xs">
-      <span className="rounded bg-amber-100 px-2 py-1 font-semibold text-amber-900">
-        Weak signal
-      </span>{" "}
-      <span className="muted">n = {metric.n}</span>
+      <Badge tone="warning">Weak signal</Badge>{" "}
+      <span className="muted">{kpiSample(metric.key, metric.n)}</span>
     </p>
   );
 }
@@ -89,7 +96,10 @@ function KpiCard({
   return (
     <Panel>
       <p className="muted text-sm">{label}</p>
-      <p className="mt-2 text-3xl font-bold" data-testid={`kpi-${metric.key}`}>
+      <p
+        className="mt-2 text-3xl font-bold tabular-nums"
+        data-testid={`kpi-${metric.key}`}
+      >
         {display}
       </p>
       {milestone && labelMeta && !hiddenByMeta ? (
@@ -98,7 +108,7 @@ function KpiCard({
       {isWeakSignal(metric) ? (
         <WeakSignalBadge metric={metric} />
       ) : (
-        <p className="muted mt-2 text-xs">n = {metric.n}</p>
+        <p className="muted mt-2 text-xs">{kpiSample(metric.key, metric.n)}</p>
       )}
       <p className="muted mt-2 text-xs [overflow-wrap:anywhere]">
         {kpiHelp(metric)}
@@ -130,8 +140,8 @@ function FindingRow({ finding }: { finding: Finding }): React.JSX.Element {
         <p className="muted mt-1 text-sm">No recommended action available.</p>
       ) : null}
       <p className="muted mt-1 break-words text-sm [overflow-wrap:anywhere]">
-        {finding.severity} · {finding.status} · {finding.rule_id}@v
-        {finding.rule_version}
+        {severityName(finding.severity)} severity ·{" "}
+        {findingStatusName(finding.status)} · {ruleName(finding.rule_id)}
       </p>
     </li>
   );
@@ -150,9 +160,9 @@ interface RepoSyncFeedback {
 }
 
 const FEEDBACK_COLORS: Record<RepoSyncFeedback["kind"], string> = {
-  success: "text-emerald-700",
-  warning: "text-amber-800",
-  error: "text-red-700",
+  success: "text-[var(--success-text)]",
+  warning: "text-[var(--warning-text)]",
+  error: "text-[var(--danger-text)]",
 };
 
 const COUNT_NAMES: Record<string, string> = {
@@ -203,18 +213,21 @@ function CallbackNotice(): React.JSX.Element | null {
     window.history.replaceState(null, "", url);
   }, [notice]);
   return notice ? (
-    <p role="status" className="mb-4 text-sm text-emerald-700">
+    <p role="status" className="mb-4 text-sm text-[var(--success-text)]">
       {notice}
     </p>
   ) : null;
 }
 
+// The API's other count names are plain words already.
+function countName(key: string): string {
+  return COUNT_NAMES[key] ?? (key.includes("_") ? "other records" : key);
+}
+
 function formatSyncCounts(counts: Record<string, number>): string {
   const entries = Object.entries(counts);
   if (entries.length === 0) return "no records updated";
-  return entries
-    .map(([key, value]) => `${value} ${COUNT_NAMES[key] ?? key}`)
-    .join(", ");
+  return entries.map(([key, value]) => `${value} ${countName(key)}`).join(", ");
 }
 
 // Counts are only shown for a complete sync: after a failure they can include
@@ -319,15 +332,15 @@ function LoadFailure({
           {message}
         </p>
       )}
-      <button
+      <Button
         ref={buttonRef}
         type="button"
         aria-disabled={retrying}
         onClick={retrying ? undefined : onRetry}
-        className="mt-3 rounded border border-[#7c8aa0] px-4 py-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+        className="mt-3"
       >
         {label}
-      </button>
+      </Button>
     </>
   );
 }
@@ -450,7 +463,7 @@ function RepositorySyncStatus({
 
   return (
     <Panel>
-      <h2 ref={headingRef} tabIndex={-1} className="text-xl font-semibold">
+      <h2 ref={headingRef} tabIndex={-1} className="text-base font-semibold">
         Repository sync status
       </h2>
       {loading ? (
@@ -491,7 +504,7 @@ function RepositorySyncStatus({
                         {repo.full_name}
                       </p>
                       <p className="muted break-words text-sm [overflow-wrap:anywhere]">
-                        Status: {repo.sync_status}
+                        Status: {syncStatusName(repo.sync_status)}
                       </p>
                       <p className="muted text-sm">
                         Last synced:{" "}
@@ -505,15 +518,14 @@ function RepositorySyncStatus({
                       </p>
                     </div>
                     {canSync ? (
-                      <button
+                      <Button
                         type="button"
                         // Not `disabled`: that would drop keyboard focus.
                         aria-disabled={isSyncing}
                         onClick={() => void handleSync(repo.id)}
-                        className="rounded border border-[#7c8aa0] px-3 py-1.5 text-sm font-medium aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
                       >
                         {isSyncing ? "Syncing…" : "Sync now"}
-                      </button>
+                      </Button>
                     ) : null}
                   </div>
                   {feedback ? (
@@ -665,7 +677,7 @@ function DashboardContent({
       />
 
       <Panel>
-        <h2 className="text-xl font-semibold">Recommended actions</h2>
+        <h2 className="text-base font-semibold">Recommended actions</h2>
         {data.top_findings.length === 0 ? (
           <p className="muted mt-3">No open findings right now.</p>
         ) : (

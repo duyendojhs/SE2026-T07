@@ -5,18 +5,15 @@ import { useApi } from "@/shared/api/useApi";
 import type { Citation, WeeklySummaryPayload } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
+import { answerKind } from "@/shared/lib/labels";
 import { FactsQaPanel } from "./FactsQaPanel";
+import { Button } from "@/shared/components/ui/Button";
+import { Badge, type BadgeTone } from "@/shared/components/ui/Badge";
 
-const STATUS_LABEL: Record<WeeklySummaryPayload["status"], string> = {
-  llm: "LLM",
-  template: "Template",
-  refusal: "Refusal",
-};
-
-const STATUS_CLASS: Record<WeeklySummaryPayload["status"], string> = {
-  llm: "bg-emerald-100 text-emerald-900",
-  template: "bg-blue-100 text-blue-900",
-  refusal: "bg-slate-200 text-slate-900",
+const STATUS_TONE: Record<WeeklySummaryPayload["status"], BadgeTone> = {
+  llm: "success",
+  template: "info",
+  refusal: "neutral",
 };
 
 const SUMMARY_PREFIX_RE = /^(Weekly summary(?:\s*\((?:template|llm)\))?):\s*/i;
@@ -248,14 +245,14 @@ function WeeklySummaryContent({ slug }: { slug: string }): React.JSX.Element {
         <p role="alert" className="break-words [overflow-wrap:anywhere]">
           {error}
         </p>
-        <button
+        <Button
           ref={retryButtonRef}
           type="button"
           onClick={handleRetry}
-          className="mt-4 rounded border border-[#7c8aa0] px-4 py-2"
+          className="mt-4"
         >
           Retry
-        </button>
+        </Button>
       </Panel>
     );
   }
@@ -281,15 +278,9 @@ function WeeklySummaryContent({ slug }: { slug: string }): React.JSX.Element {
     <div ref={contentRef} tabIndex={-1} className="space-y-6 rounded">
       <Panel>
         <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <span
-            className={`rounded px-2 py-1 text-xs font-semibold ${STATUS_CLASS[data.status]}`}
-            data-testid="summary-status"
-          >
-            {STATUS_LABEL[data.status]}
-          </span>
-          <span className="muted min-w-0 break-words text-sm [overflow-wrap:anywhere]">
-            Provider: {data.provider}
-          </span>
+          <Badge tone={STATUS_TONE[data.status]} data-testid="summary-status">
+            {answerKind(data.status, data.provider)}
+          </Badge>
         </div>
         {data.status === "refusal" ? (
           <p
@@ -319,7 +310,7 @@ function WeeklySummaryContent({ slug }: { slug: string }): React.JSX.Element {
         )}
       </Panel>
       <Panel>
-        <h2 className="text-xl font-semibold">Citations</h2>
+        <h2 className="text-base font-semibold">Citations</h2>
         {citationItems.length === 0 ? (
           <p className="muted mt-3">No facts were cited in this summary.</p>
         ) : (

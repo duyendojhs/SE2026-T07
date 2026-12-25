@@ -44,8 +44,8 @@ describe("transparency page", () => {
       ),
     );
     expect(screen.getByTestId("audit-checked")).toHaveTextContent("12");
-    expect(screen.getByText("rules.evaluated")).toBeVisible();
-    expect(screen.getByText("tenant:acme")).toBeVisible();
+    expect(screen.getByText("Findings checked")).toBeVisible();
+    expect(screen.getByText("This workspace")).toBeVisible();
     expect(screen.getByText("abcdef0123456789…")).toBeVisible();
 
     const table = screen.getByRole("table");
@@ -98,7 +98,7 @@ describe("transparency page", () => {
     await waitFor(() =>
       expect(screen.getByTestId("audit-verdict")).toHaveTextContent("Unknown"),
     );
-    expect(screen.getByText(/no checkpoint available/)).toBeVisible();
+    expect(screen.getByText(/neither a pass nor a failure/)).toBeVisible();
     expect(screen.getByText("No audit entries yet.")).toBeVisible();
   });
 
@@ -144,7 +144,7 @@ describe("transparency page", () => {
 
   it("does not call the audit entries unchangeable below the table", async () => {
     await stubVerify({ valid: true, reason: "empty chain" });
-    const note = screen.getByText(/SHA-256 hashes/);
+    const note = screen.getByText(/with a fingerprint/);
     expect(note).toHaveTextContent("The application only adds audit entries");
     expect(note).not.toHaveTextContent("append-only");
     // The page description must not promise it either.
@@ -173,9 +173,23 @@ describe("transparency page", () => {
       "does not show what happened, who did it or why",
     );
     expect(meaning).toHaveTextContent("Tell the workspace owner");
-    expect(screen.getByText(`Reason: ${reason}`)).toBeVisible();
+    // A known reason is said in words only; an unknown one is also quoted.
+    expect(screen.queryByText(`Reported reason: ${reason}`) !== null).toBe(
+      reason === "a new reason",
+    );
     expect(screen.queryByText(/Checked entries/)).toBeNull();
   });
+
+  it.each([null, ""])(
+    "shows no reason line for a failed check without a reason (%j)",
+    async (reason) => {
+      await stubVerify({ valid: false, reason });
+      expect(screen.getByTestId("audit-meaning")).toHaveTextContent(
+        "does not recognise",
+      );
+      expect(screen.queryByText(/Reported reason/)).toBeNull();
+    },
+  );
 
   it("says that a missing checkpoint is not a failure", async () => {
     await stubVerify({

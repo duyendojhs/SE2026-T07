@@ -13,6 +13,8 @@ import {
   PULSE_QUESTIONS,
   PULSE_SCALE_OPTIONS,
 } from "./aggregate";
+import { Button } from "@/shared/components/ui/Button";
+import { Notice } from "@/shared/components/ui/Notice";
 
 type DraftAnswers = Record<PulseQuestionKey, number | null>;
 
@@ -218,7 +220,7 @@ export function PulseSurveyForm({
     <Panel>
       <div className="space-y-5">
         <div className="space-y-1">
-          <h2 className="text-lg font-semibold">Weekly check-in</h2>
+          <h2 className="text-base font-semibold">Weekly check-in</h2>
           <p className="muted text-sm leading-relaxed">
             Optional 3-question check-in for the current team week (assigned by
             the server). Responses are pseudonymous on the server — no names or
@@ -228,13 +230,10 @@ export function PulseSurveyForm({
         </div>
 
         {!canSubmit && (
-          <div
-            role="note"
-            className="rounded-lg border border-[var(--border)] bg-[var(--primary-soft)] p-4 text-sm"
-          >
+          <Notice role="note">
             Your role can review team aggregates but cannot submit a pulse
             response.
-          </div>
+          </Notice>
         )}
 
         {canSubmit && pulseConsent === "loading" && (
@@ -244,38 +243,34 @@ export function PulseSurveyForm({
         )}
 
         {canSubmit && pulseConsent === "error" && (
-          <div
+          <Notice
             ref={refused ? resultRef : undefined}
             tabIndex={-1}
             role="alert"
-            className="rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-900"
+            tone="danger"
           >
             <p>
               Could not check your pulse consent right now. The survey is
               unavailable until consent is verified.
             </p>
-            <button
-              type="button"
-              onClick={onRetryConsent}
-              className="mt-2 rounded border border-[var(--border)] bg-white px-3 py-1 text-sm"
-            >
+            <Button type="button" onClick={onRetryConsent} className="mt-2">
               Retry consent check
-            </button>
-          </div>
+            </Button>
+          </Notice>
         )}
 
         {canSubmit && pulseConsent === "not_granted" && (
-          <div
+          <Notice
             ref={refused ? resultRef : undefined}
             tabIndex={-1}
             role="note"
-            className="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--primary-soft)] p-4 text-sm"
+            className="space-y-2"
           >
             <p className="font-semibold">Pulse consent required</p>
             <p>
               The weekly pulse needs your separate consent before you can
-              submit. Grant &ldquo;Pulse survey (d)&rdquo; in consent settings,
-              then return here.
+              submit. Grant &ldquo;Weekly pulse&rdquo; in consent settings, then
+              return here.
             </p>
             <a
               href="/settings/consents"
@@ -283,32 +278,23 @@ export function PulseSurveyForm({
             >
               Open consent settings
             </a>
-          </div>
+          </Notice>
         )}
 
         {notice && (
-          <div
+          <Notice
             ref={resultRef}
             tabIndex={-1}
             role="status"
             aria-live="polite"
-            className={
-              notice.tone === "success"
-                ? "rounded-lg border border-emerald-300 bg-emerald-50 p-4 text-sm text-emerald-900"
-                : "rounded-lg border border-[var(--border)] bg-[var(--primary-soft)] p-4 text-sm text-[var(--foreground)]"
-            }
+            tone={notice.tone === "success" ? "success" : "info"}
           >
             {notice.message}
-          </div>
+          </Notice>
         )}
 
         {error && (!refused || consentGranted) && (
-          <div
-            ref={resultRef}
-            tabIndex={-1}
-            role="alert"
-            className="rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-900"
-          >
+          <Notice ref={resultRef} tabIndex={-1} role="alert" tone="danger">
             <p>{error.message}</p>
             {error.requiresSignIn && (
               <a
@@ -318,7 +304,7 @@ export function PulseSurveyForm({
                 Sign in with GitHub
               </a>
             )}
-          </div>
+          </Notice>
         )}
 
         {canSubmit &&
@@ -341,7 +327,9 @@ export function PulseSurveyForm({
                     aria-invalid={isMissing ? "true" : undefined}
                     aria-describedby={isMissing ? errorId : undefined}
                     className={`space-y-3 rounded-lg border p-4 ${
-                      isMissing ? "border-red-400" : "border-[var(--border)]"
+                      isMissing
+                        ? "border-[var(--danger)]"
+                        : "border-[var(--border)]"
                     }`}
                   >
                     <legend className="px-1 text-sm font-semibold">
@@ -357,7 +345,7 @@ export function PulseSurveyForm({
                             className={`flex items-center gap-2 rounded-lg border px-3 py-3 text-sm transition-colors sm:flex-col sm:items-center sm:justify-center sm:gap-2 sm:py-3.5 sm:text-center ${
                               checked
                                 ? "border-[var(--primary)] bg-[var(--primary-soft)] font-semibold text-[var(--primary)]"
-                                : "border-[var(--border)] bg-white text-[var(--foreground)] hover:bg-slate-50"
+                                : "border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
                             } ${busy ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}
                           >
                             <input
@@ -384,7 +372,7 @@ export function PulseSurveyForm({
                     {isMissing && (
                       <p
                         id={errorId}
-                        className="text-xs font-medium text-red-800"
+                        className="text-xs font-medium text-[var(--danger-text)]"
                       >
                         Select a rating from 1 to 5 for {question.title}.
                       </p>
@@ -394,13 +382,9 @@ export function PulseSurveyForm({
               })}
 
               <div className="flex flex-wrap items-center gap-3">
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="rounded bg-[var(--primary)] px-5 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
-                >
+                <Button type="submit" disabled={busy} variant="primary">
                   {busy ? "Submitting…" : "Submit weekly pulse"}
-                </button>
+                </Button>
                 <span className="muted text-xs">
                   One submission per member per week. Answers are not saved in
                   your browser.

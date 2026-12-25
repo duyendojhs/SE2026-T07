@@ -733,7 +733,7 @@ describe("progress forecasts without a finish estimate", () => {
       "Too few issues of this milestone were closed in the last 8 weeks to estimate a finish.",
     );
     expect(within(item).getByText("no estimate")).not.toHaveClass(
-      "bg-emerald-100",
+      "bg-[var(--success-soft)]",
     );
     expect(within(item).queryByText("ok")).not.toBeInTheDocument();
   });

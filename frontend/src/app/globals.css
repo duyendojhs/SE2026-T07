@@ -3,22 +3,53 @@
 @tailwind utilities;
 
 :root {
-  --background: #f4f6fa;
-  --foreground: #17243a;
+  --background: #f8fafc;
   --surface: #ffffff;
-  --muted: #526078;
-  --border: #cbd3df;
-  --primary: #244fba;
-  --primary-soft: #eaf0ff;
+  --surface-subtle: #f1f5f9;
+  --border: #e2e8f0;
+  /* Inputs and buttons: the light border does not reach 3:1. */
+  --control-border: #7c8aa0;
+  --foreground: #0f172a;
+  --muted: #475569;
+  --primary: #2563eb;
+  --primary-hover: #1d4ed8;
+  --primary-soft: #eff6ff;
+  /* Shapes. --warning only on --surface and --background. */
+  --success: #059669;
+  --warning: #d97706;
+  --danger: #dc2626;
+  /* Words, also on the soft tones. */
+  --success-text: #047857;
+  --warning-text: #92400e;
+  --danger-text: #b91c1c;
+  --success-soft: #ecfdf5;
+  --warning-soft: #fef3c7;
+  --danger-soft: #fef2f2;
+  --chart-1: #2563eb;
+  --chart-2: #0891b2;
+  --chart-2-strong: #0e7490;
+  --chart-grid: #e2e8f0;
 }
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, sans-serif;
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    "Helvetica Neue",
+    Arial,
+    sans-serif;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+table {
+  font-variant-numeric: tabular-nums;
 }
 :focus-visible {
-  outline: 3px solid var(--primary);
-  outline-offset: 4px;
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
 }
 .surface {
   background: var(--surface);
@@ -30,10 +61,25 @@ body {
   border-color: var(--border);
 }
 .nav-link {
-  display: block;
-  padding: 0.75rem 0.75rem 0.75rem calc(0.75rem - 3px);
-  border-left: 3px solid transparent;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-height: 2.5rem;
+  padding: 0.25rem 0.75rem;
   border-radius: 0.5rem;
+  color: var(--muted);
+  /* A focused link must not sit under the sticky collapse button. */
+  scroll-margin-bottom: 3.5rem;
+}
+@media (min-width: 1024px) {
+  .nav-link {
+    min-height: 2rem;
+  }
+}
+.nav-link-collapsed {
+  justify-content: center;
+  padding-inline: 0;
 }
 .nav-link:hover,
 .nav-link[aria-current="page"] {
@@ -42,8 +88,44 @@ body {
 }
 .nav-link[aria-current="page"] {
   font-weight: 600;
-  border-left-color: var(--primary);
+}
+.nav-link[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.25rem;
+  bottom: 0.25rem;
+  width: 3px;
+  border-radius: 9999px;
+  background: var(--primary);
+}
+/* The page is wide; running text keeps a reading width. Utilities override. */
+:where(main p) {
+  max-width: 75ch;
+}
+/* A stored collapsed sidebar, before the page knows it: right width, no
+   half-drawn labels. The attribute goes away once React has taken over. */
+@media (min-width: 1024px) {
+  html[data-sidebar="collapsed"] .app-sidebar {
+    width: 58px;
+  }
+  html[data-sidebar="collapsed"] .app-sidebar > * {
+    visibility: hidden;
+  }
+  html[data-sidebar="collapsed"] .app-content {
+    padding-left: 58px;
+  }
 }
 dialog::backdrop {
-  background: rgb(23 36 58 / 45%);
+  background: rgb(15 23 42 / 45%);
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

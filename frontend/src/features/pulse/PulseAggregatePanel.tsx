@@ -8,6 +8,9 @@ import {
   PULSE_AGGREGATE_MIN_N,
   PULSE_QUESTIONS,
 } from "./aggregate";
+import { Button } from "@/shared/components/ui/Button";
+import { Badge } from "@/shared/components/ui/Badge";
+import { Notice } from "@/shared/components/ui/Notice";
 
 export function PulseAggregatePanel({
   data,
@@ -39,7 +42,7 @@ export function PulseAggregatePanel({
   }
 
   const heading = (
-    <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold">
+    <h2 ref={headingRef} tabIndex={-1} className="text-base font-semibold">
       Team results
     </h2>
   );
@@ -62,17 +65,12 @@ export function PulseAggregatePanel({
       <Panel>
         <div className="space-y-3">
           {heading}
-          <p role="alert" className="text-sm text-red-900">
+          <p role="alert" className="text-sm text-[var(--danger-text)]">
             Could not load team pulse results right now. Please try again.
           </p>
-          <button
-            ref={retryRef}
-            type="button"
-            onClick={handleRetry}
-            className="rounded border border-[var(--border)] px-4 py-2 text-sm"
-          >
+          <Button ref={retryRef} type="button" onClick={handleRetry}>
             Retry
-          </button>
+          </Button>
         </div>
       </Panel>
     );
@@ -85,17 +83,13 @@ export function PulseAggregatePanel({
       <Panel>
         <div className="space-y-3">
           {heading}
-          <p role="alert" className="text-sm text-amber-900">
+          <p role="alert" className="text-sm text-[var(--warning-text)]">
             Team averages cannot be displayed right now because the aggregate
             response failed privacy or format checks.
           </p>
-          <button
-            type="button"
-            onClick={handleRetry}
-            className="rounded border border-[var(--border)] px-4 py-2 text-sm"
-          >
+          <Button type="button" onClick={handleRetry}>
             Retry
-          </button>
+          </Button>
         </div>
       </Panel>
     );
@@ -112,40 +106,30 @@ export function PulseAggregatePanel({
               only
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleRetry}
-            className="rounded border border-[var(--border)] px-3 py-1.5 text-xs"
-          >
+          <Button type="button" onClick={handleRetry}>
             Refresh results
-          </button>
+          </Button>
         </div>
 
         {evaluated.status === "empty" && (
-          <div
-            role="note"
-            className="rounded-lg border border-[var(--border)] bg-slate-50 p-4 text-sm"
-          >
+          <Notice role="note">
             <p className="font-semibold">No responses recorded yet</p>
             <p className="muted mt-1 leading-relaxed">
               At least {PULSE_AGGREGATE_MIN_N} responses are required before
               team averages are shown.
             </p>
-          </div>
+          </Notice>
         )}
 
         {evaluated.status === "suppressed" && (
-          <div
-            role="note"
-            className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900"
-          >
+          <Notice role="note" tone="warning">
             <p className="font-semibold">Results hidden for privacy</p>
             <p className="mt-1 leading-relaxed">
               {evaluated.belowFloor
                 ? `Fewer than ${PULSE_AGGREGATE_MIN_N} responses have been submitted for this week. Exact counts below ${PULSE_AGGREGATE_MIN_N} and team averages are hidden until at least ${PULSE_AGGREGATE_MIN_N} teammates respond.`
                 : "Team averages for this week are hidden for privacy."}
             </p>
-          </div>
+          </Notice>
         )}
 
         {evaluated.status === "ready" && (
@@ -155,9 +139,9 @@ export function PulseAggregatePanel({
                 {evaluated.respondents} respondents
               </span>
               {evaluated.isSmallSample && (
-                <span className="inline-block rounded bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900">
+                <Badge tone="warning">
                   Small sample (3–5 respondents) — directional only
-                </span>
+                </Badge>
               )}
             </div>
 
@@ -176,9 +160,7 @@ export function PulseAggregatePanel({
                         {question.title}
                       </span>
                       {agg.suppressed || agg.mean === null ? (
-                        <span className="inline-block rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">
-                          Hidden for privacy
-                        </span>
+                        <Badge tone="warning">Hidden for privacy</Badge>
                       ) : (
                         <span className="text-sm font-semibold text-[var(--primary)]">
                           {formatPulseMean(agg.mean)} / 5
@@ -192,7 +174,7 @@ export function PulseAggregatePanel({
                       </p>
                     ) : (
                       <div
-                        className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100"
+                        className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]"
                         aria-hidden="true"
                       >
                         <div
