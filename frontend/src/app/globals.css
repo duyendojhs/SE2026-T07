@@ -3,22 +3,47 @@
 @tailwind utilities;
 
 :root {
-  --background: #f4f6fa;
-  --foreground: #17243a;
+  --background: #f8fafc;
   --surface: #ffffff;
-  --muted: #526078;
-  --border: #cbd3df;
-  --primary: #244fba;
-  --primary-soft: #eaf0ff;
+  --surface-subtle: #f1f5f9;
+  --border: #e2e8f0;
+  /* Inputs and buttons: the light border does not reach 3:1. */
+  --control-border: #7c8aa0;
+  --foreground: #0f172a;
+  --muted: #475569;
+  --primary: #2563eb;
+  --primary-hover: #1d4ed8;
+  --primary-soft: #eff6ff;
+  /* Shapes. --warning only on --surface and --background. */
+  --success: #059669;
+  --warning: #d97706;
+  --danger: #dc2626;
+  /* Words, also on the soft tones. */
+  --success-text: #047857;
+  --warning-text: #92400e;
+  --danger-text: #b91c1c;
+  --success-soft: #ecfdf5;
+  --warning-soft: #fef3c7;
+  --danger-soft: #fef2f2;
+  --chart-1: #2563eb;
+  --chart-2: #0369a1;
+  --chart-grid: #e2e8f0;
 }
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, sans-serif;
+  font-family:
+    system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    sans-serif;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+table {
+  font-variant-numeric: tabular-nums;
 }
 :focus-visible {
-  outline: 3px solid var(--primary);
-  outline-offset: 4px;
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
 }
 .surface {
   background: var(--surface);
@@ -45,5 +70,15 @@ body {
   border-left-color: var(--primary);
 }
 dialog::backdrop {
-  background: rgb(23 36 58 / 45%);
+  background: rgb(15 23 42 / 45%);
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
