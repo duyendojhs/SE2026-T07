@@ -91,7 +91,8 @@ test("the stored width holds before any script of the app runs", async ({
     KEY,
   );
   await page.route("**/_next/static/**/*.js", (route) => route.abort());
-  await page.goto("/");
+  // Not "/": there the server draws no frame until the browser knows who asks.
+  await page.goto("/progress");
   expect(await width(page)).toBe(58);
   await expect(page.locator("aside > *")).toBeHidden();
 });

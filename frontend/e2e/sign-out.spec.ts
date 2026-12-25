@@ -68,9 +68,11 @@ test("signing out loads /login without the account, also after Back", async ({
   await expect(page.getByText("Signed in as")).toHaveCount(0);
 
   // /privacy was replaced, so Back reaches the page before it.
+  // The home address sends a signed-out person back to the sign-in page.
   await page.goBack();
+  await expect(page).toHaveURL(/\/login$/);
   await expect(
-    page.getByRole("heading", { name: "Sign in required" }),
+    page.getByRole("heading", { name: "Sign in", exact: true }),
   ).toBeVisible();
   await expect(page.getByText("Signed in as")).toHaveCount(0);
   expect(logouts).toEqual(["POST"]);
