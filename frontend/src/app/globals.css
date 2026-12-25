@@ -103,6 +103,19 @@ table {
 :where(main p) {
   max-width: 75ch;
 }
+/* A stored collapsed sidebar, before the page knows it: right width, no
+   half-drawn labels. The attribute goes away once React has taken over. */
+@media (min-width: 1024px) {
+  html[data-sidebar="collapsed"] .app-sidebar {
+    width: 58px;
+  }
+  html[data-sidebar="collapsed"] .app-sidebar > * {
+    visibility: hidden;
+  }
+  html[data-sidebar="collapsed"] .app-content {
+    padding-left: 58px;
+  }
+}
 dialog::backdrop {
   background: rgb(15 23 42 / 45%);
 }
