@@ -408,7 +408,7 @@ def test_burnup_counts_what_a_known_time_shows_and_ends_on_the_present_numbers()
     issues = [
         _issue(1, _at(11, 1), closed=_at(11, 18), due=date(2026, 12, 20)),
         _issue(2, _at(11, 1), state="closed"),  # closed, no close time
-        _issue(3, _at(11, 1)),  # open (also how a reopened issue looks)
+        _issue(3, _at(11, 1), closed=_at(11, 4), state="open"),  # not closed now
         # Closed before it was assigned: counts from when it joined.
         _issue(4, _at(11, 1), closed=_at(11, 4), joined=_at(11, 25), due=date(2026, 12, 31)),
         _issue(5, _at(12, 5), joined=_at(12, 6)),
