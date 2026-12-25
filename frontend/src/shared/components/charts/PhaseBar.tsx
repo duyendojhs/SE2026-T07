@@ -47,17 +47,20 @@ export function PhaseBar({
     { left: 0, width: first },
     { left: first, width: percent(phases[1].hours ?? 0, max) },
   ];
-  const reading: Mark[] = phases.map((phase, i) => ({
-    key: phase.name,
-    box: {
-      left: `${spans[i].left}%`,
-      width: `${spans[i].width}%`,
-      top: 0,
-      height: "1.75rem",
-    },
-    anchor: spans[i].left + spans[i].width / 2,
-    lines: [phase.name, `Median ${hours(phase.hours)}`],
-  }));
+  // A phase with no width has nothing to point at; the legend still says it.
+  const reading: Mark[] = phases
+    .map((phase, i) => ({
+      key: phase.name,
+      box: {
+        left: `${spans[i].left}%`,
+        width: `${spans[i].width}%`,
+        top: 0,
+        height: "1.75rem",
+      },
+      anchor: spans[i].left + spans[i].width / 2,
+      lines: [phase.name, `Median ${hours(phase.hours)}`],
+    }))
+    .filter((_, i) => spans[i].width > 0);
 
   return (
     <Figure

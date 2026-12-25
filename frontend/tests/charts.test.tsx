@@ -81,6 +81,22 @@ describe("weekly bars", () => {
     expect(screen.queryByTestId("chart-tooltip")).toBeNull();
   });
 
+  it("bands the week being read, behind the bars", async () => {
+    const user = userEvent.setup();
+    render(bars);
+    await user.tab();
+    const week = screen.getByRole("button", { name: /^Dec 4/ });
+    const band = "bg-[var(--surface-subtle)]";
+    expect(week).toHaveClass(band);
+    // Drawn before the bars, so it lies under them.
+    expect(
+      week.compareDocumentPosition(screen.getAllByTestId("bar")[0]) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    await user.keyboard("{Escape}");
+    expect(week).not.toHaveClass(band);
+  });
+
   it("has its own empty state", () => {
     render(
       <WeeklyBars
@@ -173,6 +189,26 @@ describe("phase bar", () => {
     unmount();
     render(phases(3, 16));
     expect(screen.getByText("Small sample")).toBeInTheDocument();
+  });
+});
+
+describe("phase bar marks", () => {
+  it.each([0, null])("leaves out a phase of %s hours", (hours) => {
+    render(
+      <PhaseBar
+        name="Cycle time"
+        sample={20}
+        phases={[
+          { name: "Wait for first review", hours },
+          { name: "Review to merge", hours: 5 },
+        ]}
+        percentiles={{ p50: 5, p75: 8, p90: 10 }}
+      />,
+    );
+    const marks = screen.getAllByRole("button");
+    expect(marks).toHaveLength(1);
+    expect(marks[0]).toHaveAccessibleName("Review to merge, Median 5 h");
+    expect(marks[0]).toHaveAttribute("tabindex", "0");
   });
 });
 
