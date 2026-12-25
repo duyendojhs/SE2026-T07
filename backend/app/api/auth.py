@@ -24,6 +24,7 @@ from app.auth.session import (
     clear_session_cookie,
     create_oauth_state,
     create_session_token,
+    generate_oauth_csrf_nonce,
     oauth_state_cookie_matches,
     set_oauth_state_cookie,
     set_session_cookie,
@@ -59,9 +60,10 @@ def github_login() -> RedirectResponse:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="GitHub OAuth is not configured",
         )
-    state = create_oauth_state()
+    csrf_nonce = generate_oauth_csrf_nonce()
+    state = create_oauth_state(csrf_nonce)
     response = RedirectResponse(oauth.authorize_url(state=state))
-    set_oauth_state_cookie(response, state)
+    set_oauth_state_cookie(response, csrf_nonce)
     return response
 
 
@@ -167,11 +169,11 @@ def github_callback(
     installation_id: int | None = Query(default=None),
 ) -> Response:
     try:
-        validate_oauth_state(state)
+        expected_nonce = validate_oauth_state(state)
     except SessionError as exc:
         raise HTTPException(status_code=400, detail="invalid OAuth state") from exc
-    cookie_state = request.cookies.get(settings.oauth_state_cookie_name)
-    if not oauth_state_cookie_matches(cookie_state, state):
+    cookie_nonce = request.cookies.get(settings.oauth_state_cookie_name)
+    if not oauth_state_cookie_matches(cookie_nonce, expected_nonce):
         raise HTTPException(status_code=400, detail="OAuth state cookie mismatch")
     oauth = GitHubOAuth()
     try:
@@ -219,11 +221,12 @@ def github_install() -> RedirectResponse:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="GitHub App slug is not configured",
         )
-    state = create_oauth_state()
+    csrf_nonce = generate_oauth_csrf_nonce()
+    state = create_oauth_state(csrf_nonce)
     response = RedirectResponse(
         f"https://github.com/apps/{settings.github_app_slug}/installations/new?state={state}"
     )
-    set_oauth_state_cookie(response, state)
+    set_oauth_state_cookie(response, csrf_nonce)
     return response
 
 
@@ -244,11 +247,11 @@ def github_install_callback(
     """
     if state is not None:
         try:
-            validate_oauth_state(state)
+            expected_nonce = validate_oauth_state(state)
         except SessionError as exc:
             raise HTTPException(status_code=400, detail="invalid OAuth state") from exc
-        cookie_state = request.cookies.get(settings.oauth_state_cookie_name)
-        if not oauth_state_cookie_matches(cookie_state, state):
+        cookie_nonce = request.cookies.get(settings.oauth_state_cookie_name)
+        if not oauth_state_cookie_matches(cookie_nonce, expected_nonce):
             raise HTTPException(status_code=400, detail="OAuth state cookie mismatch")
 
     oauth = GitHubOAuth()

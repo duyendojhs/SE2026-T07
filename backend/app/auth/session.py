@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -82,21 +81,23 @@ def clear_session_cookie(response: Response) -> None:
     response.delete_cookie(settings.session_cookie_name, path="/")
 
 
-def oauth_state_cookie_value(state: str) -> str:
-    """Return a SHA-256 digest of the OAuth state for cookie storage."""
-    return hashlib.sha256(state.encode("utf-8")).hexdigest()
+def generate_oauth_csrf_nonce() -> str:
+    """Return an independent random CSRF nonce for the OAuth state cookie."""
+    return secrets.token_urlsafe(24)
 
 
-def oauth_state_cookie_matches(cookie_value: str | None, state: str) -> bool:
-    if not cookie_value:
+def oauth_state_cookie_matches(cookie_value: str | None, expected_nonce: str) -> bool:
+    if not cookie_value or not expected_nonce:
         return False
-    return secrets.compare_digest(cookie_value, oauth_state_cookie_value(state))
+    if not cookie_value.isascii() or not expected_nonce.isascii():
+        return False
+    return secrets.compare_digest(cookie_value, expected_nonce)
 
 
-def set_oauth_state_cookie(response: Response, state: str) -> None:
+def set_oauth_state_cookie(response: Response, nonce: str) -> None:
     response.set_cookie(
         key=settings.oauth_state_cookie_name,
-        value=oauth_state_cookie_value(state),
+        value=nonce,
         max_age=600,
         httponly=True,
         secure=settings.cookie_secure,
@@ -109,21 +110,25 @@ def clear_oauth_state_cookie(response: Response) -> None:
     response.delete_cookie(settings.oauth_state_cookie_name, path="/")
 
 
-def create_oauth_state() -> str:
+def create_oauth_state(nonce: str | None = None) -> str:
     now = datetime.now(UTC)
     payload = {
         "purpose": "oauth_state",
-        "nonce": secrets.token_urlsafe(24),
+        "nonce": nonce or generate_oauth_csrf_nonce(),
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=10)).timestamp()),
     }
     return jwt.encode(payload, settings.session_secret, algorithm="HS256")
 
 
-def validate_oauth_state(state: str) -> None:
+def validate_oauth_state(state: str) -> str:
     try:
         payload = jwt.decode(state, settings.session_secret, algorithms=["HS256"])
     except jwt.PyJWTError as exc:
         raise SessionError("invalid OAuth state") from exc
     if payload.get("purpose") != "oauth_state":
         raise SessionError("wrong OAuth state purpose")
+    nonce = payload.get("nonce")
+    if not isinstance(nonce, str) or not nonce or not nonce.isascii():
+        raise SessionError("incomplete OAuth state")
+    return nonce
