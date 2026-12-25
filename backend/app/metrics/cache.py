@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from enum import IntEnum
 from typing import Any
 
 import redis
@@ -16,6 +17,14 @@ from app.core.config import settings
 
 CACHE_TTL_SECONDS = 300
 _SOCKET_TIMEOUT = 0.5
+
+
+class WeekWindow(IntEnum):
+    """Windows the dashboard and progress offer, in weeks. Each has its own cache key."""
+
+    FOUR = 4
+    EIGHT = 8
+    TWENTY_TWO = 22
 
 
 def get_client() -> Any:
@@ -27,12 +36,13 @@ def get_client() -> Any:
     )
 
 
-def dashboard_key(tenant_id: uuid.UUID | str) -> str:
-    return f"gpc:dashboard:{tenant_id}"
+def dashboard_key(tenant_id: uuid.UUID | str, weeks: int = WeekWindow.EIGHT) -> str:
+    # The version changes with the payload, so an older cached value is never served.
+    return f"gpc:dashboard:v4:{tenant_id}:{int(weeks)}"
 
 
-def progress_key(tenant_id: uuid.UUID | str) -> str:
-    return f"gpc:progress:{tenant_id}"
+def progress_key(tenant_id: uuid.UUID | str, weeks: int = WeekWindow.FOUR) -> str:
+    return f"gpc:progress:v2:{tenant_id}:{int(weeks)}"
 
 
 def get_cached_json(key: str) -> dict[str, Any] | None:
@@ -58,8 +68,9 @@ def set_cached_json(key: str, value: dict[str, Any], *, ttl: int = CACHE_TTL_SEC
 
 
 def invalidate_dashboard_cache(tenant_id: uuid.UUID | str) -> None:
-    """Drop dashboard and progress payloads for one tenant (best-effort)."""
+    """Drop every dashboard and progress window of one tenant (best-effort)."""
+    keys = [key(tenant_id, weeks) for key in (dashboard_key, progress_key) for weeks in WeekWindow]
     try:
-        get_client().delete(dashboard_key(tenant_id), progress_key(tenant_id))
+        get_client().delete(*keys)
     except Exception:  # noqa: BLE001 - invalidation is best-effort
         return

@@ -1,5 +1,6 @@
 import { Menu } from "lucide-react";
 import type { RefObject } from "react";
+import { AccountSlot } from "./AccountSlot";
 export function Header({
   open,
   onOpen,
@@ -10,7 +11,7 @@ export function Header({
   menuButtonRef: RefObject<HTMLButtonElement>;
 }): React.JSX.Element {
   return (
-    <header className="surface shell-border flex items-center gap-4 border-b px-6 py-4">
+    <header className="surface shell-border flex min-h-14 items-center gap-3 border-b px-4 py-2 lg:hidden">
       <button
         ref={menuButtonRef}
         type="button"
@@ -18,11 +19,21 @@ export function Header({
         aria-expanded={open}
         aria-controls="mobile-navigation"
         onClick={onOpen}
-        className="rounded p-2 lg:hidden"
+        className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border)]"
       >
-        <Menu aria-hidden="true" />
+        <Menu aria-hidden="true" size={20} />
       </button>
-      <span className="text-sm font-semibold">GitHub Project Coach</span>
+      <span className="flex flex-1 items-center gap-2 whitespace-nowrap font-semibold">
+        <span
+          aria-hidden="true"
+          className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-[var(--primary)] text-xs font-bold text-white"
+        >
+          PC
+        </span>
+        {/* The account gives way first; with no room left, the name does too. */}
+        <span className="max-[319px]:sr-only">Project Coach</span>
+      </span>
+      <AccountSlot place="bar" />
     </header>
   );
 }

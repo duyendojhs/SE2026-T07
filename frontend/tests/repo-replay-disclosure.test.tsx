@@ -78,7 +78,9 @@ function stubProgress() {
       const url = new URL(input);
       if (url.pathname === "/api/v1/me") return Response.json(ME_READY);
       if (url.pathname === "/api/v1/tenants/acme/progress") {
-        return Response.json(url.search ? historicalPayload : currentPayload);
+        return Response.json(
+          url.searchParams.has("as_of") ? historicalPayload : currentPayload,
+        );
       }
       throw new Error(`Unexpected request: ${url}`);
     }),

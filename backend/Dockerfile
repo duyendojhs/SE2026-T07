@@ -23,7 +23,9 @@ RUN pip install --no-cache-dir --no-deps --no-build-isolation . \
     && chmod +x /app/entrypoint.sh \
     && groupadd --system appuser \
     && useradd --system --gid appuser --home-dir /app --no-create-home appuser \
-    && chown -R appuser:appuser /app
+    && chown -R appuser:appuser /app \
+    && mkdir -p /var/lib/audit-anchors \
+    && chown 999:999 /var/lib/audit-anchors
 
 # Set after dependency install so per-commit SHA updates keep layer cache warm.
 ARG APP_GIT_SHA=dev

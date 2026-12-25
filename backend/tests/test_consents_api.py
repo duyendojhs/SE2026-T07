@@ -328,6 +328,25 @@ def test_withdrawing_c_clears_ai_signals_and_reruns_rules_without_annotation(
     assert "ai_annotation" not in refreshed.evidence_json
 
 
+def test_withdrawing_c_redacts_internal_rules_exception_from_response(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant, repo = _seed_tenant(session, slug="consent-ai-err")
+    _seed_ai_scenario(session, tenant, repo, datetime.now(UTC))
+
+    def _boom(_session: Session, _tenant_id: object) -> tuple[None, str]:
+        return None, "sqlite3.OperationalError: /internal/secret.db locked"
+
+    monkeypatch.setattr("app.api.consents.execute_rules", _boom)
+    _login(client, 9001, "owner", slug="consent-ai-err")
+    response = client.post("/api/v1/tenants/consent-ai-err/me/consents/c/withdraw")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["rules_error"] == "rules_rerun_failed"
+    assert "OperationalError" not in response.text
+    assert "/internal/secret.db" not in response.text
+
+
 def test_withdrawing_a_schedules_purge_and_sweep_is_backstop(
     client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1630,3 +1649,18 @@ def test_withdrawing_ingestion_still_deletes_pulse_rows_inline(
     assert body["scope"] == SCOPE_INGESTION
     assert body["purge"] == "completed"
     assert session.exec(select(PulseResponse)).all() == []
+
+
+def test_has_active_consent_respects_tenant_id_filter(session: Session) -> None:
+    from app.consents.service import grant_consent, has_active_consent
+
+    tenant_a, _ = _seed_tenant(session, slug="consent-tenant-a")
+    tenant_b = Tenant(slug="consent-tenant-b", name="Tenant B")
+    session.add(tenant_b)
+    session.commit()
+    alice = _seed_member(session, tenant_a, 9101, "alice")
+    grant_consent(session, tenant_a.id, alice.id, SCOPE_PULSE)
+    session.commit()
+
+    assert has_active_consent(session, alice.id, SCOPE_PULSE, tenant_id=tenant_a.id) is True
+    assert has_active_consent(session, alice.id, SCOPE_PULSE, tenant_id=tenant_b.id) is False

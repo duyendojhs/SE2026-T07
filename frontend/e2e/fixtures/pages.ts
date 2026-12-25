@@ -1,5 +1,12 @@
 import type { Page } from "@playwright/test";
-import { API_ORIGIN, APP_ORIGIN, CONSENTS, installApiFixture } from "./api";
+import {
+  API_ORIGIN,
+  APP_ORIGIN,
+  CONSENTS,
+  CURRENT_PROGRESS,
+  DASHBOARD,
+  installApiFixture,
+} from "./api";
 
 // Synthetic answers for the pages that fixtures/api.ts does not serve.
 // Shapes follow src/shared/api/types.ts.
@@ -202,10 +209,75 @@ export const CORS = {
   "access-control-allow-origin": APP_ORIGIN,
 };
 
+// The charts of the Overview and of Progress are drawn only with these.
+const WEEKS = [1, 8, 15, 22].flatMap((day) =>
+  ["11", "12"].map((month) => `2026-${month}-${String(day).padStart(2, "0")}`),
+);
+WEEKS.sort();
+
+const ANALYTICS = {
+  weeks: 8,
+  window_start: `${WEEKS[0]}T12:00:00+00:00`,
+  window_end: AS_OF,
+  weekly: WEEKS.map((day, index) => ({
+    week_start: `${day}T12:00:00+00:00`,
+    week_end: `${day}T12:00:00+00:00`,
+    prs_merged: index + 2,
+    issues_opened: 3,
+    issues_closed: (index % 3) + 1,
+    first_review_median_hours: 30 - index * 2,
+    first_review_n: 7,
+  })),
+  totals: { prs_merged: 44, issues_opened: 24, issues_closed: 15 },
+  first_review_target_hours: 24,
+  cycle_time: {
+    n: 44,
+    weak_signal: false,
+    p50_hours: 15,
+    p75_hours: 17,
+    p90_hours: 44,
+    open_n: 3,
+    paired_n: 4,
+    first_review_wait_p50_hours: 9,
+    review_to_merge_p50_hours: 6,
+  },
+  pr_sizes: {
+    n: 44,
+    unknown_n: 1,
+    threshold_lines: 400,
+    buckets: [
+      { key: "under_100", count: 20 },
+      { key: "from_100_to_399", count: 18 },
+      { key: "from_400", count: 6 },
+    ],
+  },
+  open_age: {
+    stale_after_days: 14,
+    prs: { under_7: 40, from_7_to_14: 1, over_14: 0 },
+    issues: { under_7: 5, from_7_to_14: 3, over_14: 2 },
+  },
+  findings_by_rule: [{ rule_id: "stale_issue", severity: "warning", count: 4 }],
+  members: { active_n: 4, activity_consent_n: 4 },
+};
+
+const BURNUP = {
+  milestone: "Sprint 1",
+  due_on: "2027-01-15T12:00:00+00:00",
+  time_elapsed_percent: 60,
+  undated_closed_n: 0,
+  points: WEEKS.map((day, index) => ({
+    week_end: `${day}T12:00:00+00:00`,
+    scope: 20,
+    completed: index * 2,
+  })),
+};
+
 /** The base fixture plus the answers above. Anything else stays unexpected. */
 export async function installPagesFixture(page: Page) {
   const fixture = await installApiFixture(page, {
     consents: { body: consents },
+    dashboard: { body: { ...DASHBOARD, analytics: ANALYTICS } },
+    currentProgress: { body: { ...CURRENT_PROGRESS, burnup: [BURNUP] } },
   });
   // The sign-in page asks this to decide whether to offer the demo workspace.
   await page.route(`${API_ORIGIN}/api/v1/auth/mode`, (route) =>

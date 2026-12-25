@@ -9,7 +9,7 @@ export default function CoachingPage(): React.JSX.Element {
     <>
       <PageHeader
         title="Coaching"
-        description="Team-level working agreements and intervention ledger with 21-day before/after cycle-time checks. No per-person scores or rankings."
+        description="Working agreements and interventions, compared 21 days before and after."
       />
       <CoachingView />
     </>

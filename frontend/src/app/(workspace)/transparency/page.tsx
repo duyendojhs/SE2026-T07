@@ -9,7 +9,7 @@ export default function TransparencyPage(): React.JSX.Element {
     <>
       <PageHeader
         title="Transparency"
-        description="Verify the append-only audit hash chain and inspect recent audit actions."
+        description="Check that the audit log still fits together and see what was done recently."
       />
       <TransparencyView />
     </>

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { usePathname } from "next/navigation";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "@/shared/components/layout/AppShell";
 import { navigation } from "@/shared/config/navigation";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
@@ -16,6 +16,14 @@ function navigationDialog(): HTMLDialogElement {
   if (!dialog) throw new Error("Mobile navigation dialog is missing");
   return dialog;
 }
+
+// The header asks who is signed in; keep that request off the network.
+beforeEach(() => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => new Promise<Response>(() => {})),
+  );
+});
 
 describe("foundation shell", () => {
   it("renders landmarks, content and the valid active destination", () => {
@@ -49,15 +57,12 @@ describe("foundation shell", () => {
       "aria-current",
       "page",
     );
+    const menu = within(
+      screen.getByRole("navigation", { name: "Main navigation" }),
+    );
     for (const item of navigation) {
-      expect(
-        screen.getByRole("link", { name: item.label }),
-      ).toBeInTheDocument();
-      if (item.href !== "/") {
-        expect(
-          screen.getByRole("link", { name: item.label }),
-        ).not.toHaveAttribute("aria-current");
-      }
+      const link = menu.getByRole("link", { name: item.label });
+      if (item.href !== "/") expect(link).not.toHaveAttribute("aria-current");
     }
     expect(navigationDialog().open).toBe(false);
     expect(
@@ -140,6 +145,8 @@ describe("foundation shell", () => {
     expect(screen.getByRole("dialog")).toBe(dialog);
     expect(trigger).toHaveAttribute("aria-expanded", "true");
     expect(document.body.style.overflow).toBe("hidden");
+    fireEvent.pointerDown(dialog);
+    fireEvent.pointerUp(dialog);
     fireEvent.click(dialog);
     expect(dialog.open).toBe(false);
     expect(trigger).toHaveFocus();
@@ -194,6 +201,17 @@ describe("foundation shell", () => {
       vi.mocked(usePathname).mockReturnValue("/");
     }
   });
+  it("stays open when a drag from the panel ends on the backdrop", async () => {
+    render(<AppShell>Content</AppShell>);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Open navigation" }),
+    );
+    const dialog = navigationDialog();
+    fireEvent.pointerDown(within(dialog).getByText("Project Coach"));
+    fireEvent.pointerUp(dialog);
+    fireEvent.click(dialog);
+    expect(dialog.open).toBe(true);
+  });
   it("restores body overflow when unmounted with the drawer open", async () => {
     document.body.style.overflow = "scroll";
     const user = userEvent.setup();
@@ -246,7 +264,7 @@ describe("session check", () => {
     await answer(failure);
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent("Workspace unavailable");
-    expect(alert).toHaveTextContent("Database unavailable");
+    expect(alert).toHaveTextContent("Your workspace could not be opened.");
     expect(document.body).toHaveFocus();
 
     const user = userEvent.setup();

@@ -213,6 +213,16 @@
         ],
         "title": "ValidationError",
         "type": "object"
+      },
+      "WeekWindow": {
+        "description": "Windows the dashboard and progress offer, in weeks. Each has its own cache key.",
+        "enum": [
+          4,
+          8,
+          22
+        ],
+        "title": "WeekWindow",
+        "type": "integer"
       }
     }
   },
@@ -328,6 +338,7 @@
     },
     "/api/v1/auth/github/install/callback": {
       "get": {
+        "description": "Handle GitHub App installation callback.\n\n``state`` is optional because direct installs from GitHub App Settings or\nMarketplace do not originate from ``/auth/github/install`` and therefore\ncarry no state cookie. The OAuth ``code`` and installation ownership are\nalways verified before provisioning or issuing a tenant session.",
         "operationId": "github_install_callback_api_v1_auth_github_install_callback_get",
         "parameters": [
           {
@@ -910,6 +921,15 @@
                 }
               ],
               "title": "As Of"
+            }
+          },
+          {
+            "in": "query",
+            "name": "weeks",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/WeekWindow",
+              "default": 8
             }
           }
         ],
@@ -1545,6 +1565,15 @@
                 }
               ],
               "title": "As Of"
+            }
+          },
+          {
+            "in": "query",
+            "name": "weeks",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/WeekWindow",
+              "default": 4
             }
           }
         ],

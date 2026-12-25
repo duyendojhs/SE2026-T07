@@ -98,8 +98,14 @@ describe("finding detail page", () => {
     expect(
       screen.getByText(/Ask the team to review the oldest PR/),
     ).toBeVisible();
-    expect(screen.getByText(/If both PRs are merged/)).toBeVisible();
-    expect(screen.getByText("n = 4")).toBeVisible();
+    expect(
+      screen.getByText(
+        "No open pull request has been without activity for 14 days or more.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText("Based on 4 pull requests on record"),
+    ).toBeVisible();
     expect(screen.getByText("Weak signal")).toBeVisible();
     expect(screen.getByRole("link", { name: /pull\/12/ })).toHaveAttribute(
       "href",
@@ -113,7 +119,7 @@ describe("finding detail page", () => {
         screen.queryByRole("button", { name: "Acknowledge finding" }),
       ).not.toBeInTheDocument(),
     );
-    expect(screen.getByText(/warning · acknowledged/)).toBeVisible();
+    expect(screen.getByText("Acknowledged")).toBeVisible();
     expect(screen.getByRole("status")).toHaveTextContent(
       "Finding acknowledged.",
     );
@@ -148,7 +154,9 @@ describe("finding detail page", () => {
     const heading = await screen.findByRole("heading", { name: longTitle });
     expect(heading).toHaveClass("break-words", "[overflow-wrap:anywhere]");
 
-    const dt = screen.getByText(longKey);
+    // An unlisted field gets a neutral name; its raw key and value stay hidden.
+    expect(screen.queryByText(new RegExp(longKey))).toBeNull();
+    const dt = screen.getByText("Other measure");
     const dl = dt.closest("dl");
     expect(dl).toHaveClass("grid-cols-1");
     expect(dl).not.toHaveClass("grid-cols-2");
@@ -214,7 +222,7 @@ describe("finding detail page", () => {
     button.focus();
     await user.keyboard("{Enter}");
 
-    expect(await screen.findByText(/warning · resolved/)).toBeVisible();
+    expect(await screen.findByText("Resolved")).toBeVisible();
     expect(screen.getByRole("alert")).toHaveTextContent(
       "This finding is already resolved.",
     );
@@ -285,7 +293,7 @@ describe("finding detail page", () => {
     expect(
       screen.queryByRole("button", { name: /Acknowledg/i }),
     ).not.toBeInTheDocument();
-    expect(screen.getByText(/warning · acknowledged/)).toBeVisible();
+    expect(screen.getByText("Acknowledged")).toBeVisible();
     expect(screen.getByRole("status")).toHaveTextContent(
       "Finding acknowledged.",
     );
@@ -521,7 +529,11 @@ describe("finding detail page", () => {
 });
 
 it("returns to the list with the filters it was opened from", async () => {
-  window.history.replaceState(null, "", "/findings/f-1?status=open&other=1");
+  window.history.replaceState(
+    null,
+    "",
+    "/findings/f-1?rule=stale_pr&status=open&other=1",
+  );
   stubApi({
     "GET /api/v1/me": () => ({ body: ME_READY }),
     "GET /api/v1/tenants/acme/findings/f-1": () => ({ body: finding }),
@@ -529,6 +541,97 @@ it("returns to the list with the filters it was opened from", async () => {
   render(<FindingDetailView findingId="f-1" />);
   expect(
     await screen.findByRole("link", { name: "Back to findings" }),
-  ).toHaveAttribute("href", "/findings?status=open");
+  ).toHaveAttribute("href", "/findings?rule=stale_pr&status=open");
   window.history.replaceState(null, "", "/");
+});
+
+it("explains the finding in order, with its two actions", async () => {
+  stubApi({
+    "GET /api/v1/me": () => ({ body: ME_READY }),
+    "GET /api/v1/tenants/acme/findings/f-1": () => ({ body: finding }),
+  });
+  render(<FindingDetailView findingId="f-1" />);
+  await screen.findByRole("heading", { name: finding.title });
+
+  expect(
+    screen.getAllByRole("heading").map((heading) => heading.textContent),
+  ).toEqual([
+    finding.title,
+    "Why it matters",
+    "What to do",
+    "Evidence and limits",
+    "Measured values",
+    "Evidence links",
+    "When this no longer applies",
+    "How sure this is",
+  ]);
+  expect(
+    screen.getByText(/no recorded recent activity can fall behind/),
+  ).toBeVisible();
+  expect(screen.getByText("Medium confidence")).toBeVisible();
+  expect(
+    screen.getByRole("link", { name: "Create intervention" }),
+  ).toHaveAttribute("href", "/coaching?finding=f-1");
+});
+
+it.each([
+  ["a viewer", "viewer", "open"],
+  ["a resolved finding", "owner", "resolved"],
+])("offers no actions for %s", async (_case, role, status) => {
+  stubApi({
+    "GET /api/v1/me": () => ({ body: { ...ME_READY, role } }),
+    "GET /api/v1/tenants/acme/findings/f-1": () => ({
+      body: { ...finding, status },
+    }),
+  });
+  render(<FindingDetailView findingId="f-1" />);
+  await screen.findByRole("heading", { name: finding.title });
+  expect(
+    screen.queryByRole("link", { name: "Create intervention" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: /Acknowledg/i }),
+  ).not.toBeInTheDocument();
+});
+
+it.each([
+  ["module_coverage_risk", /one recorded author and no recorded review/],
+  ["review_concentration", /Most recorded reviews come from few people/],
+  ["review_latency", /At least half of the reviewed pull requests/],
+  ["review_too_fast", /approved within minutes and without comments/],
+  ["stale_issue", /Open issues with no recorded recent activity/],
+  ["stale_pr", /Open pull requests with no recorded recent activity/],
+  ["wip_limit", /More pull requests are open than the limit/],
+])(
+  "states what %s records, and any effect only as possible",
+  async (rule_id, records) => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/findings/f-1": () => ({
+        body: { ...finding, rule_id },
+      }),
+    });
+    render(<FindingDetailView findingId="f-1" />);
+    const sentence = await screen.findByText(records);
+    expect(sentence).toBeVisible();
+    expect(sentence.textContent).toMatch(/\b(can|may)\b/);
+  },
+);
+
+it("does not take an answer for another finding as done", async () => {
+  stubApi({
+    "GET /api/v1/me": () => ({ body: ME_READY }),
+    "GET /api/v1/tenants/acme/findings/f-1": () => ({ body: finding }),
+    "POST /api/v1/tenants/acme/findings/f-1/acknowledge": () => ({
+      body: { ...finding, id: "f-2", status: "acknowledged" },
+    }),
+  });
+  const user = userEvent.setup();
+  render(<FindingDetailView findingId="f-1" />);
+  await user.click(
+    await screen.findByRole("button", { name: "Acknowledge finding" }),
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Could not confirm finding acknowledgement.",
+  );
 });

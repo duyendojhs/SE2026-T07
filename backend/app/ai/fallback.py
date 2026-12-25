@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from app.ai.facts import CitedFact
 
 REFUSAL_TEXT = "Weekly summary refused: not enough data in facts."
+QUESTION_REFUSAL_TEXT = "There is not enough data to answer this question."
 TEMPLATE_MAX_ITEMS = 5
 
 
@@ -19,4 +20,4 @@ def render_template_summary(facts: Sequence[CitedFact]) -> str:
     if not facts:
         return refusal_summary()
     items = [f"{fact.text} [{fact.fact_id}]" for fact in facts[:TEMPLATE_MAX_ITEMS]]
-    return "Weekly summary (template): " + " ".join(items)
+    return "Weekly summary: " + " ".join(items)

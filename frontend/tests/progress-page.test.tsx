@@ -15,7 +15,7 @@ const AS_OF = "2026-12-10T12:00:00.123456+00:00";
 const BOUNDARY = "2026-11-12T12:00:00.123456+00:00";
 const HISTORICAL_QUERY = `?as_of=${encodeURIComponent(BOUNDARY)}`;
 const TABLE_NOTE =
-  "Each weekly value is a count; its sample size n equals that count. All bars share one scale.";
+  "Issues and pull requests are counts, and their bars share one scale. First review is a median of hours; n is how many pull requests it rests on.";
 const FALLBACK_REASON =
   "No milestones found; showing weekly throughput instead.";
 
@@ -122,6 +122,11 @@ const backendNoMilestonesPayload = {
   },
 };
 
+const namedMilestone = (name: string) => ({
+  ...backendPopulatedPayload.milestones[0],
+  meta: { ...backendPopulatedPayload.milestones[0].meta, milestone: name },
+});
+
 function renderProgress(body: Record<string, unknown>) {
   stubApi({
     "GET /api/v1/me": () => ({ body: ME_READY }),
@@ -160,7 +165,9 @@ function renderReplayProgress(
       if (!/^\/api\/v1\/tenants\/(acme|beta)\/progress$/.test(url.pathname)) {
         throw new Error(`Unexpected request: ${url}`);
       }
-      return url.search ? historyResponse(url) : Response.json(current);
+      return url.searchParams.has("as_of")
+        ? historyResponse(url)
+        : Response.json(current);
     }),
   );
   return { ...render(<ProgressPage />), requests };
@@ -196,10 +203,19 @@ function assertSeriesRows(expected: typeof backendPopulatedPayload.series) {
     expect(timeEl).toHaveAttribute("datetime", item.week_start);
     expect(timeEl).toHaveAttribute("title", item.week_start);
     expect(timeEl).toHaveTextContent(item.week_start.slice(0, 10));
+    expect(timeEl).toHaveTextContent(
+      new Date(item.week_start).toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        timeZone: "UTC",
+      }),
+    );
     expect(cells.slice(1).map((cell) => cell.textContent)).toEqual([
       String(item.issues_opened),
       String(item.issues_closed),
       String(item.prs_merged),
+      // These payloads carry no review times.
+      "—No review",
     ]);
   });
   return rows;
@@ -212,7 +228,7 @@ describe("progress page", () => {
     await screen.findByTestId("weekly-progress-table");
     expect(toggle()).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryAllByRole("radio")).toHaveLength(0);
-    expect(requests.map((url) => url.search)).toEqual(["", ""]);
+    expect(requests.map((url) => url.search)).toEqual(["", "?weeks=8"]);
 
     await user.click(toggle());
     const radios = await weeks();
@@ -248,7 +264,7 @@ describe("progress page", () => {
 
     expect(requests.map((url) => url.pathname + url.search)).toEqual([
       "/api/v1/me",
-      "/api/v1/tenants/acme/progress",
+      "/api/v1/tenants/acme/progress?weeks=8",
       `/api/v1/tenants/acme/progress${HISTORICAL_QUERY}`,
     ]);
     expect(requests[2].searchParams.get("as_of")).toBe(BOUNDARY);
@@ -276,7 +292,7 @@ describe("progress page", () => {
     expect(await weeks()).toHaveLength(8);
     expect(requests.map((url) => url.search)).toEqual([
       "",
-      "",
+      "?weeks=8",
       HISTORICAL_QUERY,
       HISTORICAL_QUERY,
     ]);
@@ -307,7 +323,7 @@ describe("progress page", () => {
     expect(screen.getByRole("status")).toHaveTextContent(
       /current Progress window is invalid/i,
     );
-    expect(requests.map((url) => url.search)).toEqual(["", ""]);
+    expect(requests.map((url) => url.search)).toEqual(["", "?weeks=8"]);
     assertSeriesRows(current.series);
   });
 
@@ -399,7 +415,9 @@ describe("progress page", () => {
     );
     expectCounts([1, 2, 3]);
     expect(
-      requests.filter((url) => url.search).map((url) => url.pathname),
+      requests
+        .filter((url) => url.searchParams.has("as_of"))
+        .map((url) => url.pathname),
     ).toEqual([
       "/api/v1/tenants/acme/progress",
       "/api/v1/tenants/beta/progress",
@@ -579,7 +597,7 @@ describe("progress page", () => {
     const cells = within(screen.getByTestId("weekly-progress-table"))
       .getAllByRole("row")
       .slice(1)
-      .flatMap((row) => within(row).getAllByRole("cell").slice(1));
+      .flatMap((row) => within(row).getAllByRole("cell").slice(1, 4));
     expect(cells).toHaveLength(12);
     cells.forEach((cell) => {
       expect(cell).toHaveTextContent("0");
@@ -660,6 +678,7 @@ describe("progress page", () => {
   it("renders Milestone Forecast cards for ok and weak_signal statuses", async () => {
     renderProgress({
       ...backendPopulatedPayload,
+      milestones: ["Sprint 1", "Sprint 2"].map(namedMilestone),
       milestone_forecasts: [
         {
           milestone: "Sprint 1",
@@ -685,17 +704,22 @@ describe("progress page", () => {
     });
 
     const section = (
-      await screen.findByRole("heading", { name: "Milestone forecasts" })
+      await screen.findByRole("heading", { name: "Milestones" })
     ).closest("section")!;
-    expect(within(section).getByText("Sprint 1")).toBeVisible();
-    expect(within(section).getByText("ok")).toBeVisible();
+    expect(
+      within(section).getByText("Sprint 1", { selector: "p" }),
+    ).toBeVisible();
+    expect(within(section).queryByText(/^ok$/i)).not.toBeInTheDocument();
     expect(within(section).getByText("2–4 weeks")).toBeVisible();
     expect(within(section).getByText("75%")).toBeVisible();
-    expect(within(section).getByText("Sprint 2")).toBeVisible();
-    expect(within(section).getByText("weak signal")).toBeVisible();
+    expect(
+      within(section).getByText("Sprint 2", { selector: "p" }),
+    ).toBeVisible();
+    expect(within(section).getByText("Weak signal")).toBeVisible();
+    expect(within(section).queryByText("3–5 weeks")).not.toBeInTheDocument();
     expect(
       within(section).getByText(
-        /fewer than 6 weeks of historical data \(3\/6 weeks\)/i,
+        "No forecast range yet: 3 of the 6 weeks of history it needs.",
       ),
     ).toBeVisible();
   });
@@ -721,9 +745,12 @@ describe("progress forecasts without a finish estimate", () => {
   async function card(item: Record<string, unknown>) {
     renderProgress({
       ...backendPopulatedPayload,
+      milestones: [namedMilestone("Sprint 9")],
       milestone_forecasts: [item],
     });
-    return (await screen.findByText("Sprint 9")).closest("li")!;
+    return (await screen.findByText("Sprint 9", { selector: "p" })).closest(
+      "li",
+    )!;
   }
 
   it("says why an ok forecast has no estimate, without a success badge", async () => {
@@ -732,8 +759,8 @@ describe("progress forecasts without a finish estimate", () => {
     expect(item).toHaveTextContent(
       "Too few issues of this milestone were closed in the last 8 weeks to estimate a finish.",
     );
-    expect(within(item).getByText("no estimate")).not.toHaveClass(
-      "bg-emerald-100",
+    expect(within(item).getByText("No estimate")).not.toHaveClass(
+      "bg-[var(--success-soft)]",
     );
     expect(within(item).queryByText("ok")).not.toBeInTheDocument();
   });
@@ -748,7 +775,7 @@ describe("progress forecasts without a finish estimate", () => {
     );
 
     expect(item).toHaveTextContent("All issues in this milestone are closed.");
-    expect(item).not.toHaveTextContent(/weeks|probability|%|Weak signal/);
+    expect(item).not.toHaveTextContent(/weeks|probability|Weak signal/);
   });
 });
 
@@ -808,7 +835,9 @@ describe("progress load errors and keyboard focus", () => {
         if (url.pathname === "/api/v1/me") return Response.json(ME_READY);
         return (
           (await handler(url)) ??
-          Response.json(url.search ? history : backendPopulatedPayload)
+          Response.json(
+            url.searchParams.has("as_of") ? history : backendPopulatedPayload,
+          )
         );
       }),
     );
@@ -913,7 +942,9 @@ describe("progress load errors and keyboard focus", () => {
 
   it("returns focus after Retry history", async () => {
     let calls = 0;
-    stubFetch((url) => (url.search && ++calls < 3 ? down() : undefined));
+    stubFetch((url) =>
+      url.searchParams.has("as_of") && ++calls < 3 ? down() : undefined,
+    );
     const user = userEvent.setup();
     render(<ProgressPage />);
     await user.click(

@@ -4,6 +4,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import HomePage from "@/app/(workspace)/page";
 import { ME_READY, stubApi } from "./mockApi";
 
+/** The repository card; the header names the repository too. */
+const repositoryCard = () =>
+  within(
+    screen
+      .getByRole("heading", { name: "Repository sync status" })
+      .closest("section")!,
+  );
+
 afterEach(() => vi.unstubAllGlobals());
 
 function kpi(
@@ -120,7 +128,7 @@ describe("overview dashboard", () => {
     ).toHaveTextContent("Weak signal");
     expect(
       screen.getByTestId("kpi-prs_awaiting_review").parentElement,
-    ).toHaveTextContent("n = 4");
+    ).toHaveTextContent("Based on 4 pull requests on record");
     expect(
       screen.getByTestId("kpi-stale_issue_count").parentElement,
     ).not.toHaveTextContent("Weak signal");
@@ -132,14 +140,21 @@ describe("overview dashboard", () => {
       .getByRole("heading", { name: "Recommended actions" })
       .closest("section")!;
     const row = within(recommendations).getByRole("listitem");
-    const link = within(row).getByRole("link");
+    const link = within(row).getByRole("link", {
+      name: /^Review the oldest PR/,
+    });
     expect(link).toHaveAttribute("href", "/findings/finding-1");
+    expect(
+      within(row).getByRole("link", { name: /^Plan intervention/ }),
+    ).toHaveAttribute("href", "/coaching?finding=finding-1");
     expect(within(link).getByText("Review the oldest PR.")).toBeVisible();
     expect(within(link).getByText("Stale open pull requests")).toBeVisible();
-    expect(await screen.findByText("org/alpha")).toBeVisible();
-    expect(screen.getByText("org/beta")).toBeVisible();
-    expect(screen.getByText("Status: ready")).toBeVisible();
-    expect(screen.getByText("Status: pending")).toBeVisible();
+    await waitFor(() =>
+      expect(repositoryCard().getByText("org/alpha")).toBeVisible(),
+    );
+    expect(repositoryCard().getByText("org/beta")).toBeVisible();
+    expect(screen.getByText("Status: Synced")).toBeVisible();
+    expect(screen.getByText("Status: Not synced yet")).toBeVisible();
     expect(screen.getByText(/Dec 11, 2026.*UTC/)).toBeVisible();
     expect(screen.getByText("Last synced: No recorded sync")).toBeVisible();
   });
@@ -223,7 +238,9 @@ describe("overview dashboard", () => {
     await userEvent
       .setup()
       .click(screen.getByRole("button", { name: "Retry repository sync" }));
-    expect(await screen.findByText("org/alpha")).toBeVisible();
+    await waitFor(() =>
+      expect(repositoryCard().getByText("org/alpha")).toBeVisible(),
+    );
     const paths = fetchMock.mock.calls.map(
       ([input]) => new URL(String(input)).pathname,
     );
@@ -308,7 +325,7 @@ describe("overview dashboard", () => {
     expect(rows).toHaveLength(3);
     for (const [index, row] of rows.entries()) {
       const number = index + 1;
-      const link = within(row).getByRole("link");
+      const link = within(row).getByRole("link", { name: /^Action/ });
       expect(link).toHaveAttribute("href", `/findings/finding-${number}`);
       expect(within(link).getByText(`Action ${number}`)).toBeVisible();
       expect(within(link).getByText(`Finding ${number}`)).toBeVisible();
@@ -340,7 +357,7 @@ describe("overview dashboard", () => {
         "listitem",
       );
       const link = within(row).getByRole("link", {
-        name: "Stale open pull requests",
+        name: /^Stale open pull requests/,
       });
       expect(link).toHaveAttribute("href", "/findings/finding-1");
       expect(
@@ -416,7 +433,7 @@ describe("overview dashboard", () => {
       "Dashboard down",
     );
     const dashRetry = screen.getByRole("button", { name: "Retry" });
-    expect(dashRetry).toHaveClass("border-[#7c8aa0]");
+    expect(dashRetry).toHaveClass("border-[var(--control-border)]");
     dashRetry.focus();
     await user.keyboard("{Enter}");
     expect(await screen.findByRole("button", { name: "Retry" })).toHaveFocus();
@@ -429,7 +446,7 @@ describe("overview dashboard", () => {
     const syncRetry = screen.getByRole("button", {
       name: "Retry repository sync",
     });
-    expect(syncRetry).toHaveClass("border-[#7c8aa0]");
+    expect(syncRetry).toHaveClass("border-[var(--control-border)]");
     syncRetry.focus();
     await user.keyboard("{Enter}");
     expect(
@@ -437,7 +454,7 @@ describe("overview dashboard", () => {
     ).toHaveFocus();
 
     await user.keyboard("{Enter}");
-    await screen.findByText("org/alpha");
+    await waitFor(() => repositoryCard().getByText("org/alpha"));
     expect(
       screen.getByRole("heading", { name: "Repository sync status" }),
     ).toHaveFocus();
@@ -445,11 +462,11 @@ describe("overview dashboard", () => {
       "break-words",
       "[overflow-wrap:anywhere]",
     );
-    expect(screen.getByText(new RegExp(longRule))).toHaveClass(
+    expect(screen.getByText(/Other finding type/)).toHaveClass(
       "break-words",
       "[overflow-wrap:anywhere]",
     );
-    expect(screen.getByText(new RegExp(longStatus))).toHaveClass(
+    expect(screen.getByText("Status: Unknown")).toHaveClass(
       "break-words",
       "[overflow-wrap:anywhere]",
     );
@@ -522,7 +539,9 @@ describe("overview dashboard", () => {
       "GET /api/v1/tenants/acme/repos": () => ({ body: [repositories[0]] }),
     });
     render(<HomePage />);
-    expect(await screen.findByText("org/alpha")).toBeVisible();
+    await waitFor(() =>
+      expect(repositoryCard().getByText("org/alpha")).toBeVisible(),
+    );
     expect(
       screen.queryByRole("button", { name: "Sync now" }),
     ).not.toBeInTheDocument();
@@ -555,6 +574,43 @@ describe("overview dashboard", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "app not configured",
     );
+  });
+
+  it("refreshes repository status after a sync-in-progress response", async () => {
+    let repoReads = 0;
+    const fetchMock = stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/dashboard": () => ({
+        body: dashboardPayload(),
+      }),
+      "GET /api/v1/tenants/acme/repos": () => ({
+        body: [
+          {
+            ...repositories[0],
+            sync_status: ++repoReads === 1 ? "ready" : "syncing",
+          },
+        ],
+      }),
+      "POST /api/v1/tenants/acme/repos/repo-1/sync": () => ({
+        status: 409,
+        body: { detail: "sync already in progress" },
+      }),
+    });
+    render(<HomePage />);
+    await userEvent
+      .setup()
+      .click(await screen.findByRole("button", { name: "Sync now" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Sync is already in progress for this repository.",
+    );
+    await waitFor(() => expect(repoReads).toBe(2));
+    expect(screen.getByText("Status: Syncing")).toBeVisible();
+    expect(
+      fetchMock.mock.calls.filter(([input]) =>
+        String(input).endsWith("/acme/repos"),
+      ),
+    ).toHaveLength(2);
   });
 });
 
@@ -620,7 +676,7 @@ describe("overview sync result", () => {
     );
     const warning = await screen.findByText(/^Sync incomplete\./);
     expect(warning).toHaveAttribute("role", "status");
-    expect(warning).toHaveClass("text-amber-800");
+    expect(warning).toHaveClass("text-[var(--warning-text)]");
     expect(warning.textContent).toBe(
       "Sync incomplete. Not fully synced: some issue titles; files of some pull requests; comments and reviews of some items; commits; commits of some pull requests. Findings were not updated.",
     );
@@ -653,7 +709,7 @@ describe("overview sync result", () => {
   it("does not show an unknown status as a success", async () => {
     await syncAnswering(() => result("queued", [], { issues: 3 }));
     const message = await screen.findByText(/unrecognised result/);
-    expect(message).toHaveClass("text-amber-800");
+    expect(message).toHaveClass("text-[var(--warning-text)]");
     expect(screen.queryByText(/^Synced/)).not.toBeInTheDocument();
   });
 
@@ -665,6 +721,10 @@ describe("overview sync result", () => {
       },
     ],
     ["a gateway timeout", () => ({ status: 504, body: "upstream timeout" })],
+    [
+      "a JSON gateway timeout",
+      () => ({ status: 504, body: { detail: "sync request timed out" } }),
+    ],
     ["a bare server error", () => ({ status: 500, body: null })],
   ])(
     "says the result is unknown after %s and reloads the status",
@@ -824,7 +884,7 @@ describe("overview explanations", () => {
   const card = (key: string) =>
     screen.getByTestId(`kpi-${key}`).parentElement as HTMLElement;
 
-  it("says what each KPI and its n count", async () => {
+  it("says what each KPI and its sample size count", async () => {
     const payload = dashboardPayload();
     payload.kpis.stale_issue_count = kpi("stale_issue_count", 2, "issues", 9, {
       meta: { stale_after_days: 14 },
@@ -832,16 +892,22 @@ describe("overview explanations", () => {
     await renderOverview(payload);
 
     expect(card("prs_awaiting_review")).toHaveTextContent(
-      "Open, non-draft pull requests that no person has reviewed yet. n counts all pull requests on record.",
+      "Open, non-draft pull requests that no person has reviewed yet.",
     );
     expect(card("stale_issue_count")).toHaveTextContent(
-      "Open issues with no comment for 14 days or more, counting from when they were opened. n counts all issues on record.",
+      "Open issues with no comment for 14 days or more, counting from when they were opened.",
     );
     expect(card("milestone_completion")).toHaveTextContent(
-      "Closed issues out of all issues in the milestone Sprint 1. n counts the issues in it.",
+      "Closed issues out of all issues in the milestone Sprint 1.",
     );
     expect(card("review_concentration_hhi")).toHaveTextContent(
-      "1 means one person did every review; the lower the value, the more evenly reviews are shared. n counts reviews by people.",
+      "1 means one person did every review; the lower the value, the more evenly reviews are shared.",
+    );
+    expect(card("stale_issue_count")).toHaveTextContent(
+      "Based on 9 issues on record",
+    );
+    expect(card("review_concentration_hhi")).toHaveTextContent(
+      "Based on 9 reviews by people",
     );
   });
 
@@ -871,7 +937,7 @@ describe("overview explanations", () => {
       login: "someone",
     };
     await renderOverview(payload);
-    const link = screen.getByRole("link", { name: /Stale open pull requests/ });
+    const link = screen.getByRole("link", { name: /^Review the oldest PR/ });
     expect(link).toHaveTextContent("Module: backend/app/api · PR #12");
     expect(link).not.toHaveTextContent("someone");
   });

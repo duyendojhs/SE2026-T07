@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,6 +11,8 @@ from app.auth.session import (
     create_oauth_state,
     create_session_token,
     decode_session_token,
+    generate_csrf_nonce,
+    oauth_state_cookie_matches,
     validate_oauth_state,
 )
 from app.core.config import settings
@@ -34,7 +37,9 @@ def test_session_token_rejects_garbage() -> None:
 
 
 def test_oauth_state_roundtrip() -> None:
-    validate_oauth_state(create_oauth_state())
+    nonce = generate_csrf_nonce()
+    assert validate_oauth_state(create_oauth_state(nonce)) == nonce
+    assert validate_oauth_state(create_oauth_state())
 
 
 def test_tenant_isolation_for_repo_list(client: TestClient, session: Session) -> None:
@@ -117,4 +122,12 @@ def test_login_sets_oauth_state_cookie(client: TestClient, monkeypatch: pytest.M
 
     assert response.status_code in {302, 307}
     assert "github.com/login/oauth/authorize" in response.headers["location"]
-    assert response.cookies.get(settings.oauth_state_cookie_name)
+    cookie_val = response.cookies.get(settings.oauth_state_cookie_name)
+    redirect_state = parse_qs(urlparse(response.headers["location"]).query)["state"][0]
+    expected_nonce = validate_oauth_state(redirect_state)
+    assert cookie_val == expected_nonce
+    assert cookie_val != redirect_state
+    assert oauth_state_cookie_matches(cookie_val, expected_nonce) is True
+    assert oauth_state_cookie_matches(redirect_state, expected_nonce) is False
+    assert oauth_state_cookie_matches(None, expected_nonce) is False
+    assert oauth_state_cookie_matches("non-ascii-é", expected_nonce) is False

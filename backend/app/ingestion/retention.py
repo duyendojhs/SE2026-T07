@@ -47,6 +47,7 @@ from app.ingestion.privacy import (
     normalize_login_for_marker,
     verify_marker_key_fingerprint_compatibility,
 )
+from app.metrics.cache import invalidate_dashboard_cache
 from app.models import (
     AuditLog,
     Comment,
@@ -984,6 +985,7 @@ def reconcile_legacy_withdrawal(
                     },
                 )
                 session.commit()
+                invalidate_dashboard_cache(tenant_id)
             else:
                 cid_str = str(consent.id)
                 session.rollback()
@@ -1441,6 +1443,8 @@ def run_retention(session: Session, *, now: datetime | None = None) -> dict[str,
                     )
 
         session.commit()
+        for tenant_id in {tenant_id for tenant_id, _, _ in pending_purge_audits}:
+            invalidate_dashboard_cache(tenant_id)
         _log_unresolved_legacy_withdrawals(unresolved_legacy_count)
         return counts
     except Exception:
@@ -1749,6 +1753,8 @@ def execute_member_purge(
             )
         if commit:
             session.commit()
+            # The member count and consent count changed.
+            invalidate_dashboard_cache(tenant_id)
         else:
             session.flush()
     except Exception:

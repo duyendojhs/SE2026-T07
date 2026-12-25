@@ -126,6 +126,15 @@ def lock_member(session: Session, tenant_id: uuid.UUID, member_id: uuid.UUID) ->
     ).first()
 
 
+def active_consent_conditions(scope: str, version: int = CONSENT_VERSION) -> list[Any]:
+    """What makes a stored consent row an active grant of `scope`."""
+    return [
+        Consent.scope_item == scope,
+        Consent.consent_version == version,
+        Consent.withdrawn_at == None,
+    ]
+
+
 def active_consent(
     session: Session,
     member_id: uuid.UUID,
@@ -134,12 +143,7 @@ def active_consent(
     tenant_id: uuid.UUID | None = None,
     version: int = CONSENT_VERSION,
 ) -> Consent | None:
-    conditions = [
-        Consent.member_id == member_id,
-        Consent.scope_item == scope,
-        Consent.consent_version == version,
-        Consent.withdrawn_at == None,
-    ]
+    conditions = [Consent.member_id == member_id, *active_consent_conditions(scope, version)]
     if tenant_id is not None:
         conditions.append(Consent.tenant_id == tenant_id)
     return session.exec(
@@ -269,9 +273,12 @@ def has_active_consent(
     member_id: uuid.UUID,
     scope: str,
     *,
+    tenant_id: uuid.UUID | None = None,
     version: int = CONSENT_VERSION,
 ) -> bool:
-    return active_consent(session, member_id, scope, version=version) is not None
+    return (
+        active_consent(session, member_id, scope, tenant_id=tenant_id, version=version) is not None
+    )
 
 
 def _iso(value: Any) -> str | None:

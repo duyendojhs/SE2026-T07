@@ -1,0 +1,281 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { usePathname } from "next/navigation";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Account } from "@/shared/components/layout/Account";
+import { Header } from "@/shared/components/layout/Header";
+import { RequireTenant } from "@/shared/components/layout/RequireTenant";
+import { SessionProvider } from "@/shared/components/layout/SessionProvider";
+import { ME_READY } from "./mockApi";
+
+vi.mock("next/navigation", () => ({ usePathname: vi.fn(() => "/") }));
+
+afterEach(() => vi.unstubAllGlobals());
+
+function renderHeader(
+  me: (input?: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
+) {
+  const fetch = vi.fn(me);
+  vi.stubGlobal("fetch", fetch);
+  render(
+    <Header open={false} onOpen={() => {}} menuButtonRef={{ current: null }} />,
+  );
+  return fetch;
+}
+
+describe("signed-in account", () => {
+  it.each([
+    ["with a workspace", ME_READY],
+    [
+      "without a workspace",
+      { ...ME_READY, tenant_slug: null, authorized: false },
+    ],
+  ])("shows the login and role of a user %s", async (_name, me) => {
+    renderHeader(async () => Response.json(me));
+    expect((await screen.findAllByText(me.login))[0]).toBeVisible();
+    const trigger = screen.getByRole("button", {
+      name: `Signed in as ${me.login}`,
+    });
+    expect(screen.queryByText(me.role)).not.toBeVisible();
+    await userEvent.click(trigger);
+    expect(screen.getByText(me.role)).toBeVisible();
+    expect(document.querySelector("img")).toBeNull();
+  });
+
+  it.each([
+    ["signed out", () => Response.json({ detail: "x" }, { status: 401 })],
+    ["the check fails", () => Response.json({ detail: "x" }, { status: 500 })],
+  ])("shows nothing when %s", async (_name, answer) => {
+    const fetch = renderHeader(async () => answer());
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.getByRole("banner")).toHaveTextContent(/^PCProject Coach$/);
+  });
+});
+
+describe("sign out", () => {
+  const SIGNED_OUT = () => Response.json({ detail: "x" }, { status: 401 });
+
+  /** /me answers `me` once signed in, then `after`. */
+  async function signOut(
+    logout: () => Promise<Response>,
+    after: () => Response,
+  ) {
+    const replace = vi.fn();
+    vi.stubGlobal("location", { replace });
+    let checks = 0;
+    const fetch = renderHeader(async (input?: RequestInfo | URL) => {
+      if (String(input).endsWith("/auth/logout")) return logout();
+      return ++checks === 1 ? Response.json(ME_READY) : after();
+    });
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", { name: /^Signed in as/ }),
+    );
+    const button = screen.getByRole("button", { name: "Sign out" });
+    await user.click(button);
+    return { fetch, replace, button, user };
+  }
+  const redirect = async () =>
+    ({ type: "opaqueredirect", status: 0, ok: false }) as Response;
+  const posts = (fetch: ReturnType<typeof renderHeader>) =>
+    fetch.mock.calls.filter(([url]) => String(url).endsWith("/auth/logout"));
+
+  it("posts once without following the redirect, then loads /login", async () => {
+    const { fetch, replace } = await signOut(redirect, SIGNED_OUT);
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));
+    expect(posts(fetch)).toEqual([
+      [
+        "http://localhost:8000/api/v1/auth/logout",
+        { method: "POST", credentials: "include", redirect: "manual" },
+      ],
+    ]);
+  });
+
+  it("counts a lost logout answer as done when /me says signed out", async () => {
+    const { replace } = await signOut(async () => {
+      throw new TypeError("Failed to fetch");
+    }, SIGNED_OUT);
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));
+  });
+
+  it.each([
+    ["the session is still valid", () => Response.json(ME_READY)],
+    [
+      "it cannot be checked",
+      () => Response.json({ detail: "x" }, { status: 500 }),
+    ],
+  ])("stays on the page and says so when %s", async (_name, after) => {
+    const { replace, button } = await signOut(redirect, after);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not sign out. You may still be signed in.",
+    );
+    expect(replace).not.toHaveBeenCalled();
+    expect(button).toHaveAccessibleName("Sign out");
+    expect(button).not.toHaveAttribute("aria-disabled");
+    expect(button).toHaveFocus();
+  });
+
+  it("keeps focus and sends nothing more while it runs", async () => {
+    const { fetch, button, user } = await signOut(
+      () => new Promise<Response>(() => {}),
+      SIGNED_OUT,
+    );
+    expect(button).toHaveAccessibleName("Signing out…");
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).toHaveFocus();
+    await user.click(button);
+    await user.keyboard("{Enter}");
+    expect(posts(fetch)).toHaveLength(1);
+  });
+});
+
+describe("account menu", () => {
+  async function openMenu() {
+    renderHeader(async () => Response.json(ME_READY));
+    const user = userEvent.setup();
+    const trigger = await screen.findByRole("button", {
+      name: /^Signed in as/,
+    });
+    await user.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    return { user, trigger };
+  }
+  const signOutButton = () =>
+    screen.queryByRole("button", { name: "Sign out" });
+
+  it.each([
+    [
+      "Escape",
+      (user: ReturnType<typeof userEvent.setup>) => user.keyboard("{Escape}"),
+    ],
+    [
+      "a press outside",
+      (user: ReturnType<typeof userEvent.setup>) => user.click(document.body),
+    ],
+    [
+      "the button again",
+      (user: ReturnType<typeof userEvent.setup>) =>
+        user.click(screen.getByRole("button", { name: /^Signed in as/ })),
+    ],
+  ])("closes on %s with the focus on the button", async (_name, close) => {
+    const { user, trigger } = await openMenu();
+    await close(user);
+    expect(signOutButton()).not.toBeInTheDocument();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(trigger).toHaveFocus();
+  });
+
+  it("stays open when a drag from the panel ends outside", async () => {
+    await openMenu();
+    fireEvent.pointerDown(screen.getByText(ME_READY.role));
+    fireEvent.click(document.body);
+    expect(signOutButton()).toBeInTheDocument();
+  });
+
+  it("closes when the focus tabs away and does not take it back", async () => {
+    const { user, trigger } = await openMenu();
+    const next = document.body.appendChild(document.createElement("button"));
+    await user.tab();
+    expect(signOutButton()).toHaveFocus();
+    await user.tab();
+    expect(next).toHaveFocus();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    next.remove();
+  });
+});
+
+describe("one session for the frame", () => {
+  const success = () => Response.json(ME_READY);
+  const failure = () => Response.json({ detail: "Synthetic" }, { status: 500 });
+
+  function renderFrame(answers: (() => Response)[]) {
+    const fetch = vi.fn(async () => answers.shift()!());
+    vi.stubGlobal("fetch", fetch);
+    // A new element each time, so that a rerender is not skipped.
+    const tree = (): React.JSX.Element => (
+      <SessionProvider>
+        <Header
+          open={false}
+          onOpen={() => {}}
+          menuButtonRef={{ current: null }}
+        />
+        <RequireTenant>{() => <p>Workspace content</p>}</RequireTenant>
+      </SessionProvider>
+    );
+    const view = render(tree());
+    return { fetch, again: () => view.rerender(tree()) };
+  }
+
+  it("asks /me once for the account and the page", async () => {
+    const { fetch } = renderFrame([success]);
+    expect(await screen.findByText("Workspace content")).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Signed in as/ })).toBeVisible();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("brings the account back with a successful Retry", async () => {
+    renderFrame([failure, success]);
+    await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Workspace content")).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Signed in as/ })).toBeVisible();
+  });
+
+  it("asks again on the next page and notices an ended session", async () => {
+    const ended = () => Response.json({ detail: "x" }, { status: 401 });
+    const { fetch, again } = renderFrame([success, ended]);
+    await screen.findByText("Workspace content");
+    vi.mocked(usePathname).mockReturnValue("/progress");
+    again();
+    expect(
+      await screen.findByRole("heading", { name: "Sign in required" }),
+    ).toBeVisible();
+    expect(screen.queryByText("Signed in as")).not.toBeInTheDocument();
+    // The sign-in panel also asks whether the demo is on.
+    expect(fetch.mock.calls.length).toBeGreaterThanOrEqual(2);
+    vi.mocked(usePathname).mockReturnValue("/");
+  });
+});
+
+// On desktop the button belongs to the page header, so a new page mounts it again.
+describe("sign out across a page change", () => {
+  function renderPage() {
+    vi.stubGlobal("location", { replace: vi.fn() });
+    let finish = (): void => {};
+    const fetch = vi.fn(async (input?: RequestInfo | URL) => {
+      if (!String(input).endsWith("/auth/logout"))
+        return Response.json(ME_READY);
+      await new Promise<void>((resolve) => (finish = resolve));
+      return new Response(null);
+    });
+    vi.stubGlobal("fetch", fetch);
+    const page = (name: string): React.JSX.Element => (
+      <SessionProvider>
+        <Account key={name} />
+      </SessionProvider>
+    );
+    const view = render(page("first"));
+    return {
+      finish: () => finish(),
+      change: () => view.rerender(page("second")),
+    };
+  }
+
+  it("keeps the progress and then shows the failure", async () => {
+    const { finish, change } = renderPage();
+    const user = userEvent.setup();
+    const trigger = () =>
+      screen.findByRole("button", { name: /^Signed in as/ });
+    await user.click(await trigger());
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    change();
+    await user.click(await trigger());
+    expect(
+      screen.getByRole("button", { name: "Signing out…" }),
+    ).toHaveAttribute("aria-disabled", "true");
+    finish();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not sign out.",
+    );
+  });
+});

@@ -55,9 +55,14 @@ def _tenant(session: DbSession, slug: str) -> Tenant:
     return tenant
 
 
-def _current_week_start(tenant: Tenant) -> date:
+def team_today(tenant: Tenant) -> date:
+    """Today's date in the team's time zone."""
     tz = ZoneInfo(tenant.timezone or "Asia/Ho_Chi_Minh")
-    today = datetime.now(UTC).astimezone(tz).date()
+    return datetime.now(UTC).astimezone(tz).date()
+
+
+def _current_week_start(tenant: Tenant) -> date:
+    today = team_today(tenant)
     return today - timedelta(days=today.weekday())
 
 
@@ -78,7 +83,7 @@ def submit_pulse(
     require_role(current, "owner", "member")
     tenant = _tenant(session, slug)
     member = _member(session, tenant.id, current.github_id)
-    if not has_active_consent(session, member.id, SCOPE_PULSE):
+    if not has_active_consent(session, member.id, SCOPE_PULSE, tenant_id=tenant.id):
         raise HTTPException(
             status_code=403,
             detail="active pulse consent is required to submit a pulse response",
