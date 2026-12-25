@@ -175,7 +175,7 @@ test.describe("avatar", () => {
     );
     const asked: string[] = [];
     page.on("request", (request) => {
-      if (new URL(request.url()).hostname.endsWith("githubusercontent.com"))
+      if (new URL(request.url()).hostname === new URL(AVATAR_URL).hostname)
         asked.push(request.url());
     });
     const account = page
