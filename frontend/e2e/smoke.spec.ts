@@ -78,7 +78,7 @@ test("opens consent settings without mutating read-only state", async ({
     page.getByRole("checkbox", { name: /Contribution map/ }),
   ).toBeChecked();
   await expect(
-    page.getByRole("checkbox", { name: /Ingestion/ }),
+    page.getByRole("checkbox", { name: /Repository activity/ }),
   ).not.toBeChecked();
   await expect(page.getByRole("button", { name: /Withdraw/ })).toHaveCount(1);
   expect(fixture.unexpectedRequests).toEqual([]);
