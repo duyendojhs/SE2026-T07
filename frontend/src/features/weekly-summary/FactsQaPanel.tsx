@@ -262,11 +262,11 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
                     data-testid="qa-turn"
                     className="space-y-2"
                   >
-                    <p className="ml-auto max-w-[90%] break-words rounded-2xl rounded-tr-sm bg-[var(--primary)] px-3.5 py-2.5 text-sm font-medium text-white [overflow-wrap:anywhere]">
+                    <p className="ml-auto w-fit max-w-[90%] break-words rounded-2xl rounded-tr-sm bg-[var(--primary)] px-3.5 py-2.5 text-sm font-medium text-white [overflow-wrap:anywhere]">
                       <span className="sr-only">Question: </span>
                       {turn.question}
                     </p>
-                    <p className="muted mr-auto max-w-[90%] break-words rounded-2xl rounded-tl-sm border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-sm [overflow-wrap:anywhere]">
+                    <p className="muted mr-auto w-fit max-w-[90%] break-words rounded-2xl rounded-tl-sm border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-sm [overflow-wrap:anywhere]">
                       Asking: {turn.question}
                     </p>
                   </div>
@@ -280,7 +280,7 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
                     data-testid="qa-turn"
                     className="space-y-2"
                   >
-                    <p className="ml-auto max-w-[90%] break-words rounded-2xl rounded-tr-sm bg-[var(--primary)] px-3.5 py-2.5 text-sm font-medium text-white [overflow-wrap:anywhere]">
+                    <p className="ml-auto w-fit max-w-[90%] break-words rounded-2xl rounded-tr-sm bg-[var(--primary)] px-3.5 py-2.5 text-sm font-medium text-white [overflow-wrap:anywhere]">
                       <span className="sr-only">Question: </span>
                       {turn.question}
                     </p>
@@ -301,7 +301,7 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
               return (
                 <div key={turn.id} data-testid="qa-turn" className="space-y-2">
                   <div className="space-y-2" data-testid="qa-answer">
-                    <p className="ml-auto max-w-[90%] break-words rounded-2xl rounded-tr-sm bg-[var(--primary)] px-3.5 py-2.5 text-sm font-medium text-white [overflow-wrap:anywhere]">
+                    <p className="ml-auto w-fit max-w-[90%] break-words rounded-2xl rounded-tr-sm bg-[var(--primary)] px-3.5 py-2.5 text-sm font-medium text-white [overflow-wrap:anywhere]">
                       <span className="sr-only">Question: </span>
                       {turn.question}
                     </p>
@@ -385,7 +385,7 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
           maxLength={500}
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
-          placeholder="Ask about findings, reviews, cycle time, stale items, or WIP…"
+          placeholder="Ask about findings, cycle time, or WIP…"
           aria-label="Ask a question about team facts"
           className="min-h-10 min-w-0 flex-1 scroll-my-4 rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--foreground)] placeholder:text-[var(--muted)] sm:min-h-9"
         />
