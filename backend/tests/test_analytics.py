@@ -207,6 +207,7 @@ def test_open_items_by_days_since_last_activity() -> None:
         IssueFact(number=1, state="open", created_at=idle(8)),  # no activity: creation date
         IssueFact(number=2, state="open", created_at=_at(10, 1), last_activity_at=idle(20)),
         IssueFact(number=3, state="closed", created_at=_at(10, 1)),
+        IssueFact(number=4, state="open", created_at=_at(12, 11)),  # created after as_of
     ]
 
     result = flow_analytics(prs, issues, [], AS_OF, 4)
