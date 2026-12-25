@@ -1153,4 +1153,26 @@ describe("Ask team facts", () => {
     expect(risks).not.toHaveTextContent("0 stale");
     expect(risks).not.toHaveTextContent("3 stale");
   });
+
+  it("says once that the conversation is not saved, and promises no more", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/weekly-summary": () => ({
+        body: {
+          status: "template",
+          text: "Reviews were steady [F1].",
+          provider: "mock",
+          citations: [{ fact_id: "F1", text: "Reviews were steady." }],
+        },
+      }),
+    });
+    render(<WeeklySummaryPage />);
+
+    await screen.findByTestId("summary-text");
+    expect(
+      screen.getAllByText(/cleared when you reload|cleared on reload/),
+    ).toHaveLength(1);
+    expect(document.body).not.toHaveTextContent(/stay in this browser tab/);
+    expect(document.body).not.toHaveTextContent(/never names a person/);
+  });
 });

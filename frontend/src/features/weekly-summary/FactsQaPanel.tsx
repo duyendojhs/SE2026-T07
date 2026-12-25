@@ -242,9 +242,6 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
                   ? "Conversation cleared."
                   : "Pick a question above or ask your own below."}
               </p>
-              <p className="muted mt-1 text-xs">
-                This visit only · cleared on reload.
-              </p>
             </div>
           ) : (
             turns.map((turn) => {
@@ -399,7 +396,7 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
         </Button>
       </form>
       <p className="muted mt-2 text-xs">
-        Questions stay in this browser tab only and are cleared when you reload.
+        This conversation is not saved and is cleared when you reload.
       </p>
     </Card>
   );

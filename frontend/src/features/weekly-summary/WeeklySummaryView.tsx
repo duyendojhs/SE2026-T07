@@ -432,8 +432,8 @@ function WeeklySummaryContent({ slug }: { slug: string }): React.JSX.Element {
 
             <p className="muted mt-4 text-xs leading-relaxed">
               This brief only interprets team facts computed from repository
-              metadata. It never names a person and uses fixed team-metric
-              sentences when AI writing is unavailable.
+              metadata. It uses fixed team-metric sentences when AI writing is
+              unavailable.
             </p>
           </div>
         </Card>
