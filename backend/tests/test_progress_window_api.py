@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlmodel import Session
+from sqlmodel import Session, select
 from test_dashboard_progress_api import (
     _install_fake_redis,
     _login,
@@ -15,7 +15,7 @@ from test_dashboard_progress_api import (
 )
 
 from app.metrics.cache import invalidate_dashboard_cache, progress_key
-from app.models import Tenant
+from app.models import Issue, Tenant
 
 SLUG = "progress-window"
 URL = f"/api/v1/tenants/{SLUG}/progress"
@@ -75,3 +75,38 @@ def test_cache_is_separate_per_window_and_cleared_together(
     assert fake.sets == 3
     invalidate_dashboard_cache(tenant.id)
     assert [key for key in fake.store if ":v2:" in key] == []
+
+
+def test_burnup_reads_the_due_date_and_ends_on_the_milestone_numbers(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_fake_redis(monkeypatch)
+    tenant = _setup(client, session)
+    today = datetime.now(UTC).date()
+    for issue in session.exec(select(Issue).where(Issue.tenant_id == tenant.id)).all():
+        issue.milestone_due_on = today + timedelta(days=1)
+        session.add(issue)
+    session.commit()
+
+    body = client.get(URL).json()
+
+    # Seed: eight issues in one milestone, four closed two days ago, assigned
+    # one day ago, so only the last point has them.
+    [burnup] = body["burnup"]
+    present = body["milestones"][0]["meta"]
+    assert burnup["milestone"] == present["milestone"] == "Sprint 1"
+    assert burnup["due_on"] == (today + timedelta(days=1)).isoformat()
+    assert 0.0 < burnup["time_elapsed_percent"] < 100.0
+    assert burnup["undated_closed_n"] == 0
+    assert burnup["points"] == [{"week_end": body["as_of"], "scope": 8, "completed": 4}]
+    assert (present["total"], present["done"]) == (8, 4)
+
+
+def test_progress_without_milestones_has_no_burnup(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_fake_redis(monkeypatch)
+    _seed_tenant(session, SLUG, 8601)
+    _login(client, SLUG)
+
+    assert client.get(URL).json()["burnup"] == []

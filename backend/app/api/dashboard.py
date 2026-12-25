@@ -26,7 +26,7 @@ from app.api.deps import DbSession
 from app.api.findings import _finding_dict, _repo_full_name
 from app.api.pulse import team_today
 from app.auth.dependencies import require_role, require_session, require_tenant
-from app.metrics.analytics import flow_analytics, weekly_analytics
+from app.metrics.analytics import flow_analytics, milestone_burnup, weekly_analytics
 from app.metrics.cache import (
     WeekWindow,
     dashboard_key,
@@ -59,10 +59,6 @@ def _tenant(session: DbSession, slug: str) -> Tenant:
     if tenant is None:
         raise HTTPException(status_code=404, detail="tenant not found")
     return tenant
-
-
-def _tenant_id(session: DbSession, slug: str) -> uuid.UUID:
-    return _tenant(session, slug).id
 
 
 def _first_review_target(session: DbSession, tenant: Tenant) -> float | None:
@@ -203,8 +199,9 @@ def _milestone_forecasts(
 
 
 def _build_progress(
-    session: DbSession, tenant_id: uuid.UUID, as_of: datetime, weeks: int
+    session: DbSession, tenant: Tenant, as_of: datetime, weeks: int
 ) -> dict[str, Any]:
+    tenant_id = tenant.id
     facts = build_tenant_facts(session, tenant_id, as_of)
     series = weekly_analytics(facts.pr_facts, facts.issue_facts, facts.review_facts, as_of, weeks)[
         "weekly"
@@ -224,6 +221,13 @@ def _build_progress(
         "series": series,
         "milestones": milestones,
         "milestone_forecasts": _milestone_forecasts(facts.issue_facts, milestones, as_of),
+        "burnup": milestone_burnup(
+            facts.issue_facts,
+            [item["meta"]["milestone"] for item in milestones],
+            as_of,
+            weeks,
+            tenant.timezone or "Asia/Ho_Chi_Minh",
+        ),
         "has_milestones": has_milestones,
         "scope_change": scope,
         "throughput_fallback": fallback,
@@ -262,13 +266,13 @@ def progress(
 ) -> dict[str, Any]:
     current = require_tenant(slug, require_session(request))
     require_role(current, "owner", "member", "viewer")
-    tenant_id = _tenant_id(session, slug)
+    tenant = _tenant(session, slug)
     if as_of is not None:
-        return _build_progress(session, tenant_id, as_of.astimezone(UTC), int(weeks))
-    key = progress_key(tenant_id, int(weeks))
+        return _build_progress(session, tenant, as_of.astimezone(UTC), int(weeks))
+    key = progress_key(tenant.id, int(weeks))
     cached = get_cached_json(key)
     if cached is not None:
         return cached
-    payload = _build_progress(session, tenant_id, datetime.now(UTC), int(weeks))
+    payload = _build_progress(session, tenant, datetime.now(UTC), int(weeks))
     set_cached_json(key, payload)
     return payload

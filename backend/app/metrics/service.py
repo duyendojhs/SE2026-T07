@@ -14,7 +14,7 @@ from __future__ import annotations
 import statistics
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 WEAK_SIGNAL_MIN_N = 6
@@ -46,6 +46,7 @@ class IssueFact:
     last_activity_at: datetime | None = None
     milestone_title: str | None = None
     milestone_assigned_at: datetime | None = None
+    milestone_due_on: date | None = None
 
 
 @dataclass(frozen=True)

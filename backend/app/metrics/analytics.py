@@ -25,11 +25,13 @@ from app.metrics.service import (
     first_review_waits,
     issues_closed_per_week,
     issues_opened_per_week,
+    milestone_completion,
     prs_merged_per_week,
 )
 
 LARGE_PR_LINES = 400
 AGE_MIDDLE_DAYS = 7
+BURNUP_MIN_WEEKS = 8
 
 
 def _percentile(values: Sequence[float], share: float) -> float | None:
@@ -146,6 +148,93 @@ def time_elapsed_percent(
         return 100.0
     share = (_utc(as_of) - first) / (end - first)
     return round(min(max(share, 0.0), 1.0) * 100.0, 1)
+
+
+def _joined_at(issue: IssueFact) -> datetime:
+    """When the issue is known to have been part of its milestone."""
+    created = _utc(issue.created_at)
+    if issue.milestone_assigned_at is None:
+        return created
+    return max(created, _utc(issue.milestone_assigned_at))
+
+
+def milestone_burnup(
+    issues: Sequence[IssueFact],
+    titles: Sequence[str],
+    as_of: datetime,
+    weeks: int,
+    team_zone: str,
+) -> list[dict[str, Any]]:
+    """Scope and completed issues per week for each milestone.
+
+    The last point is `milestone_completion` at `as_of`. Earlier points count
+    only what a stored time shows, so history is approximate:
+
+    - an issue is in scope from the later of its creation and its recorded
+      assignment; assignments are only partly recorded;
+    - a closed issue without a usable close time counts as completed only in
+      the last point; `undated_closed_n` says how many there are;
+    - a reopened issue has no close time and counts as open throughout;
+    - for a past `as_of` the last point still reads the present state.
+
+    Weeks before the milestone had an issue are left out.
+    """
+    as_of = _utc(as_of)
+    buckets = _week_buckets(as_of, max(weeks, BURNUP_MIN_WEEKS))
+    result: list[dict[str, Any]] = []
+    for title in titles:
+        scoped = [
+            (_joined_at(issue), issue)
+            for issue in issues
+            if issue.milestone_title == title and _utc(issue.created_at) <= as_of
+        ]
+        # Close times that can place an issue in a week; None for the others.
+        closes = [
+            (
+                joined,
+                _utc(issue.closed_at)
+                if issue.closed_at is not None and _utc(issue.closed_at) <= as_of
+                else None,
+                issue.state.lower() == "closed",
+            )
+            for joined, issue in scoped
+        ]
+        points: list[dict[str, Any]] = []
+        for _, end in buckets[:-1]:
+            inside = [
+                (closed_at, is_closed) for joined, closed_at, is_closed in closes if joined <= end
+            ]
+            if inside:
+                points.append(
+                    {
+                        "week_end": end.isoformat(),
+                        "scope": len(inside),
+                        "completed": sum(
+                            is_closed and closed_at is not None and closed_at <= end
+                            for closed_at, is_closed in inside
+                        ),
+                    }
+                )
+        present = milestone_completion(issues, title, as_of).meta
+        points.append(
+            {"week_end": as_of.isoformat(), "scope": present["total"], "completed": present["done"]}
+        )
+        due_on = max(
+            (issue.milestone_due_on for _, issue in scoped if issue.milestone_due_on), default=None
+        )
+        first = min((joined for joined, _ in scoped), default=as_of)
+        result.append(
+            {
+                "milestone": title,
+                "due_on": due_on.isoformat() if due_on else None,
+                "time_elapsed_percent": time_elapsed_percent(first, due_on, as_of, team_zone),
+                "undated_closed_n": sum(
+                    is_closed and closed_at is None for _, closed_at, is_closed in closes
+                ),
+                "points": points,
+            }
+        )
+    return result
 
 
 def weekly_analytics(
