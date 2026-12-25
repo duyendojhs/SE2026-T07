@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -81,10 +82,21 @@ def clear_session_cookie(response: Response) -> None:
     response.delete_cookie(settings.session_cookie_name, path="/")
 
 
+def oauth_state_cookie_value(state: str) -> str:
+    """Return a SHA-256 digest of the OAuth state for cookie storage."""
+    return hashlib.sha256(state.encode("utf-8")).hexdigest()
+
+
+def oauth_state_cookie_matches(cookie_value: str | None, state: str) -> bool:
+    if not cookie_value:
+        return False
+    return secrets.compare_digest(cookie_value, oauth_state_cookie_value(state))
+
+
 def set_oauth_state_cookie(response: Response, state: str) -> None:
     response.set_cookie(
         key=settings.oauth_state_cookie_name,
-        value=state,
+        value=oauth_state_cookie_value(state),
         max_age=600,
         httponly=True,
         secure=settings.cookie_secure,

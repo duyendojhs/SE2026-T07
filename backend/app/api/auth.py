@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import secrets
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
@@ -25,6 +24,7 @@ from app.auth.session import (
     clear_session_cookie,
     create_oauth_state,
     create_session_token,
+    oauth_state_cookie_matches,
     set_oauth_state_cookie,
     set_session_cookie,
     validate_oauth_state,
@@ -171,7 +171,7 @@ def github_callback(
     except SessionError as exc:
         raise HTTPException(status_code=400, detail="invalid OAuth state") from exc
     cookie_state = request.cookies.get(settings.oauth_state_cookie_name)
-    if not cookie_state or not secrets.compare_digest(cookie_state, state):
+    if not oauth_state_cookie_matches(cookie_state, state):
         raise HTTPException(status_code=400, detail="OAuth state cookie mismatch")
     oauth = GitHubOAuth()
     try:
@@ -248,7 +248,7 @@ def github_install_callback(
         except SessionError as exc:
             raise HTTPException(status_code=400, detail="invalid OAuth state") from exc
         cookie_state = request.cookies.get(settings.oauth_state_cookie_name)
-        if not cookie_state or not secrets.compare_digest(cookie_state, state):
+        if not oauth_state_cookie_matches(cookie_state, state):
             raise HTTPException(status_code=400, detail="OAuth state cookie mismatch")
 
     oauth = GitHubOAuth()
