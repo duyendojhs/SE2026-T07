@@ -76,7 +76,7 @@ export function Figure({
               <tr key={row}>
                 <th scope="row">{head}</th>
                 {cells.map((cell, index) => (
-                  <td key={index}>{cell}</td>
+                  <td key={index}>{Number.isNaN(cell) ? "no data" : cell}</td>
                 ))}
               </tr>
             ))}
