@@ -1093,6 +1093,30 @@ describe("pulse survey page", () => {
     },
   );
 
+  it("reloads the team activity on Refresh results", async () => {
+    let activity = 0;
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/me/consents": () => ({ body: consentsBody() }),
+      "GET /api/v1/tenants/acme/pulse/perception-gap": () => {
+        activity += 1;
+        return { body: { ...INSUFFICIENT_GAP, reviews_counted: activity + 1 } };
+      },
+      "GET /api/v1/tenants/acme/pulse/aggregate": () => ({
+        body: makeAggregate({ respondents: 4 }),
+      }),
+    });
+    const user = userEvent.setup();
+    render(<PulsePage />);
+    await screen.findByText(/merged PRs · 2 reviews ·/);
+    await user.click(
+      await screen.findByRole("button", { name: "Refresh results" }),
+    );
+    expect(
+      await screen.findByText(/merged PRs · 3 reviews ·/),
+    ).toBeInTheDocument();
+  });
+
   it("counts one merged pull request and one review in the singular", async () => {
     stubApi({
       "GET /api/v1/me": () => ({ body: ME_READY }),
