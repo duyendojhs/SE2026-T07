@@ -10,8 +10,14 @@ export interface Point {
 
 const STEPS = [1, 1.5, 2, 3, 4, 5, 6, 8, 10];
 
+/** The largest of the values that are numbers, or 0. */
+export function highest(values: ReadonlyArray<number>): number {
+  return Math.max(0, ...values.filter(Number.isFinite));
+}
+
 /** A round end for an axis from zero; half of it is a whole number. */
 export function axisMax(value: number): number {
+  if (!Number.isFinite(value)) return 2;
   const half = Math.max(value / 2, 1);
   const unit = 10 ** Math.floor(Math.log10(half));
   const step = STEPS.map((s) => s * unit).find(
@@ -22,7 +28,7 @@ export function axisMax(value: number): number {
 
 /** How far along the axis a value is, from 0 to 100. */
 export function percent(value: number, max: number): number {
-  if (max <= 0) return 0;
+  if (!Number.isFinite(value) || !Number.isFinite(max) || max <= 0) return 0;
   return Math.min(100, Math.max(0, (value / max) * 100));
 }
 
@@ -37,7 +43,7 @@ export function plotPoints(
   max: number,
 ): Array<Point | null> {
   return values.map((value, index) =>
-    value === null
+    value === null || !Number.isFinite(value)
       ? null
       : { x: slotCentre(index, values.length), y: 100 - percent(value, max) },
   );

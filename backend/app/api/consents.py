@@ -151,7 +151,11 @@ async def withdraw_my_consent(
         session.commit()
         _result, error = execute_rules(session, tenant_id)
         response["ai_signals_cleared"] = cleared
-        response["rules_error"] = error
+        if error is not None:
+            logger.warning("rules rerun failed after ai_signal consent withdrawal")
+            response["rules_error"] = "rules_rerun_failed"
+        else:
+            response["rules_error"] = None
     elif changed and canonical == SCOPE_PULSE:
         # Scope (d): remove this member's pulse rows inline by recomputed
         # keys. Aggregates recompute and may drop below the floor; re-grant
