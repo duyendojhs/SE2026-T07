@@ -60,6 +60,7 @@ test("Collaboration graph: selecting a node shows its details in view", async ({
 }) => {
   const fixture = await installPagesFixture(page);
   await page.goto("/collaboration-graph");
+  await page.getByRole("button", { name: "Show network graph" }).click();
 
   await page.getByRole("button", { name: /^Member an-fixture,/ }).click();
 

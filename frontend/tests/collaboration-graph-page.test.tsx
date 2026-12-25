@@ -1,4 +1,11 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import CollaborationGraphPage from "@/app/(workspace)/collaboration-graph/page";
@@ -118,6 +125,13 @@ function membersPayload(count: number): CollaborationGraphPayload["nodes"] {
   });
 }
 
+/** The network view is closed until it is asked for. */
+async function openNetwork(): Promise<void> {
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Show network graph" }),
+  );
+}
+
 function fullFourMemberGraph(): CollaborationGraphPayload {
   return {
     nodes: [
@@ -225,10 +239,11 @@ describe("collaboration graph page", () => {
 
     const user = userEvent.setup();
     render(<CollaborationGraphPage />);
+    await openNetwork();
 
     expect(await screen.findByText(/Illustrative only/i)).toBeInTheDocument();
     expect(
-      screen.getByText(/Total tenant membership is not reported/i),
+      screen.getByText(/Absence of a member may reflect missing/i),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("group", { name: /Collaboration graph/i }),
@@ -353,6 +368,7 @@ describe("collaboration graph page", () => {
       }),
     });
     render(<CollaborationGraphPage />);
+    await openNetwork();
     expect(
       await screen.findByText(/Module readiness is disabled/i),
     ).toBeInTheDocument();
@@ -401,6 +417,7 @@ describe("collaboration graph page", () => {
     });
     const user = userEvent.setup();
     render(<CollaborationGraphPage />);
+    await openNetwork();
     expect(
       await screen.findByText(/Module readiness could not be loaded/i),
     ).toBeInTheDocument();
@@ -444,6 +461,7 @@ describe("collaboration graph page", () => {
     const { unmount } = render(<CollaborationGraphPage />);
     expect(await screen.findByText(/graph unavailable/i)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Retry" }));
+    await openNetwork();
     const aliceBtn = await screen.findByRole("button", { name: "alice-a" });
     await user.click(aliceBtn);
     expect(aliceBtn).toHaveAttribute("aria-pressed", "true");
@@ -506,6 +524,7 @@ describe("collaboration graph page", () => {
 
     const user = userEvent.setup();
     const { rerender } = render(<CollaborationGraphPage />);
+    await openNetwork();
 
     const aliceBtn = await screen.findByRole("button", { name: "alice-a" });
     await user.click(aliceBtn);
@@ -547,6 +566,7 @@ describe("collaboration graph page", () => {
         edges: [],
       });
     });
+    await openNetwork();
     expect(
       await screen.findByRole("button", { name: "bob-b" }),
     ).toBeInTheDocument();
@@ -611,6 +631,7 @@ describe("collaboration graph page", () => {
 
     activeSlug = "beta";
     rerender(<CollaborationGraphPage />);
+    await openNetwork();
     expect(
       await screen.findByRole("button", { name: "bob-b" }),
     ).toBeInTheDocument();
@@ -648,6 +669,7 @@ describe("collaboration graph page", () => {
     });
     const user = userEvent.setup();
     render(<CollaborationGraphPage />);
+    await openNetwork();
     expect(
       await screen.findByRole("group", { name: /Collaboration graph/i }),
     ).toBeInTheDocument();
@@ -699,6 +721,7 @@ describe("collaboration graph page", () => {
     });
     const user = userEvent.setup();
     render(<CollaborationGraphPage />);
+    await openNetwork();
     expect(
       await screen.findByRole("group", { name: /Collaboration graph/i }),
     ).toBeInTheDocument();
@@ -750,6 +773,7 @@ describe("collaboration graph page", () => {
     });
     const user = userEvent.setup();
     render(<CollaborationGraphPage />);
+    await openNetwork();
     expect(
       await screen.findByRole("group", { name: /Collaboration graph/i }),
     ).toBeInTheDocument();
@@ -809,6 +833,7 @@ describe("collaboration graph page", () => {
     });
     const user = userEvent.setup();
     render(<CollaborationGraphPage />);
+    await openNetwork();
     const svgNode = await screen.findByRole("button", {
       name: new RegExp(`Member ${longMember}`),
     });
@@ -846,6 +871,7 @@ describe("collaboration graph page", () => {
       }),
     });
     render(<CollaborationGraphPage />);
+    await openNetwork();
     expect(
       await screen.findByText("No visible consented members"),
     ).toBeInTheDocument();
@@ -869,6 +895,7 @@ describe("collaboration graph page", () => {
     });
     const user = userEvent.setup();
     render(<CollaborationGraphPage />);
+    await openNetwork();
     const alice = await screen.findByRole("button", { name: "alice" });
     const rect = (top: number) => ({ top, bottom: top + 40 }) as DOMRect;
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
@@ -920,6 +947,7 @@ describe("collaboration graph page", () => {
     );
     const user = userEvent.setup();
     render(<CollaborationGraphPage />);
+    await openNetwork();
     await user.click(await screen.findByRole("button", { name: "alice" }));
 
     const root = document.documentElement;
@@ -951,6 +979,7 @@ describe("collaboration graph page", () => {
     });
     const user = userEvent.setup();
     render(<CollaborationGraphPage />);
+    await openNetwork();
     await user.click(await screen.findByRole("button", { name: "alice" }));
 
     const details = screen.getByRole("region", { name: "Selection details" });
@@ -1008,7 +1037,7 @@ describe("collaboration graph page", () => {
     await user.click(await retry());
     await waitFor(() =>
       expect(
-        screen.getByRole("heading", { name: "Network view" }),
+        screen.getByRole("heading", { name: "Who reviews whom?" }),
       ).toHaveFocus(),
     );
 
@@ -1024,10 +1053,119 @@ describe("collaboration graph page", () => {
       ).toHaveFocus(),
     );
 
+    await openNetwork();
     const alice = screen.getByRole("button", { name: "alice" });
     await user.click(alice);
     await user.click(screen.getByRole("button", { name: "Clear selection" }));
     expect(alice).toHaveFocus();
     expect(alice).toHaveAttribute("aria-pressed", "false");
+  });
+
+  const renderLoaded = async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/collaboration-graph": () => ({
+        body: fullFourMemberGraph(),
+      }),
+      "GET /api/v1/tenants/acme/readiness-map": () => ({
+        body: fullReadiness(),
+      }),
+    });
+    render(<CollaborationGraphPage />);
+    await screen.findByRole("heading", { name: "Module readiness" });
+  };
+
+  it("lays out reviews with authors as rows and reviewers as columns", async () => {
+    await renderLoaded();
+    const table = screen.getByRole("table", {
+      name: "Reviews by author and reviewer",
+    });
+    const headings = within(table)
+      .getAllByRole("columnheader")
+      .map((cell) => cell.textContent);
+    // No total or score column.
+    expect(headings).toEqual([
+      "Author ↓ / Reviewer →",
+      "alice",
+      "bob",
+      "carol",
+      "dave",
+    ]);
+    const cellsOf = (author: string) =>
+      Array.from(
+        within(table)
+          .getByRole("rowheader", { name: author })
+          .closest("tr")!
+          .querySelectorAll("td .sr-only"),
+        (node) => node.textContent,
+      );
+    // bob reviewed alice three times; nobody else did.
+    expect(cellsOf("alice")).toEqual([
+      "Own work is not counted",
+      "bob: 3 reviews on pull requests by alice",
+      "carol: 0 reviews on pull requests by alice",
+      "dave: 0 reviews on pull requests by alice",
+    ]);
+    expect(cellsOf("dave")[0]).toBe("alice: 1 review on pull requests by dave");
+  });
+
+  it("marks only a cell without reviews as such", async () => {
+    await renderLoaded();
+    const cell = (text: string) => screen.getByText(text).closest("td")!;
+    expect(cell("carol: 0 reviews on pull requests by alice")).toHaveClass(
+      "border-dashed",
+    );
+    expect(cell("bob: 3 reviews on pull requests by alice")).not.toHaveClass(
+      "border-dashed",
+    );
+  });
+
+  it("lists modules at risk first and links them to coaching", async () => {
+    await renderLoaded();
+    const list = screen
+      .getByRole("heading", { name: "Module readiness" })
+      .parentElement!.querySelector("ul")!;
+    const names = Array.from(
+      list.querySelectorAll("li .font-mono"),
+      (node) => node.textContent,
+    );
+    expect(names).toEqual(["billing", "backend", "frontend"]);
+    expect(
+      screen.getByRole("link", { name: "Plan intervention for billing" }),
+    ).toHaveAttribute("href", "/coaching");
+    expect(
+      screen.getAllByRole("link", { name: /Plan intervention/ }),
+    ).toHaveLength(1);
+  });
+
+  it("keeps the network view closed, with nothing to tab to, until asked", async () => {
+    const user = userEvent.setup();
+    await renderLoaded();
+    const toggle = screen.getByRole("button", { name: "Show network graph" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "alice" })).toBeNull();
+    expect(
+      screen.queryByRole("group", { name: /Collaboration graph/i }),
+    ).toBeNull();
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await user.click(screen.getByRole("button", { name: "alice" }));
+    expect(
+      screen.getByRole("region", { name: "Selection details" }),
+    ).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: "Hide network graph" }),
+    );
+    expect(screen.queryByRole("button", { name: "alice" })).toBeNull();
+    await user.click(
+      screen.getByRole("button", { name: "Show network graph" }),
+    );
+    // Closing drops the selection.
+    expect(screen.getByRole("button", { name: "alice" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
   });
 });
