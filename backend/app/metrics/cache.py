@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from enum import IntEnum
 from typing import Any
 
 import redis
@@ -16,6 +17,14 @@ from app.core.config import settings
 
 CACHE_TTL_SECONDS = 300
 _SOCKET_TIMEOUT = 0.5
+
+
+class DashboardWindow(IntEnum):
+    """Windows the dashboard offers, in weeks. Each one has its own cache key."""
+
+    FOUR = 4
+    EIGHT = 8
+    TWENTY_TWO = 22
 
 
 def get_client() -> Any:
@@ -27,8 +36,9 @@ def get_client() -> Any:
     )
 
 
-def dashboard_key(tenant_id: uuid.UUID | str) -> str:
-    return f"gpc:dashboard:{tenant_id}"
+def dashboard_key(tenant_id: uuid.UUID | str, weeks: int = DashboardWindow.EIGHT) -> str:
+    # v2: the payload gained `analytics`; an older cached value must not be served.
+    return f"gpc:dashboard:v2:{tenant_id}:{int(weeks)}"
 
 
 def progress_key(tenant_id: uuid.UUID | str) -> str:
@@ -58,8 +68,9 @@ def set_cached_json(key: str, value: dict[str, Any], *, ttl: int = CACHE_TTL_SEC
 
 
 def invalidate_dashboard_cache(tenant_id: uuid.UUID | str) -> None:
-    """Drop dashboard and progress payloads for one tenant (best-effort)."""
+    """Drop dashboard (every window) and progress payloads for one tenant (best-effort)."""
+    dashboards = [dashboard_key(tenant_id, weeks) for weeks in DashboardWindow]
     try:
-        get_client().delete(dashboard_key(tenant_id), progress_key(tenant_id))
+        get_client().delete(*dashboards, progress_key(tenant_id))
     except Exception:  # noqa: BLE001 - invalidation is best-effort
         return
