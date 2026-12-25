@@ -128,7 +128,11 @@ function PulseContent({
         onRetryGap={perceptionGapApi.reload}
       />
       <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
-        <PulseTrendPanel weeks={trendWeeks} loading={trendLoading} />
+        <PulseTrendPanel
+          weeks={trendWeeks}
+          loading={trendLoading}
+          onRetry={handleRefreshAll}
+        />
         <PulseSurveyForm
           slug={slug}
           role={role}

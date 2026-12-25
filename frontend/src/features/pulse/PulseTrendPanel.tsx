@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { Figure, Legend } from "@/shared/components/charts/Figure";
 import { Marks } from "@/shared/components/charts/Marks";
 import {
@@ -9,6 +10,7 @@ import {
 } from "@/shared/components/charts/scale";
 import { WeekPlot } from "@/shared/components/charts/WeekPlot";
 import { Badge } from "@/shared/components/ui/Badge";
+import { Button } from "@/shared/components/ui/Button";
 import { Card } from "@/shared/components/ui/Card";
 import { EmptyState } from "@/shared/components/ui/EmptyState";
 import {
@@ -48,18 +50,48 @@ const SERIES = [
 export function PulseTrendPanel({
   weeks,
   loading,
+  onRetry,
 }: {
   weeks: PulseTrendWeek[];
   loading: boolean;
+  onRetry: () => void;
 }): React.JSX.Element {
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const pendingFocusRef = useRef(false);
+
+  // The pressed button unmounts while loading, so give focus back afterwards.
+  useEffect(() => {
+    if (!pendingFocusRef.current || loading) return;
+    pendingFocusRef.current = false;
+    if (document.activeElement !== document.body) return;
+    (retryRef.current ?? headingRef.current)?.focus();
+  }, [loading]);
+
   const readyWeeks = weeks.filter((week) => week.status === "ready");
   const hasSmallSample = readyWeeks.some((week) => week.isSmallSample);
   const hasSuppressed = weeks.some((week) => week.status === "suppressed");
+  const hasFailed = weeks.some((week) => week.status === "unavailable");
+
+  const retryButton = (
+    <Button
+      ref={retryRef}
+      type="button"
+      onClick={() => {
+        pendingFocusRef.current = true;
+        onRetry();
+      }}
+    >
+      Retry earlier weeks
+    </Button>
+  );
 
   return (
     <Card className="space-y-4">
       <div className="space-y-1">
-        <h2 className="text-base font-semibold">Weekly pulse trend</h2>
+        <h2 ref={headingRef} tabIndex={-1} className="text-base font-semibold">
+          Weekly pulse trend
+        </h2>
         <p className="muted text-xs">
           Last {weeks.length > 0 ? weeks.length : 6} team weeks (scale 1–5).
         </p>
@@ -69,6 +101,22 @@ export function PulseTrendPanel({
         <p role="status" className="muted text-sm">
           Loading weekly trend…
         </p>
+      ) : weeks.length === 0 ? (
+        // No current week to build from. The card above has the error and retry.
+        <EmptyState title="The trend could not be loaded">
+          Use Retry in the team results above.
+        </EmptyState>
+      ) : readyWeeks.length < 2 && hasFailed ? (
+        <EmptyState
+          title="Earlier weeks could not be loaded"
+          action={retryButton}
+        >
+          The trend needs at least 2 weeks with {PULSE_AGGREGATE_MIN_N} or more
+          responses, and not every earlier week could be checked.
+          {hasSuppressed ? (
+            <> Weeks hidden for privacy are not shown in the trend.</>
+          ) : null}
+        </EmptyState>
       ) : readyWeeks.length < 2 ? (
         <EmptyState title="Requires at least 2 weeks of team results">
           {readyWeeks.length === 1 ? (
@@ -90,6 +138,12 @@ export function PulseTrendPanel({
         </EmptyState>
       ) : (
         <div className="space-y-3">
+          {hasFailed ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <p className="text-sm">Some earlier weeks could not be loaded.</p>
+              {retryButton}
+            </div>
+          ) : null}
           {hasSmallSample ? (
             <p className="text-xs">
               <Badge tone="warning">Small sample (3–5 respondents)</Badge>{" "}

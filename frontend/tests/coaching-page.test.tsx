@@ -316,9 +316,12 @@ describe("coaching page", () => {
 
     await user.keyboard("{Enter}");
     await screen.findByText("No working agreements recorded yet.");
-    expect(
-      screen.getByRole("heading", { name: "Working agreements" }),
-    ).toHaveFocus();
+    // Focus moves in an effect, which can run after the text appears.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("heading", { name: "Working agreements" }),
+      ).toHaveFocus(),
+    );
   });
 
   it("keeps a typed custom metric when the metric list is retried", async () => {
@@ -345,7 +348,7 @@ describe("coaching page", () => {
 
     const select = await screen.findByLabelText("Metric");
     expect(select).toHaveValue("__custom__");
-    expect(select).toHaveFocus();
+    await waitFor(() => expect(select).toHaveFocus());
     expect(screen.getByLabelText(/^Custom metric name/)).toHaveValue(
       "docs_days",
     );
@@ -895,7 +898,7 @@ describe("linked finding", () => {
     render(<CoachingPage />);
 
     const action = await screen.findByLabelText("Action");
-    expect(action).toHaveFocus();
+    await waitFor(() => expect(action).toHaveFocus());
     expect(screen.getByLabelText(label)).toHaveValue(id);
     expect(screen.queryByText(/none is preselected/)).toBeNull();
     // Said in full under the list, which can cut it off.

@@ -235,7 +235,7 @@ describe("pulse survey page", () => {
     expect(screen.getByText("4.00 / 5")).toBeInTheDocument();
     expect(screen.getByText("3.33 / 5")).toBeInTheDocument();
     expect(screen.getByText(/4\.67 \/ 5/)).toBeInTheDocument();
-    expect(screen.getByText("93/100")).toBeInTheDocument();
+    expect(screen.getByText("92/100")).toBeInTheDocument();
     expect(
       screen.getByText(/Small sample \(3–5 respondents\)/i),
     ).toBeInTheDocument();
@@ -1109,9 +1109,10 @@ describe("pulse survey page", () => {
         name: /3\. How much is the team learning and growing\?/i,
       }),
     ).toBeVisible();
-    expect(within(card).getByText("85/100")).toBeVisible();
+    expect(within(card).getByText("81/100")).toBeVisible();
     expect(within(card).getByText("64/100")).toBeVisible();
-    expect(within(card).getByText(/Gap \+21 pts/i)).toBeVisible();
+    expect(within(card).getByText(/Gap \+17 pts/i)).toBeVisible();
+    expect(card).toHaveTextContent("a rating of 1 counts as 0");
     expect(within(card).getByText("14.2h")).toBeVisible();
     expect(within(card).getByText("18.0h")).toBeVisible();
     expect(
@@ -1342,6 +1343,200 @@ describe("pulse survey page", () => {
     expect(marks.innerHTML).not.toMatch(/\b[12] respondents?\b/i);
   });
 
+  /** Serves the trend per week; a week without a payload answers 500. */
+  function stubWeeks(
+    weeks: () => Record<string, Partial<PulseAggregatePayload>>,
+  ) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string | URL | Request) => {
+        const url = new URL(String(input), "http://localhost");
+        const week = url.searchParams.get("week_start") ?? "2026-12-21";
+        const payload = weeks()[week];
+        const bodies: Record<string, unknown> = {
+          "/api/v1/me": ME_READY,
+          "/api/v1/tenants/acme/me/consents": consentsBody(),
+          "/api/v1/tenants/acme/pulse/perception-gap": INSUFFICIENT_GAP,
+          "/api/v1/tenants/acme/pulse/aggregate": payload
+            ? makeAggregate({ week_start: week, ...payload })
+            : undefined,
+        };
+        const body = bodies[url.pathname];
+        return Promise.resolve(
+          new Response(JSON.stringify(body ?? {}), {
+            status: body ? 200 : 500,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      }),
+    );
+  }
+
+  const HIDDEN_WEEK = {
+    respondents: null,
+    suppressed: true,
+    questions: {
+      satisfaction: { mean: null, suppressed: true },
+      learning: { mean: null, suppressed: true },
+      support: { mean: null, suppressed: true },
+    },
+  };
+  const EMPTY_WEEK = { ...HIDDEN_WEEK, respondents: 0 };
+  const EARLIER_WEEKS = [
+    "2026-11-16",
+    "2026-11-23",
+    "2026-11-30",
+    "2026-12-07",
+    "2026-12-14",
+  ];
+
+  async function findTrend() {
+    render(<PulsePage />);
+    return (
+      await screen.findByRole("heading", { name: "Weekly pulse trend" })
+    ).closest("section")!;
+  }
+
+  it("says earlier weeks failed to load and retries them", async () => {
+    let failing = true;
+    stubWeeks(() => ({
+      "2026-12-21": {},
+      ...(failing
+        ? {}
+        : Object.fromEntries(EARLIER_WEEKS.map((week) => [week, {}]))),
+    }));
+    const user = userEvent.setup();
+    const trend = await findTrend();
+    expect(
+      await within(trend).findByText("Earlier weeks could not be loaded"),
+    ).toBeVisible();
+    expect(trend).not.toHaveTextContent("Requires at least 2 weeks");
+    expect(trend).not.toHaveTextContent("hidden for privacy");
+
+    failing = false;
+    await user.click(
+      within(trend).getByRole("button", { name: "Retry earlier weeks" }),
+    );
+    expect(
+      await within(trend).findByRole("figure", { name: "Weekly pulse trend" }),
+    ).toBeInTheDocument();
+    expect(trend).not.toHaveTextContent("could not be loaded");
+    await waitFor(() =>
+      expect(
+        within(trend).getByRole("heading", { name: "Weekly pulse trend" }),
+      ).toHaveFocus(),
+    );
+  });
+
+  it("returns focus to the retry button when earlier weeks fail again", async () => {
+    stubWeeks(() => ({ "2026-12-21": {} }));
+    const user = userEvent.setup();
+    const trend = await findTrend();
+    const retry = () =>
+      within(trend).findByRole("button", { name: "Retry earlier weeks" });
+    await user.click(await retry());
+    await waitFor(async () => expect(await retry()).toHaveFocus());
+  });
+
+  it("reports failed and hidden weeks together without counting the hidden ones", async () => {
+    stubWeeks(() => ({
+      "2026-12-21": {},
+      "2026-12-14": HIDDEN_WEEK,
+      "2026-12-07": EMPTY_WEEK,
+    }));
+    const trend = await findTrend();
+    expect(
+      await within(trend).findByText("Earlier weeks could not be loaded"),
+    ).toBeVisible();
+    expect(trend).toHaveTextContent(
+      "Weeks hidden for privacy are not shown in the trend.",
+    );
+    expect(trend).not.toHaveTextContent("Currently 1 week");
+    expect(trend).not.toHaveTextContent(/\b[12] respondents?\b/);
+  });
+
+  it("keeps the two-week message when earlier weeks are only empty or hidden", async () => {
+    stubWeeks(() => ({
+      "2026-12-21": {},
+      "2026-11-16": EMPTY_WEEK,
+      "2026-11-23": EMPTY_WEEK,
+      "2026-11-30": EMPTY_WEEK,
+      "2026-12-07": EMPTY_WEEK,
+      "2026-12-14": HIDDEN_WEEK,
+    }));
+    const trend = await findTrend();
+    expect(
+      await within(trend).findByText(
+        "Requires at least 2 weeks of team results",
+      ),
+    ).toBeVisible();
+    expect(trend).not.toHaveTextContent("could not be loaded");
+    expect(
+      within(trend).queryByRole("button", { name: "Retry earlier weeks" }),
+    ).toBeNull();
+  });
+
+  const NO_CURRENT_WEEK: [
+    string,
+    Record<string, Partial<PulseAggregatePayload>>,
+  ][] = [
+    ["fails to load", {}],
+    [
+      "is invalid",
+      // Unsuppressed below the reporting minimum contradicts itself.
+      { "2026-12-21": { respondents: 1, suppressed: false } },
+    ],
+  ];
+
+  it.each(NO_CURRENT_WEEK)(
+    "says the trend could not be loaded when the current week %s",
+    async (_, weeks) => {
+      stubWeeks(() => weeks);
+      const trend = await findTrend();
+      expect(
+        await within(trend).findByText("The trend could not be loaded"),
+      ).toBeVisible();
+      expect(trend).not.toHaveTextContent("Requires at least 2 weeks");
+      expect(trend).not.toHaveTextContent(/earlier weeks|privacy|format/i);
+      expect(within(trend).queryByRole("alert")).toBeNull();
+      expect(within(trend).queryByRole("button")).toBeNull();
+    },
+  );
+
+  it("moves focus to the trend heading when a retry then loses the current week", async () => {
+    let served: Record<string, Partial<PulseAggregatePayload>> = {
+      "2026-12-21": {},
+    };
+    stubWeeks(() => served);
+    const user = userEvent.setup();
+    const trend = await findTrend();
+    const retry = await within(trend).findByRole("button", {
+      name: "Retry earlier weeks",
+    });
+    served = {};
+    await user.click(retry);
+    expect(
+      await within(trend).findByText("The trend could not be loaded"),
+    ).toBeVisible();
+    await waitFor(() =>
+      expect(
+        within(trend).getByRole("heading", { name: "Weekly pulse trend" }),
+      ).toHaveFocus(),
+    );
+  });
+
+  it("draws the loaded weeks and still says when others failed", async () => {
+    stubWeeks(() => ({ "2026-12-21": {}, "2026-12-14": {} }));
+    const trend = await findTrend();
+    expect(
+      await within(trend).findByRole("figure", { name: "Weekly pulse trend" }),
+    ).toBeInTheDocument();
+    expect(trend).toHaveTextContent("Some earlier weeks could not be loaded.");
+    expect(
+      within(trend).getByRole("button", { name: "Retry earlier weeks" }),
+    ).toBeVisible();
+  });
+
   it("uses accurate pseudonymous wording on submit and never duplicates mismatched weeks", async () => {
     stubApi({
       "GET /api/v1/me": () => ({ body: ME_READY }),
@@ -1363,7 +1558,7 @@ describe("pulse survey page", () => {
     render(<PulsePage />);
     // stubApi ignores week_start, returning 2026-12-21 every time; trend must not duplicate it.
     expect(
-      await screen.findByText("Requires at least 2 weeks of team results"),
+      await screen.findByText("Earlier weeks could not be loaded"),
     ).toBeVisible();
     await submitRatings(user);
     expect(await screen.findByText(/has been recorded/i)).toBeVisible();

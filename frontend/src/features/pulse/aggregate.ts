@@ -406,8 +406,9 @@ export function buildPulseTrendWeeks(
   });
 }
 
+/** The survey scale starts at 1, so 1 is 0/100 and 5 is 100/100. */
 export function surveyMeanToHundred(mean: number): number {
-  return Math.round(Math.min(100, Math.max(0, (mean / 5) * 100)));
+  return Math.round(Math.min(100, Math.max(0, ((mean - 1) / 4) * 100)));
 }
 
 export function scoreToHundred(score: number): number {
