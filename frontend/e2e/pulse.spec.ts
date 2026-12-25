@@ -230,8 +230,11 @@ test("submitted state uses accurate pseudonymous wording and respects reduced mo
     .check();
   await page.getByRole("button", { name: "Submit weekly pulse" }).click();
 
-  const status = page.getByRole("main").getByRole("status");
-  await expect(status).toContainText("has been recorded");
+  const status = page
+    .getByRole("main")
+    .getByRole("status")
+    .filter({ hasText: "has been recorded" });
+  await expect(status).toBeVisible();
   await expect(status).not.toContainText(/never linked back to your login/i);
   await expectNoSeriousAxe(page, "pulse submitted reduced-motion");
   expect(fixture.unexpectedRequests).toEqual([]);
