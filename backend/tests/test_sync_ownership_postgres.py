@@ -1,22 +1,27 @@
 """Disposable PostgreSQL diagnostics for the #309 sync ownership race.
 
-Run only through RUN_POSTGRES_SYNC_QA.ps1. Expected current defects are
-reported as strict xfails; this file is not part of the backend CI suite.
+Run only against a disposable database as documented in
+docs/qa/POSTGRES_SYNC_OWNERSHIP_DIAGNOSTICS.md. A conditional xfail is emitted
+only after its specific current defect signature is observed; setup and other
+assertion failures remain failures. This module is not in the backend CI suite.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import threading
 import uuid
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Self
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Engine, make_url
+from sqlalchemy.exc import ArgumentError
 from sqlmodel import Session, create_engine, select
 from starlette.requests import Request
 
@@ -28,9 +33,20 @@ from app.ingestion import backfill as backfill_module
 from app.models import Installation, Repository, Tenant
 
 _URL = os.environ.get("SYNC_DIAGNOSTIC_DATABASE_URL", "")
-if not _URL.startswith("postgresql+psycopg://") or "@127.0.0.1:" not in _URL:
-    pytest.skip("requires the script-provisioned loopback PostgreSQL URL", allow_module_level=True)
-if "/se_sync_qa_" not in _URL:
+if not _URL:
+    pytest.skip(
+        "requires a disposable PostgreSQL URL; see docs/qa/POSTGRES_SYNC_OWNERSHIP_DIAGNOSTICS.md",
+        allow_module_level=True,
+    )
+try:
+    _DATABASE_URL = make_url(_URL)
+except ArgumentError as exc:
+    pytest.exit(f"invalid SYNC_DIAGNOSTIC_DATABASE_URL: {exc}", returncode=2)
+if _DATABASE_URL.drivername != "postgresql+psycopg" or _DATABASE_URL.host != "127.0.0.1":
+    pytest.exit("refusing a database unless it uses postgresql+psycopg on 127.0.0.1", returncode=2)
+if not _DATABASE_URL.database or not re.fullmatch(
+    r"se_sync_qa_[a-zA-Z0-9_]+", _DATABASE_URL.database
+):
     pytest.exit("refusing a database outside the se_sync_qa_* disposable namespace", returncode=2)
 
 engine: Engine = create_engine(_URL, pool_pre_ping=True)
@@ -53,7 +69,9 @@ def dispose_engine() -> Any:
 
 
 class EmptyGitHubClient:
-    def paginate(self, _path: str, *, params: dict[str, Any] | None = None):
+    def paginate(
+        self, _path: str, *, params: dict[str, Any] | None = None
+    ) -> Iterator[list[dict[str, Any]]]:
         del params
         yield []
 
@@ -139,7 +157,8 @@ def test_expected_defect_two_simultaneous_sync_acquisitions(
 ) -> None:
     slug, repo_id = seed_repo()
     install_empty_client(monkeypatch)
-    gate = threading.Barrier(2)
+    first_entered = threading.Event()
+    release_first = threading.Event()
     lock = threading.Lock()
     entries = 0
 
@@ -151,21 +170,31 @@ def test_expected_defect_two_simultaneous_sync_acquisitions(
             nonlocal entries
             with lock:
                 entries += 1
-            gate.wait(timeout=20)
+                call_number = entries
+            if call_number == 1:
+                first_entered.set()
+                assert release_first.wait(timeout=20), "first synthetic run was not released"
             return SimpleNamespace(
                 status="ready", counts={}, errors=[], issue_title_undo_handles=[]
             )
 
     monkeypatch.setattr(tenant_api, "BackfillService", GatedService)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(lambda _: call_sync(slug, repo_id), range(2)))
+        first = pool.submit(call_sync, slug, repo_id)
+        assert first_entered.wait(timeout=20), "first request did not enter backfill"
+        second = pool.submit(call_sync, slug, repo_id)
+        try:
+            second_status = second.result(timeout=20)
+        finally:
+            release_first.set()
+        first_status = first.result(timeout=20)
 
-    if entries == 2:
+    if entries == 2 and sorted((first_status, second_status)) == [200, 200]:
         pytest.xfail(
-            f"expected defect reproduced: both independent requests entered backfill; statuses={results}"
+            "expected defect reproduced: both independent requests entered backfill and returned HTTP 200"
         )
     assert entries == 1, f"expected at most one sync owner, observed {entries}"
-    assert sorted(results) == [200, 409]
+    assert sorted((first_status, second_status)) == [200, 409]
 
 
 def test_expected_defect_live_sync_can_be_stolen_after_stale_timeout(
@@ -181,9 +210,21 @@ def test_expected_defect_live_sync_can_be_stolen_after_stale_timeout(
 
     class FrozenDateTime(datetime):
         @classmethod
-        def now(cls, tz: Any = None) -> datetime:
+        def now(cls, tz: Any = None) -> Self:
             value = started + timedelta(seconds=settings.sync_stale_timeout_seconds + 1)
-            return value if tz is None else value.astimezone(tz)
+            if tz is not None:
+                value = value.astimezone(tz)
+            return cls(
+                value.year,
+                value.month,
+                value.day,
+                value.hour,
+                value.minute,
+                value.second,
+                value.microsecond,
+                tzinfo=value.tzinfo,
+                fold=value.fold,
+            )
 
     monkeypatch.setattr(tenant_api, "datetime", FrozenDateTime)
 
@@ -218,8 +259,10 @@ def test_expected_defect_live_sync_can_be_stolen_after_stale_timeout(
     with ThreadPoolExecutor(max_workers=2) as pool:
         old_run = pool.submit(call_sync, slug, repo_id)
         assert entered.wait(timeout=20), "first run did not acquire the synthetic gate"
-        second_status = call_sync(slug, repo_id)
-        release.set()
+        try:
+            second_status = call_sync(slug, repo_id)
+        finally:
+            release.set()
         first_status = old_run.result(timeout=20)
 
     if second_status == 200 and calls == 2:
@@ -230,7 +273,7 @@ def test_expected_defect_live_sync_can_be_stolen_after_stale_timeout(
     assert first_status == 200
 
 
-def test_expected_defect_recovery_during_rule_recompute_and_old_run_overwrite(
+def test_expected_defect_recompute_window_allows_old_run_overwrite(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     slug, repo_id = seed_repo()
@@ -256,16 +299,17 @@ def test_expected_defect_recovery_during_rule_recompute_and_old_run_overwrite(
         old_run = pool.submit(call_sync, slug, repo_id)
         assert entered_rule_recompute.wait(timeout=20), "old run did not reach rule recomputation"
         with Session(engine) as session:
-            repo = session.get(Repository, repo_id)
-            assert repo is not None
-            assert repo.sync_status == "syncing"
-            assert repo.sync_started_at is None
-        newer_status = call_sync(slug, repo_id)
-        with Session(engine) as session:
-            newer_state = session.get(Repository, repo_id)
-            assert newer_state is not None
-            newer_terminal_status = newer_state.sync_status
-        release_old_run.set()
+            during_old_run = session.get(Repository, repo_id)
+            assert during_old_run is not None
+            observed_sync_started_at = during_old_run.sync_started_at
+        try:
+            newer_status = call_sync(slug, repo_id)
+            with Session(engine) as session:
+                newer_state = session.get(Repository, repo_id)
+                assert newer_state is not None
+                newer_terminal_status = newer_state.sync_status
+        finally:
+            release_old_run.set()
         old_status = old_run.result(timeout=30)
 
     with Session(engine) as session:
@@ -275,56 +319,12 @@ def test_expected_defect_recovery_during_rule_recompute_and_old_run_overwrite(
 
     if newer_status == 200 and newer_terminal_status == "ready" and final_status == "error":
         pytest.xfail(
-            "expected defect reproduced: sync_started_at cleared during active rule recomputation; "
-            "newer run reached ready, then old run overwrote terminal status to error"
+            "expected defect reproduced: a second run acquired while the old run was paused in "
+            f"rule recomputation (observed sync_started_at={observed_sync_started_at!r}); "
+            "the newer run reached ready, then the old run overwrote it with error"
         )
     assert newer_status == 409
     assert old_status == 200
-
-
-def test_expected_defect_old_run_can_write_after_newer_run_acquires(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Companion record of the barrier ordering from the previous scenario."""
-    slug, repo_id = seed_repo()
-    install_empty_client(monkeypatch)
-    old_entered = threading.Event()
-    let_old_finish = threading.Event()
-    calls = 0
-    lock = threading.Lock()
-
-    def controlled_rules(_session: Session, _tenant_id: uuid.UUID) -> tuple[None, str | None]:
-        nonlocal calls
-        with lock:
-            calls += 1
-            number = calls
-        if number == 1:
-            old_entered.set()
-            assert let_old_finish.wait(timeout=20)
-            return None, "synthetic fenced-write probe"
-        return None, None
-
-    monkeypatch.setattr(backfill_module, "execute_rules", controlled_rules)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        old = pool.submit(call_sync, slug, repo_id)
-        assert old_entered.wait(timeout=20)
-        newer = call_sync(slug, repo_id)
-        with Session(engine) as session:
-            state_after_newer = session.get(Repository, repo_id)
-            assert state_after_newer is not None
-            assert state_after_newer.sync_status == "ready"
-        let_old_finish.set()
-        old_result = old.result(timeout=30)
-
-    with Session(engine) as session:
-        final = session.get(Repository, repo_id)
-        assert final is not None
-        if newer == 200 and final.sync_status == "error":
-            pytest.xfail(
-                "expected defect reproduced: unfenced old run committed terminal error after newer ready run"
-            )
-        assert final.sync_status == "ready"
-    assert old_result == 200
 
 
 def test_interrupted_run_without_live_owner_can_recover(
@@ -335,9 +335,21 @@ def test_interrupted_run_without_live_owner_can_recover(
 
     class FrozenDateTime(datetime):
         @classmethod
-        def now(cls, tz: Any = None) -> datetime:
+        def now(cls, tz: Any = None) -> Self:
             value = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
-            return value if tz is None else value.astimezone(tz)
+            if tz is not None:
+                value = value.astimezone(tz)
+            return cls(
+                value.year,
+                value.month,
+                value.day,
+                value.hour,
+                value.minute,
+                value.second,
+                value.microsecond,
+                tzinfo=value.tzinfo,
+                fold=value.fold,
+            )
 
     monkeypatch.setattr(tenant_api, "datetime", FrozenDateTime)
     status = call_sync(slug, repo_id)
