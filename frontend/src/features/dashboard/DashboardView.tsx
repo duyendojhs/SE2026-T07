@@ -1,11 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { useKeptApi } from "@/shared/api/useKeptApi";
 import { RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { apiUrl } from "@/shared/api/http";
-import { useApi } from "@/shared/api/useApi";
 import type { DashboardPayload, SyncRepoResult } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Contents } from "@/shared/components/layout/Contents";
@@ -16,7 +16,7 @@ import { Button } from "@/shared/components/ui/Button";
 import { RecommendedActions } from "./Actions";
 import { OverviewHeader, type HeaderSlots } from "./OverviewHeader";
 import { ActivitySummary } from "./Summary";
-import { DEFAULT_WEEKS, useWeeks } from "./useWeeks";
+import { DEFAULT_WEEKS, useWeeks } from "@/shared/lib/useWeeks";
 import { syncStatusName } from "@/shared/lib/labels";
 
 interface RepositorySync {
@@ -133,24 +133,6 @@ function describeSync(result: SyncRepoResult): RepoSyncFeedback {
   }
   if (rulesFailed) parts.push("Findings were not updated.");
   return { kind: failed ? "error" : "warning", message: parts.join(" ") };
-}
-
-// useApi drops its data while it reloads. This page keeps the last answer, so a
-// reload does not replace what the reader is looking at.
-function useKeptApi<T>(path: string) {
-  const { data, error, loading, reload } = useApi<T>(path);
-  const [lastData, setLastData] = useState<T | null>(null);
-  const [lastError, setLastError] = useState<string | null>(null);
-  if (data !== null && data !== lastData) setLastData(data);
-  if (!loading && error !== lastError) setLastError(error);
-  const shown = data ?? lastData;
-  return {
-    data: shown,
-    error: loading ? lastError : error,
-    loading: loading && shown === null,
-    reloading: loading,
-    reload,
-  };
 }
 
 function SyncFeedback({
