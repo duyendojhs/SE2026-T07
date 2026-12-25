@@ -310,7 +310,8 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
                       data-testid="qa-error"
                       className="mr-auto max-w-[95%] break-words rounded-2xl rounded-tl-sm border border-[var(--danger)] bg-[var(--danger-soft)] p-3.5 text-sm text-[var(--danger-text)] [overflow-wrap:anywhere]"
                     >
-                      No answer for: {turn.question}. {turn.error}
+                      No answer for “{turn.question}”
+                      {/[.?!]$/.test(turn.question) ? "" : "."} {turn.error}
                     </p>
                     <Button
                       type="button"
