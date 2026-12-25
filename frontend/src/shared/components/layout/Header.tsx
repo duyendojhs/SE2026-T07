@@ -1,5 +1,6 @@
 import { Menu } from "lucide-react";
 import type { RefObject } from "react";
+import { Account } from "./Account";
 export function Header({
   open,
   onOpen,
@@ -10,7 +11,7 @@ export function Header({
   menuButtonRef: RefObject<HTMLButtonElement>;
 }): React.JSX.Element {
   return (
-    <header className="surface shell-border flex items-center gap-4 border-b px-6 py-4">
+    <header className="surface shell-border flex min-h-[4.5rem] flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-4 sm:gap-x-4 sm:px-6">
       <button
         ref={menuButtonRef}
         type="button"
@@ -22,7 +23,10 @@ export function Header({
       >
         <Menu aria-hidden="true" />
       </button>
-      <span className="text-sm font-semibold">GitHub Project Coach</span>
+      <span className="min-w-20 flex-1 text-sm font-semibold">
+        GitHub Project Coach
+      </span>
+      <Account />
     </header>
   );
 }

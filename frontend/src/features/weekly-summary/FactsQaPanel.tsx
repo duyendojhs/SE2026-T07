@@ -22,9 +22,22 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
   const inFlightRef = useRef(false);
   const resultRef = useRef<HTMLDivElement>(null);
 
+  const chipsRef = useRef<HTMLDivElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+
   // Brings the running question, then its answer, into view. Focus stays put.
   useEffect(() => {
-    if (sent) resultRef.current?.scrollIntoView?.({ block: "nearest" });
+    if (!sent) return;
+    resultRef.current?.scrollIntoView?.({ block: "nearest" });
+    // A long result pushes the pressed control off screen: scroll back to it,
+    // by no more than needed.
+    const focused = document.activeElement;
+    if (
+      chipsRef.current?.contains(focused) ||
+      formRef.current?.contains(focused)
+    ) {
+      focused?.scrollIntoView?.({ block: "nearest" });
+    }
   }, [sent, loading]);
 
   async function submitQuestion(text: string): Promise<void> {
@@ -74,21 +87,29 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
         active findings.
       </p>
 
-      <div className="mt-3 flex flex-wrap gap-2" aria-label="Starter questions">
+      <div
+        ref={chipsRef}
+        className="mt-3 flex flex-wrap gap-2"
+        aria-label="Starter questions"
+      >
         {STARTER_CHIPS.map((chip) => (
           <button
             key={chip}
             type="button"
             aria-disabled={loading}
             onClick={() => handleChipClick(chip)}
-            className="rounded-full border border-[#7c8aa0] bg-white px-3 py-1 text-xs font-medium hover:bg-slate-50 aria-disabled:opacity-60"
+            className="scroll-my-4 rounded-full border border-[#7c8aa0] bg-white px-3 py-1 text-xs font-medium hover:bg-slate-50 aria-disabled:opacity-60"
           >
             {chip}
           </button>
         ))}
       </div>
 
-      <form onSubmit={handleSubmit} className="mt-3 flex flex-wrap gap-2">
+      <form
+        ref={formRef}
+        onSubmit={handleSubmit}
+        className="mt-3 flex flex-wrap gap-2"
+      >
         <input
           type="text"
           maxLength={500}
@@ -96,12 +117,12 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
           onChange={(e) => setQuestion(e.target.value)}
           placeholder="Ask about active findings, PRs awaiting review, cycle time, or stale PRs…"
           aria-label="Ask a question about team facts"
-          className="min-w-0 flex-1 rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
+          className="min-w-0 flex-1 scroll-my-4 rounded border border-[#7c8aa0] bg-white px-3 py-2 text-sm"
         />
         <button
           type="submit"
           aria-disabled={loading || !question.trim()}
-          className="rounded bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-white aria-disabled:opacity-60"
+          className="scroll-my-4 rounded bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-white aria-disabled:opacity-60"
         >
           {loading ? "Asking…" : "Ask"}
         </button>

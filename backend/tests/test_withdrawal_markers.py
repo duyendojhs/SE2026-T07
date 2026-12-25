@@ -25,7 +25,7 @@ from app.consents.service import grant_consent
 from app.core.config import settings
 from app.models import Member, Tenant, WithdrawalLoginMarker
 
-EXPECTED_HEAD = "a8d7c6e5f401"
+EXPECTED_HEAD = "b9e8d7c6a502"
 MARKER_REVISION = "f7a8b9c0d1e2"
 PARENT_REVISION = "e6f7a8b9c0d1"
 VALID_FP = "a" * 64
@@ -337,7 +337,9 @@ def test_alembic_single_head_chains_from_merged_e6() -> None:
     script = ScriptDirectory.from_config(_alembic_config())
     heads = script.get_heads()
     assert heads == [EXPECTED_HEAD]
-    undo = script.get_revision(EXPECTED_HEAD)
+    sync_started = script.get_revision(EXPECTED_HEAD)
+    assert sync_started is not None and sync_started.down_revision == "a8d7c6e5f401"
+    undo = script.get_revision("a8d7c6e5f401")
     assert undo is not None and undo.down_revision == MARKER_REVISION
     rev = script.get_revision(MARKER_REVISION)
     assert rev is not None

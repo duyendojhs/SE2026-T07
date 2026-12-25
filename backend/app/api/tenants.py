@@ -72,7 +72,18 @@ def sync_repo(
     if repo is None:
         raise HTTPException(status_code=404, detail="repository not found")
     if repo.sync_status == "syncing":
-        raise HTTPException(status_code=409, detail="sync already in progress")
+        started = repo.sync_started_at
+        if started is not None:
+            started = started.replace(tzinfo=UTC) if started.tzinfo is None else started
+            elapsed = (datetime.now(UTC) - started).total_seconds()
+            if elapsed < settings.sync_stale_timeout_seconds:
+                raise HTTPException(status_code=409, detail="sync already in progress")
+        # Stale or unrecorded syncing state: reset so a crashed run cannot wedge the repo.
+        repo.sync_status = "error"
+        repo.sync_started_at = None
+        repo.sync_error = "stale sync recovered"
+        session.add(repo)
+        session.commit()
     if settings.sync_cooldown_seconds > 0 and repo.last_synced_at is not None:
         last = repo.last_synced_at
         last = last.replace(tzinfo=UTC) if last.tzinfo is None else last
