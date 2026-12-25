@@ -12,7 +12,11 @@ from sqlmodel import Session, select
 from test_dashboard_progress_api import _install_fake_redis, _login, _seed_tenant
 
 from app.consents.service import CONSENT_VERSION, grant_consent, withdraw_consent
-from app.ingestion.retention import execute_member_purge, run_retention
+from app.ingestion.retention import (
+    execute_member_purge,
+    reconcile_legacy_withdrawal,
+    run_retention,
+)
 from app.metrics.cache import invalidate_dashboard_cache
 from app.models import Consent, Member, Tenant
 
@@ -66,8 +70,10 @@ def _members(client: TestClient) -> dict[str, int]:
 def test_counts_active_human_members_and_their_current_activity_consent(
     client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _install_fake_redis(monkeypatch)
+    fake = _install_fake_redis(monkeypatch)
     tenant, alice = _team(client, session)
+    # A value cached by the version before this one has no member counts.
+    fake.store[f"gpc:dashboard:v3:{tenant.id}:8"] = '{"as_of": "old"}'
     _consent(session, tenant, alice)
     _consent(session, tenant, alice, scope="pulse")  # must not count a member twice
     _consent(session, tenant, _member(session, tenant, 7101, "withdrew"), withdrawn=True)
@@ -98,7 +104,7 @@ def test_grant_and_withdrawal_show_at_once(
     assert _members(client)["activity_consent_n"] == 0
 
 
-@pytest.mark.parametrize("through", ["direct", "sweep"])
+@pytest.mark.parametrize("through", ["direct", "sweep", "reconciliation"])
 def test_a_purge_that_deactivates_a_member_clears_the_cache(
     client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch, through: str
 ) -> None:
@@ -110,7 +116,22 @@ def test_a_purge_that_deactivates_a_member_clears_the_cache(
     invalidate_dashboard_cache(tenant.id)
     assert _members(client)["active_n"] == 2  # cached from here on
 
-    if through == "direct":
+    if through == "reconciliation":
+        # A withdrawal from before purge completion was recorded.
+        row = session.exec(select(Consent).where(Consent.member_id == alice.id)).one()
+        row.legacy_unreconciled = True
+        session.add(row)
+        session.commit()
+        result = reconcile_legacy_withdrawal(
+            session,
+            tenant_id=tenant.id,
+            consent_id=row.id,
+            disposition="execute_purge",
+            evidence_ref="ticket",
+            operator_id="operator",
+        )
+        assert result["status"] == "purged"
+    elif through == "direct":
         status, _ = execute_member_purge(
             session, tenant_id=tenant.id, member_id=alice.id, require_withdrawn_ingestion=True
         )
