@@ -203,7 +203,7 @@ export function PrivacyDocument({
             key={`h-${blocks.length}`}
             id={id}
             tabIndex={-1}
-            className="scroll-mt-4 text-2xl font-bold text-balance"
+            className="scroll-mt-4 text-2xl font-bold text-balance sm:text-[1.4375rem]"
           >
             {renderHeading(headingText)}
           </h2>,
@@ -214,7 +214,7 @@ export function PrivacyDocument({
             key={`h-${blocks.length}`}
             id={id}
             tabIndex={-1}
-            className="scroll-mt-4 text-[1.375rem] leading-snug font-bold text-balance"
+            className="scroll-mt-4 text-[1.375rem] leading-snug font-bold text-balance sm:text-[1.3125rem]"
           >
             {renderHeading(headingText)}
           </h2>,
@@ -225,7 +225,7 @@ export function PrivacyDocument({
             key={`h-${blocks.length}`}
             id={id}
             tabIndex={-1}
-            className="mt-6 scroll-mt-4 text-lg font-semibold text-balance sm:text-xl"
+            className="mt-6 scroll-mt-4 text-lg font-semibold text-balance sm:text-[1.1875rem]"
           >
             {renderHeading(headingText)}
           </h3>,
@@ -339,9 +339,11 @@ export function PrivacyDocument({
   flushBullets();
   flushParagraph();
 
-  const flow = "mx-auto min-w-0 max-w-[44rem] space-y-3";
+  const flow = "mx-auto min-w-0 max-w-[42rem] space-y-3";
   if (sections.length < 2) {
-    return <div className={`${flow} text-base sm:text-lg`}>{blocks}</div>;
+    return (
+      <div className={`${flow} text-base sm:text-[1.0625rem]`}>{blocks}</div>
+    );
   }
   // One contents list, between the introduction and the sections.
   return (
