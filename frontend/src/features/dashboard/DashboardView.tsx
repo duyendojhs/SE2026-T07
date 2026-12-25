@@ -498,9 +498,11 @@ function Columns({
 function DashboardContent({
   slug,
   role,
+  refresh,
 }: {
   slug: string;
   role: string | null;
+  refresh: number;
 }): React.JSX.Element {
   const [weeks, setWeeks] = useWeeks();
   const { data, error, loading, reloading, reload } =
@@ -514,6 +516,14 @@ function DashboardContent({
   const [feedbackByRepo, setFeedbackByRepo] = useState<
     Record<string, RepoSyncFeedback>
   >({});
+
+  // Only a change of `refresh` asks again, never the first render.
+  const seenRefresh = useRef(refresh);
+  useEffect(() => {
+    if (seenRefresh.current === refresh) return;
+    seenRefresh.current = refresh;
+    reload();
+  }, [refresh, reload]);
 
   function handleSyncFeedback(
     repoId: string,
@@ -665,7 +675,12 @@ const SECTIONS_WITHOUT_CHARTS = SECTIONS.filter(
   ({ id }) => id !== "flow" && id !== "quality",
 );
 
-export function DashboardView(): React.JSX.Element {
+export function DashboardView({
+  refresh = 0,
+}: {
+  /** Counts changes made elsewhere on the page that the figures depend on. */
+  refresh?: number;
+}): React.JSX.Element {
   return (
     <RequireTenant
       header={
@@ -677,7 +692,12 @@ export function DashboardView(): React.JSX.Element {
       {({ slug, me }) => (
         <>
           <CallbackNotice />
-          <DashboardContent key={slug} slug={slug} role={me.role} />
+          <DashboardContent
+            key={slug}
+            slug={slug}
+            role={me.role}
+            refresh={refresh}
+          />
         </>
       )}
     </RequireTenant>
