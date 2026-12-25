@@ -126,6 +126,25 @@ function CollaborationGraphContent({
     readinessApi.reload();
   };
 
+  // The review table stays in view beside the longer module list, unless its
+  // card is taller than the window: what stuck out below could never be read.
+  const [reviewStays, setReviewStays] = useState(false);
+  useLayoutEffect(() => {
+    const card = reviewRef.current;
+    if (!card || typeof ResizeObserver === "undefined") return;
+    // 24 px is the `top-6` it sticks at.
+    const measure = (): void =>
+      setReviewStays(card.offsetHeight + 24 <= window.innerHeight);
+    measure();
+    window.addEventListener("resize", measure);
+    const observer = new ResizeObserver(measure);
+    observer.observe(card);
+    return () => {
+      window.removeEventListener("resize", measure);
+      observer.disconnect();
+    };
+  }, [graphApi.loading]);
+
   // The details stick to the bottom of the viewport, so keep focus above them.
   useLayoutEffect(() => {
     const panel = detailsRef.current;
@@ -273,7 +292,10 @@ function CollaborationGraphContent({
       <div
         className={`grid grid-cols-1 items-start gap-6 ${needsFullWidth(summary.memberNodes) ? "" : "xl:grid-cols-2"}`}
       >
-        <div ref={reviewRef} className="min-w-0">
+        <div
+          ref={reviewRef}
+          className={`min-w-0 ${reviewStays ? "xl:sticky xl:top-6" : ""}`}
+        >
           <ReviewTable members={summary.memberNodes} edges={summary.edges} />
         </div>
         <div className="min-w-0 space-y-6">
