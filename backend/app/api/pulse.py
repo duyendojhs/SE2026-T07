@@ -55,9 +55,14 @@ def _tenant(session: DbSession, slug: str) -> Tenant:
     return tenant
 
 
-def _current_week_start(tenant: Tenant) -> date:
+def team_today(tenant: Tenant) -> date:
+    """Today's date in the team's time zone."""
     tz = ZoneInfo(tenant.timezone or "Asia/Ho_Chi_Minh")
-    today = datetime.now(UTC).astimezone(tz).date()
+    return datetime.now(UTC).astimezone(tz).date()
+
+
+def _current_week_start(tenant: Tenant) -> date:
+    today = team_today(tenant)
     return today - timedelta(days=today.weekday())
 
 

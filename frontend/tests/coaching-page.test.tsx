@@ -294,13 +294,13 @@ describe("coaching page", () => {
     expect(
       screen.getByText("Recorded only, not auto-evaluated."),
     ).toBeVisible();
-    await user.type(screen.getByLabelText(/^Custom metric key/), "docs_days");
+    await user.type(screen.getByLabelText(/^Custom metric name/), "docs_days");
     await user.click(screen.getByRole("button", { name: "Retry" }));
 
     const select = await screen.findByLabelText("Metric");
     expect(select).toHaveValue("__custom__");
     expect(select).toHaveFocus();
-    expect(screen.getByLabelText(/^Custom metric key/)).toHaveValue(
+    expect(screen.getByLabelText(/^Custom metric name/)).toHaveValue(
       "docs_days",
     );
   });
@@ -321,7 +321,7 @@ describe("coaching page", () => {
 
     expect(await screen.findByText("Loading metrics…")).toBeVisible();
     expect(screen.queryByLabelText("Metric")).toBeNull();
-    expect(screen.queryByLabelText(/^Custom metric key/)).toBeNull();
+    expect(screen.queryByLabelText(/^Custom metric name/)).toBeNull();
   });
 
   it("groups agreements by today's date, not by having an end date", async () => {
@@ -432,7 +432,7 @@ describe("coaching page", () => {
     expect(within(historical).getByText("Legacy docs freshness")).toBeVisible();
     expect(within(historical).getByText("Recorded only")).toBeVisible();
     // A custom metric is not in the catalog, so its key is shown.
-    expect(within(historical).getByText("docs_freshness_days")).toBeVisible();
+    expect(within(historical).getByText(/docs freshness days/)).toBeVisible();
   });
 
   it("binds metric dropdown defaults and creates an agreement for owners", async () => {
@@ -665,7 +665,7 @@ describe("replacing an agreement", () => {
     );
 
     await user.selectOptions(metric, "__custom__");
-    const key = screen.getByLabelText(/^Custom metric key/);
+    const key = screen.getByLabelText(/^Custom metric name/);
     await user.type(key, "docs_freshness_days"); // its agreement has an end date
     expect(notice()).toBeUndefined();
     await user.clear(key);
