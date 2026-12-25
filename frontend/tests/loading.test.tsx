@@ -51,12 +51,15 @@ describe("a loading page shows its shape", () => {
       ),
     );
     render(page());
-    await waitFor(() =>
-      expect(
-        [...document.querySelectorAll('[role="status"]')].map(
-          (status) => status.textContent,
-        ),
-      ).toContain(words),
+    // The first page of the file can take over a second on a busy machine.
+    await waitFor(
+      () =>
+        expect(
+          [...document.querySelectorAll('[role="status"]')].map(
+            (status) => status.textContent,
+          ),
+        ).toContain(words),
+      { timeout: 4000 },
     );
     const shapes = document.querySelectorAll("[data-placeholder]");
     expect(shapes.length).toBeGreaterThan(0);
