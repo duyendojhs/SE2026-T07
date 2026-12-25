@@ -6,8 +6,7 @@ import { useMe } from "@/shared/api/session";
 import type { MePayload } from "@/shared/api/types";
 import { DemoLoginButton } from "@/shared/components/layout/DemoLoginButton";
 import { Panel } from "@/shared/components/ui/Panel";
-import { Button } from "@/shared/components/ui/Button";
-import { ButtonLink } from "@/shared/components/ui/Button";
+import { Button, ButtonLink } from "@/shared/components/ui/Button";
 
 export interface TenantContext {
   slug: string;
