@@ -71,8 +71,9 @@ test("Back and Back to findings return to the filtered list", async ({
     await expect(resolved).toBeHidden();
   };
   await open.click();
+  // Level 2 is the detail page: the list's cards carry the title at level 3.
   await expect(
-    page.getByRole("heading", { name: "Open synthetic finding" }),
+    page.getByRole("heading", { level: 2, name: "Open synthetic finding" }),
   ).toBeVisible();
   await page.goBack();
   await filteredList();
