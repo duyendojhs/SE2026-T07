@@ -605,7 +605,7 @@ describe("overview dashboard", () => {
       "Sync is already in progress for this repository.",
     );
     await waitFor(() => expect(repoReads).toBe(2));
-    expect(screen.getByText("Status: syncing")).toBeVisible();
+    expect(screen.getByText("Status: Syncing")).toBeVisible();
     expect(
       fetchMock.mock.calls.filter(([input]) =>
         String(input).endsWith("/acme/repos"),
