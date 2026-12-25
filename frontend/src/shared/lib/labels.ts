@@ -105,8 +105,20 @@ export function metricName(metric: string): string {
   return named(METRICS, metric, "Other measure");
 }
 
+// The names of the metric list (backend/app/rules/agreement_catalog.py), for
+// when that list cannot be loaded.
+const AGREEMENT_METRICS: Names = {
+  target_cycle_hours: "Target PR cycle time",
+  review_latency_hours: "Median review latency",
+  wip_count: "Open non-draft PR limit (WIP)",
+  review_concentration_hhi: "Review concentration (HHI)",
+};
+
 /** A metric key with no listed name: one the team typed in itself. */
 export function customMetricName(metric: string): string {
+  if (Object.hasOwn(AGREEMENT_METRICS, metric)) {
+    return AGREEMENT_METRICS[metric];
+  }
   return Object.hasOwn(METRICS, metric)
     ? METRICS[metric]
     : `Custom metric “${metric.replace(/_/g, " ")}”`;

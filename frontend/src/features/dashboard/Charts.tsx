@@ -123,7 +123,10 @@ export function FlowSection({
             </p>
           ) : cycle.paired_n > 0 && cycle.paired_n < SMALL_SAMPLE ? (
             <p className="mb-2 text-xs">
-              <Badge tone="warning">Small sample</Badge>{" "}
+              {/* The chart below warns by itself when the whole set is small. */}
+              {cycle.n >= SMALL_SAMPLE ? (
+                <Badge tone="warning">Small sample</Badge>
+              ) : null}{" "}
               <span className="muted">
                 The two phases rest on only {cycle.paired_n}{" "}
                 {cycle.paired_n === 1 ? "pull request" : "pull requests"}.
