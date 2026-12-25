@@ -22,7 +22,7 @@ test("loads the production dashboard with fixture data and assets", async ({
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
   await expect(page.getByTestId("kpi-prs_awaiting_review")).toHaveText("3");
   await expect(page.getByText("No open findings right now.")).toBeVisible();
-  await expect(page.getByText("fixture/example")).toBeVisible();
+  await expect(page.locator("#repositories").getByText("fixture/example")).toBeVisible();
   // The footer has links with some of the same names as the menu.
   const menu = page.getByRole("navigation", { name: "Main navigation" });
   await expect(menu.getByRole("link", { name: "Progress" })).toBeVisible();
