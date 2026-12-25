@@ -279,11 +279,7 @@ export interface PulseTrendWeekInput {
 }
 
 export type PulseTrendWeekStatus =
-  | "ready"
-  | "suppressed"
-  | "empty"
-  | "unavailable"
-  | "invalid";
+  "ready" | "suppressed" | "empty" | "unavailable" | "invalid";
 
 export interface PulseTrendWeek {
   weekStart: string;
