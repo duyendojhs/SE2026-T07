@@ -95,16 +95,26 @@ def is_bot(login: str | None) -> bool:
     return login is not None and login != "" and login.endswith("[bot]")
 
 
-def is_peer_review(reviewer_login: str | None, author_login: str | None) -> bool:
+def is_peer_review(
+    reviewer_login: str | None,
+    author_login: str | None,
+    *,
+    require_reviewer_login: bool = False,
+) -> bool:
     """Return True iff the review was submitted by a human other than the PR author.
 
-    Excludes blank/missing reviewers, bots (`is_bot`), and self-replies where the
-    PR author comments back on their own pull request (case-insensitive login match).
-    When `author_login` is unknown/None (e.g., after consent withdrawal), never
-    guesses identity and keeps the valid non-bot human review (#372).
+    Excludes bots (`is_bot`) and self-replies where the PR author comments back
+    on their own pull request (case-insensitive login match, #372). When
+    `author_login` is unknown/None (e.g., after consent withdrawal), never
+    guesses identity and keeps the valid human review. Unattributed reviews
+    (blank/None `reviewer_login` after reviewer consent withdrawal) still count
+    for team flow metrics unless `require_reviewer_login=True` (used for
+    reviewer-attributed concentration and map counts).
     """
     reviewer = (reviewer_login or "").strip()
-    if not reviewer or is_bot(reviewer):
+    if not reviewer:
+        return not require_reviewer_login
+    if is_bot(reviewer):
         return False
     author = (author_login or "").strip()
     return not (author and reviewer.lower() == author.lower())

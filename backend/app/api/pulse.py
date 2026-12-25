@@ -223,7 +223,11 @@ def perception_gap(session: DbSession, request: Request, slug: str) -> dict[str,
         pr_author_by_id = {pr.id: pr.author_login for pr in pr_rows}
     reviewer_counts: dict[str, int] = {}
     for review in reviews:
-        if not is_peer_review(review.reviewer_login, pr_author_by_id.get(review.pr_id)):
+        if not is_peer_review(
+            review.reviewer_login,
+            pr_author_by_id.get(review.pr_id),
+            require_reviewer_login=True,
+        ):
             continue
         login = (review.reviewer_login or "").strip()
         reviewer_counts[login] = reviewer_counts.get(login, 0) + 1
