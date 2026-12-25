@@ -30,7 +30,7 @@ docker compose -f compose.coolify.yml exec backend id -g
 Mark these **Runtime-only** in Coolify so secret rotations do not invalidate Docker build cache:
 - Core & fail-closed prod (`APP_ENV=production`): `APP_ENV`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `SESSION_SECRET`, `AUDIT_HMAC_SECRET`, `COOKIE_SECURE` (`true`), `WITHDRAWAL_MARKER_HMAC_SECRET`, `WITHDRAWAL_MARKER_KEY_ID`, `WITHDRAWAL_MARKER_PREVIOUS_SECRETS`
 - GitHub App: `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_OAUTH_REDIRECT_URI`, `GITHUB_PRIVATE_KEY_PATH`
-- Origins, tenant & sync: `FRONTEND_URL`, `CORS_ORIGINS`, `TENANT_SLUG`, `TENANT_NAME`, `BACKFILL_DAYS` (`150` in production for a full ~21-week semester), `SYNC_COOLDOWN_SECONDS` (`300` default cooldown between manual repo syncs)
+- Origins, tenant & sync: `FRONTEND_URL`, `CORS_ORIGINS`, `TENANT_SLUG`, `TENANT_NAME`, `BACKFILL_DAYS` (`150` in production for a full ~21-week semester), `SYNC_COOLDOWN_SECONDS` (`300` default cooldown between manual repo syncs), `AUDIT_CHECKPOINT_PATH` (external hash-chain checkpoint anchor)
 - Optional LLM: `LLM_ENABLED`, `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_BASE_URL`, `LLM_TIMEOUT_SECONDS`, `LLM_MAX_TOKENS`, `LLM_REASONING_MAX_TOKENS`, `LLM_DAILY_BUDGET`
 
 Fail-closed startup (`app/consents/preflight.py`) aborts boot when `APP_ENV=production` if `SESSION_SECRET` or `AUDIT_HMAC_SECRET` is the dev default or shorter than 32 chars, or if `COOKIE_SECURE` is `false`.
@@ -43,8 +43,8 @@ Fail-closed startup (`app/consents/preflight.py`) aborts boot when `APP_ENV=prod
 - `/api/v1/auth/*` — strict per-IP rate limit (e.g., 20 req/min, block/challenge on burst).
 - `/api/v1/tenants/*/ask` — tighter per-IP rate limit (e.g., 10 req/min) to protect daily LLM budget.
 
-## 5. Cutover Status (Completed at `v1.0.1`)
-Live production runs the immutable GHCR pull chain (`CI Gate` → `Release & Multi-Arch Images` → `Deploy Production`), currently released at `v1.0.1`. Reference steps retained for disaster recovery or repo recreation:
+## 5. Cutover Status (Completed at `v1.1.0`)
+Live production runs the immutable GHCR pull chain (`CI Gate` → `Release & Multi-Arch Images` → `Deploy Production`), currently released at `v1.1.0`. Reference steps retained for disaster recovery or repo recreation:
 1. Repository secrets configured (`COOLIFY_DEPLOY_WEBHOOK_URL`, `COOLIFY_API_TOKEN`) without echoing values:
    - `gh secret set COOLIFY_DEPLOY_WEBHOOK_URL --repo duyendojhs/SE2026-T07`
    - `gh secret set COOLIFY_API_TOKEN --repo duyendojhs/SE2026-T07`
@@ -52,11 +52,11 @@ Live production runs the immutable GHCR pull chain (`CI Gate` → `Release & Mul
    - `gh workflow run deploy.yml --repo duyendojhs/SE2026-T07`
 3. Keep the legacy raw GitHub `push` auto-deploy webhook (`id: 728243163`) disabled so deploys stay strictly gated:
    - `gh api -X PATCH repos/duyendojhs/SE2026-T07/hooks/728243163 -F active=false`
-4. Tag offline releases and verify GitHub Release + multi-arch GHCR images (latest: `v1.0.1`):
-   - `git tag v1.0.1 && git push origin v1.0.1`
+4. Tag offline releases and verify GitHub Release + multi-arch GHCR images (latest: `v1.1.0`):
+   - `git tag v1.1.0 && git push origin v1.1.0`
 
 ## 6. Automated Backups & Restore Drill
-`scripts/ops/backup_postgres.sh` runs daily via the VPS `systemd` timer `se2026-backup.timer` (invoking `se2026-backup.service` with root-only `/opt/se2026-secrets/backup.env` for optional offsite Cloudflare R2 copies; local backups keep 14 days):
+`scripts/ops/backup_postgres.sh` runs daily via the VPS `systemd` timer `se2026-backup.timer` (invoking `se2026-backup.service` with root-only `/opt/se2026-secrets/backup.env` and live Cloudflare R2 3-2-1 offsite copies via `rclone` with `no_check_bucket = true`; local backups keep 14 days):
 ```bash
 systemctl status se2026-backup.timer
 sudo systemctl start se2026-backup.service   # manual backup run
