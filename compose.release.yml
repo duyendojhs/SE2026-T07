@@ -3,9 +3,16 @@
 #   cp .env.example .env
 #   docker compose -f compose.release.yml up -d
 # Keep compose.yml for local source builds and compose.coolify.yml for Coolify.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   postgres:
     image: postgres:16-alpine
+    logging: *default-logging
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-coach_user}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-coach_password}
@@ -20,6 +27,7 @@ services:
 
   redis:
     image: redis:7-alpine
+    logging: *default-logging
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -28,15 +36,18 @@ services:
 
   backend:
     image: ghcr.io/duyendojhs/se2026-t07-backend:${IMAGE_TAG:-latest}
+    logging: *default-logging
     environment:
       APP_ENV: ${APP_ENV:-development}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-coach_user}:${POSTGRES_PASSWORD:-coach_password}@postgres:5432/${POSTGRES_DB:-github_coach_db}
       REDIS_URL: redis://redis:6379/0
       SESSION_SECRET: ${SESSION_SECRET:-dev-only-change-me-32-bytes-minimum}
       AUDIT_HMAC_SECRET: ${AUDIT_HMAC_SECRET:-dev-only-change-me-32-bytes-minimum}
+      AUDIT_CHECKPOINT_PATH: ${AUDIT_CHECKPOINT_PATH:-/var/lib/audit-anchors}
       WITHDRAWAL_MARKER_HMAC_SECRET: ${WITHDRAWAL_MARKER_HMAC_SECRET:-dev-only-marker-secret-change-me-32b}
       WITHDRAWAL_MARKER_KEY_ID: ${WITHDRAWAL_MARKER_KEY_ID:-v1}
       WITHDRAWAL_MARKER_PREVIOUS_SECRETS: ${WITHDRAWAL_MARKER_PREVIOUS_SECRETS:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}
       GITHUB_PRIVATE_KEY_PATH: /run/secrets/github-app.pem
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
@@ -49,6 +60,7 @@ services:
       TENANT_SLUG: ${TENANT_SLUG:-se2026-t07}
       TENANT_NAME: ${TENANT_NAME:-SE2026-T07 Entropy}
       BACKFILL_DAYS: ${BACKFILL_DAYS:-150}
+      SYNC_COOLDOWN_SECONDS: ${SYNC_COOLDOWN_SECONDS:-300}
       DEMO_MODE: ${DEMO_MODE:-true}
       LLM_ENABLED: ${LLM_ENABLED:-false}
       LLM_PROVIDER: ${LLM_PROVIDER:-openai}
@@ -61,6 +73,7 @@ services:
       LLM_DAILY_BUDGET: ${LLM_DAILY_BUDGET:-200}
     volumes:
       - ${GITHUB_PRIVATE_KEY_PATH:-./deploy/github-app-key.pem.empty}:/run/secrets/github-app.pem:ro
+      - audit_anchors:/var/lib/audit-anchors
     ports:
       - "8000:8000"
     depends_on:
@@ -82,6 +95,7 @@ services:
 
   worker:
     image: ghcr.io/duyendojhs/se2026-t07-backend:${IMAGE_TAG:-latest}
+    logging: *default-logging
     command: ["arq", "app.worker.WorkerSettings"]
     environment:
       APP_ENV: ${APP_ENV:-development}
@@ -89,9 +103,12 @@ services:
       REDIS_URL: redis://redis:6379/0
       SESSION_SECRET: ${SESSION_SECRET:-dev-only-change-me-32-bytes-minimum}
       AUDIT_HMAC_SECRET: ${AUDIT_HMAC_SECRET:-dev-only-change-me-32-bytes-minimum}
+      AUDIT_CHECKPOINT_PATH: ${AUDIT_CHECKPOINT_PATH:-/var/lib/audit-anchors}
       WITHDRAWAL_MARKER_HMAC_SECRET: ${WITHDRAWAL_MARKER_HMAC_SECRET:-dev-only-marker-secret-change-me-32b}
       WITHDRAWAL_MARKER_KEY_ID: ${WITHDRAWAL_MARKER_KEY_ID:-v1}
       WITHDRAWAL_MARKER_PREVIOUS_SECRETS: ${WITHDRAWAL_MARKER_PREVIOUS_SECRETS:-}
+    volumes:
+      - audit_anchors:/var/lib/audit-anchors
     depends_on:
       postgres:
         condition: service_healthy
@@ -102,6 +119,7 @@ services:
 
   web:
     image: ghcr.io/duyendojhs/se2026-t07-web:${IMAGE_TAG:-latest}
+    logging: *default-logging
     ports:
       - "3000:3000"
     depends_on:
@@ -110,3 +128,4 @@ services:
 
 volumes:
   postgres_data:
+  audit_anchors:

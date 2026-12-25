@@ -78,7 +78,7 @@ def submit_pulse(
     require_role(current, "owner", "member")
     tenant = _tenant(session, slug)
     member = _member(session, tenant.id, current.github_id)
-    if not has_active_consent(session, member.id, SCOPE_PULSE):
+    if not has_active_consent(session, member.id, SCOPE_PULSE, tenant_id=tenant.id):
         raise HTTPException(
             status_code=403,
             detail="active pulse consent is required to submit a pulse response",
