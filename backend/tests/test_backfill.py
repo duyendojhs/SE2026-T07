@@ -535,3 +535,35 @@ def test_webhook_invalidates_undo_only_on_real_title_change(session: Session) ->
                 token,
             )
     assert (issue.title, issue.previous_title, issue.title_change_sync_id) == ("Latest", None, None)
+
+
+def test_backfill_resync_removes_stale_pr_files(session: Session) -> None:
+    tenant, repo = _seed(session)
+
+    class ChangingFilesClient(FakeGitHubClient):
+        def __init__(self, file_paths: list[str]) -> None:
+            super().__init__()
+            self.file_paths = file_paths
+
+        def pull_request_files(self, full_name: str, number: int) -> list[dict[str, object]]:
+            if number == 12:
+                return [{"path": path, "additions": 5, "deletions": 1} for path in self.file_paths]
+            return []
+
+    BackfillService(
+        session,
+        ChangingFilesClient(["backend/app/main.py", "backend/app/removed.py"]),
+        tenant_id=tenant.id,
+        repo=repo,
+    ).run()
+    before = sorted(f.path for f in session.exec(select(PrFile)).all())
+    assert before == ["backend/app/main.py", "backend/app/removed.py"]
+
+    BackfillService(
+        session,
+        ChangingFilesClient(["backend/app/main.py", "backend/app/added.py"]),
+        tenant_id=tenant.id,
+        repo=repo,
+    ).run()
+    after = sorted(f.path for f in session.exec(select(PrFile)).all())
+    assert after == ["backend/app/added.py", "backend/app/main.py"]

@@ -396,6 +396,8 @@ def run_rules_for_tenant(
     ai_flag = ai_flag_enabled(session, tenant_id)
     repos = session.exec(select(Repository).where(Repository.tenant_id == tenant_id)).all()
     single_repo_name = repos[0].full_name if len(repos) == 1 else None
+    repos_by_id = {str(repo.id): repo.full_name for repo in repos}
+    metrics_by_key = {metric.key: metric for metric in metrics}
 
     threshold_overrides = _load_agreement_overrides(session, tenant_id, effective_as_of.date())
 
@@ -404,7 +406,29 @@ def run_rules_for_tenant(
         registry, build_facts(metrics), threshold_overrides=threshold_overrides
     ):
         payload = finding.to_dict()
-        payloads.append((payload, None, single_repo_name))
+        finding_repo_name = single_repo_name
+        rule_id = str(payload["rule_id"])
+        if rule_id == "stale_issue" and "stale_issue_count" in metrics_by_key:
+            stale_meta = metrics_by_key["stale_issue_count"].meta
+            if stale_meta.get("issue_numbers"):
+                payload["evidence"] = {
+                    **dict(payload.get("evidence") or {}),
+                    "issue_numbers": list(stale_meta["issue_numbers"]),
+                }
+                stale_repo_id = stale_meta.get("repo_id")
+                if isinstance(stale_repo_id, str) and stale_repo_id in repos_by_id:
+                    finding_repo_name = repos_by_id[stale_repo_id]
+        elif rule_id == "stale_pr" and "stale_pr_count" in metrics_by_key:
+            stale_meta = metrics_by_key["stale_pr_count"].meta
+            if stale_meta.get("pr_numbers"):
+                payload["evidence"] = {
+                    **dict(payload.get("evidence") or {}),
+                    "pr_numbers": list(stale_meta["pr_numbers"]),
+                }
+                stale_repo_id = stale_meta.get("repo_id")
+                if isinstance(stale_repo_id, str) and stale_repo_id in repos_by_id:
+                    finding_repo_name = repos_by_id[stale_repo_id]
+        payloads.append((payload, None, finding_repo_name))
     for payload in _review_depth_payloads(registry, facts, ai_flag=ai_flag):
         review_repo_id = uuid.UUID(str(payload["repo_id"]))
         payloads.append((payload, review_repo_id, None))

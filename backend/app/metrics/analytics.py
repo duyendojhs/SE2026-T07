@@ -7,7 +7,7 @@ no clock. Weeks are the 7-day buckets of the weekly series, ending at
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -160,7 +160,7 @@ def _joined_at(issue: IssueFact) -> datetime:
 
 def milestone_burnup(
     issues: Sequence[IssueFact],
-    titles: Sequence[str],
+    titles: Sequence[str | Mapping[str, Any]],
     as_of: datetime,
     weeks: int,
     team_zone: str,
@@ -182,11 +182,22 @@ def milestone_burnup(
     as_of = _utc(as_of)
     buckets = _week_buckets(as_of, max(weeks, BURNUP_MIN_WEEKS))
     result: list[dict[str, Any]] = []
-    for title in titles:
+    for entry in titles:
+        if isinstance(entry, str):
+            display_title = entry
+            raw_title = entry
+            repo_id: str | None = None
+        else:
+            display_title = str(entry["milestone"])
+            raw_title = str(entry.get("raw_milestone") or display_title)
+            raw_repo = entry.get("repo_id")
+            repo_id = str(raw_repo) if raw_repo is not None else None
         scoped = [
             (_joined_at(issue), issue)
             for issue in issues
-            if issue.milestone_title == title and _utc(issue.created_at) <= as_of
+            if issue.milestone_title == raw_title
+            and (repo_id is None or issue.repo_id == repo_id)
+            and _utc(issue.created_at) <= as_of
         ]
         # Close times that can place an issue in a week; None for the others.
         closes = [
@@ -215,7 +226,13 @@ def milestone_burnup(
                         ),
                     }
                 )
-        present = milestone_completion(issues, title, as_of).meta
+        present = milestone_completion(
+            issues,
+            raw_title,
+            as_of,
+            repo_id=repo_id,
+            display_title=display_title,
+        ).meta
         points.append(
             {"week_end": as_of.isoformat(), "scope": present["total"], "completed": present["done"]}
         )
@@ -225,7 +242,7 @@ def milestone_burnup(
         first = min((joined for joined, _ in scoped), default=as_of)
         result.append(
             {
-                "milestone": title,
+                "milestone": display_title,
                 "due_on": due_on.isoformat() if due_on else None,
                 "time_elapsed_percent": time_elapsed_percent(first, due_on, as_of, team_zone),
                 "undated_closed_n": sum(
