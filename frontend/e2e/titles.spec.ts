@@ -35,9 +35,10 @@ test("the title follows the navigation menu", async ({ page }) => {
   await installApiFixture(page);
   await page.goto("/");
   await expect(page).toHaveTitle(`Overview${SUFFIX}`);
-  await page.getByRole("link", { name: "Consents" }).click();
+  const menu = page.getByRole("navigation", { name: "Main navigation" });
+  await menu.getByRole("link", { name: "Consents" }).click();
   await expect(page).toHaveTitle(`Consents${SUFFIX}`);
-  await page.getByRole("link", { name: "Progress" }).click();
+  await menu.getByRole("link", { name: "Progress" }).click();
   await expect(page).toHaveTitle(`Progress${SUFFIX}`);
 });
 

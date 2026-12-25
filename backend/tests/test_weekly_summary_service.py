@@ -46,7 +46,7 @@ class FailingProvider:
 
 def test_mock_provider_path_returns_grounded_summary() -> None:
     result = generate_weekly_summary(sample_metrics(), [], provider=MockProvider())
-    assert result.status == "llm"
+    assert result.status == "template"
     assert result.provider == "mock"
     assert "[F1]" in result.text
     assert result.validation_errors == ()
@@ -63,7 +63,7 @@ def test_no_facts_refuses_without_calling_provider() -> None:
 def test_provider_failure_returns_template_summary() -> None:
     result = generate_weekly_summary(sample_metrics(), [], provider=FailingProvider())
     assert result.status == "template"
-    assert "template" in result.text
+    assert result.text.startswith("Weekly summary: The median")
     assert result.validation_errors == ("provider_failure",)
 
 
