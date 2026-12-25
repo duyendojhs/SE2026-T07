@@ -98,8 +98,14 @@ describe("finding detail page", () => {
     expect(
       screen.getByText(/Ask the team to review the oldest PR/),
     ).toBeVisible();
-    expect(screen.getByText(/If both PRs are merged/)).toBeVisible();
-    expect(screen.getByText("n = 4")).toBeVisible();
+    expect(
+      screen.getByText(
+        "No open pull request has been without activity for 14 days or more.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText("Based on 4 pull requests on record"),
+    ).toBeVisible();
     expect(screen.getByText("Weak signal")).toBeVisible();
     expect(screen.getByRole("link", { name: /pull\/12/ })).toHaveAttribute(
       "href",
@@ -113,7 +119,7 @@ describe("finding detail page", () => {
         screen.queryByRole("button", { name: "Acknowledge finding" }),
       ).not.toBeInTheDocument(),
     );
-    expect(screen.getByText(/warning · acknowledged/)).toBeVisible();
+    expect(screen.getByText(/Warning severity · Acknowledged/)).toBeVisible();
     expect(screen.getByRole("status")).toHaveTextContent(
       "Finding acknowledged.",
     );
@@ -148,7 +154,9 @@ describe("finding detail page", () => {
     const heading = await screen.findByRole("heading", { name: longTitle });
     expect(heading).toHaveClass("break-words", "[overflow-wrap:anywhere]");
 
-    const dt = screen.getByText(longKey);
+    // An unlisted field gets a neutral name; its raw key and value stay hidden.
+    expect(screen.queryByText(new RegExp(longKey))).toBeNull();
+    const dt = screen.getByText("Other measure");
     const dl = dt.closest("dl");
     expect(dl).toHaveClass("grid-cols-1");
     expect(dl).not.toHaveClass("grid-cols-2");
@@ -214,7 +222,9 @@ describe("finding detail page", () => {
     button.focus();
     await user.keyboard("{Enter}");
 
-    expect(await screen.findByText(/warning · resolved/)).toBeVisible();
+    expect(
+      await screen.findByText(/Warning severity · Resolved/),
+    ).toBeVisible();
     expect(screen.getByRole("alert")).toHaveTextContent(
       "This finding is already resolved.",
     );
@@ -285,7 +295,7 @@ describe("finding detail page", () => {
     expect(
       screen.queryByRole("button", { name: /Acknowledg/i }),
     ).not.toBeInTheDocument();
-    expect(screen.getByText(/warning · acknowledged/)).toBeVisible();
+    expect(screen.getByText(/Warning severity · Acknowledged/)).toBeVisible();
     expect(screen.getByRole("status")).toHaveTextContent(
       "Finding acknowledged.",
     );

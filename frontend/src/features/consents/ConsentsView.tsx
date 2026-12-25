@@ -8,36 +8,37 @@ import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
 import { formatTimestamp } from "@/shared/lib/format";
 import { Button } from "@/shared/components/ui/Button";
+import { consentName } from "@/shared/lib/labels";
 
 const SCOPE_INFO: Record<
   string,
   { name: string; title: string; description: string; withdrawal?: string }
 > = {
   ingestion: {
-    name: "ingestion",
-    title: "Ingestion (a) — process my metadata",
+    name: "repository activity",
+    title: "Repository activity — process my metadata",
     description:
       "Allows the coach to process your GitHub logins on issues, pull requests, reviews, comments, and commits.",
   },
   contribution_map: {
     name: "contribution map",
-    title: "Contribution map (b) — show my raw activity counts",
+    title: "Contribution map — show my raw activity counts",
     description:
       "Shows your raw PR, review, closed-issue, and commit counts on the symmetric contribution map.",
     withdrawal:
       "Your row is removed from the contribution map, graph, and readiness views immediately. Team dashboards, findings, and exports stay available.",
   },
   ai_signal: {
-    name: "AI signal",
-    title: "AI signal annotation (c) — workspace flag",
+    name: "AI assistance labels",
+    title: "AI assistance labels — workspace setting",
     description:
-      "Workspace-wide flag for self-declared AI annotations. It is on only when every active member holds this grant.",
+      "Shows self-declared AI assistance labels across the workspace. They are on only when every active member has granted this.",
     withdrawal:
-      "The workspace AI flag is off. Stored AI signals are cleared and rules rerun without annotations; review_too_fast still fires without an AI annotation. Re-granting does not backfill until the next sync.",
+      "AI assistance labels are off for the workspace. Stored labels are cleared and findings are checked again without them; large pull requests approved quickly are still reported, without a label. After granting again, labels come back only at the next sync.",
   },
   pulse: {
-    name: "pulse survey",
-    title: "Pulse survey (d) — separate weekly check-in",
+    name: "weekly pulse",
+    title: "Weekly pulse — separate weekly check-in",
     description:
       "Allows you to submit the optional pseudonymous weekly pulse survey. Team aggregates are shown only when at least 3 teammates respond.",
     withdrawal:
@@ -52,7 +53,7 @@ const CONFIRMATIONS: Record<
   { question: string; effects: React.ReactNode[] }
 > = {
   ingestion: {
-    question: "Withdraw ingestion consent?",
+    question: "Withdraw repository activity consent?",
     effects: [
       <>
         Your pulse answers are deleted, and your login and name are removed from
@@ -63,15 +64,15 @@ const CONFIRMATIONS: Record<
         says which.
       </>,
       "Your other consents are withdrawn too, and your workspace membership is deactivated.",
-      "Granting ingestion again does not bring back deleted data or reactivate your membership.",
+      "Granting repository activity again does not bring back deleted data or reactivate your membership.",
     ],
   },
   pulse: {
-    question: "Withdraw pulse survey consent?",
+    question: "Withdraw weekly pulse consent?",
     effects: [
       "Your past pulse answers are deleted right away.",
       "Team results are recalculated and may be hidden.",
-      "Granting pulse consent again does not bring the answers back.",
+      "Granting weekly pulse consent again does not bring the answers back.",
     ],
   },
 };
@@ -81,20 +82,20 @@ type Result = { text: string; failed?: boolean; granted?: boolean };
 
 const INGESTION_PURGE: Record<string, Result> = {
   scheduled: {
-    text: "Ingestion consent withdrawn. Deletion of your personal data is queued. The target is within 24 hours; it is not guaranteed.",
+    text: "Repository activity consent withdrawn. Deletion of your personal data is queued. The target is within 24 hours; it is not guaranteed.",
   },
   completed: {
-    text: "Ingestion consent withdrawn. Your personal data has been deleted or anonymized. Some copies can remain.",
+    text: "Repository activity consent withdrawn. Your personal data has been deleted or anonymized. Some copies can remain.",
   },
   already_purged: {
-    text: "Ingestion consent withdrawn. Your personal data was already deleted or anonymized. Some copies can remain.",
+    text: "Repository activity consent withdrawn. Your personal data was already deleted or anonymized. Some copies can remain.",
   },
   pending_unavailable: {
-    text: "Ingestion consent withdrawn, but your data has not been deleted yet: the deletion could not run. It is recorded as pending. Ask your workspace owner to check it.",
+    text: "Repository activity consent withdrawn, but your data has not been deleted yet: the deletion could not run. It is recorded as pending. Ask your workspace owner to check it.",
     failed: true,
   },
   skipped_regranted: {
-    text: "Ingestion consent was granted again before the deletion ran, so nothing was deleted.",
+    text: "Repository activity consent was granted again before the deletion ran, so nothing was deleted.",
   },
 };
 
@@ -116,14 +117,14 @@ function withdrawalResult(
   if (scope === "ingestion") {
     return (
       INGESTION_PURGE[String(body.purge)] ?? {
-        text: "Ingestion consent withdrawn. We could not confirm whether your personal data has been deleted. Ask your workspace owner to check.",
+        text: "Repository activity consent withdrawn. We could not confirm whether your personal data has been deleted. Ask your workspace owner to check.",
         failed: true,
       }
     );
   }
   if (scope === "ai_signal" && body.rules_error) {
     return {
-      text: "The workspace AI flag is off and stored AI signals are cleared. Rules could not be rerun, so existing findings may still show an AI annotation.",
+      text: "AI assistance labels are off for the workspace and stored labels are cleared. Findings could not be checked again, so existing findings may still show a label.",
       failed: true,
     };
   }
@@ -139,7 +140,7 @@ function failureResult(reason: unknown): Result {
     text:
       status >= 400 && status < 500
         ? `Nothing changed: ${message}`
-        : `We could not tell whether the change was saved; check this scope before trying again. ${message}`,
+        : `We could not tell whether the change was saved; check this consent before trying again. ${message}`,
     failed: true,
   };
 }
@@ -435,12 +436,12 @@ function ConsentsContent({
       {changed === null && stale ? <Panel>{stale}</Panel> : null}
       <Panel>
         <h2 ref={headingRef} tabIndex={-1} className="text-base font-semibold">
-          My consent scopes
+          My consents
         </h2>
         <p className="muted mt-2 text-sm">
           Nothing is consented by default. Withdrawal is immediate for the
-          contribution map and pulse responses. Deleting ingestion data has a
-          target of 24 hours, which is not guaranteed.
+          contribution map and pulse responses. Deleting repository activity
+          data has a target of 24 hours, which is not guaranteed.
         </p>
         <ul className="mt-5 space-y-5">
           {scopes.map((state) => {
@@ -458,7 +459,7 @@ function ConsentsContent({
                     checked={state.granted}
                     disabled={readOnly}
                     aria-disabled={running || undefined}
-                    aria-label={info?.title ?? state.scope}
+                    aria-label={info?.title ?? consentName(state.scope)}
                     ref={(node) => {
                       toggleRefs.current[state.scope] = node;
                     }}
@@ -470,7 +471,7 @@ function ConsentsContent({
                   />
                   <span>
                     <span className="block font-semibold">
-                      {info?.title ?? state.scope}
+                      {info?.title ?? consentName(state.scope)}
                     </span>
                     <span className="muted mt-1 block text-sm">
                       {info?.description}
@@ -509,7 +510,7 @@ function ConsentsContent({
                         }
                       }}
                     >
-                      Withdraw {info?.name ?? state.scope}
+                      Withdraw {info?.name ?? "this consent"}
                     </Button>
                   ) : null}
                 </div>
