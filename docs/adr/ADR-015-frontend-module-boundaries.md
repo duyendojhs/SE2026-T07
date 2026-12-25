@@ -1,15 +1,13 @@
 # ADR-015 — Frontend module boundaries
 
-- **Status:** Proposed
-- **Date:** 2026-12-12
-- **Deciders:** Pending team approval
+- **Status:** Accepted (2026-12-26)
+- **Date:** 2026-12-12 (accepted 2026-12-26)
+- **Deciders:** SE2026-T07 team (`@duyendojhs`, `@AnHoang15`, `@theanh-28`, `@Hatou1`)
 - **Related:** #136; ADR-001; ADR-014
 
-Candidate implementation was explicitly authorized by the task owner on
-2026-12-12. This authorizes the review candidate only; team acceptance remains
-pending and this ADR stays Proposed.
-Subsequent task-owner authorization covers the D01–D04 candidate refinements
-below; it does not constitute formal team acceptance.
+Candidate implementation was authorized on 2026-12-12 and formally accepted by
+team vote on 2026-12-26 after full workspace rollout and CI boundary
+enforcement.
 
 ## Context
 
@@ -19,7 +17,7 @@ backend test fixtures. It is a reference, not the implementation baseline.
 Sprint 3 needs a small foundation that future feature issues can extend without
 coupling shared UI to business data or widening the frontend Docker context.
 
-## Proposed decision
+## Decision
 
 Use Feature-based Modular Architecture with Layered Boundaries:
 
@@ -91,5 +89,5 @@ Document implemented, verified and planned states in the existing architecture
 document. Business acceptance remains with its own issues.
 
 Rollback is a normal revert of the candidate commits; no data migration, history
-rewrite or change to the legacy branch is needed. This proposal does not record
-team acceptance and must not be treated as an Accepted ADR.
+rewrite or change to the legacy branch is needed. Formal team acceptance was
+recorded on 2026-12-26.

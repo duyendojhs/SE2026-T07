@@ -118,3 +118,22 @@ for (const { name, path, arrive, phoneOnly } of CASES) {
     });
   }
 }
+
+test("the numbers table shows on a phone only", async ({ page }) => {
+  await page.setViewportSize(VIEWPORTS[0]);
+  const fixture = await installPagesFixture(page);
+  await page.goto("/");
+  const show = page.getByRole("button", { name: "Show numbers" }).first();
+  // Screen-reader-only content still counts as visible: measure its box.
+  const box = page.locator(
+    `[id="${await show.getAttribute("aria-controls")}"]`,
+  );
+  const width = async () => (await box.boundingBox())!.width;
+  expect(await width()).toBeLessThanOrEqual(1);
+  await show.click();
+  await expect.poll(width).toBeGreaterThan(200);
+  await page.setViewportSize(VIEWPORTS[1]);
+  await expect.poll(width).toBeLessThanOrEqual(1);
+  await expect(page.getByRole("button", { name: "Hide numbers" })).toBeHidden();
+  expect(fixture.unexpectedRequests).toEqual([]);
+});

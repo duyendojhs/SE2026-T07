@@ -57,7 +57,11 @@ export function PrivacyOverview(): React.JSX.Element {
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-semibold">{item.title}</h3>
-                <Badge tone="neutral">{item.status}</Badge>
+                <Badge
+                  tone={item.status === "Always active" ? "success" : "neutral"}
+                >
+                  {item.status}
+                </Badge>
               </div>
               <p className="muted mt-1 max-w-[72ch]">{item.text}</p>
             </li>

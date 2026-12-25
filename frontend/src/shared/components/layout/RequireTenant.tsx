@@ -1,13 +1,33 @@
 "use client";
 
-import { FolderGit2, Loader, LogIn, TriangleAlert } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  FolderGit2,
+  Loader,
+  LogIn,
+  TriangleAlert,
+  type LucideProps,
+} from "lucide-react";
+import { forwardRef, useEffect, useRef, useState, type ReactNode } from "react";
 import { apiOrigin } from "@/shared/api/http";
 import { useMe } from "@/shared/api/session";
 import type { MePayload } from "@/shared/api/types";
 import { DemoLoginButton } from "@/shared/components/layout/DemoLoginButton";
+import { Notice } from "@/shared/components/ui/Notice";
 import { StatePanel } from "@/shared/components/ui/StatePanel";
 import { Button, ButtonLink } from "@/shared/components/ui/Button";
+
+/** Still with reduced motion; the text beside it says what is happening. */
+const SpinningLoader = forwardRef<SVGSVGElement, LucideProps>(
+  function SpinningLoader({ className = "", ...props }, ref) {
+    return (
+      <Loader
+        ref={ref}
+        {...props}
+        className={`${className} motion-safe:animate-spin`}
+      />
+    );
+  },
+);
 
 export interface TenantContext {
   slug: string;
@@ -41,7 +61,7 @@ export function RequireTenant({
     return (
       <>
         {header}
-        <StatePanel icon={Loader}>
+        <StatePanel icon={SpinningLoader}>
           <p role="status">Loading workspace…</p>
         </StatePanel>
       </>
@@ -135,12 +155,9 @@ export function RequireTenant({
   return (
     <>
       {state.me.demo_mode ? (
-        <div
-          role="status"
-          className="mb-6 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-sm font-medium"
-        >
+        <Notice role="status" className="mb-6 !py-2 font-medium">
           Demo Workspace · Synthetic Data · Consent Pre-Seeded
-        </div>
+        </Notice>
       ) : null}
       {children({ slug: state.me.tenant_slug, me: state.me })}
     </>
