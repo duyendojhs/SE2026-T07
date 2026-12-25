@@ -27,6 +27,17 @@ export function formatTimestamp(value: string): string {
   }).format(date);
 }
 
+/** A day such as "Dec 3", in UTC like every time on the page. */
+export function formatDay(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+}
+
 export function metaString(metric: MetricKpi, key: string): string | null {
   const value = metric.meta?.[key];
   return typeof value === "string" ? value : null;

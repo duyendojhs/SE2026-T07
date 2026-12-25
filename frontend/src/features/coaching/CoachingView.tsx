@@ -20,12 +20,31 @@ import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
 import { Button } from "@/shared/components/ui/Button";
 import { Badge } from "@/shared/components/ui/Badge";
+import { customMetricName } from "@/shared/lib/labels";
+import type { Finding } from "@/shared/api/types";
+import {
+  findingLabel,
+  forgetLinkedFinding,
+  useFindingList,
+  useLinkedFinding,
+} from "./useFindingChoice";
 
-const COMPARATORS = ["<=", ">=", "<", ">", "=="] as const;
+// The request sends the symbol; people read the words.
+const COMPARATORS: Record<string, string> = {
+  "<=": "at most",
+  ">=": "at least",
+  "<": "less than",
+  ">": "more than",
+  "==": "exactly",
+};
 const CUSTOM_METRIC_VALUE = "__custom__";
 const METRICS_LOADING_ERROR = "The metric list is still loading.";
-const UUID_PATTERN =
-  /^([0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
+const FIELD =
+  "mt-1 w-full min-w-0 rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 text-sm";
+const FORM =
+  "mt-4 space-y-3 rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-4";
+const ITEM =
+  "rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-4";
 
 // The browser's local calendar date; toISOString() would give the UTC one.
 function localIsoDate(date: Date = new Date()): string {
@@ -53,6 +72,18 @@ function agreementPeriod(agreement: AgreementItem, today: string): Period {
   if (agreement.active_to !== null && agreement.active_to < today)
     return "historical";
   return "active";
+}
+
+/** A calendar date such as "Nov 1, 2026", as stored, without a time zone. */
+function readableDay(date: string): string {
+  const day = new Date(`${date}T00:00:00Z`);
+  if (Number.isNaN(day.getTime())) return date;
+  return new Intl.DateTimeFormat("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(day);
 }
 
 function formatHours(value: number | null | undefined): string {
@@ -120,6 +151,46 @@ function LoadError({
   );
 }
 
+function CardHeader({
+  title,
+  headingRef,
+  action,
+  open,
+  toggleRef,
+  onToggle,
+  children,
+}: {
+  title: string;
+  headingRef: RefObject<HTMLHeadingElement>;
+  /** Null for a role that cannot add anything. */
+  action: string | null;
+  open: boolean;
+  toggleRef: RefObject<HTMLButtonElement>;
+  onToggle: () => void;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="min-w-0 flex-1">
+        <h2 ref={headingRef} tabIndex={-1} className="text-base font-semibold">
+          {title}
+        </h2>
+        <p className="muted mt-1 text-sm">{children}</p>
+      </div>
+      {action ? (
+        <Button
+          ref={toggleRef}
+          type="button"
+          aria-expanded={open}
+          onClick={onToggle}
+        >
+          {open ? "Close form" : action}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
 function EnforcedBadge({
   enforcedBy,
 }: {
@@ -152,8 +223,9 @@ function EffectSummary({
         className="mt-2 text-sm text-[var(--warning-text)]"
         data-testid="effect-result"
       >
-        Insufficient data ({effect.window_days}-day window, min n={effect.min_n}
-        ): baseline n={effect.baseline?.n ?? 0}, post n={effect.post?.n ?? 0}.
+        Insufficient data: each {effect.window_days}-day window needs at least{" "}
+        {effect.min_n} merged pull requests. Before: {effect.baseline?.n ?? 0},
+        after: {effect.post?.n ?? 0}.
       </p>
     );
   }
@@ -169,13 +241,14 @@ function EffectSummary({
       data-testid="effect-result"
     >
       <p className="font-medium">
-        {effect.window_days}-day median cycle time: baseline{" "}
-        {formatHours(effect.baseline?.median_cycle_hours)} (n=
-        {effect.baseline?.n ?? 0}) → post{" "}
-        {formatHours(effect.post?.median_cycle_hours)} (n={effect.post?.n ?? 0})
+        {effect.window_days}-day median cycle time: before{" "}
+        {formatHours(effect.baseline?.median_cycle_hours)} (
+        {effect.baseline?.n ?? 0} merged pull requests) → after{" "}
+        {formatHours(effect.post?.median_cycle_hours)} ({effect.post?.n ?? 0}{" "}
+        merged pull requests)
       </p>
       <p className="muted mt-1">
-        Delta:{" "}
+        Change:{" "}
         <span className="font-semibold text-[var(--foreground)]">
           {signedDelta}
         </span>
@@ -183,7 +256,7 @@ function EffectSummary({
       {windowEnd && checkedAt < windowEnd.getTime() ? (
         <p className="mt-1 text-[var(--warning-text)]">
           Provisional: the {effect.window_days}-day window ends{" "}
-          {localIsoDate(windowEnd)}.
+          {readableDay(localIsoDate(windowEnd))}.
         </p>
       ) : null}
     </div>
@@ -200,26 +273,23 @@ function AgreementRow({
   metric: AgreementMetricOption | undefined;
 }): React.JSX.Element {
   return (
-    <li className="rounded border border-[var(--border)] p-4">
+    <li className={ITEM}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="font-semibold break-words [overflow-wrap:anywhere]">
             {agreement.name}
           </p>
           <p className="muted mt-1 text-sm break-words [overflow-wrap:anywhere]">
-            {metric ? (
-              `${metric.label} ${agreement.comparator} ${agreement.target} ${metric.unit}`
-            ) : (
-              <>
-                <code className="text-xs">{agreement.metric_key}</code>{" "}
-                {agreement.comparator} {agreement.target}
-              </>
-            )}
+            {metric
+              ? `${metric.label} ${COMPARATORS[agreement.comparator] ?? agreement.comparator} ${agreement.target} ${metric.unit}`
+              : `${customMetricName(agreement.metric_key)} ${COMPARATORS[agreement.comparator] ?? agreement.comparator} ${agreement.target}`}
           </p>
           <p className="muted mt-1 text-xs">
             {period === "upcoming"
-              ? `Starts ${agreement.active_from}${agreement.active_to ? `, ends ${agreement.active_to}` : ""}`
-              : `Active: ${agreement.active_from} – ${agreement.active_to ?? "present"}`}
+              ? `Starts ${readableDay(agreement.active_from)}${agreement.active_to ? `, ends ${readableDay(agreement.active_to)}` : ""}`
+              : agreement.active_to
+                ? `Active ${readableDay(agreement.active_from)} to ${readableDay(agreement.active_to)}`
+                : `Active since ${readableDay(agreement.active_from)}`}
             {period === "historical" ? " (historical)" : ""}
           </p>
         </div>
@@ -265,6 +335,12 @@ function AgreementsSection({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [saved, setSaved] = useState("");
   const inFlightRef = useRef(false);
+  const [formOpen, setFormOpen] = useState(false);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (formOpen) nameRef.current?.focus();
+  }, [formOpen]);
 
   const catalog = metricsApi.data ?? [];
   const effectiveSelection =
@@ -305,8 +381,8 @@ function AgreementsSection({
     // API refuses it. A `max` would make Chromium turn 20260 into 0260.
     if (!open || !/^\d{4}-\d{2}-\d{2}$/.test(activeFrom)) return "";
     return activeFrom > open.active_from
-      ? `Saving ends "${open.name}" (from ${open.active_from}) on ${dayBefore(activeFrom)}.`
-      : `"${open.name}" for this metric starts on ${open.active_from}. Pick a later start date to replace it.`;
+      ? `Saving ends "${open.name}" (from ${readableDay(open.active_from)}) on ${readableDay(dayBefore(activeFrom))}.`
+      : `"${open.name}" for this metric starts on ${readableDay(open.active_from)}. Pick a later start date to replace it.`;
   }
 
   async function handleSubmit(event: FormEvent): Promise<void> {
@@ -319,7 +395,7 @@ function AgreementsSection({
     if (inFlightRef.current) return;
     setSaved("");
     if (!name.trim() || !metricKey || Number.isNaN(parsedTarget)) {
-      setSubmitError("Enter a name, metric key, and numeric target.");
+      setSubmitError("Enter a name, a metric, and a numeric target.");
       return;
     }
     inFlightRef.current = true;
@@ -369,14 +445,21 @@ function AgreementsSection({
 
   return (
     <Panel>
-      <h2 ref={headingRef} tabIndex={-1} className="text-base font-semibold">
-        Working agreements
-      </h2>
-      <p className="muted mt-1 text-sm">
-        Team-level metric targets, versioned by active date window.
-      </p>
+      <CardHeader
+        title="Working agreements"
+        headingRef={headingRef}
+        action={isOwner ? "New agreement" : null}
+        open={formOpen}
+        toggleRef={toggleRef}
+        onToggle={() => {
+          setSaved("");
+          setFormOpen((value) => !value);
+        }}
+      >
+        Team-level targets, each for a period of dates.
+      </CardHeader>
 
-      {isOwner ? (
+      {isOwner && formOpen ? (
         <form
           onSubmit={handleSubmit}
           onChange={() => {
@@ -384,20 +467,21 @@ function AgreementsSection({
             // A later successful retry must not switch what is being filled in.
             if (metricsApi.error) setSelectedMetric(CUSTOM_METRIC_VALUE);
           }}
-          className="mt-4 space-y-3 rounded border border-[var(--border)] bg-[var(--surface-subtle)] p-4"
+          className={FORM}
           aria-label="Create working agreement"
         >
-          <div className="grid gap-3 md:grid-cols-2">
+          <div className="space-y-3">
             <label className="block text-sm">
               <span className="font-medium">Agreement name</span>
               <input
+                ref={nameRef}
                 type="text"
                 required
                 maxLength={200}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. Review PRs within 48 hours"
-                className="mt-1 w-full rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 text-sm"
+                className={FIELD}
               />
             </label>
             {metricsApi.loading ? (
@@ -417,7 +501,7 @@ function AgreementsSection({
                   ref={metricRef}
                   value={effectiveSelection}
                   onChange={(e) => handleMetricChange(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 text-sm"
+                  className={FIELD}
                 >
                   {catalog.map((item) => (
                     <option key={item.metric_key} value={item.metric_key}>
@@ -425,7 +509,7 @@ function AgreementsSection({
                     </option>
                   ))}
                   <option value={CUSTOM_METRIC_VALUE}>
-                    Custom metric key (recorded only)
+                    Custom metric (recorded only)
                   </option>
                 </select>
               </label>
@@ -434,15 +518,15 @@ function AgreementsSection({
 
           {showCustomKey ? (
             <label className="block text-sm">
-              <span className="font-medium">Custom metric key</span>
+              <span className="font-medium">Custom metric name</span>
               <input
                 type="text"
                 required
                 maxLength={100}
                 value={customMetricKey}
                 onChange={(e) => setCustomMetricKey(e.target.value)}
-                placeholder="e.g. docs_freshness_days"
-                className="mt-1 w-full rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 text-sm"
+                placeholder="e.g. documentation age in days"
+                className={FIELD}
               />
               <span className="muted mt-1 block text-xs">
                 Recorded only, not auto-evaluated.
@@ -457,17 +541,17 @@ function AgreementsSection({
             </p>
           ) : null}
 
-          <div className="grid gap-3 md:grid-cols-3">
+          <div className="grid grid-cols-2 gap-3">
             <label className="block text-sm">
               <span className="font-medium">Comparator</span>
               <select
                 value={comparator}
                 onChange={(e) => setComparator(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 text-sm"
+                className={FIELD}
               >
-                {COMPARATORS.map((op) => (
-                  <option key={op} value={op}>
-                    {op}
+                {Object.entries(COMPARATORS).map(([symbol, words]) => (
+                  <option key={symbol} value={symbol}>
+                    {words}
                   </option>
                 ))}
               </select>
@@ -480,10 +564,10 @@ function AgreementsSection({
                 required
                 value={target}
                 onChange={(e) => setTarget(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 text-sm"
+                className={FIELD}
               />
             </label>
-            <label className="block text-sm">
+            <label className="col-span-2 block text-sm">
               <span className="font-medium">Active from</span>
               <input
                 type="date"
@@ -491,7 +575,7 @@ function AgreementsSection({
                 value={activeFrom}
                 aria-describedby="replacement-notice"
                 onChange={(e) => setActiveFrom(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 text-sm"
+                className={FIELD}
               />
             </label>
           </div>
@@ -516,7 +600,8 @@ function AgreementsSection({
             {saved}
           </p>
         </form>
-      ) : (
+      ) : null}
+      {isOwner ? null : (
         <p className="muted mt-3 text-sm">
           Read-only view: only workspace owners can create or update working
           agreements.
@@ -589,9 +674,14 @@ function InterventionsSection({
   const { retryRef, retry } = useRetry(interventionsApi, headingRef);
 
   const [action, setAction] = useState("");
-  const [findingId, setFindingId] = useState("");
-  const [findingIdInvalid, setFindingIdInvalid] = useState(false);
-  const findingIdRef = useRef<HTMLInputElement>(null);
+  const [chosen, setChosen] = useState<Finding | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const actionRef = useRef<HTMLInputElement>(null);
+  const linked = useLinkedFinding(slug, canCreate);
+  const list = useFindingList(slug, canCreate && formOpen);
+  const usedLinkRef = useRef(false);
+  const findingRef = useRef<HTMLSelectElement>(null);
   const [expectedEffect, setExpectedEffect] = useState("");
   const [plannedAt, setPlannedAt] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -608,6 +698,27 @@ function InterventionsSection({
   const [effectErrors, setEffectErrors] = useState<Record<string, string>>({});
   const checkingRef = useRef(new Set<string>());
 
+  const listRetry = useRetry({ ...list, data: null }, findingRef);
+  const linkRetry = useRetry({ ...linked, data: null }, headingRef);
+
+  // Coming from a finding opens the form with it, once.
+  useEffect(() => {
+    if (!linked.finding || usedLinkRef.current) return;
+    usedLinkRef.current = true;
+    setChosen(linked.finding);
+    setFormOpen(true);
+  }, [linked.finding]);
+
+  useEffect(() => {
+    if (formOpen) actionRef.current?.focus();
+  }, [formOpen]);
+
+  // The chosen finding stays selectable while the list loads or lacks it.
+  const choices =
+    chosen && !list.findings.some((item) => item.id === chosen.id)
+      ? [chosen, ...list.findings]
+      : list.findings;
+
   async function handleSubmit(event: FormEvent): Promise<void> {
     event.preventDefault();
     if (inFlightRef.current) return;
@@ -616,30 +727,31 @@ function InterventionsSection({
       setSubmitError("Describe the team intervention action.");
       return;
     }
-    if (findingId.trim() && !UUID_PATTERN.test(findingId.trim())) {
-      setSubmitError(null);
-      setFindingIdInvalid(true);
-      findingIdRef.current?.focus();
-      return;
-    }
     inFlightRef.current = true;
     setSubmitting(true);
     setSubmitError(null);
     try {
       await apiPost<InterventionItem>(`/api/v1/tenants/${slug}/interventions`, {
         action: action.trim(),
-        finding_id: findingId.trim() || null,
+        finding_id: chosen?.id ?? null,
         expected_effect: expectedEffect.trim() || null,
         planned_at: plannedAt ? new Date(plannedAt).toISOString() : null,
       });
       setSaved(`Intervention "${action.trim()}" saved.`);
       setAction("");
-      setFindingId("");
+      setChosen(null);
+      forgetLinkedFinding();
       setExpectedEffect("");
       setPlannedAt("");
       interventionsApi.reload();
     } catch (reason: unknown) {
-      setSubmitError(errorMessage(reason));
+      // The API answers 400 when the finding is gone from this workspace.
+      if (chosen && reason instanceof ApiError && reason.status === 400) {
+        setSubmitError("That finding is no longer available. Choose another.");
+        list.reload();
+      } else {
+        setSubmitError(errorMessage(reason));
+      }
     } finally {
       inFlightRef.current = false;
       setSubmitting(false);
@@ -674,86 +786,122 @@ function InterventionsSection({
 
   return (
     <Panel>
-      <h2 ref={headingRef} tabIndex={-1} className="text-base font-semibold">
-        Intervention ledger
-      </h2>
-      <p className="muted mt-1 text-sm">
-        Record team experiments and check 21-day before/after median cycle time.
-      </p>
+      <CardHeader
+        title="Interventions"
+        headingRef={headingRef}
+        action={canCreate ? "New intervention" : null}
+        open={formOpen}
+        toggleRef={toggleRef}
+        onToggle={() => {
+          setSaved("");
+          setFormOpen((value) => !value);
+        }}
+      >
+        Team experiments, compared by median cycle time 21 days before and
+        after.
+      </CardHeader>
 
-      {canCreate ? (
+      {linked.note ? (
+        <div className="mt-3 text-sm">
+          <p role="status">{linked.note}</p>
+          {linked.failed ? (
+            <Button
+              ref={linkRetry.retryRef}
+              type="button"
+              onClick={linkRetry.retry}
+              className="mt-2"
+            >
+              Retry
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {canCreate && formOpen ? (
         <form
           onSubmit={handleSubmit}
           onChange={() => setSaved("")}
-          className="mt-4 space-y-3 rounded border border-[var(--border)] bg-[var(--surface-subtle)] p-4"
+          className={FORM}
           aria-label="Record intervention"
         >
           <label className="block text-sm">
             <span className="font-medium">Action</span>
             <input
+              ref={actionRef}
               type="text"
               required
               maxLength={500}
               value={action}
               onChange={(e) => setAction(e.target.value)}
               placeholder="e.g. Rotate daily PR review duty across reviewers"
-              className="mt-1 w-full rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 text-sm"
+              className={FIELD}
             />
           </label>
-          <div className="grid gap-3 md:grid-cols-3">
-            <div className="min-w-0 text-sm">
-              <label className="block">
-                <span className="font-medium">
-                  Linked finding ID (optional)
-                </span>
-                <input
-                  ref={findingIdRef}
-                  type="text"
-                  value={findingId}
-                  onChange={(e) => {
-                    setFindingId(e.target.value);
-                    setFindingIdInvalid(false);
-                  }}
-                  aria-invalid={findingIdInvalid || undefined}
-                  aria-describedby={
-                    findingIdInvalid ? "finding-id-error" : undefined
-                  }
-                  placeholder="UUID"
-                  className="mt-1 w-full rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 text-sm aria-[invalid=true]:border-[var(--danger)]"
-                />
-              </label>
-              {findingIdInvalid ? (
-                <p
-                  id="finding-id-error"
-                  role="alert"
-                  className="mt-1 text-[var(--danger-text)] break-words [overflow-wrap:anywhere]"
-                >
-                  Enter the finding ID as a UUID, like
-                  123e4567-e89b-12d3-a456-426614174000, or leave it empty.
-                </p>
-              ) : null}
+          <label className="block text-sm">
+            <span className="font-medium">Linked finding (optional)</span>
+            <select
+              ref={findingRef}
+              value={chosen?.id ?? ""}
+              onChange={(e) =>
+                setChosen(
+                  choices.find((item) => item.id === e.target.value) ?? null,
+                )
+              }
+              className={FIELD}
+            >
+              <option value="">No linked finding</option>
+              {choices.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {findingLabel(item)}
+                </option>
+              ))}
+            </select>
+          </label>
+          {/* A narrow list cuts off the module or pull request. */}
+          {chosen ? (
+            <p className="muted text-xs break-words [overflow-wrap:anywhere]">
+              {findingLabel(chosen)}
+            </p>
+          ) : null}
+          {list.loading ? (
+            <p role="status" className="muted text-sm">
+              Loading findings…
+            </p>
+          ) : list.error ? (
+            <div className="text-sm">
+              <p role="alert" className="text-[var(--danger-text)]">
+                Could not load the finding list.
+              </p>
+              <Button
+                ref={listRetry.retryRef}
+                type="button"
+                onClick={listRetry.retry}
+                className="mt-2"
+              >
+                Retry
+              </Button>
             </div>
-            <label className="block min-w-0 text-sm">
-              <span className="font-medium">Planned at (optional)</span>
-              <input
-                type="datetime-local"
-                value={plannedAt}
-                onChange={(e) => setPlannedAt(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 text-sm"
-              />
-            </label>
-            <label className="block min-w-0 text-sm">
-              <span className="font-medium">Expected effect (optional)</span>
-              <input
-                type="text"
-                maxLength={500}
-                value={expectedEffect}
-                onChange={(e) => setExpectedEffect(e.target.value)}
-                placeholder="e.g. Lower median cycle time by 20%"
-                className="mt-1 w-full rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 text-sm"
-              />
-            </label>
-          </div>
+          ) : null}
+          <label className="block text-sm">
+            <span className="font-medium">Planned at (optional)</span>
+            <input
+              type="datetime-local"
+              value={plannedAt}
+              onChange={(e) => setPlannedAt(e.target.value)}
+              className={FIELD}
+            />
+          </label>
+          <label className="block text-sm">
+            <span className="font-medium">Expected effect (optional)</span>
+            <input
+              type="text"
+              maxLength={500}
+              value={expectedEffect}
+              onChange={(e) => setExpectedEffect(e.target.value)}
+              placeholder="e.g. Lower median cycle time by 20%"
+              className={FIELD}
+            />
+          </label>
           {submitError ? (
             <p role="alert" className="text-sm text-[var(--danger-text)]">
               {submitError}
@@ -766,7 +914,8 @@ function InterventionsSection({
             {saved}
           </p>
         </form>
-      ) : (
+      ) : null}
+      {canCreate ? null : (
         <p className="muted mt-3 text-sm">
           Read-only view: only workspace owners and members can record
           interventions.
@@ -792,10 +941,7 @@ function InterventionsSection({
             const isLoading = effectLoading[item.id] ?? false;
             const effectError = effectErrors[item.id];
             return (
-              <li
-                key={item.id}
-                className="rounded border border-[var(--border)] p-4"
-              >
+              <li key={item.id} className={ITEM}>
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="font-semibold break-words [overflow-wrap:anywhere]">
@@ -864,7 +1010,7 @@ export function CoachingView(): React.JSX.Element {
   return (
     <RequireTenant>
       {({ slug, me }) => (
-        <div className="space-y-6">
+        <div className="grid items-start gap-5 lg:grid-cols-2">
           <AgreementsSection slug={slug} role={me.role} />
           <InterventionsSection slug={slug} role={me.role} />
         </div>

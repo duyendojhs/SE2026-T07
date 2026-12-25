@@ -328,6 +328,25 @@ def test_withdrawing_c_clears_ai_signals_and_reruns_rules_without_annotation(
     assert "ai_annotation" not in refreshed.evidence_json
 
 
+def test_withdrawing_c_redacts_internal_rules_exception_from_response(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant, repo = _seed_tenant(session, slug="consent-ai-err")
+    _seed_ai_scenario(session, tenant, repo, datetime.now(UTC))
+
+    def _boom(_session: Session, _tenant_id: object) -> tuple[None, str]:
+        return None, "sqlite3.OperationalError: /internal/secret.db locked"
+
+    monkeypatch.setattr("app.api.consents.execute_rules", _boom)
+    _login(client, 9001, "owner", slug="consent-ai-err")
+    response = client.post("/api/v1/tenants/consent-ai-err/me/consents/c/withdraw")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["rules_error"] == "rules_rerun_failed"
+    assert "OperationalError" not in response.text
+    assert "/internal/secret.db" not in response.text
+
+
 def test_withdrawing_a_schedules_purge_and_sweep_is_backstop(
     client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:

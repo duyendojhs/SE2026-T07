@@ -90,7 +90,7 @@ test("explains an invalid audit chain", async ({ page }) => {
   await expect(page.getByTestId("audit-meaning")).toContainText(
     "no longer match its fingerprint",
   );
-  await expect(page.getByText("Reason: entry hash mismatch")).toBeVisible();
+  await expect(page.getByText("Findings checked")).toBeVisible();
   await expect(page.getByText(/Checked entries/)).toHaveCount(0);
   // The time stays on one line instead of one word per line.
   const time = page.locator("tbody time");

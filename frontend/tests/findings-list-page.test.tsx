@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FindingsListView } from "@/features/findings/FindingsListView";
@@ -43,6 +43,8 @@ const finding = (id: string, title: string) => ({
   rule_id: "stale_pr",
   rule_version: 1,
   detected_at: "2026-12-10T00:00:00Z",
+  metrics: {},
+  evidence_links: [],
 });
 const first = finding(
   "11111111-1111-4111-8111-111111111111",
@@ -99,7 +101,11 @@ describe("Findings list filters", () => {
     ].map((extra, index) => ({ ...finding(`row-${index}`, title), ...extra }));
     mockRequests(() => Response.json(rows));
     render(<FindingsListView />);
-    await screen.findByRole("link", { name: `${title} Module: src/payments` });
+    // Four findings of one kind start as three.
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Show all 4" }),
+    );
+    screen.getByRole("link", { name: `${title} Module: src/payments` });
     expect(
       screen.getByRole("link", { name: `${title} Module: src/auth` }),
     ).toBeVisible();
@@ -115,7 +121,7 @@ describe("Findings list filters", () => {
     await screen.findByRole("link", { name: second.title });
     expect(
       screen
-        .getAllByRole("link", { name: /team finding/i })
+        .getAllByRole("link", { name: /^\w+ team finding/i })
         .map((link) => link.textContent),
     ).toEqual([second.title, first.title]);
     expect(screen.getByRole("link", { name: first.title })).toHaveAttribute(
@@ -459,10 +465,246 @@ describe("Findings list rows", () => {
     expect(time.tagName).toBe("TIME");
     expect(time).toHaveAttribute("datetime", exact);
     const [row, undated] = screen.getAllByRole("listitem");
-    expect(row).toHaveTextContent(
-      "warning · open · stale_pr · detected Dec 21, 2026, 2:15 AM UTC",
-    );
-    expect(undated).toHaveTextContent(/stale_pr$/);
-    expect(undated).not.toHaveTextContent(/Invalid|@v/);
+    expect(row).toHaveTextContent("Stale pull requests · Warning severity");
+    expect(row).toHaveTextContent("Detected Dec 21, 2026, 2:15 AM UTC");
+    expect(within(row).getByText("Open")).toBeVisible();
+    expect(undated).not.toHaveTextContent(/Detected|Invalid|@v/);
   });
+});
+
+describe("Findings by kind", () => {
+  const many = (rule: string, count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      ...finding(`${rule}-${index}`, `${rule} number ${index}`),
+      rule_id: rule,
+      action: "Agree who picks it up.",
+      metrics: { pr_changed_lines: 812, n: 1, secret_key: 3 },
+    }));
+
+  it("groups by kind with the real number and opens to every finding", async () => {
+    mockRequests(() =>
+      Response.json([...many("review_too_fast", 5), ...many("stale_pr", 1)]),
+    );
+    const user = userEvent.setup();
+    render(<FindingsListView />);
+    expect(
+      await screen.findByRole("heading", {
+        level: 2,
+        name: "Large pull request approved quickly (5)",
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("heading", {
+        level: 2,
+        name: "Stale pull requests (1)",
+      }),
+    ).toBeVisible();
+    expect(screen.getAllByRole("listitem")).toHaveLength(4);
+    const more = screen.getByRole("button", { name: "Show all 5" });
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    await user.click(more);
+    expect(screen.getAllByRole("listitem")).toHaveLength(6);
+    expect(more).toHaveTextContent("Show fewer");
+    expect(more).toHaveFocus();
+  });
+
+  it("shows the action and named values, never raw keys", async () => {
+    mockRequests(() => Response.json(many("review_too_fast", 1)));
+    render(<FindingsListView />);
+    const row = await screen.findByRole("listitem");
+    expect(row).toHaveTextContent("Suggested action: Agree who picks it up.");
+    expect(row).toHaveTextContent(
+      "Changed lines: 812 · Based on 1 pull request",
+    );
+    expect(row).not.toHaveTextContent(/secret|pr_changed_lines/);
+    expect(
+      within(row).getByRole("link", { name: /^Create intervention/ }),
+    ).toHaveAttribute("href", "/coaching?finding=review_too_fast-0");
+  });
+
+  it("filters by a known kind with a removable chip", async () => {
+    window.history.replaceState(null, "", "/findings?rule=stale_pr");
+    const requests = mockRequests(() => Response.json(many("stale_pr", 1)));
+    const user = userEvent.setup();
+    render(<FindingsListView />);
+    const chip = await screen.findByRole("button", {
+      name: "Remove filter: Stale pull requests",
+    });
+    expect(query(lists(requests)[0].url)).toEqual([["rule_id", "stale_pr"]]);
+    expect(
+      await screen.findByRole("link", { name: "stale_pr number 0" }),
+    ).toHaveAttribute("href", "/findings/stale_pr-0?rule=stale_pr");
+    await user.click(chip);
+    await waitFor(() => expect(window.location.search).toBe(""));
+    expect(screen.getByLabelText("Severity")).toHaveFocus();
+  });
+
+  it("ignores an unknown kind and says when the list is full", async () => {
+    window.history.replaceState(null, "", "/findings?rule=nope");
+    const requests = mockRequests(() => Response.json(many("stale_pr", 200)));
+    render(<FindingsListView />);
+    expect(
+      await screen.findByText(/Only the first 200 findings are shown/),
+    ).toBeVisible();
+    expect(lists(requests)[0].url.search).toBe("");
+  });
+});
+
+describe("Acknowledging from the list", () => {
+  const row = { ...first, evidence: {}, metrics: {} };
+
+  function mockActions(answer: () => Response, latest?: object) {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input)).pathname;
+        calls.push(`${init?.method ?? "GET"} ${path}`);
+        if (path === "/api/v1/me") return Response.json(me);
+        if (path.endsWith("/acknowledge")) return answer();
+        if (path.endsWith(row.id)) return Response.json(latest);
+        return Response.json([row]);
+      }),
+    );
+    return calls;
+  }
+  const button = () =>
+    screen.findByRole("button", { name: /^Acknowledge finding/ });
+
+  it("shows the server's status, announces it and keeps focus", async () => {
+    const calls = mockActions(() =>
+      Response.json({ ...row, status: "acknowledged" }),
+    );
+    const user = userEvent.setup();
+    render(<FindingsListView />);
+    await user.click(await button());
+    expect(await screen.findByText("Finding acknowledged.")).toHaveAttribute(
+      "role",
+      "status",
+    );
+    expect(
+      within(screen.getByRole("listitem")).getByText("Acknowledged"),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: /^Acknowledge finding/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: row.title })).toHaveFocus();
+    expect(calls.filter((call) => call.startsWith("POST"))).toEqual([
+      `POST /api/v1/tenants/another-team/findings/${row.id}/acknowledge`,
+    ]);
+  });
+
+  it("announces the new count after a filter change", async () => {
+    mockActions(() => Response.json({ ...row, status: "acknowledged" }));
+    const user = userEvent.setup();
+    render(<FindingsListView />);
+    await user.click(await button());
+    await screen.findByText("Finding acknowledged.");
+    await user.selectOptions(screen.getByLabelText("Status"), "open");
+    expect(
+      await screen.findByText("1 finding matching selected filters."),
+    ).toBeVisible();
+  });
+
+  it("says a refusal and shows that the finding is resolved", async () => {
+    mockActions(
+      () =>
+        Response.json(
+          { detail: "This finding is already resolved." },
+          { status: 409 },
+        ),
+      { ...row, status: "resolved" },
+    );
+    const user = userEvent.setup();
+    render(<FindingsListView />);
+    await user.click(await button());
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This finding is already resolved.",
+    );
+    expect(
+      within(screen.getByRole("listitem")).getByText("Resolved"),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: /^Acknowledge finding/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not take an unconfirmed answer as done", async () => {
+    mockActions(() => Response.json({ ...row, status: "open" }));
+    const user = userEvent.setup();
+    render(<FindingsListView />);
+    await user.click(await button());
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not confirm finding acknowledgement.",
+    );
+    expect(await button()).toBeVisible();
+  });
+
+  it("offers no actions to a viewer", async () => {
+    mockRequests(
+      () => Response.json([row]),
+      Response.json({ ...me, role: "viewer" }),
+    );
+    render(<FindingsListView />);
+    await screen.findByRole("link", { name: row.title });
+    expect(
+      screen.queryByRole("button", { name: /^Acknowledge finding/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /^Create intervention/ }),
+    ).not.toBeInTheDocument();
+  });
+});
+
+it("keeps the newer list's answers when an older one arrives late", async () => {
+  const a = { ...first, evidence: { pr_number: 1 }, metrics: {} };
+  const b = { ...second, evidence: { pr_number: 2 }, metrics: {} };
+  let answerA: (response: Response) => void = () => {};
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/api/v1/me") return Promise.resolve(Response.json(me));
+      if (path.endsWith(`${a.id}/acknowledge`))
+        return new Promise<Response>((resolve) => {
+          answerA = resolve;
+        });
+      if (path.endsWith(`${b.id}/acknowledge`))
+        return Promise.resolve(Response.json({ ...b, status: "acknowledged" }));
+      return Promise.resolve(Response.json([a, b]));
+    }),
+  );
+  const user = userEvent.setup();
+  render(<FindingsListView />);
+  const acknowledge = (pr: number) =>
+    screen.findByRole("button", {
+      name: new RegExp(`^Acknowledge finding.*PR #${pr}`),
+    });
+
+  await user.click(await acknowledge(1));
+  await user.selectOptions(screen.getByLabelText("Severity"), "warning");
+  await user.click(await acknowledge(2));
+  await screen.findByText("Finding acknowledged.");
+  await act(async () =>
+    answerA(Response.json({ ...a, status: "acknowledged" })),
+  );
+
+  for (const row of screen.getAllByRole("listitem"))
+    expect(within(row).getByText("Acknowledged")).toBeVisible();
+  expect(screen.getByText("Finding acknowledged.")).toBeVisible();
+});
+
+it("names each action after its finding, visible words first", async () => {
+  mockRequests(() => Response.json([{ ...first, evidence: { pr_number: 7 } }]));
+  render(<FindingsListView />);
+  expect(
+    await screen.findByRole("button", {
+      name: /^Acknowledge finding.*First team finding, PR #7$/,
+    }),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("link", {
+      name: /^Create intervention.*First team finding, PR #7$/,
+    }),
+  ).toBeVisible();
 });

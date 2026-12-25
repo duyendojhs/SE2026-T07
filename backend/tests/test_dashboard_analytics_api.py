@@ -19,7 +19,7 @@ from test_dashboard_progress_api import (
 )
 
 from app.metrics.cache import dashboard_key, invalidate_dashboard_cache
-from app.models import Agreement, PullRequest, Repository, Review, Tenant
+from app.models import Agreement, Finding, PullRequest, Repository, Review, Tenant
 
 SLUG = "dash-window"
 URL = f"/api/v1/tenants/{SLUG}/dashboard"
@@ -232,3 +232,90 @@ def test_query_count_does_not_grow_with_weeks_or_pull_requests(
     session.commit()
 
     assert queries(22) == before
+
+
+def _finding(tenant: Tenant, key: str, rule: str, severity: str, **changes: Any) -> Finding:
+    values: dict[str, Any] = {
+        "tenant_id": tenant.id,
+        "rule_id": rule,
+        "rule_version": 1,
+        "severity": severity,
+        "confidence": "medium",
+        "priority_score": 50.0,
+        "status": "open",
+        "title": rule,
+        "description": rule,
+        "dedupe_key": f"{rule}:{key}",
+        "detected_at": datetime.now(UTC),
+    }
+    return Finding(**{**values, **changes})
+
+
+def test_findings_are_counted_per_rule_with_the_highest_severity(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_fake_redis(monkeypatch)
+    tenant = _setup(client, session)
+    other, _ = _seed_tenant(session, "dash-window-other", 8701, "acme/other")
+    # The seed has stale_pr, wip_limit (acknowledged), review_concentration and
+    # one resolved finding, each "warning".
+    session.add_all(
+        [
+            _finding(tenant, "a", "wip_limit", "high"),
+            _finding(tenant, "b", "wip_limit", "info"),
+            _finding(tenant, "c", "stale_pr", "low", status="acknowledged"),
+            _finding(tenant, "d", "stale_pr", "critical", status="resolved"),
+            _finding(tenant, "e", "stale_pr", "critical", deleted_at=datetime.now(UTC)),
+            _finding(other, "f", "stale_pr", "critical"),
+            _finding(tenant, "g", "large_pr", "medium"),
+        ]
+    )
+    session.commit()
+
+    analytics = client.get(URL).json()["analytics"]
+
+    assert analytics["findings_by_rule"] == [
+        {"rule_id": "wip_limit", "severity": "high", "count": 3},
+        {"rule_id": "stale_pr", "severity": "warning", "count": 2},
+        {"rule_id": "large_pr", "severity": "medium", "count": 1},
+        {"rule_id": "review_concentration", "severity": "warning", "count": 1},
+    ]
+
+
+def test_flow_block_reads_stored_sizes_and_matches_the_stale_count(
+    client: TestClient, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = _install_fake_redis(monkeypatch)
+    tenant = _setup(client, session)
+    # A value cached by the version before this one must not be served.
+    fake.store[f"gpc:dashboard:v2:{tenant.id}:8"] = '{"as_of": "old"}'
+    repo = session.exec(select(Repository).where(Repository.tenant_id == tenant.id)).one()
+    now = datetime.now(UTC)
+    session.add(
+        PullRequest(
+            tenant_id=tenant.id,
+            repo_id=repo.id,
+            github_id=8950,
+            number=50,
+            title="Large",
+            state="merged",
+            author_login="dash-bob",
+            created_at=now - timedelta(days=30),
+            updated_at=now,
+            merged_at=now - timedelta(days=1),
+            additions=350,
+            deletions=75,
+        )
+    )
+    session.commit()
+
+    payload = client.get(URL).json()
+    analytics = payload["analytics"]
+
+    # The two merged pull requests of the seed have no recorded lines.
+    assert analytics["pr_sizes"]["unknown_n"] == 2
+    assert analytics["pr_sizes"]["buckets"][2] == {"key": "from_400", "count": 1}
+    assert analytics["cycle_time"]["n"] == 3
+    assert (
+        analytics["open_age"]["issues"]["over_14"] == payload["kpis"]["stale_issue_count"]["value"]
+    )

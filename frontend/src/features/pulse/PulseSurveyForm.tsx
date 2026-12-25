@@ -7,14 +7,14 @@ import type {
   PulseSubmitPayload,
   PulseSubmitResponse,
 } from "@/shared/api/types";
-import { Panel } from "@/shared/components/ui/Panel";
+import { Button } from "@/shared/components/ui/Button";
+import { Card } from "@/shared/components/ui/Card";
+import { Notice } from "@/shared/components/ui/Notice";
 import {
   isValidIsoDate,
   PULSE_QUESTIONS,
   PULSE_SCALE_OPTIONS,
 } from "./aggregate";
-import { Button } from "@/shared/components/ui/Button";
-import { Notice } from "@/shared/components/ui/Notice";
 
 type DraftAnswers = Record<PulseQuestionKey, number | null>;
 
@@ -158,7 +158,7 @@ export function PulseSurveyForm({
       setSubmittedWeek(response.week_start);
       setNotice({
         tone: "success",
-        message: `Your pulse response for the week of ${response.week_start} has been recorded. Thank you for sharing.`,
+        message: `Your pulse response for the week of ${response.week_start} has been recorded. Responses are pseudonymous on the server and are never shown individually to the team.`,
       });
       onSubmitted();
     } catch (reason: unknown) {
@@ -217,107 +217,109 @@ export function PulseSurveyForm({
   };
 
   return (
-    <Panel>
-      <div className="space-y-5">
-        <div className="space-y-1">
-          <h2 className="text-base font-semibold">Weekly check-in</h2>
-          <p className="muted text-sm leading-relaxed">
-            Optional 3-question check-in for the current team week (assigned by
-            the server). Responses are pseudonymous on the server — no names or
-            individual answers are displayed to the team — and are deleted after
-            90 days or immediately when you withdraw pulse consent.
+    <Card className="space-y-4">
+      <div className="space-y-1">
+        <h2 className="text-base font-semibold">
+          Submit this week&rsquo;s check-in
+        </h2>
+        <p className="muted text-xs leading-relaxed">
+          Optional check-in for the current server-assigned week. Responses are
+          pseudonymous on the server — no names or individual answers are shown
+          to the team — and are deleted after 90 days or immediately when you
+          withdraw pulse consent.
+        </p>
+      </div>
+
+      {!canSubmit && (
+        <Notice role="note">
+          Your role can review team aggregates but cannot submit a pulse
+          response.
+        </Notice>
+      )}
+
+      {canSubmit && pulseConsent === "loading" && (
+        <p role="status" className="muted text-sm">
+          Checking your pulse consent…
+        </p>
+      )}
+
+      {canSubmit && pulseConsent === "error" && (
+        <Notice
+          ref={refused ? resultRef : undefined}
+          tabIndex={-1}
+          role="alert"
+          tone="danger"
+        >
+          <p>
+            Could not check your pulse consent right now. The survey is
+            unavailable until consent is verified.
           </p>
-        </div>
+          <Button type="button" onClick={onRetryConsent} className="mt-2">
+            Retry consent check
+          </Button>
+        </Notice>
+      )}
 
-        {!canSubmit && (
-          <Notice role="note">
-            Your role can review team aggregates but cannot submit a pulse
-            response.
-          </Notice>
-        )}
-
-        {canSubmit && pulseConsent === "loading" && (
-          <p role="status" className="muted text-sm">
-            Checking your pulse consent…
+      {canSubmit && pulseConsent === "not_granted" && (
+        <Notice
+          ref={refused ? resultRef : undefined}
+          tabIndex={-1}
+          role="note"
+          className="space-y-2"
+        >
+          <p className="font-semibold">Pulse consent required</p>
+          <p>
+            The weekly pulse needs your separate consent before you can submit.
+            Grant &ldquo;Weekly pulse&rdquo; in consent settings, then return
+            here.
           </p>
-        )}
-
-        {canSubmit && pulseConsent === "error" && (
-          <Notice
-            ref={refused ? resultRef : undefined}
-            tabIndex={-1}
-            role="alert"
-            tone="danger"
+          <a
+            href="/settings/consents"
+            className="inline-block font-semibold underline"
           >
-            <p>
-              Could not check your pulse consent right now. The survey is
-              unavailable until consent is verified.
-            </p>
-            <Button type="button" onClick={onRetryConsent} className="mt-2">
-              Retry consent check
-            </Button>
-          </Notice>
-        )}
+            Open consent settings
+          </a>
+        </Notice>
+      )}
 
-        {canSubmit && pulseConsent === "not_granted" && (
-          <Notice
-            ref={refused ? resultRef : undefined}
-            tabIndex={-1}
-            role="note"
-            className="space-y-2"
-          >
-            <p className="font-semibold">Pulse consent required</p>
-            <p>
-              The weekly pulse needs your separate consent before you can
-              submit. Grant &ldquo;Pulse survey (d)&rdquo; in consent settings,
-              then return here.
-            </p>
+      {notice && (
+        <Notice
+          ref={resultRef}
+          tabIndex={-1}
+          role="status"
+          aria-live="polite"
+          tone={notice.tone === "success" ? "success" : "info"}
+        >
+          {notice.message}
+        </Notice>
+      )}
+
+      {error && (!refused || consentGranted) && (
+        <Notice ref={resultRef} tabIndex={-1} role="alert" tone="danger">
+          <p>{error.message}</p>
+          {error.requiresSignIn && (
             <a
-              href="/settings/consents"
-              className="inline-block font-semibold underline"
+              href={`${apiOrigin()}/api/v1/auth/github/login`}
+              className="mt-2 inline-block font-semibold underline"
             >
-              Open consent settings
+              Sign in with GitHub
             </a>
-          </Notice>
-        )}
+          )}
+        </Notice>
+      )}
 
-        {notice && (
-          <Notice
-            ref={resultRef}
-            tabIndex={-1}
-            role="status"
-            aria-live="polite"
-            tone={notice.tone === "success" ? "success" : "info"}
+      {canSubmit &&
+        consentGranted &&
+        submittedWeek === null &&
+        !alreadySubmitted && (
+          <form
+            ref={formRef}
+            onSubmit={handleSubmit}
+            noValidate
+            className="space-y-4"
           >
-            {notice.message}
-          </Notice>
-        )}
-
-        {error && (!refused || consentGranted) && (
-          <Notice ref={resultRef} tabIndex={-1} role="alert" tone="danger">
-            <p>{error.message}</p>
-            {error.requiresSignIn && (
-              <a
-                href={`${apiOrigin()}/api/v1/auth/github/login`}
-                className="mt-2 inline-block font-semibold underline"
-              >
-                Sign in with GitHub
-              </a>
-            )}
-          </Notice>
-        )}
-
-        {canSubmit &&
-          consentGranted &&
-          submittedWeek === null &&
-          !alreadySubmitted && (
-            <form
-              ref={formRef}
-              onSubmit={handleSubmit}
-              noValidate
-              className="space-y-6"
-            >
-              {PULSE_QUESTIONS.map((question, index) => {
+            <div className="divide-y divide-[var(--border)]">
+              {PULSE_QUESTIONS.map((question) => {
                 const isMissing = missingKeys.includes(question.key);
                 const errorId = `pulse-error-${question.key}`;
                 return (
@@ -326,73 +328,78 @@ export function PulseSurveyForm({
                     disabled={busy}
                     aria-invalid={isMissing ? "true" : undefined}
                     aria-describedby={isMissing ? errorId : undefined}
-                    className={`space-y-3 rounded-lg border p-4 ${
+                    className={`py-3 first:pt-1 last:pb-1 ${
                       isMissing
-                        ? "border-[var(--danger)]"
-                        : "border-[var(--border)]"
+                        ? "my-1 rounded-lg border border-[var(--danger)] px-3"
+                        : ""
                     }`}
                   >
-                    <legend className="px-1 text-sm font-semibold">
-                      {index + 1}. {question.title}
-                    </legend>
-                    <p className="muted text-sm">{question.prompt}</p>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-5">
-                      {PULSE_SCALE_OPTIONS.map((option) => {
-                        const checked = answers[question.key] === option.value;
-                        return (
-                          <label
-                            key={option.value}
-                            className={`flex items-center gap-2 rounded-lg border px-3 py-3 text-sm transition-colors sm:flex-col sm:items-center sm:justify-center sm:gap-2 sm:py-3.5 sm:text-center ${
-                              checked
-                                ? "border-[var(--primary)] bg-[var(--primary-soft)] font-semibold text-[var(--primary)]"
-                                : "border-[var(--border)] bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
-                            } ${busy ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}
-                          >
-                            <input
-                              type="radio"
-                              name={`pulse-${question.key}`}
-                              value={option.value}
-                              checked={checked}
-                              onChange={() =>
-                                handleSelect(question.key, option.value)
-                              }
-                              aria-label={`${question.title}: ${option.label}`}
-                              className="h-4 w-4 accent-[var(--primary)]"
-                            />
-                            <span className="sm:text-base sm:font-semibold">
-                              {option.value}
-                            </span>
-                            <span className="muted text-xs">
-                              {option.shortLabel}
-                            </span>
-                          </label>
-                        );
-                      })}
+                    <legend className="sr-only">{question.title}</legend>
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                      <span
+                        aria-hidden="true"
+                        className="text-sm font-semibold"
+                      >
+                        {question.title}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {PULSE_SCALE_OPTIONS.map((option) => {
+                          const checked =
+                            answers[question.key] === option.value;
+                          return (
+                            <label
+                              key={option.value}
+                              className={`relative flex min-h-10 min-w-10 items-center justify-center rounded-lg border text-sm font-medium tabular-nums transition-colors duration-150 has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[var(--primary)] sm:min-h-9 sm:min-w-9 ${
+                                checked
+                                  ? "border-[var(--primary)] bg-[var(--primary)] font-semibold text-white"
+                                  : "border-[var(--control-border)] bg-[var(--surface)] text-[var(--foreground)] hover:bg-[var(--surface-subtle)]"
+                              } ${busy ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}
+                            >
+                              <input
+                                type="radio"
+                                name={`pulse-${question.key}`}
+                                value={option.value}
+                                checked={checked}
+                                onChange={() =>
+                                  handleSelect(question.key, option.value)
+                                }
+                                aria-label={`${question.title}: ${option.label}`}
+                                className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+                              />
+                              <span aria-hidden="true">{option.value}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
                     </div>
-                    {isMissing && (
+                    {isMissing ? (
                       <p
                         id={errorId}
-                        className="text-xs font-medium text-[var(--danger-text)]"
+                        className="mt-1.5 text-xs font-medium text-[var(--danger-text)]"
                       >
                         Select a rating from 1 to 5 for {question.title}.
                       </p>
-                    )}
+                    ) : null}
                   </fieldset>
                 );
               })}
+            </div>
 
-              <div className="flex flex-wrap items-center gap-3">
-                <Button type="submit" disabled={busy} variant="primary">
-                  {busy ? "Submitting…" : "Submit weekly pulse"}
-                </Button>
-                <span className="muted text-xs">
-                  One submission per member per week. Answers are not saved in
-                  your browser.
-                </span>
-              </div>
-            </form>
-          )}
-      </div>
-    </Panel>
+            <p className="muted text-xs">
+              Scale: 1 Very low · 2 Low · 3 Neutral · 4 High · 5 Very high
+            </p>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <Button type="submit" disabled={busy} variant="primary">
+                {busy ? "Submitting…" : "Submit weekly pulse"}
+              </Button>
+              <span className="muted text-xs">
+                One submission per member per week. Answers are not saved in
+                your browser.
+              </span>
+            </div>
+          </form>
+        )}
+    </Card>
   );
 }

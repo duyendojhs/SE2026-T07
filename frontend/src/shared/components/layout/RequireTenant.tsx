@@ -1,11 +1,12 @@
 "use client";
 
+import { FolderGit2, Loader, LogIn, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { apiOrigin } from "@/shared/api/http";
 import { useMe } from "@/shared/api/session";
 import type { MePayload } from "@/shared/api/types";
 import { DemoLoginButton } from "@/shared/components/layout/DemoLoginButton";
-import { Panel } from "@/shared/components/ui/Panel";
+import { StatePanel } from "@/shared/components/ui/StatePanel";
 import { Button, ButtonLink } from "@/shared/components/ui/Button";
 
 export interface TenantContext {
@@ -15,8 +16,11 @@ export interface TenantContext {
 
 export function RequireTenant({
   children,
+  header,
 }: {
   children: (context: TenantContext) => ReactNode;
+  /** For a page that draws its own header once the workspace is there. */
+  header?: ReactNode;
 }): React.JSX.Element {
   const { state, reload } = useMe();
   // A retry keeps the error panel, so that its button keeps keyboard focus.
@@ -35,75 +39,97 @@ export function RequireTenant({
 
   if (state.status === "loading" && !retrying) {
     return (
-      <Panel>
-        <p role="status">Loading workspace…</p>
-      </Panel>
+      <>
+        {header}
+        <StatePanel icon={Loader}>
+          <p role="status">Loading workspace…</p>
+        </StatePanel>
+      </>
     );
   }
   if (state.status === "unauthorized") {
     return (
-      <Panel>
-        <h2 ref={headingRef} tabIndex={-1} className="text-base font-semibold">
-          Sign in required
-        </h2>
-        <p className="muted mt-3">
-          Sign in with GitHub to open your team workspace.
-        </p>
-        <ButtonLink
-          className="mt-5"
-          href={`${apiOrigin()}/api/v1/auth/github/login`}
-        >
-          Sign in with GitHub
-        </ButtonLink>
-        <DemoLoginButton onSuccess={reload} />
-      </Panel>
+      <>
+        {header}
+        <StatePanel icon={LogIn}>
+          <h2
+            ref={headingRef}
+            tabIndex={-1}
+            className="text-base font-semibold"
+          >
+            Sign in required
+          </h2>
+          <p className="muted mt-3">
+            You are signed out, or your session has ended. Sign in with GitHub
+            to open your team workspace.
+          </p>
+          <ButtonLink
+            className="mt-5"
+            href={`${apiOrigin()}/api/v1/auth/github/login`}
+          >
+            Sign in with GitHub
+          </ButtonLink>
+          <DemoLoginButton onSuccess={reload} />
+        </StatePanel>
+      </>
     );
   }
   if (state.status === "not-authorized") {
     return (
-      <Panel>
-        <h2 ref={headingRef} tabIndex={-1} className="text-base font-semibold">
-          No workspace authorized
-        </h2>
-        <p className="muted mt-3">
-          Your GitHub account is signed in, but no team workspace is linked to
-          it yet. Install the GitHub App on your repository to continue.
-        </p>
-        <ButtonLink
-          className="mt-5"
-          href={`${apiOrigin()}/api/v1/auth/github/install`}
-        >
-          Install the GitHub App
-        </ButtonLink>
-      </Panel>
+      <>
+        {header}
+        <StatePanel icon={FolderGit2}>
+          <h2
+            ref={headingRef}
+            tabIndex={-1}
+            className="text-base font-semibold"
+          >
+            No workspace authorized
+          </h2>
+          <p className="muted mt-3">
+            Your GitHub account is signed in, but no team workspace is linked to
+            it yet. Install the GitHub App on your repository to continue.
+          </p>
+          <ButtonLink
+            className="mt-5"
+            href={`${apiOrigin()}/api/v1/auth/github/install`}
+          >
+            Install the GitHub App
+          </ButtonLink>
+        </StatePanel>
+      </>
     );
   }
   if (state.status === "error" || state.status === "loading") {
     return (
-      <Panel>
-        {/* A new element for each failure, so that it is announced again. */}
-        <div
-          key={retrying ? "retrying" : "failed"}
-          role={retrying ? "status" : "alert"}
-        >
-          <h2 className="text-base font-semibold">Workspace unavailable</h2>
-          <p className="muted mt-3">
-            {state.status === "error" ? state.message : "Retrying…"}
-          </p>
-        </div>
-        <Button
-          type="button"
-          aria-disabled={retrying || undefined}
-          onClick={() => {
-            if (retrying) return;
-            setRetried(true);
-            reload();
-          }}
-          className="mt-5"
-        >
-          Retry
-        </Button>
-      </Panel>
+      <>
+        {header}
+        <StatePanel icon={TriangleAlert}>
+          {/* A new element for each failure, so that it is announced again. */}
+          <div
+            key={retrying ? "retrying" : "failed"}
+            role={retrying ? "status" : "alert"}
+          >
+            <h2 className="text-base font-semibold">Workspace unavailable</h2>
+            <p className="muted mt-3">
+              {state.status === "error" ? state.message : "Retrying…"}
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="primary"
+            aria-disabled={retrying || undefined}
+            onClick={() => {
+              if (retrying) return;
+              setRetried(true);
+              reload();
+            }}
+            className="mt-5"
+          >
+            Retry
+          </Button>
+        </StatePanel>
+      </>
     );
   }
   return (
