@@ -62,7 +62,7 @@ export function Sidebar({
   return (
     <div className="flex min-h-full flex-col">
       <div
-        className={`shell-border flex items-center gap-3 border-b py-3 ${collapsed ? "justify-center px-2" : "px-4 pr-12"}`}
+        className={`shell-border flex items-center gap-3 border-b py-3 ${collapsed ? "justify-center px-2" : onToggle ? "px-4" : "pl-4 pr-12"}`}
       >
         <span
           aria-hidden="true"
@@ -71,7 +71,7 @@ export function Sidebar({
           PC
         </span>
         <span className={collapsed ? "sr-only" : "min-w-0 leading-tight"}>
-          <span className="block font-bold">GitHub Project Coach</span>
+          <span className="block text-sm font-bold">GitHub Project Coach</span>
           <span className="muted block text-xs">
             Metadata-only collaboration insights
           </span>
@@ -133,7 +133,7 @@ export function Sidebar({
       </nav>
       {onToggle ? (
         <div
-          className={`shell-border flex border-t p-2 ${collapsed ? "justify-center" : "justify-end"}`}
+          className={`surface shell-border sticky bottom-0 flex border-t p-2 ${collapsed ? "justify-center" : "justify-end"}`}
         >
           <button
             type="button"
