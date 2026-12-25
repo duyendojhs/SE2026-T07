@@ -11,7 +11,7 @@ export function PageHeader({
     <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0">
         <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
-        <p className="muted mt-2 max-w-2xl leading-relaxed">{description}</p>
+        <p className="muted mt-2 max-w-2xl leading-6">{description}</p>
       </div>
       {actions ? <div className="flex flex-wrap gap-2">{actions}</div> : null}
     </div>
