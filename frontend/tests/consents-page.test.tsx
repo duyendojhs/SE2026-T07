@@ -120,7 +120,7 @@ describe("consents page", () => {
     ).not.toBeInTheDocument();
 
     await user.click(
-      screen.getByRole("checkbox", { name: /Contribution map \(b\)/ }),
+      screen.getByRole("checkbox", { name: /^Contribution map/ }),
     );
     await waitFor(() =>
       expect(posts).toEqual([
@@ -129,7 +129,7 @@ describe("consents page", () => {
     );
     await waitFor(() =>
       expect(
-        screen.getByRole("checkbox", { name: /Contribution map \(b\)/ }),
+        screen.getByRole("checkbox", { name: /^Contribution map/ }),
       ).toBeChecked(),
     );
   });
@@ -156,11 +156,11 @@ describe("consents page", () => {
     render(<ConsentsPage />);
 
     const checkbox = await screen.findByRole("checkbox", {
-      name: /Ingestion \(a\)/,
+      name: /^Repository activity/,
     });
     expect(checkbox).toBeChecked();
     await user.click(
-      screen.getByRole("button", { name: "Withdraw ingestion" }),
+      screen.getByRole("button", { name: "Withdraw repository activity" }),
     );
     await user.click(
       screen.getByRole("button", { name: "Confirm withdrawal" }),
@@ -171,7 +171,7 @@ describe("consents page", () => {
     );
     await waitFor(() =>
       expect(
-        screen.getByRole("checkbox", { name: /Ingestion \(a\)/ }),
+        screen.getByRole("checkbox", { name: /^Repository activity/ }),
       ).not.toBeChecked(),
     );
   });
@@ -185,11 +185,11 @@ describe("consents page", () => {
     });
     render(<ConsentsPage />);
     const checkbox = await screen.findByRole("checkbox", {
-      name: /Ingestion \(a\)/,
+      name: /^Repository activity/,
     });
     expect(checkbox).toBeDisabled();
     expect(
-      screen.getByRole("button", { name: "Withdraw ingestion" }),
+      screen.getByRole("button", { name: "Withdraw repository activity" }),
     ).toBeDisabled();
     expect(screen.getByText(/Viewers can review consent states/)).toBeVisible();
   });
@@ -212,11 +212,11 @@ describe("consents page", () => {
     render(<ConsentsPage />);
 
     const checkbox = await screen.findByRole("checkbox", {
-      name: /Pulse survey \(d\)/,
+      name: /^Weekly pulse/,
     });
     expect(checkbox).toBeChecked();
     await user.click(
-      screen.getByRole("button", { name: "Withdraw pulse survey" }),
+      screen.getByRole("button", { name: "Withdraw weekly pulse" }),
     );
     await user.click(
       screen.getByRole("button", { name: "Confirm withdrawal" }),
@@ -229,7 +229,7 @@ describe("consents page", () => {
     );
     await waitFor(() =>
       expect(
-        screen.getByRole("checkbox", { name: /Pulse survey \(d\)/ }),
+        screen.getByRole("checkbox", { name: /^Weekly pulse/ }),
       ).not.toBeChecked(),
     );
   });
@@ -288,11 +288,13 @@ describe("consents page", () => {
   ])("words the ingestion result for purge=%s", async (purge, text) => {
     await withdrawWith("ingestion", { body: { purge } });
     expect(result("ingestion")).toHaveTextContent(text);
-    expect(screen.getByRole("checkbox", { name: /Ingestion/ })).toHaveFocus();
+    expect(
+      screen.getByRole("checkbox", { name: /Repository activity/ }),
+    ).toHaveFocus();
   });
 
   it.each([
-    [{ body: { rules_error: "boom" } }, /Rules could not be rerun/],
+    [{ body: { rules_error: "boom" } }, /Findings could not be checked again/],
     [{ status: 403, body: { detail: "nope" } }, /Nothing changed: nope/],
     [{ status: 500, body: { detail: "boom" } }, /could not tell.*boom/],
   ])("does not overstate the outcome of %o", async (reply, text) => {
@@ -317,13 +319,13 @@ describe("consents page", () => {
     });
     const user = userEvent.setup();
     render(<ConsentsPage />);
-    const pulse = await screen.findByRole("checkbox", { name: /Pulse survey/ });
+    const pulse = await screen.findByRole("checkbox", { name: /Weekly pulse/ });
     await user.click(pulse);
     await waitFor(() => expect(pulse).toBeChecked());
     expect(result("pulse")).toHaveTextContent("Consent granted");
 
     await user.click(
-      screen.getByRole("button", { name: "Withdraw ingestion" }),
+      screen.getByRole("button", { name: "Withdraw repository activity" }),
     );
     await user.click(
       screen.getByRole("button", { name: "Confirm withdrawal" }),
@@ -349,13 +351,13 @@ describe("consents page", () => {
     const user = userEvent.setup();
     render(<ConsentsPage />);
     await user.click(
-      await screen.findByRole("button", { name: "Withdraw pulse survey" }),
+      await screen.findByRole("button", { name: "Withdraw weekly pulse" }),
     );
     expect(screen.getByRole("group")).toHaveFocus();
 
     // fireEvent leaves focus inside the confirmation.
     fireEvent.click(screen.getByRole("checkbox", { name: /Contribution map/ }));
-    const pulse = screen.getByRole("checkbox", { name: /Pulse survey/ });
+    const pulse = screen.getByRole("checkbox", { name: /Weekly pulse/ });
     await waitFor(() => expect(pulse).not.toBeChecked());
     expect(screen.queryByRole("group")).not.toBeInTheDocument();
     expect(pulse).toHaveFocus();
@@ -386,7 +388,9 @@ describe("consents page", () => {
     const mapBox = await screen.findByRole("checkbox", {
       name: /Contribution map/,
     });
-    const aiBox = screen.getByRole("checkbox", { name: /AI signal/ });
+    const aiBox = screen.getByRole("checkbox", {
+      name: /AI assistance labels/,
+    });
 
     await user.click(mapBox);
     await user.click(aiBox);
@@ -401,7 +405,9 @@ describe("consents page", () => {
     await waitFor(() => expect(mapBox).not.toBeChecked());
     expect(aiBox).not.toBeChecked();
     expect(result("contribution_map")).toHaveTextContent("removed from");
-    expect(result("ai_signal")).toHaveTextContent("AI flag is off");
+    expect(result("ai_signal")).toHaveTextContent(
+      "AI assistance labels are off",
+    );
   });
 
   it("ignores an older reload that answers after a newer one", async () => {
@@ -433,7 +439,9 @@ describe("consents page", () => {
     const mapBox = await screen.findByRole("checkbox", {
       name: /Contribution map/,
     });
-    const aiBox = screen.getByRole("checkbox", { name: /AI signal/ });
+    const aiBox = screen.getByRole("checkbox", {
+      name: /AI assistance labels/,
+    });
 
     await user.click(mapBox);
     await waitFor(() => expect(loads).toBe(2));
@@ -463,10 +471,10 @@ describe("consents page", () => {
         .getAllByRole("button", { name: /^Withdraw/ })
         .map((button) => button.textContent),
     ).toEqual([
-      "Withdraw ingestion",
+      "Withdraw repository activity",
       "Withdraw contribution map",
-      "Withdraw AI signal",
-      "Withdraw pulse survey",
+      "Withdraw AI assistance labels",
+      "Withdraw weekly pulse",
     ]);
   });
 
@@ -491,7 +499,7 @@ describe("consents page", () => {
     expect(retry).toHaveFocus();
     await user.click(retry);
     expect(
-      await screen.findByRole("heading", { name: "My consent scopes" }),
+      await screen.findByRole("heading", { name: "My consents" }),
     ).toHaveFocus();
   });
 
@@ -511,14 +519,18 @@ describe("consents page", () => {
       );
       const user = userEvent.setup();
       render(<ConsentsPage />);
-      const ai = await screen.findByRole("checkbox", { name: /AI signal/ });
+      const ai = await screen.findByRole("checkbox", {
+        name: /AI assistance labels/,
+      });
 
       await user.click(ai);
       await waitFor(() => expect(ai).not.toBeChecked());
       expect(
-        screen.queryByRole("button", { name: "Withdraw AI signal" }),
+        screen.queryByRole("button", { name: "Withdraw AI assistance labels" }),
       ).not.toBeInTheDocument();
-      expect(result("ai_signal")).toHaveTextContent("Rules could not be rerun");
+      expect(result("ai_signal")).toHaveTextContent(
+        "Findings could not be checked again",
+      );
       // Another scope stays usable.
       await user.click(
         screen.getByRole("checkbox", { name: /Contribution map/ }),
@@ -562,7 +574,9 @@ describe("consents page", () => {
     });
     const user = userEvent.setup();
     render(<ConsentsPage />);
-    const box = await screen.findByRole("checkbox", { name: /Ingestion/ });
+    const box = await screen.findByRole("checkbox", {
+      name: /Repository activity/,
+    });
 
     await user.click(box);
     await user.click(
@@ -589,7 +603,9 @@ describe("consents page", () => {
     const failure = { status: 500, body: { detail: "down" } };
     const user = userEvent.setup();
     render(<ConsentsPage />);
-    const box = await screen.findByRole("checkbox", { name: /AI signal/ });
+    const box = await screen.findByRole("checkbox", {
+      name: /AI assistance labels/,
+    });
     await user.click(box);
     await waitFor(() => expect(answers).toHaveLength(1));
     await answer(failure);
@@ -597,7 +613,9 @@ describe("consents page", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "may be out of date. down",
     );
-    expect(result("ai_signal")).toHaveTextContent("Rules could not be rerun");
+    expect(result("ai_signal")).toHaveTextContent(
+      "Findings could not be checked again",
+    );
     expect(box).toHaveFocus();
 
     const retry = screen.getByRole("button", { name: "Retry" });

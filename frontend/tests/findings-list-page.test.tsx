@@ -460,9 +460,9 @@ describe("Findings list rows", () => {
     expect(time).toHaveAttribute("datetime", exact);
     const [row, undated] = screen.getAllByRole("listitem");
     expect(row).toHaveTextContent(
-      "warning · open · stale_pr · detected Dec 21, 2026, 2:15 AM UTC",
+      "Warning severity · Open · Stale pull requests · detected Dec 21, 2026, 2:15 AM UTC",
     );
-    expect(undated).toHaveTextContent(/stale_pr$/);
+    expect(undated).toHaveTextContent(/Stale pull requests$/);
     expect(undated).not.toHaveTextContent(/Invalid|@v/);
   });
 });

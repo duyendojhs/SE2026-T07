@@ -61,7 +61,7 @@ export default function PrivacyPage(): React.JSX.Element {
                 rel="noopener noreferrer"
                 className="text-[var(--primary)] underline underline-offset-2"
               >
-                Canonical PRIVACY.md on GitHub
+                Read the published policy on GitHub
               </a>
               .
             </p>

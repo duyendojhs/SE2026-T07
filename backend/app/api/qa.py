@@ -73,7 +73,7 @@ def ask_question(
     if tool is None:
         result = QAResult(
             status="refusal",
-            text="I can answer only the allowlisted team metrics and active-findings questions.",
+            text="I can only answer questions about the team's measures and active findings.",
             provider="none",
             validation_errors=("unsupported question",),
         )
