@@ -535,3 +535,42 @@ def test_partial_pull_request_update_preserves_existing_author(session: Session)
     session.expire_all()
     pr = session.exec(select(PullRequest).where(PullRequest.github_id == 555)).one()
     assert pr.author_login is None
+
+
+def test_pull_request_webhook_clears_ai_signal_without_unanimous_consent(
+    session: Session,
+) -> None:
+    from app.ingestion.processor import process_raw_event
+    from app.models import PullRequest
+
+    tenant, repo = _seed_webhook_repo(session)
+    # Neither member has granted scope "ai_signal" (c).
+    ev = RawEvent(
+        tenant_id=tenant.id,
+        repo_id=repo.id,
+        delivery_id="pr-ai-no-consent",
+        event_type="pull_request",
+        payload_json={
+            "action": "opened",
+            "pull_request": {
+                "id": 777,
+                "number": 12,
+                "title": "AI branch PR",
+                "state": "open",
+                "user": {"login": "alice", "id": 9001},
+                "head": {"ref": "copilot/fix-bug", "sha": "abc123"},
+                "base": {"ref": "main"},
+                "created_at": "2026-12-01T00:00:00Z",
+                "updated_at": "2026-12-01T00:00:00Z",
+            },
+        },
+        payload_hash="a" * 64,
+    )
+    session.add(ev)
+    session.commit()
+    assert process_raw_event(session, ev) == "pull_request_upserted"
+    session.commit()
+    session.expire_all()
+    pr = session.exec(select(PullRequest).where(PullRequest.github_id == 777)).one()
+    assert pr.ai_signal is False
+    assert pr.ai_signal_reason is None

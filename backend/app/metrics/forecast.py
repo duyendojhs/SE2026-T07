@@ -54,11 +54,16 @@ class ForecastResult:
         }
 
 
-def _percentile(sorted_values: Sequence[float], fraction: float) -> float:
-    if not sorted_values:
-        raise ValueError("percentile of empty sequence")
-    index = min(len(sorted_values) - 1, max(0, int(fraction * len(sorted_values))))
-    return float(sorted_values[index])
+def _total_run_percentile(
+    sorted_finished: Sequence[float], total_runs: int, fraction: float
+) -> float | None:
+    """Return the quantile across all ``total_runs`` where unfinished runs are +inf."""
+    if total_runs <= 0:
+        return None
+    index = min(total_runs - 1, max(0, int(fraction * total_runs)))
+    if index >= len(sorted_finished):
+        return None
+    return float(sorted_finished[index])
 
 
 def forecast_milestone(
@@ -130,8 +135,8 @@ def forecast_milestone(
         prob = within_deadline / runs if runs else 0.0
     return make(
         "ok",
-        p50_weeks=_percentile(weeks_needed, 0.50) if weeks_needed else None,
-        p80_weeks=_percentile(weeks_needed, 0.80) if weeks_needed else None,
+        p50_weeks=_total_run_percentile(weeks_needed, runs, 0.50),
+        p80_weeks=_total_run_percentile(weeks_needed, runs, 0.80),
         prob_finish_by_deadline=prob,
         finished_fraction=finished / runs if runs else 0.0,
         meta={"deadline_weeks": deadline_weeks},
