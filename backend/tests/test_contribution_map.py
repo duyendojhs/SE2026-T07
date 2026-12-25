@@ -109,19 +109,31 @@ def _pr(
 def _seed_activity(session: Session, tenant: Tenant, repo: Repository) -> None:
     pr1 = _pr(session, tenant, repo, 1001, "alice")
     _pr(session, tenant, repo, 1002, "alice", merge_sha="deadbeef")
-    _pr(session, tenant, repo, 1003, "bob")
+    pr3 = _pr(session, tenant, repo, 1003, "bob")
     _pr(session, tenant, repo, 1004, "dependabot[bot]")
+    # Peer reviews by alice on bob's PR #1003 count.
     for index in range(3):
         session.add(
             Review(
                 tenant_id=tenant.id,
-                pr_id=pr1.id,
+                pr_id=pr3.id,
                 github_id=5000 + index,
                 reviewer_login="alice",
                 state="APPROVED",
                 submitted_at=NOW,
             )
         )
+    # Self-reply by alice on her own PR #1001 must NOT count as a review (#372).
+    session.add(
+        Review(
+            tenant_id=tenant.id,
+            pr_id=pr1.id,
+            github_id=5099,
+            reviewer_login="alice",
+            state="COMMENTED",
+            submitted_at=NOW,
+        )
+    )
     session.add(
         Issue(
             tenant_id=tenant.id,

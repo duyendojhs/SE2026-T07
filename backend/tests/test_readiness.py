@@ -203,3 +203,22 @@ def test_multi_repo_same_module_name_is_disambiguated_per_repo() -> None:
     assert matrix["modules"]["org/repo-a/src"].review_count == 0
     assert matrix["modules"]["org/repo-b/src"].review_count == 1
     assert coverage_risk_modules(matrix) == ["org/repo-a/src"]
+
+
+def test_author_self_reply_does_not_count_as_module_review() -> None:
+    files = [
+        PrFileFact(1, "auth/login.py", "alice", repo_id="repo-a"),
+        PrFileFact(2, "billing/charge.py", "bob", repo_id="repo-a"),
+    ]
+    reviews = [
+        # Alice replying on her own PR #1 must NOT clear coverage risk for auth/.
+        PrReviewFact(1, "alice", repo_id="repo-a"),
+        # Bot review on PR #1 must NOT clear coverage risk.
+        PrReviewFact(1, "github-actions[bot]", repo_id="repo-a"),
+        # Explicit peer review on PR #2 (alice reviewing bob's PR) DOES count.
+        PrReviewFact(2, "alice", repo_id="repo-a", author_login="bob"),
+    ]
+    matrix = build_readiness_matrix(files, reviews, MEMBERS)
+    assert matrix["modules"]["auth"].review_count == 0
+    assert matrix["modules"]["billing"].review_count == 1
+    assert coverage_risk_modules(matrix) == ["auth"]

@@ -262,6 +262,7 @@ def _coverage_payloads(
             pr_number=review.pr_number,
             reviewer_login=review.reviewer_login,
             repo_id=review.repo_id,
+            author_login=review.author_login,
         )
         for review in facts.review_facts
         if review.reviewer_login

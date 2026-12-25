@@ -59,6 +59,7 @@ class ReviewFact:
     submitted_at: datetime
     state: str = "APPROVED"
     repo_id: str | None = None
+    author_login: str | None = None
 
     @property
     def pr_key(self) -> tuple[str | None, int]:
@@ -92,6 +93,31 @@ class MetricResult:
 
 def is_bot(login: str | None) -> bool:
     return login is not None and login != "" and login.endswith("[bot]")
+
+
+def is_peer_review(
+    reviewer_login: str | None,
+    author_login: str | None,
+    *,
+    require_reviewer_login: bool = False,
+) -> bool:
+    """Return True iff the review was submitted by a human other than the PR author.
+
+    Excludes bots (`is_bot`) and self-replies where the PR author comments back
+    on their own pull request (case-insensitive login match, #372). When
+    `author_login` is unknown/None (e.g., after consent withdrawal), never
+    guesses identity and keeps the valid human review. Unattributed reviews
+    (blank/None `reviewer_login` after reviewer consent withdrawal) still count
+    for team flow metrics unless `require_reviewer_login=True` (used for
+    reviewer-attributed concentration and map counts).
+    """
+    reviewer = (reviewer_login or "").strip()
+    if not reviewer:
+        return not require_reviewer_login
+    if is_bot(reviewer):
+        return False
+    author = (author_login or "").strip()
+    return not (author and reviewer.lower() == author.lower())
 
 
 def _utc(value: datetime) -> datetime:
@@ -160,7 +186,7 @@ def first_review_waits(
     as_of = _utc(as_of)
     first_review: dict[tuple[str | None, int], datetime] = {}
     for review in reviews:
-        if is_bot(review.reviewer_login):
+        if not is_peer_review(review.reviewer_login, review.author_login):
             continue
         submitted_at = _utc(review.submitted_at)
         if submitted_at > as_of:
@@ -311,6 +337,8 @@ def review_concentration_hhi(reviews: Sequence[ReviewFact], as_of: datetime) -> 
         if is_bot(login):
             bots_excluded += 1
             continue
+        if not is_peer_review(login, review.author_login):
+            continue
         counts[login] = counts.get(login, 0) + 1
     total = sum(counts.values())
     value = sum((count / total) ** 2 for count in counts.values()) if total else None
@@ -392,7 +420,7 @@ def prs_awaiting_review(
     as_of = _utc(as_of)
     reviewed: set[tuple[str | None, int]] = set()
     for review in reviews:
-        if is_bot(review.reviewer_login):
+        if not is_peer_review(review.reviewer_login, review.author_login):
             continue
         if _utc(review.submitted_at) <= as_of:
             reviewed.add(review.pr_key)

@@ -340,3 +340,68 @@ def test_all_milestones_disambiguates_duplicate_titles_across_repos() -> None:
     assert results["org/backend: Sprint 1"].meta["repo_id"] == "repo-a"
     assert results["org/frontend: Sprint 1"].value == 0.0
     assert results["org/frontend: Sprint 1"].meta["repo_id"] == "repo-b"
+
+
+def test_self_reply_excluded_from_awaiting_review_latency_and_hhi() -> None:
+    created = AS_OF - timedelta(hours=10)
+    open_pr = PrFact(1, "open", False, created, repo_id="repo-a")
+    pr_with_unknown_author = PrFact(2, "open", False, created, repo_id="repo-a")
+
+    # Case 1: Only the author's own reply + a bot review -> still awaiting, no latency, no HHI.
+    only_self = [
+        ReviewFact(
+            1,
+            "Alice",
+            created + timedelta(hours=2),
+            state="COMMENTED",
+            repo_id="repo-a",
+            author_login="alice",
+        ),
+        ReviewFact(
+            1,
+            "dependabot[bot]",
+            created + timedelta(hours=1),
+            state="COMMENTED",
+            repo_id="repo-a",
+            author_login="alice",
+        ),
+    ]
+    assert prs_awaiting_review([open_pr], only_self, AS_OF).value == 1.0
+    assert review_latency_hours([open_pr], only_self, AS_OF).value is None
+    hhi_self = review_concentration_hhi(only_self, AS_OF)
+    assert hhi_self.value is None
+    assert hhi_self.n == 0
+    assert hhi_self.meta["bot_reviews_excluded"] == 1
+
+    # Case 2: Author self-reply at +2h before bob's real review at +6h -> latency is 6h, HHI counts bob only.
+    with_peer = [
+        *only_self,
+        ReviewFact(
+            1,
+            "bob",
+            created + timedelta(hours=6),
+            state="APPROVED",
+            repo_id="repo-a",
+            author_login="alice",
+        ),
+    ]
+    assert prs_awaiting_review([open_pr], with_peer, AS_OF).value == 0.0
+    assert review_latency_hours([open_pr], with_peer, AS_OF).value == 6.0
+    hhi_peer = review_concentration_hhi(with_peer, AS_OF)
+    assert hhi_peer.value == 1.0
+    assert hhi_peer.n == 1
+
+    # Case 3: Unknown/withdrawn PR author (author_login=None) keeps valid human peer review.
+    unknown_author_review = [
+        ReviewFact(
+            2,
+            "carol",
+            created + timedelta(hours=3),
+            state="COMMENTED",
+            repo_id="repo-a",
+            author_login=None,
+        )
+    ]
+    assert prs_awaiting_review([pr_with_unknown_author], unknown_author_review, AS_OF).value == 0.0
+    assert review_latency_hours([pr_with_unknown_author], unknown_author_review, AS_OF).value == 3.0
+    assert review_concentration_hhi(unknown_author_review, AS_OF).n == 1

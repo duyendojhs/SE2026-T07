@@ -80,6 +80,7 @@ def build_tenant_facts(session: Session, tenant_id: uuid.UUID, as_of: datetime) 
                 submitted_at=review.submitted_at,
                 state=review.state,
                 repo_id=str(pr.repo_id),
+                author_login=pr.author_login,
             )
         )
 
