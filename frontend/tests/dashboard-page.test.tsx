@@ -4,6 +4,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import HomePage from "@/app/(workspace)/page";
 import { ME_READY, stubApi } from "./mockApi";
 
+/** The repository card; the header names the repository too. */
+const repositoryCard = () =>
+  within(
+    screen
+      .getByRole("heading", { name: "Repository sync status" })
+      .closest("section")!,
+  );
+
 afterEach(() => vi.unstubAllGlobals());
 
 function kpi(
@@ -132,12 +140,19 @@ describe("overview dashboard", () => {
       .getByRole("heading", { name: "Recommended actions" })
       .closest("section")!;
     const row = within(recommendations).getByRole("listitem");
-    const link = within(row).getByRole("link");
+    const link = within(row).getByRole("link", {
+      name: /^Review the oldest PR/,
+    });
     expect(link).toHaveAttribute("href", "/findings/finding-1");
+    expect(
+      within(row).getByRole("link", { name: /^Plan intervention/ }),
+    ).toHaveAttribute("href", "/coaching?finding=finding-1");
     expect(within(link).getByText("Review the oldest PR.")).toBeVisible();
     expect(within(link).getByText("Stale open pull requests")).toBeVisible();
-    expect(await screen.findByText("org/alpha")).toBeVisible();
-    expect(screen.getByText("org/beta")).toBeVisible();
+    await waitFor(() =>
+      expect(repositoryCard().getByText("org/alpha")).toBeVisible(),
+    );
+    expect(repositoryCard().getByText("org/beta")).toBeVisible();
     expect(screen.getByText("Status: Synced")).toBeVisible();
     expect(screen.getByText("Status: Not synced yet")).toBeVisible();
     expect(screen.getByText(/Dec 11, 2026.*UTC/)).toBeVisible();
@@ -223,7 +238,9 @@ describe("overview dashboard", () => {
     await userEvent
       .setup()
       .click(screen.getByRole("button", { name: "Retry repository sync" }));
-    expect(await screen.findByText("org/alpha")).toBeVisible();
+    await waitFor(() =>
+      expect(repositoryCard().getByText("org/alpha")).toBeVisible(),
+    );
     const paths = fetchMock.mock.calls.map(
       ([input]) => new URL(String(input)).pathname,
     );
@@ -308,7 +325,7 @@ describe("overview dashboard", () => {
     expect(rows).toHaveLength(3);
     for (const [index, row] of rows.entries()) {
       const number = index + 1;
-      const link = within(row).getByRole("link");
+      const link = within(row).getByRole("link", { name: /^Action/ });
       expect(link).toHaveAttribute("href", `/findings/finding-${number}`);
       expect(within(link).getByText(`Action ${number}`)).toBeVisible();
       expect(within(link).getByText(`Finding ${number}`)).toBeVisible();
@@ -340,7 +357,7 @@ describe("overview dashboard", () => {
         "listitem",
       );
       const link = within(row).getByRole("link", {
-        name: "Stale open pull requests",
+        name: /^Stale open pull requests/,
       });
       expect(link).toHaveAttribute("href", "/findings/finding-1");
       expect(
@@ -437,7 +454,7 @@ describe("overview dashboard", () => {
     ).toHaveFocus();
 
     await user.keyboard("{Enter}");
-    await screen.findByText("org/alpha");
+    await waitFor(() => repositoryCard().getByText("org/alpha"));
     expect(
       screen.getByRole("heading", { name: "Repository sync status" }),
     ).toHaveFocus();
@@ -522,7 +539,9 @@ describe("overview dashboard", () => {
       "GET /api/v1/tenants/acme/repos": () => ({ body: [repositories[0]] }),
     });
     render(<HomePage />);
-    expect(await screen.findByText("org/alpha")).toBeVisible();
+    await waitFor(() =>
+      expect(repositoryCard().getByText("org/alpha")).toBeVisible(),
+    );
     expect(
       screen.queryByRole("button", { name: "Sync now" }),
     ).not.toBeInTheDocument();
@@ -877,7 +896,7 @@ describe("overview explanations", () => {
       login: "someone",
     };
     await renderOverview(payload);
-    const link = screen.getByRole("link", { name: /Stale open pull requests/ });
+    const link = screen.getByRole("link", { name: /^Review the oldest PR/ });
     expect(link).toHaveTextContent("Module: backend/app/api · PR #12");
     expect(link).not.toHaveTextContent("someone");
   });

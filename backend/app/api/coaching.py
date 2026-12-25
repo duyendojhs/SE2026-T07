@@ -20,6 +20,7 @@ from sqlmodel import select
 from app.api.deps import DbSession
 from app.audit.service import AuditService
 from app.auth.dependencies import require_role, require_session, require_tenant
+from app.metrics.cache import invalidate_dashboard_cache
 from app.models import Agreement, Finding, Intervention, Member, PullRequest, Tenant
 from app.rules.agreement_catalog import ENFORCED_BY, SUPPORTED_AGREEMENT_METRICS
 
@@ -142,6 +143,8 @@ def create_agreement(
     )
     session.commit()
     session.refresh(agreement)
+    # The dashboard shows the review-time target of the active agreement.
+    invalidate_dashboard_cache(tenant_id)
     return _agreement_dict(agreement)
 
 

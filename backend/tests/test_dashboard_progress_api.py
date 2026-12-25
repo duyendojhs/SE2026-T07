@@ -342,6 +342,8 @@ def test_progress_reports_four_week_series_milestones_and_scope_change(
         "issues_opened",
         "issues_closed",
         "prs_merged",
+        "first_review_median_hours",
+        "first_review_n",
     }
     assert series[-1]["issues_closed"] == 4
     assert series[-1]["prs_merged"] == 2

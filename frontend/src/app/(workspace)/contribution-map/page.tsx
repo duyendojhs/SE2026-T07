@@ -9,7 +9,7 @@ export default function ContributionMapPage(): React.JSX.Element {
     <>
       <PageHeader
         title="Contribution map"
-        description="Symmetric raw activity counts for members who opted in. No total, score, or ranking."
+        description="Pull requests opened, reviews, issues closed and commits on record for members who opted in. Listed A–Z, without totals or rankings."
       />
       <ContributionMapView />
     </>
