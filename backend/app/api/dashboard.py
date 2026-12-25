@@ -20,12 +20,15 @@ from datetime import UTC, datetime
 from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from sqlmodel import select
+from sqlmodel import func, select
 
 from app.api.deps import DbSession
 from app.api.findings import _finding_dict, _repo_full_name
+from app.api.pulse import team_today
 from app.auth.dependencies import require_role, require_session, require_tenant
+from app.metrics.analytics import flow_analytics, weekly_analytics
 from app.metrics.cache import (
+    DashboardWindow,
     dashboard_key,
     get_cached_json,
     progress_key,
@@ -44,7 +47,8 @@ from app.metrics.service import (
     throughput_per_week,
 )
 from app.metrics.snapshot import build_tenant_facts
-from app.models import Finding, Tenant
+from app.models import Agreement, Finding, Tenant
+from app.rules.models import SEVERITY_BASE_SCORE
 
 router = APIRouter(prefix="/api/v1/tenants/{slug}", tags=["dashboard"])
 
@@ -53,11 +57,31 @@ PROGRESS_WEEKS = 4
 FORECAST_WEEKS = 8
 
 
-def _tenant_id(session: DbSession, slug: str) -> uuid.UUID:
+def _tenant(session: DbSession, slug: str) -> Tenant:
     tenant = session.exec(select(Tenant).where(Tenant.slug == slug)).first()
     if tenant is None:
         raise HTTPException(status_code=404, detail="tenant not found")
-    return tenant.id
+    return tenant
+
+
+def _tenant_id(session: DbSession, slug: str) -> uuid.UUID:
+    return _tenant(session, slug).id
+
+
+def _first_review_target(session: DbSession, tenant: Tenant) -> float | None:
+    """Upper limit from the team's review-time agreement that is active today."""
+    today = team_today(tenant)
+    agreements = session.exec(
+        select(Agreement)
+        .where(
+            Agreement.tenant_id == tenant.id,
+            Agreement.metric_key == "review_latency_hours",
+            cast(Any, Agreement.comparator).in_(("<=", "<")),
+            Agreement.active_from <= today,
+        )
+        .order_by(cast(Any, Agreement.active_from).desc())
+    ).all()
+    return next((a.target for a in agreements if a.active_to is None or a.active_to >= today), None)
 
 
 def _empty_milestone_kpi(as_of: datetime) -> dict[str, Any]:
@@ -79,7 +103,30 @@ def _empty_milestone_kpi(as_of: datetime) -> dict[str, Any]:
     }
 
 
-def _build_dashboard(session: DbSession, tenant_id: uuid.UUID, as_of: datetime) -> dict[str, Any]:
+def _findings_by_rule(session: DbSession, tenant_id: uuid.UUID) -> list[dict[str, Any]]:
+    """Open and acknowledged findings per rule, with the highest severity present."""
+    rows = session.exec(
+        select(Finding.rule_id, Finding.severity, func.count())
+        .where(
+            Finding.tenant_id == tenant_id,
+            Finding.deleted_at == None,
+            cast(Any, Finding.status).in_(("open", "acknowledged")),
+        )
+        .group_by(Finding.rule_id, Finding.severity)
+    ).all()
+    rules: dict[str, dict[str, Any]] = {}
+    for rule_id, severity, count in rows:
+        entry = rules.setdefault(rule_id, {"rule_id": rule_id, "severity": severity, "count": 0})
+        entry["count"] += count
+        if SEVERITY_BASE_SCORE.get(severity, 0) > SEVERITY_BASE_SCORE.get(entry["severity"], 0):
+            entry["severity"] = severity
+    return sorted(rules.values(), key=lambda entry: (-entry["count"], entry["rule_id"]))
+
+
+def _build_dashboard(
+    session: DbSession, tenant: Tenant, as_of: datetime, weeks: int
+) -> dict[str, Any]:
+    tenant_id = tenant.id
     facts = build_tenant_facts(session, tenant_id, as_of)
     results = {
         result.key: result
@@ -122,6 +169,12 @@ def _build_dashboard(session: DbSession, tenant_id: uuid.UUID, as_of: datetime) 
         "has_milestones": has_milestones,
         "milestone_fallback": fallback,
         "top_findings": top_findings,
+        "analytics": {
+            **weekly_analytics(facts.pr_facts, facts.issue_facts, facts.review_facts, as_of, weeks),
+            **flow_analytics(facts.pr_facts, facts.issue_facts, facts.review_facts, as_of, weeks),
+            "first_review_target_hours": _first_review_target(session, tenant),
+            "findings_by_rule": _findings_by_rule(session, tenant.id),
+        },
     }
 
 
@@ -194,17 +247,18 @@ def dashboard(
     request: Request,
     slug: str,
     as_of: Annotated[datetime | None, Query()] = None,
+    weeks: Annotated[DashboardWindow, Query()] = DashboardWindow.EIGHT,
 ) -> dict[str, Any]:
     current = require_tenant(slug, require_session(request))
     require_role(current, "owner", "member", "viewer")
-    tenant_id = _tenant_id(session, slug)
+    tenant = _tenant(session, slug)
     if as_of is not None:
-        return _build_dashboard(session, tenant_id, as_of.astimezone(UTC))
-    key = dashboard_key(tenant_id)
+        return _build_dashboard(session, tenant, as_of.astimezone(UTC), int(weeks))
+    key = dashboard_key(tenant.id, int(weeks))
     cached = get_cached_json(key)
     if cached is not None:
         return cached
-    payload = _build_dashboard(session, tenant_id, datetime.now(UTC))
+    payload = _build_dashboard(session, tenant, datetime.now(UTC), int(weeks))
     set_cached_json(key, payload)
     return payload
 

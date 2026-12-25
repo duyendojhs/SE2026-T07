@@ -120,7 +120,7 @@ describe("overview dashboard", () => {
     ).toHaveTextContent("Weak signal");
     expect(
       screen.getByTestId("kpi-prs_awaiting_review").parentElement,
-    ).toHaveTextContent("n = 4");
+    ).toHaveTextContent("Based on 4 pull requests on record");
     expect(
       screen.getByTestId("kpi-stale_issue_count").parentElement,
     ).not.toHaveTextContent("Weak signal");
@@ -138,8 +138,8 @@ describe("overview dashboard", () => {
     expect(within(link).getByText("Stale open pull requests")).toBeVisible();
     expect(await screen.findByText("org/alpha")).toBeVisible();
     expect(screen.getByText("org/beta")).toBeVisible();
-    expect(screen.getByText("Status: ready")).toBeVisible();
-    expect(screen.getByText("Status: pending")).toBeVisible();
+    expect(screen.getByText("Status: Synced")).toBeVisible();
+    expect(screen.getByText("Status: Not synced yet")).toBeVisible();
     expect(screen.getByText(/Dec 11, 2026.*UTC/)).toBeVisible();
     expect(screen.getByText("Last synced: No recorded sync")).toBeVisible();
   });
@@ -445,11 +445,11 @@ describe("overview dashboard", () => {
       "break-words",
       "[overflow-wrap:anywhere]",
     );
-    expect(screen.getByText(new RegExp(longRule))).toHaveClass(
+    expect(screen.getByText(/Other finding type/)).toHaveClass(
       "break-words",
       "[overflow-wrap:anywhere]",
     );
-    expect(screen.getByText(new RegExp(longStatus))).toHaveClass(
+    expect(screen.getByText("Status: Unknown")).toHaveClass(
       "break-words",
       "[overflow-wrap:anywhere]",
     );
@@ -824,7 +824,7 @@ describe("overview explanations", () => {
   const card = (key: string) =>
     screen.getByTestId(`kpi-${key}`).parentElement as HTMLElement;
 
-  it("says what each KPI and its n count", async () => {
+  it("says what each KPI and its sample size count", async () => {
     const payload = dashboardPayload();
     payload.kpis.stale_issue_count = kpi("stale_issue_count", 2, "issues", 9, {
       meta: { stale_after_days: 14 },
@@ -832,16 +832,22 @@ describe("overview explanations", () => {
     await renderOverview(payload);
 
     expect(card("prs_awaiting_review")).toHaveTextContent(
-      "Open, non-draft pull requests that no person has reviewed yet. n counts all pull requests on record.",
+      "Open, non-draft pull requests that no person has reviewed yet.",
     );
     expect(card("stale_issue_count")).toHaveTextContent(
-      "Open issues with no comment for 14 days or more, counting from when they were opened. n counts all issues on record.",
+      "Open issues with no comment for 14 days or more, counting from when they were opened.",
     );
     expect(card("milestone_completion")).toHaveTextContent(
-      "Closed issues out of all issues in the milestone Sprint 1. n counts the issues in it.",
+      "Closed issues out of all issues in the milestone Sprint 1.",
     );
     expect(card("review_concentration_hhi")).toHaveTextContent(
-      "1 means one person did every review; the lower the value, the more evenly reviews are shared. n counts reviews by people.",
+      "1 means one person did every review; the lower the value, the more evenly reviews are shared.",
+    );
+    expect(card("stale_issue_count")).toHaveTextContent(
+      "Based on 9 issues on record",
+    );
+    expect(card("review_concentration_hhi")).toHaveTextContent(
+      "Based on 9 reviews by people",
     );
   });
 
