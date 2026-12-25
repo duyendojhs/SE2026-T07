@@ -11,8 +11,8 @@ from uuid import UUID
 
 from sqlmodel import Session, select
 
-from app.ai.facts import CitedFact
-from app.ai.fallback import REFUSAL_TEXT
+from app.ai.facts import CitedFact, finding_sentence, metric_fact
+from app.ai.fallback import QUESTION_REFUSAL_TEXT
 from app.ai.mock import MockProvider, ProviderError, SummaryProvider
 from app.ai.validator import CITATION_RE, validate_summary
 from app.metrics.service import (
@@ -171,12 +171,6 @@ def _metric_has_observations(tool: QATool, metric: MetricResult, facts: TenantFa
     return metric.n > 0
 
 
-def _format_number(value: float) -> str:
-    if float(value).is_integer():
-        return str(int(value))
-    return f"{value:.2f}".rstrip("0").rstrip(".")
-
-
 def lookup_metric_facts(
     session: Session, tenant_id: UUID, tool: QATool, as_of: datetime
 ) -> list[CitedFact]:
@@ -190,12 +184,7 @@ def lookup_metric_facts(
         return []
     if not _metric_has_observations(tool, metric, tenant_facts):
         return []
-    weak = ", weak signal" if metric.weak_signal else ""
-    text = (
-        f"{metric.key} is {_format_number(metric.value)} {metric.unit}; "
-        f"sample size n={metric.n}{weak}"
-    )
-    numbers = (float(metric.value), float(metric.n))
+    text, numbers = metric_fact(metric)
     return [
         CitedFact(
             fact_id="F1",
@@ -226,7 +215,7 @@ def lookup_active_finding_facts(session: Session, tenant_id: UUID, tool: QATool)
         return [
             CitedFact(
                 fact_id="F1",
-                text="The active findings lookup returned no active findings",
+                text="There are no open or acknowledged findings",
                 source="findings:active",
             )
         ]
@@ -241,7 +230,7 @@ def lookup_active_finding_facts(session: Session, tenant_id: UUID, tool: QATool)
         facts.append(
             CitedFact(
                 fact_id=f"F{len(facts) + 1}",
-                text=f"Active finding: rule={rule_id}, severity={severity}, status={status}",
+                text=finding_sentence(rule_id, severity, status),
                 source=f"finding:{rule_id}",
             )
         )
@@ -249,7 +238,7 @@ def lookup_active_finding_facts(session: Session, tenant_id: UUID, tool: QATool)
         facts.append(
             CitedFact(
                 fact_id=f"F{len(facts) + 1}",
-                text="Additional active findings are omitted from this response",
+                text="There are more active findings than this answer lists",
                 source="findings:active:truncated",
             )
         )
@@ -291,7 +280,7 @@ def generate_qa_answer(
     if not facts:
         return QAResult(
             status="refusal",
-            text=REFUSAL_TEXT,
+            text=QUESTION_REFUSAL_TEXT,
             provider="none",
             validation_errors=("no facts",),
         )

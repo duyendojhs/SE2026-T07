@@ -127,6 +127,7 @@ def build_tenant_facts(session: Session, tenant_id: uuid.UUID, as_of: datetime) 
             ),
             milestone_title=issue.milestone_title,
             milestone_assigned_at=issue.milestone_assigned_at,
+            milestone_due_on=issue.milestone_due_on,
         )
         for issue in facts.issues
     ]

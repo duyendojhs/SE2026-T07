@@ -29,7 +29,7 @@ def build_prompt(facts: Sequence[CitedFact], week_label: str) -> str:
         "<<<FACTS>>>",
     ]
     for fact in facts:
-        lines.append(f"{fact.fact_id}: {fact.text}")
+        lines.append(f"{fact.fact_id}: {fact.prompt_text or fact.text}")
     lines.append("<<<END FACTS>>>")
     prompt = "\n".join(lines)
     return prompt[:MAX_PROMPT_CHARS]

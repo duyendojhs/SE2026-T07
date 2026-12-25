@@ -44,7 +44,10 @@ def test_facts_are_numbered_and_cited() -> None:
     assert facts[0].fact_id == "F1"
     assert all(fact.fact_id == f"F{index + 1}" for index, fact in enumerate(facts))
     cycle = next(f for f in facts if f.source == "metric:cycle_time_hours")
-    assert "cycle_time_hours is 15 hours (n=1) (weak signal)." in cycle.text
+    assert cycle.text == (
+        "The median pull request cycle time is 15 hours, "
+        "based on 1 merged pull request (a small sample)."
+    )
 
 
 def test_finding_title_truncated_and_digits_stripped() -> None:
@@ -53,8 +56,9 @@ def test_finding_title_truncated_and_digits_stripped() -> None:
         [],
         [{"rule_id": "r", "severity": "low", "status": "open", "title": long_title + " 12345"}],
     )
-    assert "12345" not in facts[0].text
-    assert len(facts[0].text) < 260
+    assert "xxx" not in facts[0].text
+    assert "12345" not in facts[0].prompt_text
+    assert len(facts[0].prompt_text) < 320
 
 
 def test_facts_capped_at_max() -> None:
