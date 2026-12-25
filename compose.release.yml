@@ -34,6 +34,18 @@ services:
       timeout: 5s
       retries: 10
 
+  audit-volume-init:
+    image: ghcr.io/duyendojhs/se2026-t07-backend:${IMAGE_TAG:-latest}
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        install -d -o appuser -g appuser -m 0750 /var/lib/audit-anchors &&
+        chown -R appuser:appuser /var/lib/audit-anchors
+    restart: "no"
+    volumes:
+      - audit_anchors:/var/lib/audit-anchors
+
   backend:
     image: ghcr.io/duyendojhs/se2026-t07-backend:${IMAGE_TAG:-latest}
     logging: *default-logging
@@ -77,6 +89,8 @@ services:
     ports:
       - "8000:8000"
     depends_on:
+      audit-volume-init:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:

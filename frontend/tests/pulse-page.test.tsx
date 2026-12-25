@@ -129,24 +129,6 @@ describe("pulse survey page", () => {
       "GET /api/v1/tenants/acme/pulse/perception-gap": () => ({
         body: INSUFFICIENT_GAP,
       }),
-      "GET /api/v1/tenants/acme/pulse/aggregate": () => {
-        aggregateCalls += 1;
-        if (aggregateCalls === 1) {
-          return {
-            body: makeAggregate({
-              // ADR-011: the server withholds counts below the floor as null.
-              respondents: null,
-              suppressed: true,
-              questions: {
-                satisfaction: { mean: null, suppressed: true },
-                learning: { mean: null, suppressed: true },
-                support: { mean: null, suppressed: true },
-              },
-            }),
-          };
-        }
-        return { body: makeAggregate({ respondents: 3, suppressed: false }) };
-      },
       "POST /api/v1/tenants/acme/pulse/responses": (init) => {
         capturedBody = jsonBody(init);
         return {
@@ -159,6 +141,39 @@ describe("pulse survey page", () => {
         };
       },
     });
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(String(input), "http://localhost");
+        if (url.pathname === "/api/v1/tenants/acme/pulse/aggregate") {
+          if (url.searchParams.has("week_start")) {
+            return Promise.resolve(new Response("{}", { status: 404 }));
+          }
+          aggregateCalls += 1;
+          const body =
+            aggregateCalls === 1
+              ? makeAggregate({
+                  // ADR-011: the server withholds counts below the floor as null.
+                  respondents: null,
+                  suppressed: true,
+                  questions: {
+                    satisfaction: { mean: null, suppressed: true },
+                    learning: { mean: null, suppressed: true },
+                    support: { mean: null, suppressed: true },
+                  },
+                })
+              : makeAggregate({ respondents: 3, suppressed: false });
+          return Promise.resolve(
+            new Response(JSON.stringify(body), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }),
+          );
+        }
+        return baseFetch(input, init);
+      }),
+    );
 
     const user = userEvent.setup();
     render(<PulsePage />);
@@ -219,7 +234,8 @@ describe("pulse survey page", () => {
     expect(await screen.findByText("3 respondents")).toBeInTheDocument();
     expect(screen.getByText("4.00 / 5")).toBeInTheDocument();
     expect(screen.getByText("3.33 / 5")).toBeInTheDocument();
-    expect(screen.getByText("4.67 / 5")).toBeInTheDocument();
+    expect(screen.getByText(/4\.67 \/ 5/)).toBeInTheDocument();
+    expect(screen.getByText("92/100")).toBeInTheDocument();
     expect(
       screen.getByText(/Small sample \(3–5 respondents\)/i),
     ).toBeInTheDocument();
@@ -549,7 +565,7 @@ describe("pulse survey page", () => {
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("4 respondents")).toBeInTheDocument();
     expect(screen.getByText("4.25 / 5")).toBeInTheDocument();
-    expect(screen.getAllByText("Hidden for privacy")).toHaveLength(2);
+    expect(screen.getAllByText(/hidden for privacy/i)).toHaveLength(2);
     expect(screen.queryByText("0.00 / 5")).toBeNull();
   });
 
@@ -716,13 +732,13 @@ describe("pulse survey page", () => {
     expect(screen.queryByText(/\b1 respondent\b/i)).toBeNull();
 
     const firstGroup = screen.getByRole("group", {
-      name: /1\. Overall satisfaction/i,
+      name: /^Overall satisfaction$/i,
     });
     const secondGroup = screen.getByRole("group", {
-      name: /2\. Learning & growth/i,
+      name: /^Learning & growth$/i,
     });
     const thirdGroup = screen.getByRole("group", {
-      name: /3\. Support & collaboration/i,
+      name: /^Support & collaboration$/i,
     });
     const firstRadio = within(firstGroup).getByRole("radio", {
       name: /1 — Very low/i,
@@ -1037,7 +1053,77 @@ describe("pulse survey page", () => {
     expect(screen.getAllByRole("radio")).toHaveLength(15);
   });
 
-  it("renders measured Perception Gap metrics", async () => {
+  it("renders question-based team comparisons without Flow/Collaboration/Composite labels", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/me/consents": () => ({
+        body: consentsBody(),
+      }),
+      "GET /api/v1/tenants/acme/pulse/aggregate": () => ({
+        body: makeAggregate({
+          respondents: 4,
+          suppressed: false,
+          questions: {
+            satisfaction: { mean: 4.0, suppressed: false },
+            learning: { mean: 3.75, suppressed: false },
+            support: { mean: 4.25, suppressed: false },
+          },
+        }),
+      }),
+      "GET /api/v1/tenants/acme/pulse/perception-gap": () => ({
+        body: {
+          window_start: "2026-12-01T00:00:00+00:00",
+          window_end: "2026-12-22T00:00:00+00:00",
+          min_n: 5,
+          merged_prs: 8,
+          reviews_counted: 12,
+          target_source: "agreement",
+          status: "measured",
+          flow_score: 0.72,
+          collab_score: 0.64,
+          composite: 0.68,
+          median_cycle_hours: 14.2,
+          target_cycle_hours: 18.0,
+        },
+      }),
+    });
+    render(<PulsePage />);
+
+    const card = (
+      await screen.findByRole("heading", {
+        name: "Does how the team feels match what the data shows?",
+      })
+    ).closest("section")!;
+    expect(
+      await within(card).findByRole("heading", {
+        name: /1\. Does the team feel supported as evenly as reviews are shared\?/i,
+      }),
+    ).toBeVisible();
+    expect(
+      within(card).getByRole("heading", {
+        name: /2\. Does team satisfaction match the recent merge pace\?/i,
+      }),
+    ).toBeVisible();
+    expect(
+      within(card).getByRole("heading", {
+        name: /3\. How much is the team learning and growing\?/i,
+      }),
+    ).toBeVisible();
+    expect(within(card).getByText("81/100")).toBeVisible();
+    expect(within(card).getByText("64/100")).toBeVisible();
+    expect(within(card).getByText(/Gap \+17 pts/i)).toBeVisible();
+    expect(card).toHaveTextContent("a rating of 1 counts as 0");
+    expect(within(card).getByText("14.2h")).toBeVisible();
+    expect(within(card).getByText("18.0h")).toBeVisible();
+    expect(
+      within(card).getByText("Compared with team agreement"),
+    ).toBeVisible();
+    expect(document.body.textContent).not.toMatch(
+      /Flow score|Collaboration score|Composite|baseline_6w|respondent_key/i,
+    );
+  });
+
+  it("presents baseline_6w neutrally without calling it a target or goal", async () => {
     stubApi({
       "GET /api/v1/me": () => ({ body: ME_READY }),
       "GET /api/v1/tenants/acme/me/consents": () => ({
@@ -1053,38 +1139,39 @@ describe("pulse survey page", () => {
           min_n: 5,
           merged_prs: 8,
           reviews_counted: 12,
-          target_source: "agreement",
+          target_source: "baseline_6w",
           status: "measured",
-          flow_score: 0.72,
-          collab_score: 0.64,
-          composite: 0.68,
+          flow_score: 0.25,
+          collab_score: 0.7,
+          composite: 0.48,
+          median_cycle_hours: 14.2,
+          target_cycle_hours: 15.1,
         },
       }),
     });
     render(<PulsePage />);
 
     const card = (
-      await screen.findByRole("heading", { name: "Perception Gap" })
+      await screen.findByRole("heading", {
+        name: "Does how the team feels match what the data shows?",
+      })
     ).closest("section")!;
-    expect(await within(card).findByText("0.72")).toBeVisible();
-    expect(within(card).getByText("0.64")).toBeVisible();
-    expect(within(card).getByText("0.68")).toBeVisible();
+    expect(await within(card).findByText("6-week baseline")).toBeVisible();
     expect(
-      within(card).getByText(
-        /Target: team agreement · 8 merged PRs · 12 reviews counted/i,
-      ),
+      within(card).getByText(/About 6% faster than the 6-week baseline/i),
     ).toBeVisible();
-    for (const text of [
-      "Team-level signals from the last 21 days. Each score runs from 0 to 1; higher is better.",
-      "How far the median PR cycle time is below the target. 0 means at or above the target.",
-      "How evenly reviews are shared across the team.",
-      "Average of the two scores.",
-    ]) {
-      expect(within(card).getByText(text)).toBeVisible();
-    }
+    expect(
+      within(card).getByText(/neutral reference, not a goal/i),
+    ).toBeVisible();
+    expect(
+      within(card).getByRole("link", {
+        name: /Set a team agreement in Coaching/i,
+      }),
+    ).toHaveAttribute("href", "/coaching");
+    expect(card.textContent).not.toMatch(/\btarget\b/i);
   });
 
-  it("shows honest insufficient_data notice for Perception Gap when below min_n", async () => {
+  it("shows honest insufficient_data notice for activity signals when below min_n", async () => {
     stubApi({
       "GET /api/v1/me": () => ({ body: ME_READY }),
       "GET /api/v1/tenants/acme/me/consents": () => ({
@@ -1111,14 +1198,373 @@ describe("pulse survey page", () => {
     render(<PulsePage />);
 
     const card = (
-      await screen.findByRole("heading", { name: "Perception Gap" })
+      await screen.findByRole("heading", {
+        name: "Does how the team feels match what the data shows?",
+      })
     ).closest("section")!;
-    expect(await within(card).findByText("Insufficient data")).toBeVisible();
+    expect(await within(card).findByText(/Insufficient data/i)).toBeVisible();
     expect(
       within(card).getByText(
-        /2 merged PRs · 3 reviews · Target: 6-week median \(no agreement set\)/i,
+        /2 merged PRs · 3 reviews · reference: 6-week baseline/i,
       ),
     ).toBeVisible();
+  });
+
+  it("renders multi-week trend with gaps for suppressed weeks and never leaks counts below 3", async () => {
+    const history: Record<string, PulseAggregatePayload> = {
+      "2026-12-21": makeAggregate({
+        week_start: "2026-12-21",
+        respondents: 4,
+        suppressed: false,
+        questions: {
+          satisfaction: { mean: 4.0, suppressed: false },
+          learning: { mean: 3.5, suppressed: false },
+          support: { mean: 4.2, suppressed: false },
+        },
+      }),
+      "2026-12-14": makeAggregate({
+        week_start: "2026-12-14",
+        respondents: 2,
+        suppressed: true,
+        questions: {
+          satisfaction: { mean: null, suppressed: true },
+          learning: { mean: null, suppressed: true },
+          support: { mean: null, suppressed: true },
+        },
+      }),
+      "2026-12-07": makeAggregate({
+        week_start: "2026-12-07",
+        respondents: 5,
+        suppressed: false,
+        questions: {
+          satisfaction: { mean: 3.4, suppressed: false },
+          learning: { mean: 3.8, suppressed: false },
+          support: { mean: 3.6, suppressed: false },
+        },
+      }),
+      "2026-11-30": makeAggregate({
+        week_start: "2026-11-30",
+        respondents: 0,
+        suppressed: true,
+        questions: {
+          satisfaction: { mean: null, suppressed: true },
+          learning: { mean: null, suppressed: true },
+          support: { mean: null, suppressed: true },
+        },
+      }),
+      "2026-11-23": makeAggregate({
+        week_start: "2026-11-23",
+        respondents: 4,
+        suppressed: false,
+        questions: {
+          satisfaction: { mean: 3.2, suppressed: false },
+          learning: { mean: 3.1, suppressed: false },
+          support: { mean: 3.3, suppressed: false },
+        },
+      }),
+      "2026-11-16": makeAggregate({
+        week_start: "2026-11-16",
+        respondents: 1,
+        suppressed: true,
+        questions: {
+          satisfaction: { mean: null, suppressed: true },
+          learning: { mean: null, suppressed: true },
+          support: { mean: null, suppressed: true },
+        },
+      }),
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string | URL | Request) => {
+        const url = new URL(String(input), "http://localhost");
+        if (url.pathname === "/api/v1/me") {
+          return Promise.resolve(
+            new Response(JSON.stringify(ME_READY), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }),
+          );
+        }
+        if (url.pathname === "/api/v1/tenants/acme/me/consents") {
+          return Promise.resolve(
+            new Response(JSON.stringify(consentsBody()), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }),
+          );
+        }
+        if (url.pathname === "/api/v1/tenants/acme/pulse/perception-gap") {
+          return Promise.resolve(
+            new Response(JSON.stringify(INSUFFICIENT_GAP), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }),
+          );
+        }
+        if (url.pathname === "/api/v1/tenants/acme/pulse/aggregate") {
+          const week = url.searchParams.get("week_start") ?? "2026-12-21";
+          const payload = history[week];
+          return Promise.resolve(
+            payload
+              ? new Response(JSON.stringify(payload), {
+                  status: 200,
+                  headers: { "Content-Type": "application/json" },
+                })
+              : new Response("{}", { status: 404 }),
+          );
+        }
+        return Promise.resolve(new Response("{}", { status: 404 }));
+      }),
+    );
+
+    render(<PulsePage />);
+    const trend = (
+      await screen.findByRole("heading", { name: "Weekly pulse trend" })
+    ).closest("section")!;
+    expect(
+      await within(trend).findByRole("figure", { name: "Weekly pulse trend" }),
+    ).toBeInTheDocument();
+    // 3 non-ready weeks rendered as shaded gaps (Nov 16, Nov 30, Dec 14).
+    expect(within(trend).getAllByTestId("trend-gap")).toHaveLength(3);
+    // Dec 7 + Dec 21 are separated from Nov 23 by gaps, so no line bridges gaps.
+    expect(
+      within(trend).queryAllByTestId("pulse-trend-line-satisfaction"),
+    ).toHaveLength(0);
+    // Exact counts 1 and 2 must never appear in the trend table or aria labels.
+    expect(trend.textContent).toContain(
+      "Hidden for privacy (fewer than 3 responses)",
+    );
+    expect(trend.textContent).toContain("No responses yet");
+    expect(trend.textContent).not.toMatch(/\b[12] respondents?\b/i);
+    const marks = within(trend).getByRole("group", {
+      name: "Weekly pulse trend, by week",
+    });
+    expect(marks.innerHTML).not.toMatch(/\b[12] respondents?\b/i);
+  });
+
+  /** Serves the trend per week; a week without a payload answers 500. */
+  function stubWeeks(
+    weeks: () => Record<string, Partial<PulseAggregatePayload>>,
+  ) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string | URL | Request) => {
+        const url = new URL(String(input), "http://localhost");
+        const week = url.searchParams.get("week_start") ?? "2026-12-21";
+        const payload = weeks()[week];
+        const bodies: Record<string, unknown> = {
+          "/api/v1/me": ME_READY,
+          "/api/v1/tenants/acme/me/consents": consentsBody(),
+          "/api/v1/tenants/acme/pulse/perception-gap": INSUFFICIENT_GAP,
+          "/api/v1/tenants/acme/pulse/aggregate": payload
+            ? makeAggregate({ week_start: week, ...payload })
+            : undefined,
+        };
+        const body = bodies[url.pathname];
+        return Promise.resolve(
+          new Response(JSON.stringify(body ?? {}), {
+            status: body ? 200 : 500,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      }),
+    );
+  }
+
+  const HIDDEN_WEEK = {
+    respondents: null,
+    suppressed: true,
+    questions: {
+      satisfaction: { mean: null, suppressed: true },
+      learning: { mean: null, suppressed: true },
+      support: { mean: null, suppressed: true },
+    },
+  };
+  const EMPTY_WEEK = { ...HIDDEN_WEEK, respondents: 0 };
+  const EARLIER_WEEKS = [
+    "2026-11-16",
+    "2026-11-23",
+    "2026-11-30",
+    "2026-12-07",
+    "2026-12-14",
+  ];
+
+  async function findTrend() {
+    render(<PulsePage />);
+    return (
+      await screen.findByRole("heading", { name: "Weekly pulse trend" })
+    ).closest("section")!;
+  }
+
+  it("says earlier weeks failed to load and retries them", async () => {
+    let failing = true;
+    stubWeeks(() => ({
+      "2026-12-21": {},
+      ...(failing
+        ? {}
+        : Object.fromEntries(EARLIER_WEEKS.map((week) => [week, {}]))),
+    }));
+    const user = userEvent.setup();
+    const trend = await findTrend();
+    expect(
+      await within(trend).findByText("Earlier weeks could not be loaded"),
+    ).toBeVisible();
+    expect(trend).not.toHaveTextContent("Requires at least 2 weeks");
+    expect(trend).not.toHaveTextContent("hidden for privacy");
+
+    failing = false;
+    await user.click(
+      within(trend).getByRole("button", { name: "Retry earlier weeks" }),
+    );
+    expect(
+      await within(trend).findByRole("figure", { name: "Weekly pulse trend" }),
+    ).toBeInTheDocument();
+    expect(trend).not.toHaveTextContent("could not be loaded");
+    await waitFor(() =>
+      expect(
+        within(trend).getByRole("heading", { name: "Weekly pulse trend" }),
+      ).toHaveFocus(),
+    );
+  });
+
+  it("returns focus to the retry button when earlier weeks fail again", async () => {
+    stubWeeks(() => ({ "2026-12-21": {} }));
+    const user = userEvent.setup();
+    const trend = await findTrend();
+    const retry = () =>
+      within(trend).findByRole("button", { name: "Retry earlier weeks" });
+    await user.click(await retry());
+    await waitFor(async () => expect(await retry()).toHaveFocus());
+  });
+
+  it("reports failed and hidden weeks together without counting the hidden ones", async () => {
+    stubWeeks(() => ({
+      "2026-12-21": {},
+      "2026-12-14": HIDDEN_WEEK,
+      "2026-12-07": EMPTY_WEEK,
+    }));
+    const trend = await findTrend();
+    expect(
+      await within(trend).findByText("Earlier weeks could not be loaded"),
+    ).toBeVisible();
+    expect(trend).toHaveTextContent(
+      "Weeks hidden for privacy are not shown in the trend.",
+    );
+    expect(trend).not.toHaveTextContent("Currently 1 week");
+    expect(trend).not.toHaveTextContent(/\b[12] respondents?\b/);
+  });
+
+  it("keeps the two-week message when earlier weeks are only empty or hidden", async () => {
+    stubWeeks(() => ({
+      "2026-12-21": {},
+      "2026-11-16": EMPTY_WEEK,
+      "2026-11-23": EMPTY_WEEK,
+      "2026-11-30": EMPTY_WEEK,
+      "2026-12-07": EMPTY_WEEK,
+      "2026-12-14": HIDDEN_WEEK,
+    }));
+    const trend = await findTrend();
+    expect(
+      await within(trend).findByText(
+        "Requires at least 2 weeks of team results",
+      ),
+    ).toBeVisible();
+    expect(trend).not.toHaveTextContent("could not be loaded");
+    expect(
+      within(trend).queryByRole("button", { name: "Retry earlier weeks" }),
+    ).toBeNull();
+  });
+
+  const NO_CURRENT_WEEK: [
+    string,
+    Record<string, Partial<PulseAggregatePayload>>,
+  ][] = [
+    ["fails to load", {}],
+    [
+      "is invalid",
+      // Unsuppressed below the reporting minimum contradicts itself.
+      { "2026-12-21": { respondents: 1, suppressed: false } },
+    ],
+  ];
+
+  it.each(NO_CURRENT_WEEK)(
+    "says the trend could not be loaded when the current week %s",
+    async (_, weeks) => {
+      stubWeeks(() => weeks);
+      const trend = await findTrend();
+      expect(
+        await within(trend).findByText("The trend could not be loaded"),
+      ).toBeVisible();
+      expect(trend).not.toHaveTextContent("Requires at least 2 weeks");
+      expect(trend).not.toHaveTextContent(/earlier weeks|privacy|format/i);
+      expect(within(trend).queryByRole("alert")).toBeNull();
+      expect(within(trend).queryByRole("button")).toBeNull();
+    },
+  );
+
+  it("moves focus to the trend heading when a retry then loses the current week", async () => {
+    let served: Record<string, Partial<PulseAggregatePayload>> = {
+      "2026-12-21": {},
+    };
+    stubWeeks(() => served);
+    const user = userEvent.setup();
+    const trend = await findTrend();
+    const retry = await within(trend).findByRole("button", {
+      name: "Retry earlier weeks",
+    });
+    served = {};
+    await user.click(retry);
+    expect(
+      await within(trend).findByText("The trend could not be loaded"),
+    ).toBeVisible();
+    await waitFor(() =>
+      expect(
+        within(trend).getByRole("heading", { name: "Weekly pulse trend" }),
+      ).toHaveFocus(),
+    );
+  });
+
+  it("draws the loaded weeks and still says when others failed", async () => {
+    stubWeeks(() => ({ "2026-12-21": {}, "2026-12-14": {} }));
+    const trend = await findTrend();
+    expect(
+      await within(trend).findByRole("figure", { name: "Weekly pulse trend" }),
+    ).toBeInTheDocument();
+    expect(trend).toHaveTextContent("Some earlier weeks could not be loaded.");
+    expect(
+      within(trend).getByRole("button", { name: "Retry earlier weeks" }),
+    ).toBeVisible();
+  });
+
+  it("uses accurate pseudonymous wording on submit and never duplicates mismatched weeks", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/me/consents": () => ({
+        body: consentsBody(),
+      }),
+      "GET /api/v1/tenants/acme/pulse/perception-gap": () => ({
+        body: INSUFFICIENT_GAP,
+      }),
+      "GET /api/v1/tenants/acme/pulse/aggregate": () => ({
+        body: makeAggregate({ week_start: "2026-12-21", respondents: 4 }),
+      }),
+      "POST /api/v1/tenants/acme/pulse/responses": () => ({
+        status: 201,
+        body: { id: "r1", week_start: "2026-12-21", submitted: true },
+      }),
+    });
+    const user = userEvent.setup();
+    render(<PulsePage />);
+    // stubApi ignores week_start, returning 2026-12-21 every time; trend must not duplicate it.
+    expect(
+      await screen.findByText("Earlier weeks could not be loaded"),
+    ).toBeVisible();
+    await submitRatings(user);
+    expect(await screen.findByText(/has been recorded/i)).toBeVisible();
+    expect(document.body.textContent).not.toMatch(
+      /never linked back to your login/i,
+    );
   });
 
   function stubSubmit(
@@ -1231,7 +1677,10 @@ describe("pulse survey page", () => {
 
     await user.click(await screen.findByRole("button", { name: "Retry" }));
     await screen.findByText("3 respondents");
-    const heading = () => screen.getByRole("heading", { name: "Team results" });
+    const heading = () =>
+      screen.getByRole("heading", {
+        name: "Does how the team feels match what the data shows?",
+      });
     expect(heading()).toHaveFocus();
 
     await user.click(screen.getByRole("button", { name: "Refresh results" }));

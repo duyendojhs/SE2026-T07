@@ -213,6 +213,16 @@
         ],
         "title": "ValidationError",
         "type": "object"
+      },
+      "WeekWindow": {
+        "description": "Windows the dashboard and progress offer, in weeks. Each has its own cache key.",
+        "enum": [
+          4,
+          8,
+          22
+        ],
+        "title": "WeekWindow",
+        "type": "integer"
       }
     }
   },
@@ -912,6 +922,15 @@
               ],
               "title": "As Of"
             }
+          },
+          {
+            "in": "query",
+            "name": "weeks",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/WeekWindow",
+              "default": 8
+            }
           }
         ],
         "responses": {
@@ -1546,6 +1565,15 @@
                 }
               ],
               "title": "As Of"
+            }
+          },
+          {
+            "in": "query",
+            "name": "weeks",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/WeekWindow",
+              "default": 4
             }
           }
         ],

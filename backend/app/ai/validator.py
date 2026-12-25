@@ -30,6 +30,8 @@ NEGATIVE_PERSON_PHRASES = (
 )
 
 REFUSAL_PHRASE = "not enough data"
+# Prompt-only markup: untrusted text markers and the sign that replaces digits.
+PROMPT_MARKERS = ("<untrusted", "</untrusted", "#")
 
 
 @dataclass(frozen=True)
@@ -73,6 +75,9 @@ def validate_summary(
     for phrase in NEGATIVE_PERSON_PHRASES:
         if phrase in lowered:
             errors.append(f"negative person language: {phrase}")
+
+    if any(marker in lowered for marker in PROMPT_MARKERS):
+        errors.append("prompt markers in output")
 
     known_ids = {fact.fact_id for fact in facts}
     cited = tuple(f"F{match}" for match in CITATION_RE.findall(text))

@@ -9,7 +9,7 @@ export default function FindingsPage(): React.JSX.Element {
     <>
       <PageHeader
         title="Findings"
-        description="Explainable team-level findings with evidence links, suggested actions, and falsification notes."
+        description="Explainable team-level findings with evidence links, suggested actions, and when they no longer apply."
       />
       <FindingsListView />
     </>

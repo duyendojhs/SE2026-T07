@@ -14,7 +14,7 @@ export default async function FindingDetailPage({
     <>
       <PageHeader
         title="Finding detail"
-        description="Why this finding exists, which facts support it, and how to falsify it."
+        description="Why this finding exists, which facts support it, and when it no longer applies."
       />
       <FindingDetailView findingId={id} />
     </>
