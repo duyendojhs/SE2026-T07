@@ -21,6 +21,13 @@ import {
   metaNumber,
   metaString,
 } from "@/shared/lib/format";
+import {
+  findingStatusName,
+  kpiSample,
+  ruleName,
+  severityName,
+  syncStatusName,
+} from "@/shared/lib/labels";
 
 const KPI_ORDER: Array<{ key: keyof DashboardPayload["kpis"]; label: string }> =
   [
@@ -34,21 +41,21 @@ const KPI_ORDER: Array<{ key: keyof DashboardPayload["kpis"]; label: string }> =
 function kpiHelp(metric: MetricKpi): string | null {
   switch (metric.key) {
     case "prs_awaiting_review":
-      return "Open, non-draft pull requests that no person has reviewed yet. n counts all pull requests on record.";
+      return "Open, non-draft pull requests that no person has reviewed yet.";
     case "stale_issue_count": {
       const days = metaNumber(metric, "stale_after_days");
       const span =
         days === null
           ? "no recent comment"
           : `no comment for ${days} days or more`;
-      return `Open issues with ${span}, counting from when they were opened. n counts all issues on record.`;
+      return `Open issues with ${span}, counting from when they were opened.`;
     }
     case "milestone_completion": {
       const name = metaString(metric, "milestone");
-      return `Closed issues out of all issues in ${name ? `the milestone ${name}` : "the milestone"}. n counts the issues in it.`;
+      return `Closed issues out of all issues in ${name ? `the milestone ${name}` : "the milestone"}.`;
     }
     case "review_concentration_hhi":
-      return "1 means one person did every review; the lower the value, the more evenly reviews are shared. n counts reviews by people.";
+      return "1 means one person did every review; the lower the value, the more evenly reviews are shared.";
     default:
       return null;
   }
@@ -60,7 +67,7 @@ function WeakSignalBadge({ metric }: { metric: MetricKpi }): React.JSX.Element {
       <span className="rounded bg-amber-100 px-2 py-1 font-semibold text-amber-900">
         Weak signal
       </span>{" "}
-      <span className="muted">n = {metric.n}</span>
+      <span className="muted">{kpiSample(metric.key, metric.n)}</span>
     </p>
   );
 }
@@ -98,7 +105,9 @@ function KpiCard({
       {isWeakSignal(metric) ? (
         <WeakSignalBadge metric={metric} />
       ) : (
-        <p className="muted mt-2 text-xs">n = {metric.n}</p>
+        <p className="muted mt-2 text-xs">
+          {kpiSample(metric.key, metric.n)}
+        </p>
       )}
       <p className="muted mt-2 text-xs [overflow-wrap:anywhere]">
         {kpiHelp(metric)}
@@ -130,8 +139,8 @@ function FindingRow({ finding }: { finding: Finding }): React.JSX.Element {
         <p className="muted mt-1 text-sm">No recommended action available.</p>
       ) : null}
       <p className="muted mt-1 break-words text-sm [overflow-wrap:anywhere]">
-        {finding.severity} · {finding.status} · {finding.rule_id}@v
-        {finding.rule_version}
+        {severityName(finding.severity)} severity ·{" "}
+        {findingStatusName(finding.status)} · {ruleName(finding.rule_id)}
       </p>
     </li>
   );
@@ -209,11 +218,16 @@ function CallbackNotice(): React.JSX.Element | null {
   ) : null;
 }
 
+// The API's other count names are plain words already.
+function countName(key: string): string {
+  return COUNT_NAMES[key] ?? (key.includes("_") ? "other records" : key);
+}
+
 function formatSyncCounts(counts: Record<string, number>): string {
   const entries = Object.entries(counts);
   if (entries.length === 0) return "no records updated";
   return entries
-    .map(([key, value]) => `${value} ${COUNT_NAMES[key] ?? key}`)
+    .map(([key, value]) => `${value} ${countName(key)}`)
     .join(", ");
 }
 
@@ -491,7 +505,7 @@ function RepositorySyncStatus({
                         {repo.full_name}
                       </p>
                       <p className="muted break-words text-sm [overflow-wrap:anywhere]">
-                        Status: {repo.sync_status}
+                        Status: {syncStatusName(repo.sync_status)}
                       </p>
                       <p className="muted text-sm">
                         Last synced:{" "}
