@@ -205,7 +205,7 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
               type="button"
               aria-disabled={loading}
               onClick={() => handleChipClick(chip)}
-              className="inline-flex min-h-8 scroll-my-4 items-center rounded-full border border-[var(--control-border)] bg-[var(--surface)] px-3 py-1 text-xs font-medium text-[var(--foreground)] transition-colors duration-150 hover:bg-[var(--surface-subtle)] aria-disabled:cursor-not-allowed aria-disabled:opacity-60 sm:min-h-7"
+              className="inline-flex min-h-10 scroll-my-4 items-center rounded-full border border-[var(--control-border)] bg-[var(--surface)] px-3 py-1 text-xs font-medium text-[var(--foreground)] transition-colors duration-150 hover:bg-[var(--surface-subtle)] aria-disabled:cursor-not-allowed aria-disabled:opacity-60 sm:min-h-7"
             >
               {chip}
             </button>
@@ -227,7 +227,7 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
                 isRankingExample: true,
               })
             }
-            className="inline-flex min-h-8 max-w-full scroll-my-4 flex-wrap items-center gap-1.5 rounded-full border border-dashed border-[var(--warning)] bg-[var(--warning-soft)] px-3 py-1 text-left text-xs font-medium text-[var(--warning-text)] transition-opacity duration-150 hover:opacity-90 aria-disabled:cursor-not-allowed aria-disabled:opacity-60 sm:min-h-7"
+            className="inline-flex min-h-10 max-w-full scroll-my-4 flex-wrap items-center gap-1.5 rounded-full border border-dashed border-[var(--warning)] bg-[var(--warning-soft)] px-3 py-1 text-left text-xs font-medium text-[var(--warning-text)] transition-opacity duration-150 hover:opacity-90 aria-disabled:cursor-not-allowed aria-disabled:opacity-60 sm:min-h-7"
           >
             <Ban aria-hidden="true" size={14} className="shrink-0" />
             <span>{RANKING_EXAMPLE_QUESTION}</span>
