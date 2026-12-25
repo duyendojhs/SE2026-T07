@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { apiUrl } from "@/shared/api/http";
 import { useKeptApi } from "@/shared/api/useKeptApi";
 import type { MetricKpi, ProgressPayload } from "@/shared/api/types";
@@ -56,6 +56,8 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
     useKeptApi<ProgressPayload>(
       `/api/v1/tenants/${slug}/progress${weeks === API_WEEKS ? "" : `?weeks=${weeks}`}`,
     );
+  // Replay starts over when it is given a new object, so the cut is kept.
+  const replayData = useMemo(() => data && lastFourWeeks(data), [data]);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const retryButtonRef = useRef<HTMLButtonElement>(null);
@@ -356,7 +358,7 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
       <RepoReplay
         key={`${slug}:${data.as_of}`}
         slug={slug}
-        current={lastFourWeeks(data)}
+        current={replayData!}
       />
     </div>
   );
