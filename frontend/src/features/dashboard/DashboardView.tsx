@@ -17,6 +17,7 @@ import { RecommendedActions } from "./Actions";
 import { OverviewHeader, type HeaderSlots } from "./OverviewHeader";
 import { ActivitySummary } from "./Summary";
 import { DEFAULT_WEEKS, useWeeks } from "./useWeeks";
+import { syncStatusName } from "@/shared/lib/labels";
 
 interface RepositorySync {
   id: string;
@@ -90,12 +91,15 @@ function CallbackNotice(): React.JSX.Element | null {
   ) : null;
 }
 
+// The API's other count names are plain words already.
+function countName(key: string): string {
+  return COUNT_NAMES[key] ?? (key.includes("_") ? "other records" : key);
+}
+
 function formatSyncCounts(counts: Record<string, number>): string {
   const entries = Object.entries(counts);
   if (entries.length === 0) return "no records updated";
-  return entries
-    .map(([key, value]) => `${value} ${COUNT_NAMES[key] ?? key}`)
-    .join(", ");
+  return entries.map(([key, value]) => `${value} ${countName(key)}`).join(", ");
 }
 
 // Counts are only shown for a complete sync: after a failure they can include
@@ -434,7 +438,7 @@ function RepositorySyncStatus({
                         {repo.full_name}
                       </p>
                       <p className="muted break-words text-sm [overflow-wrap:anywhere]">
-                        Status: {repo.sync_status}
+                        Status: {syncStatusName(repo.sync_status)}
                       </p>
                       <p className="muted text-sm">
                         Last synced:{" "}

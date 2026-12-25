@@ -9,6 +9,7 @@ import {
   metaNumber,
   metaString,
 } from "@/shared/lib/format";
+import { kpiSample } from "@/shared/lib/labels";
 
 const KPI_ORDER: Array<{ key: keyof DashboardPayload["kpis"]; label: string }> =
   [
@@ -22,21 +23,21 @@ const KPI_ORDER: Array<{ key: keyof DashboardPayload["kpis"]; label: string }> =
 function kpiHelp(metric: MetricKpi): string | null {
   switch (metric.key) {
     case "prs_awaiting_review":
-      return "Open, non-draft pull requests with no review by a person. n counts all pull requests.";
+      return "Open, non-draft pull requests that no person has reviewed yet.";
     case "stale_issue_count": {
       const days = metaNumber(metric, "stale_after_days");
       const span =
         days === null
           ? "no recent comment"
           : `no comment for ${days} days or more`;
-      return `Open issues with ${span}. n counts all issues.`;
+      return `Open issues with ${span}, counting from when they were opened.`;
     }
     case "milestone_completion": {
       const name = metaString(metric, "milestone");
-      return `Closed issues in ${name ? `the milestone ${name}` : "the milestone"}. n counts its issues.`;
+      return `Closed issues out of all issues in ${name ? `the milestone ${name}` : "the milestone"}.`;
     }
     case "review_concentration_hhi":
-      return "1 means one person did every review; lower means reviews are shared. n counts reviews by people.";
+      return "1 means one person did every review; the lower the value, the more evenly reviews are shared.";
     default:
       return null;
   }
@@ -92,7 +93,7 @@ function KpiCard({
         {isWeakSignal(metric) ? (
           <Badge tone="warning">Weak signal</Badge>
         ) : null}{" "}
-        n = {metric.n}
+        {kpiSample(metric.key, metric.n)}
       </p>
       <details className="muted mt-2 text-xs">
         <summary className="min-h-6 cursor-pointer py-1">

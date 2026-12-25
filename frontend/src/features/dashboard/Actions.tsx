@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { DashboardPayload, Finding } from "@/shared/api/types";
 import { Card } from "@/shared/components/ui/Card";
 import { findingSubject, formatTimestamp } from "@/shared/lib/format";
+import { findingStatusName, ruleName, severityName } from "@/shared/lib/labels";
 
 function FindingRow({ finding }: { finding: Finding }): React.JSX.Element {
   const action = finding.action?.trim();
@@ -33,8 +34,8 @@ function FindingRow({ finding }: { finding: Finding }): React.JSX.Element {
           <p className="muted mt-1 text-sm">No recommended action available.</p>
         ) : null}
         <p className="muted mt-1 break-words text-xs [overflow-wrap:anywhere]">
-          {finding.severity} · {finding.status} · {finding.rule_id}@v
-          {finding.rule_version}
+          {severityName(finding.severity)} severity ·{" "}
+          {findingStatusName(finding.status)} · {ruleName(finding.rule_id)}
         </p>
       </div>
       <Link
