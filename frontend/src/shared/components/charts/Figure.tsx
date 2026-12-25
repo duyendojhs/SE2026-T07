@@ -60,7 +60,7 @@ export function Figure({
 
 export type SwatchKind =
   | "solid"
-  | "hatched"
+  | "second"
   | "dashed"
   | "dotted"
   | "warningDashed"
@@ -70,13 +70,10 @@ export type SwatchKind =
 /** Kinds shown in a legend as a line rather than a block. */
 const LINE_KINDS: SwatchKind[] = ["dashed", "dotted", "warningDashed"];
 
-/** How each kind of mark is filled. Series differ in pattern, not only colour. */
+/** How each kind of mark is filled. Series also keep a fixed order, a legend and a table. */
 export const FILLS: Record<SwatchKind, React.CSSProperties> = {
   solid: { background: "var(--chart-1)" },
-  hatched: {
-    background:
-      "repeating-linear-gradient(45deg, var(--chart-2) 0 3px, var(--primary-soft) 3px 5px)",
-  },
+  second: { background: "var(--chart-2)" },
   dashed: {
     background:
       "repeating-linear-gradient(90deg, var(--muted) 0 5px, transparent 5px 8px)",
@@ -89,10 +86,7 @@ export const FILLS: Record<SwatchKind, React.CSSProperties> = {
     background:
       "repeating-linear-gradient(90deg, var(--warning) 0 5px, transparent 5px 8px)",
   },
-  warning: {
-    background:
-      "repeating-linear-gradient(135deg, var(--warning) 0 4px, var(--warning-text) 4px 6px)",
-  },
+  warning: { background: "var(--warning)" },
   success: { background: "var(--success)" },
 };
 

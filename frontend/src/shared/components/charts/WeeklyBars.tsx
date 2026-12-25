@@ -12,7 +12,7 @@ export interface Series {
   values: number[];
 }
 
-const KINDS: SwatchKind[] = ["solid", "hatched"];
+const KINDS: SwatchKind[] = ["solid", "second"];
 
 /** Two counts per week side by side. */
 export function WeeklyBars({

@@ -6,7 +6,7 @@ import { Figure, FILLS, Legend, type SwatchKind } from "./Figure";
 import { Marks, type Mark } from "./Marks";
 import { axisMax, percent } from "./scale";
 
-const KINDS: SwatchKind[] = ["solid", "hatched"];
+const KINDS: SwatchKind[] = ["solid", "second"];
 // Told apart by their line style as well as by the label above.
 const LINES = ["solid", "dashed", "dotted"] as const;
 
