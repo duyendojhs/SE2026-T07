@@ -36,8 +36,12 @@ test.use({ viewport: { width: 390, height: 844 } });
 async function signOutByKeyboard(page: Page) {
   await page.goto("/privacy");
   await page.getByRole("button", { name: "Open navigation" }).focus();
+  const account = page.getByRole("button", { name: /^Signed in as/ });
+  await expect(account).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(account).toBeFocused();
+  await page.keyboard.press("Enter");
   const button = page.getByRole("button", { name: "Sign out" });
-  await expect(button).toBeVisible();
   await page.keyboard.press("Tab");
   await expect(button).toBeFocused();
   await page.keyboard.press("Enter");

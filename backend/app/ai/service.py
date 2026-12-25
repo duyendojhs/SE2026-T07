@@ -99,8 +99,9 @@ def generate_weekly_summary(
             facts_used=len(facts),
             validation_errors=validation.errors,
         )
+    # The built-in mock only repeats the facts, so it is not presented as AI.
     return SummaryResult(
-        status="llm",
+        status="template" if active_provider.name == MockProvider.name else "llm",
         text=raw,
         provider=active_provider.name,
         facts_used=len(facts),

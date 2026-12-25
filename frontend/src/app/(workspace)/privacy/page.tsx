@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { PrivacyDocument } from "@/features/privacy/PrivacyDocument";
+import { PrivacyOverview } from "@/features/privacy/PrivacyOverview";
 import { PageHeader } from "@/shared/components/layout/PageHeader";
 import { Panel } from "@/shared/components/ui/Panel";
 
@@ -43,13 +44,14 @@ export default function PrivacyPage(): React.JSX.Element {
         description="Metadata-only ingestion, consent scopes, withdrawal effects, retention, and audit guarantees."
       />
       <div className="space-y-6">
+        <PrivacyOverview />
         <Panel>
           <article aria-label="Privacy statement">
             <PrivacyDocument markdown={markdown} />
           </article>
         </Panel>
         <Panel>
-          <h2 className="text-xl font-semibold">Related records</h2>
+          <h2 className="text-base font-semibold">Related records</h2>
           <nav
             aria-label="Privacy related links"
             className="mt-3 space-y-2 text-sm sm:text-base"
@@ -61,7 +63,7 @@ export default function PrivacyPage(): React.JSX.Element {
                 rel="noopener noreferrer"
                 className="text-[var(--primary)] underline underline-offset-2"
               >
-                Canonical PRIVACY.md on GitHub
+                Read the published policy on GitHub
               </a>
               .
             </p>
@@ -71,7 +73,7 @@ export default function PrivacyPage(): React.JSX.Element {
                 href="/transparency#audit-verification"
                 className="text-[var(--primary)] underline underline-offset-2"
               >
-                Audit chain verification
+                Audit log check
               </Link>
               . Viewing workspace-specific audit results requires authorized
               access.
