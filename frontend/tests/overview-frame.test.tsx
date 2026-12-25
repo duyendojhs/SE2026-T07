@@ -70,6 +70,9 @@ function dashboard(
                 week_end: "b",
                 prs_merged: 5,
                 issues_opened: 1,
+                issues_closed: 4,
+                first_review_median_hours: 6,
+                first_review_n: 5,
               },
             ],
             totals: { prs_merged: merged, issues_opened: 7, issues_closed: 6 },
@@ -308,4 +311,13 @@ describe("overview names for assistive technology", () => {
     expect(column).toHaveClass("w-48");
     expect(column).toBeEmptyDOMElement();
   });
+});
+
+it("draws the charts of its fixture without a React warning", async () => {
+  const errors = vi.spyOn(console, "error");
+  stub({});
+  render(<HomePage />);
+  await screen.findByText("Last 8 weeks");
+  expect(errors.mock.calls.map((call) => call.join(" "))).toEqual([]);
+  errors.mockRestore();
 });
