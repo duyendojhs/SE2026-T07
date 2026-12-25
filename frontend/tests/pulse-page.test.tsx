@@ -1053,6 +1053,46 @@ describe("pulse survey page", () => {
     expect(screen.getAllByRole("radio")).toHaveLength(15);
   });
 
+  it.each([
+    ["perception-gap", "Retry activity", "Refresh results"],
+    ["consents", "Retry consent check", "Submit weekly pulse"],
+  ])(
+    "keeps keyboard focus through retries of %s",
+    async (failing, name, loaded) => {
+      let fail = true;
+      const answer = (body: unknown) => () =>
+        fail ? { status: 500, body: {} } : { body };
+      stubApi({
+        "GET /api/v1/me": () => ({ body: ME_READY }),
+        "GET /api/v1/tenants/acme/me/consents":
+          failing === "consents"
+            ? answer(consentsBody())
+            : () => ({ body: consentsBody() }),
+        "GET /api/v1/tenants/acme/pulse/perception-gap":
+          failing === "perception-gap"
+            ? answer(INSUFFICIENT_GAP)
+            : () => ({ body: INSUFFICIENT_GAP }),
+        "GET /api/v1/tenants/acme/pulse/aggregate": () => ({
+          body: makeAggregate({ respondents: 4 }),
+        }),
+      });
+      const user = userEvent.setup();
+      render(<PulsePage />);
+      const retry = () => screen.findByRole("button", { name });
+      (await retry()).focus();
+      await user.keyboard("{Enter}");
+      await waitFor(async () => expect(await retry()).toHaveFocus());
+
+      fail = false;
+      await user.keyboard("{Enter}");
+      await screen.findByRole("button", { name: loaded });
+      await waitFor(() => {
+        expect(screen.queryByRole("button", { name })).toBeNull();
+        expect(document.activeElement?.tagName).toMatch(/^H[23]$/);
+      });
+    },
+  );
+
   it("renders question-based team comparisons without Flow/Collaboration/Composite labels", async () => {
     stubApi({
       "GET /api/v1/me": () => ({ body: ME_READY }),

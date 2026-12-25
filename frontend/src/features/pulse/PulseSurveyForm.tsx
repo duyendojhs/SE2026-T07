@@ -79,6 +79,17 @@ export function PulseSurveyForm({
   const resultRef = useRef<HTMLDivElement | null>(null);
   const refused = error?.refused === true;
   const pendingResultFocusRef = useRef(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const consentRetryRef = useRef<HTMLButtonElement>(null);
+  const pendingConsentFocusRef = useRef(false);
+
+  // The pressed retry button unmounts while consent is checked again.
+  useEffect(() => {
+    if (!pendingConsentFocusRef.current || pulseConsent === "loading") return;
+    pendingConsentFocusRef.current = false;
+    if (document.activeElement !== document.body) return;
+    (consentRetryRef.current ?? headingRef.current)?.focus();
+  }, [pulseConsent]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -219,7 +230,7 @@ export function PulseSurveyForm({
   return (
     <Card className="space-y-4">
       <div className="space-y-1">
-        <h2 className="text-base font-semibold">
+        <h2 ref={headingRef} tabIndex={-1} className="text-base font-semibold">
           Submit this week&rsquo;s check-in
         </h2>
         <p className="muted text-xs leading-relaxed">
@@ -254,7 +265,15 @@ export function PulseSurveyForm({
             Could not check your pulse consent right now. The survey is
             unavailable until consent is verified.
           </p>
-          <Button type="button" onClick={onRetryConsent} className="mt-2">
+          <Button
+            ref={consentRetryRef}
+            type="button"
+            onClick={() => {
+              pendingConsentFocusRef.current = true;
+              onRetryConsent();
+            }}
+            className="mt-2"
+          >
             Retry consent check
           </Button>
         </Notice>

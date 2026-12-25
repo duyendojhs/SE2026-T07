@@ -377,6 +377,15 @@ export function PulseComparisonPanel({
   const headingRef = useRef<HTMLHeadingElement>(null);
   const retryRef = useRef<HTMLButtonElement>(null);
   const pendingFocusRef = useRef(false);
+  const gapRetryRef = useRef<HTMLButtonElement>(null);
+  const pendingGapFocusRef = useRef(false);
+
+  useEffect(() => {
+    if (!pendingGapFocusRef.current || gapLoading) return;
+    pendingGapFocusRef.current = false;
+    if (document.activeElement !== document.body) return;
+    (gapError ? gapRetryRef : headingRef).current?.focus();
+  }, [gapError, gapLoading]);
 
   // The pressed button unmounts while loading. Take focus back afterwards,
   // unless something else (such as the submit result) already has it.
@@ -490,7 +499,14 @@ export function PulseComparisonPanel({
           {gapError ? (
             <Notice role="alert" tone="danger" className="space-y-2">
               <p>Could not load recent team activity right now.</p>
-              <Button type="button" onClick={onRetryGap}>
+              <Button
+                ref={gapRetryRef}
+                type="button"
+                onClick={() => {
+                  pendingGapFocusRef.current = true;
+                  onRetryGap();
+                }}
+              >
                 Retry activity
               </Button>
             </Notice>
