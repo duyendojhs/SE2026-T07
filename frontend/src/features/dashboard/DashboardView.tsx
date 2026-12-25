@@ -14,10 +14,7 @@ import { Panel } from "@/shared/components/ui/Panel";
 import { formatTimestamp } from "@/shared/lib/format";
 import { Button } from "@/shared/components/ui/Button";
 import { RecommendedActions } from "./Actions";
-<<<<<<< HEAD
 import { FlowSection, QualitySection } from "./Charts";
-=======
->>>>>>> origin/main
 import { OverviewHeader, type HeaderSlots } from "./OverviewHeader";
 import { ActivitySummary } from "./Summary";
 import { DEFAULT_WEEKS, useWeeks } from "./useWeeks";
@@ -618,15 +615,12 @@ function DashboardContent({
       <div ref={contentRef} tabIndex={-1} className="space-y-8 rounded">
         {failure}
         <ActivitySummary data={data} />
-<<<<<<< HEAD
         {data.analytics ? (
           <>
             <FlowSection analytics={data.analytics} />
             <QualitySection analytics={data.analytics} />
           </>
         ) : null}
-=======
->>>>>>> origin/main
         <RecommendedActions data={data} />
         <RepositorySyncStatus
           key={slug}
@@ -646,7 +640,6 @@ function DashboardContent({
   return (
     <Columns
       contents={contents}
-<<<<<<< HEAD
       list={
         data ? (
           <Contents
@@ -654,9 +647,6 @@ function DashboardContent({
           />
         ) : null
       }
-=======
-      list={data ? <Contents items={SECTIONS} /> : null}
->>>>>>> origin/main
     >
       {header}
       {body()}
@@ -666,7 +656,6 @@ function DashboardContent({
 
 const SECTIONS = [
   { id: "activity-summary", label: "Activity summary" },
-<<<<<<< HEAD
   { id: "flow", label: "Flow & cycle time" },
   { id: "quality", label: "Quality & aging" },
   { id: "recommended-actions", label: "Recommended actions" },
@@ -675,11 +664,6 @@ const SECTIONS = [
 const SECTIONS_WITHOUT_CHARTS = SECTIONS.filter(
   ({ id }) => id !== "flow" && id !== "quality",
 );
-=======
-  { id: "recommended-actions", label: "Recommended actions" },
-  { id: "repositories", label: "Repositories" },
-] as const;
->>>>>>> origin/main
 
 export function DashboardView(): React.JSX.Element {
   return (
