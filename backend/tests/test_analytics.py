@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import random
 import statistics
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
 
-from app.metrics.analytics import flow_analytics, weekly_analytics
+from app.metrics.analytics import flow_analytics, time_elapsed_percent, weekly_analytics
 from app.metrics.service import (
     IssueFact,
     PrFact,
@@ -344,3 +344,32 @@ def test_flow_block_matches_a_second_calculation(seed: int) -> None:
     assert flow_analytics(prs, issues, reviews, AS_OF, weeks) == _expected_flow(
         prs, issues, reviews, weeks
     )
+
+
+@pytest.mark.parametrize(
+    ("as_of", "expected"),
+    [
+        (datetime(2026, 11, 30, 17, tzinfo=UTC), 0.0),  # before the first issue
+        (_at(12, 1), 0.0),
+        (datetime(2026, 12, 6, 8, 30, tzinfo=UTC), 50.0),
+        (datetime(2026, 12, 11, 17, tzinfo=UTC), 100.0),  # the due date has ended
+        (_at(12, 20), 100.0),
+    ],
+)
+def test_time_elapsed_runs_to_the_end_of_the_due_date_in_the_team_zone(
+    as_of: datetime, expected: float
+) -> None:
+    # First issue 1 Dec 00:00 UTC. The due date 11 Dec ends at 12 Dec 00:00 in
+    # UTC+7, which is 11 Dec 17:00 UTC: 10 days and 17 hours = 257 hours.
+    first = _at(12, 1)
+    middle = first + timedelta(hours=128.5)
+    moment = middle if expected == 50.0 else as_of
+
+    result = time_elapsed_percent(first, date(2026, 12, 11), moment, "Asia/Ho_Chi_Minh")
+
+    assert result == expected
+
+
+def test_time_elapsed_is_null_without_a_due_date_and_full_when_it_passed_first() -> None:
+    assert time_elapsed_percent(_at(12, 1), None, AS_OF, "UTC") is None
+    assert time_elapsed_percent(_at(12, 9), date(2026, 12, 1), AS_OF, "UTC") == 100.0

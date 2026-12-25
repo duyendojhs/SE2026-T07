@@ -8,8 +8,9 @@ no clock. Weeks are the 7-day buckets of the weekly series, ending at
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import date, datetime, time, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from app.metrics.service import (
     DEFAULT_STALE_AFTER_DAYS,
@@ -127,6 +128,24 @@ def flow_analytics(
             "issues": _age_groups(open_issues, as_of),
         },
     }
+
+
+def time_elapsed_percent(
+    first: datetime, due_on: date | None, as_of: datetime, team_zone: str
+) -> float | None:
+    """Share of the time from `first` to the end of the due date that has passed.
+
+    The due date ends at midnight in the team's time zone. 0 to 100; None
+    without a due date.
+    """
+    if due_on is None:
+        return None
+    end = datetime.combine(due_on + timedelta(days=1), time.min, ZoneInfo(team_zone))
+    first = _utc(first)
+    if end <= first:
+        return 100.0
+    share = (_utc(as_of) - first) / (end - first)
+    return round(min(max(share, 0.0), 1.0) * 100.0, 1)
 
 
 def weekly_analytics(
