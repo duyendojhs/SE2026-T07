@@ -278,12 +278,31 @@ for (const [width, size, section, title] of [
   });
 }
 
-test("keeps each entry and the hyphenated word on one line", async ({
+test("gives the entries their room and keeps the hyphenated word whole", async ({
   page,
 }) => {
   await open(page, 1440);
-  const entry = contents(page).getByRole("link", { name: /^3\./ });
-  expect((await entry.boundingBox())!.height).toBeLessThanOrEqual(32);
+  // 17rem. Whether the longest entry then fits one line is the font's matter:
+  // it does with Segoe UI, not with the wider fonts of the Linux runner.
+  expect((await contents(page).boundingBox())!.width).toBe(272);
+  const entry = await contents(page)
+    .getByRole("link", { name: /^3\./ })
+    .evaluate((link: HTMLElement) => {
+      const style = getComputedStyle(link);
+      const room = link.clientWidth - parseFloat(style.paddingLeft);
+      const height = link.getBoundingClientRect().height;
+      link.style.whiteSpace = "nowrap";
+      const text = document.createRange();
+      text.selectNodeContents(link);
+      const need = text.getBoundingClientRect().width;
+      const one = link.getBoundingClientRect().height;
+      return { room, need, wrapped: height > one };
+    });
+  // Only the line and its padding are taken from the column.
+  expect(entry.room).toBeGreaterThanOrEqual(258);
+  // It breaks only when its words are wider than that room.
+  expect(entry.wrapped).toBe(entry.need > entry.room);
+
   await page.setViewportSize({ width: 390, height: 844 });
   const lines = await heading(page, 3).evaluate((node) => {
     const word = [...node.querySelectorAll("span")].find((span) =>
@@ -293,3 +312,28 @@ test("keeps each entry and the hyphenated word on one line", async ({
   });
   expect(lines).toBe(1);
 });
+
+test("marks the section that fills the window, not the tail above it", async ({
+  page,
+}) => {
+  await open(page, 1440);
+  await heading(page, 7).evaluate((node) =>
+    window.scrollBy(0, node.getBoundingClientRect().top - 150),
+  );
+  await expect(current(page)).toHaveText(/^7\./);
+});
+
+for (const height of [900, 1600]) {
+  test(`marks a short section that was asked for, ${height}px high`, async ({
+    page,
+  }) => {
+    await open(page, 1440);
+    await page.setViewportSize({ width: 1440, height });
+    await contents(page).getByRole("link", { name: /^8\./ }).click();
+    await expect(heading(page, 8)).toBeInViewport();
+    await expect(current(page)).toHaveText(/^8\./);
+    // Still so after the observer has had its say.
+    await page.waitForTimeout(300);
+    await expect(current(page)).toHaveText(/^8\./);
+  });
+}

@@ -16,12 +16,18 @@ export function Contents({
   items,
   framed = false,
   toggle,
+  from = 0,
 }: {
   items: readonly ContentsItem[];
   /** Below `xl` the list stands in a quiet frame; without this it is hidden. */
   framed?: boolean;
   /** A button beside the title that hides the list and keeps its own place. */
   toggle?: { open: boolean; onToggle: () => void };
+  /**
+   * How far down the window, as a share of its height, the reader is taken to
+   * be. Above it the last lines of the section before do not count.
+   */
+  from?: number;
 }): React.JSX.Element {
   const [current, setCurrent] = useState(items[0]?.id);
 
@@ -37,17 +43,18 @@ export function Contents({
     const mark = (): void => {
       // Between two marks the last one stays.
       const first = items.find((item) => inView.has(item.id));
+      // The one asked for and its heading: a short one may end above the
+      // reading band, or never get up to it at the end of the page.
+      const asked = items.find(
+        (item) => `#${item.id}` === window.location.hash,
+      );
+      const top =
+        (asked &&
+          document.getElementById(asked.id)?.getBoundingClientRect().top) ??
+        -1;
       let next = first;
-      if (atEnd()) {
-        // The one asked for, if it is on screen: it may never reach the top.
-        const asked = items.find(
-          (item) => `#${item.id}` === window.location.hash,
-        );
-        const top = asked
-          ? document.getElementById(asked.id)?.getBoundingClientRect().top
-          : undefined;
-        next = top !== undefined && top >= 0 ? asked : items.at(-1);
-      }
+      if (atEnd()) next = top >= 0 ? asked : items.at(-1);
+      else if (top >= 0 && top <= window.innerHeight * from) next = asked;
       if (next) setCurrent(next.id);
     };
     const observer = new IntersectionObserver(
@@ -60,7 +67,7 @@ export function Contents({
         mark();
       },
       // The upper part of the window is where the reader is.
-      { rootMargin: "0px 0px -60% 0px" },
+      { rootMargin: `-${from * 100}% 0px -60% 0px` },
     );
     for (const { id } of items) {
       const target = document.getElementById(id);
@@ -75,7 +82,7 @@ export function Contents({
       window.removeEventListener("scroll", mark);
       observer.disconnect();
     };
-  }, [items]);
+  }, [items, from]);
 
   const hidden = toggle && !toggle.open ? "xl:invisible" : "";
   return (

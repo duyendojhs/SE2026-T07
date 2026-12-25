@@ -38,6 +38,7 @@ export function ReadingColumns({
         <Contents
           items={items}
           framed
+          from={0.2}
           toggle={{ open, onToggle: () => setOpen((value) => !value) }}
         />
       </div>
