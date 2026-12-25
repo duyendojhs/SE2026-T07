@@ -58,7 +58,7 @@ describe("signed-in account", () => {
     const fetch = renderHeader(async () => answer());
     await waitFor(() => expect(fetch).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(screen.getByRole("banner")).toHaveTextContent(/^PCProject Coach$/);
+    expect(screen.getByRole("banner")).toHaveTextContent(/^Project Coach$/);
   });
 });
 

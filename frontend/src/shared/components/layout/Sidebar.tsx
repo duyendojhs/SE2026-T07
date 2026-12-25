@@ -5,6 +5,7 @@ import { useEffect, useId, useState } from "react";
 import { ChevronDown, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { navigationGroups } from "@/shared/config/navigation";
 import { AccountSlot } from "./AccountSlot";
+import { ProductMark } from "@/shared/components/ui/ProductMark";
 
 interface Tooltip {
   label: string;
@@ -88,12 +89,7 @@ export function Sidebar({
       <div
         className={`shell-border flex shrink-0 items-center gap-3 overflow-hidden border-b py-3 ${collapsed ? "justify-center px-2" : onToggle ? "px-4" : "pl-4 pr-16"}`}
       >
-        <span
-          aria-hidden="true"
-          className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--primary)] text-xs font-bold text-white"
-        >
-          PC
-        </span>
+        <ProductMark className="size-8" />
         <span
           className={
             collapsed
