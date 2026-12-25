@@ -180,6 +180,17 @@ describe("transparency page", () => {
     expect(screen.queryByText(/Checked entries/)).toBeNull();
   });
 
+  it.each([null, ""])(
+    "shows no reason line for a failed check without a reason (%j)",
+    async (reason) => {
+      await stubVerify({ valid: false, reason });
+      expect(screen.getByTestId("audit-meaning")).toHaveTextContent(
+        "does not recognise",
+      );
+      expect(screen.queryByText(/Reported reason/)).toBeNull();
+    },
+  );
+
   it("says that a missing checkpoint is not a failure", async () => {
     await stubVerify({
       valid: "unknown",

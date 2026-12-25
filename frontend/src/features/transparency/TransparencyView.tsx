@@ -195,9 +195,10 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
             ) : null}
             {/* The sentence above covers every reason this page knows. */}
             {verify.data?.valid === false &&
-            !Object.hasOwn(INVALID_REASONS, verify.data.reason ?? "") ? (
+            verify.data.reason &&
+            !Object.hasOwn(INVALID_REASONS, verify.data.reason) ? (
               <p className="muted break-words">
-                Reported reason: {verify.data.reason?.replace(/_/g, " ")}
+                Reported reason: {verify.data.reason.replace(/_/g, " ")}
               </p>
             ) : null}
             {verify.data?.checkpoint_id ? (
