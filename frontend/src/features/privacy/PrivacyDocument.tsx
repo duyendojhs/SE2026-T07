@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ScrollableTableRegion } from "./ScrollableTableRegion";
+import { ScrollableTableRegion } from "@/shared/components/ui/ScrollableTableRegion";
 
 const INLINE_TOKEN_RE = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)]+\))/g;
 const TABLE_SEPARATOR_RE = /^\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/;

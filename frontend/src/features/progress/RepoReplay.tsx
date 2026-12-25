@@ -168,7 +168,7 @@ export function RepoReplay({
                       aria-checked={selectedIndex === index}
                       tabIndex={selectedIndex === index ? 0 : -1}
                       onClick={() => setSelectedIndex(index)}
-                      className={`min-w-0 rounded-lg border px-3 py-2 text-left text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)] ${selectedIndex === index ? "border-[var(--primary)] bg-[var(--primary-soft)] font-semibold" : "border-[var(--border)]"}`}
+                      className={`min-w-0 rounded-lg border px-3 py-2 text-left text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)] ${selectedIndex === index ? "border-[var(--primary)] bg-[var(--primary-soft)] font-semibold" : "border-[var(--control-border)] hover:bg-[var(--surface-subtle)]"}`}
                     >
                       <span className="block text-xs">Week {index + 1}</span>
                       <time dateTime={week.weekStart} className="mt-1 block">
