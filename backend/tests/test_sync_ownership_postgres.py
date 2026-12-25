@@ -178,7 +178,7 @@ def test_two_simultaneous_sync_acquisitions_have_one_owner(
         if (
             getattr(roles, "value", None) == "second"
             and normalized.startswith("SELECT")
-            and "REPOSITORY" in normalized
+            and Repository.__tablename__.upper() in normalized
         ):
             second_repo_read_started.set()
 
@@ -318,9 +318,8 @@ def test_live_sync_crossing_stale_timeout_is_rejected_or_fenced(
     assert first_status == 200
     assert second_status in (200, 409)
     if second_status == 200:
-        with Session(engine) as session:
-            assert newer_terminal_status == "ready"
-            assert final_status == "ready", "old run overwrote newer terminal state"
+        assert newer_terminal_status == "ready"
+        assert final_status == "ready", "old run overwrote newer terminal state"
 
 
 @pytest.mark.xfail(
