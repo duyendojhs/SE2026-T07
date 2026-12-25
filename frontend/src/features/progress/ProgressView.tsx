@@ -2,145 +2,32 @@
 
 import { useEffect, useRef, useState } from "react";
 import { apiUrl } from "@/shared/api/http";
-import { useApi } from "@/shared/api/useApi";
-import type {
-  MetricKpi,
-  MilestoneForecast,
-  ProgressPayload,
-} from "@/shared/api/types";
+import { useKeptApi } from "@/shared/api/useKeptApi";
+import type { MetricKpi, ProgressPayload } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
+import { Button } from "@/shared/components/ui/Button";
 import { Panel } from "@/shared/components/ui/Panel";
-import { RepoReplay } from "./RepoReplay";
+import { SegmentedControl } from "@/shared/components/ui/SegmentedControl";
 import {
+  formatDay,
   formatKpiValue,
   formatNumber,
-  isWeakSignal,
   metaBoolean,
   metaNumber,
   metaString,
 } from "@/shared/lib/format";
-import { Button } from "@/shared/components/ui/Button";
-import { Badge, type BadgeTone } from "@/shared/components/ui/Badge";
+import { useWeeks, WINDOWS, type Weeks } from "@/shared/lib/useWeeks";
+import { BurnUpCard } from "./BurnUpCard";
+import { Milestones } from "./Milestones";
+import { RepoReplay } from "./RepoReplay";
+import { REPLAY_WEEKS } from "./replay";
+
+/** The window the API answers with when it is not asked for one. */
+const API_WEEKS = 4;
 
 // Stays put while the table scrolls sideways; the inset shadow is its right edge.
 const WEEK_CELL =
   "sticky left-0 bg-[var(--surface)] py-2 pr-2 shadow-[inset_-1px_0_0_var(--border)]";
-
-function formatWeekStart(value: string): string {
-  const match = /^(\d{4}-\d{2}-\d{2})/.exec(value);
-  return match ? match[1] : value;
-}
-
-function MilestoneCard({
-  metric,
-}: {
-  metric: MetricKpi;
-}): React.JSX.Element | null {
-  const hidden = metaBoolean(metric, "hidden") === true;
-  const label = metaString(metric, "label") ?? `${metric.n} issues`;
-  const percent = metaNumber(metric, "percent");
-  const milestoneName = metaString(metric, "milestone") ?? "Milestone";
-  if (hidden || metric.value === null || metric.n === 0) return null;
-  return (
-    <li className="surface shell-border rounded-lg border p-4">
-      <p className="font-semibold">{milestoneName}</p>
-      <p
-        className="mt-1 text-2xl font-bold tabular-nums"
-        data-testid="milestone-percent"
-      >
-        {percent !== null ? `${percent.toFixed(1)}%` : formatKpiValue(metric)}
-      </p>
-      <p className="muted mt-1 text-sm" data-testid="milestone-label">
-        {label}
-      </p>
-      <p className="mt-2 text-xs">
-        {isWeakSignal(metric) ? (
-          <Badge tone="warning">Weak signal</Badge>
-        ) : null}{" "}
-        <span className="muted">n = {metric.n}</span>
-      </p>
-    </li>
-  );
-}
-
-function ForecastCard({
-  forecast,
-}: {
-  forecast: MilestoneForecast;
-}): React.JSX.Element {
-  const isWeak =
-    forecast.status === "weak_signal" || forecast.weeks_of_data < 6;
-  const hasRange = forecast.p50_weeks !== null && forecast.p80_weeks !== null;
-  // "ok" without a range: no simulated run finished the remaining issues.
-  const noEstimate = forecast.status === "ok" && !hasRange;
-  const statusLabel = noEstimate
-    ? "no estimate"
-    : forecast.status.replace(/_/g, " ");
-  const tone: BadgeTone =
-    forecast.status === "ok" && hasRange
-      ? "success"
-      : forecast.status === "complete"
-        ? "info"
-        : forecast.status === "weak_signal"
-          ? "warning"
-          : "neutral";
-
-  return (
-    <li className="surface shell-border rounded-lg border p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="font-semibold">{forecast.milestone ?? "Milestone"}</p>
-        <Badge tone={tone} className="capitalize">
-          {statusLabel}
-        </Badge>
-      </div>
-      {forecast.status === "complete" ? (
-        <p className="muted mt-2 text-sm">
-          All issues in this milestone are closed.
-        </p>
-      ) : (
-        <>
-          <p className="muted mt-2 text-sm">
-            Remaining issues: <strong>{forecast.remaining}</strong>
-          </p>
-          {hasRange ? (
-            <p className="mt-1 text-sm">
-              Estimated finish:{" "}
-              <strong>
-                {forecast.p50_weeks}–{forecast.p80_weeks} weeks
-              </strong>{" "}
-              <span className="muted">(P50–P80)</span>
-            </p>
-          ) : null}
-          {noEstimate ? (
-            <p className="mt-1 text-sm">
-              Too few issues of this milestone were closed in the last{" "}
-              {forecast.weeks_of_data} weeks to estimate a finish.
-            </p>
-          ) : null}
-          {forecast.prob_finish_by_deadline !== null ? (
-            <p className="mt-1 text-sm">
-              Finish-by-deadline probability:{" "}
-              <strong>
-                {(forecast.prob_finish_by_deadline * 100).toFixed(0)}%
-              </strong>
-            </p>
-          ) : null}
-          <p className="muted mt-1 text-xs">
-            Data window: {forecast.weeks_of_data}{" "}
-            {forecast.weeks_of_data === 1 ? "week" : "weeks"}
-          </p>
-          {isWeak ? (
-            <p className="mt-2 text-xs text-[var(--warning-text)]">
-              Weak signal: fewer than 6 weeks of historical data (
-              {forecast.weeks_of_data}/6 weeks). Treat this forecast as
-              directional only.
-            </p>
-          ) : null}
-        </>
-      )}
-    </li>
-  );
-}
 
 function describeScopeChange(scope: MetricKpi): string {
   const count = scope.value ?? 0;
@@ -155,10 +42,20 @@ function describeScopeChange(scope: MetricKpi): string {
   return `${subject} assigned to a milestone${period}.`;
 }
 
+/** Replay is built from four-week answers: the last four weeks of this one. */
+function lastFourWeeks(data: ProgressPayload): ProgressPayload {
+  const half = REPLAY_WEEKS / 2;
+  return data.weeks === half
+    ? data
+    : { ...data, weeks: half, series: data.series.slice(-half) };
+}
+
 function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
-  const { data, error, loading, reload } = useApi<ProgressPayload>(
-    `/api/v1/tenants/${slug}/progress`,
-  );
+  const [weeks, setWeeks] = useWeeks();
+  const { data, error, loading, reloading, reload } =
+    useKeptApi<ProgressPayload>(
+      `/api/v1/tenants/${slug}/progress${weeks === API_WEEKS ? "" : `?weeks=${weeks}`}`,
+    );
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const retryButtonRef = useRef<HTMLButtonElement>(null);
@@ -170,13 +67,13 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
   }, [slug]);
 
   useEffect(() => {
-    if (!pendingRetryFocusRef.current || loading) return;
+    if (!pendingRetryFocusRef.current || reloading) return;
     pendingRetryFocusRef.current = false;
     // Only when focus was lost with the Retry button.
     if (document.activeElement !== document.body) return;
     if (error) retryButtonRef.current?.focus();
     else headingRef.current?.focus();
-  }, [error, loading]);
+  }, [error, reloading]);
 
   function handleRetry(): void {
     pendingRetryFocusRef.current = true;
@@ -222,21 +119,22 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
   }
 
   if (loading) return <p role="status">Loading progress…</p>;
-  if (error) {
-    return (
-      <Panel>
-        <p role="alert">{error}</p>
-        <Button
-          ref={retryButtonRef}
-          type="button"
-          onClick={handleRetry}
-          className="mt-4"
-        >
-          Retry
-        </Button>
-      </Panel>
-    );
-  }
+  const failure = error ? (
+    <Panel>
+      <p role="alert">
+        {data ? `These figures could not be refreshed. ${error}` : error}
+      </p>
+      <Button
+        ref={retryButtonRef}
+        type="button"
+        onClick={handleRetry}
+        className="mt-4"
+      >
+        Retry
+      </Button>
+    </Panel>
+  ) : null;
+  if (!data && failure) return failure;
   if (!data) return <Panel>No progress data.</Panel>;
 
   const scope = data.scope_change;
@@ -247,6 +145,14 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
       metaBoolean(metric, "hidden") !== true &&
       metric.value !== null &&
       metric.n > 0,
+  );
+  const forecasts = data.milestone_forecasts ?? [];
+  const burnups = data.burnup ?? [];
+  const visibleNames = visibleMilestones.map((metric) =>
+    metaString(metric, "milestone"),
+  );
+  const quiet = data.series.every(
+    (week) => !week.issues_opened && !week.issues_closed && !week.prs_merged,
   );
   const weeklyMax = Math.max(
     0,
@@ -270,29 +176,62 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
 
   return (
     <div className="space-y-8">
-      <div className="flex flex-wrap items-center justify-end gap-3">
-        {exportError ? (
-          <p role="alert" className="text-sm text-[var(--danger-text)]">
-            {exportError}
-          </p>
-        ) : null}
-        <Button
-          type="button"
-          aria-disabled={exporting}
-          onClick={() => void handleExportMarkdown()}
-        >
-          {exporting ? "Exporting…" : "Export Markdown"}
-        </Button>
+      <div className="flex flex-wrap items-center gap-3">
+        <SegmentedControl
+          label="Time window"
+          options={WINDOWS.map((value) => ({
+            value: String(value),
+            label: `${value}w`,
+          }))}
+          value={String(weeks)}
+          onChange={(value) => setWeeks(Number(value) as Weeks)}
+        />
+        <p aria-live="polite" className="muted text-sm">
+          {reloading && data.weeks !== weeks ? "Updating…" : ""}
+        </p>
+        <div className="ml-auto flex flex-wrap items-center gap-3">
+          {exportError ? (
+            <p role="alert" className="text-sm text-[var(--danger-text)]">
+              {exportError}
+            </p>
+          ) : null}
+          <Button
+            type="button"
+            aria-disabled={exporting}
+            onClick={() => void handleExportMarkdown()}
+          >
+            {exporting ? "Exporting…" : "Export Markdown"}
+          </Button>
+        </div>
       </div>
-      <RepoReplay key={`${slug}:${data.as_of}`} slug={slug} current={data} />
+      {failure}
+      <BurnUpCard
+        burnups={burnups.filter((item) =>
+          visibleNames.includes(item.milestone),
+        )}
+        forecasts={forecasts}
+      />
+      {visibleMilestones.length > 0 ? (
+        <Milestones
+          milestones={visibleMilestones}
+          forecasts={forecasts}
+          burnups={burnups}
+        />
+      ) : null}
       <Panel>
         <h2 ref={headingRef} tabIndex={-1} className="text-base font-semibold">
           Last {data.weeks} weeks (issues and merged PRs)
         </h2>
         <p id="weekly-table-note" className="muted mt-2 text-sm">
-          Each weekly value is a count; its sample size n equals that count. All
-          bars share one scale.
+          Issues and pull requests are counts, and their bars share one scale.
+          First review is a median of hours; n is how many pull requests it
+          rests on.
         </p>
+        {quiet ? (
+          <p className="mt-2 text-sm">
+            No activity is recorded in these weeks.
+          </p>
+        ) : null}
         <div
           className="mt-4 overflow-x-auto"
           data-testid="weekly-table-scroll"
@@ -319,11 +258,14 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
                 <th scope="col" className="py-2 pr-4">
                   PRs merged
                 </th>
+                <th scope="col" className="py-2 pr-4">
+                  First review (median)
+                </th>
               </tr>
             </thead>
             <tbody>
               {data.series.map((week) => {
-                const weekLabel = formatWeekStart(week.week_start);
+                const weekLabel = formatDay(week.week_start);
                 const isIsoDate = weekLabel !== week.week_start;
                 return (
                   <tr
@@ -336,7 +278,10 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
                       <time dateTime={week.week_start} title={week.week_start}>
                         {weekLabel}
                         {isIsoDate ? (
-                          <span className="sr-only"> ({week.week_start})</span>
+                          <span className="sr-only">
+                            {" "}
+                            ({week.week_start.slice(0, 10)})
+                          </span>
                         ) : null}
                       </time>
                     </td>
@@ -349,6 +294,22 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
                     <td className="py-2 pr-4">
                       {weeklyBar(week.prs_merged, "bg-[var(--chart-1)]")}
                     </td>
+                    <td className="relative whitespace-nowrap py-2 pr-4 tabular-nums">
+                      {week.first_review_n &&
+                      typeof week.first_review_median_hours === "number" ? (
+                        <>
+                          {formatNumber(week.first_review_median_hours)} h{" "}
+                          <span className="muted text-xs">
+                            (n = {week.first_review_n})
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <span aria-hidden="true">—</span>
+                          <span className="sr-only">No review</span>
+                        </>
+                      )}
+                    </td>
                   </tr>
                 );
               })}
@@ -356,34 +317,6 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
           </table>
         </div>
       </Panel>
-
-      {visibleMilestones.length > 0 ? (
-        <Panel>
-          <h2 className="text-base font-semibold">Milestones</h2>
-          <ul className="mt-4 grid gap-4 sm:grid-cols-2">
-            {visibleMilestones.map((metric) => (
-              <MilestoneCard
-                key={`${metric.key}-${metaString(metric, "milestone") ?? metric.n}`}
-                metric={metric}
-              />
-            ))}
-          </ul>
-        </Panel>
-      ) : null}
-
-      {data.milestone_forecasts && data.milestone_forecasts.length > 0 ? (
-        <Panel>
-          <h2 className="text-base font-semibold">Milestone forecasts</h2>
-          <ul className="mt-4 grid gap-4 sm:grid-cols-2">
-            {data.milestone_forecasts.map((forecast, index) => (
-              <ForecastCard
-                key={`${forecast.milestone ?? "milestone"}-${index}`}
-                forecast={forecast}
-              />
-            ))}
-          </ul>
-        </Panel>
-      ) : null}
 
       {data.throughput_fallback ? (
         <Panel>
@@ -419,6 +352,12 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
           </>
         )}
       </Panel>
+
+      <RepoReplay
+        key={`${slug}:${data.as_of}`}
+        slug={slug}
+        current={lastFourWeeks(data)}
+      />
     </div>
   );
 }
@@ -426,7 +365,7 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
 export function ProgressView(): React.JSX.Element {
   return (
     <RequireTenant>
-      {({ slug }) => <ProgressContent slug={slug} />}
+      {({ slug }) => <ProgressContent key={slug} slug={slug} />}
     </RequireTenant>
   );
 }

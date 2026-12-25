@@ -11,6 +11,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CoachingPage from "@/app/(workspace)/coaching/page";
 import { jsonBody, ME_READY, stubApi } from "./mockApi";
 
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(window.location.search),
+}));
+
 // Agreement groups depend on today's local date, so pin both clock and zone.
 beforeEach(() => {
   vi.stubEnv("TZ", "Asia/Ho_Chi_Minh");
@@ -38,8 +42,26 @@ function holdRequests(method: string, suffix: string) {
   return { held, release: () => act(async () => held.forEach((go) => go())) };
 }
 
+// The intervention form also asks for the finding list.
+function stubPage(routes: Parameters<typeof stubApi>[0]) {
+  return stubApi({
+    "GET /api/v1/tenants/acme/findings": () => ({ body: [] }),
+    ...routes,
+  });
+}
+
+// Both forms open on request.
+async function openForms(): Promise<void> {
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("button", { name: "New intervention" }),
+  );
+  const agreement = screen.queryByRole("button", { name: "New agreement" });
+  if (agreement) await user.click(agreement);
+}
+
 function stubCoaching(agreements: unknown[], interventions: unknown[] = []) {
-  stubApi({
+  stubPage({
     "GET /api/v1/me": () => ({ body: ME_READY }),
     "GET /api/v1/tenants/acme/agreements/metrics": () => ({
       body: METRICS_CATALOG,
@@ -123,6 +145,23 @@ const INITIAL_INTERVENTIONS = [
 ];
 
 describe("coaching page", () => {
+  it("keeps both forms closed until asked, and closes them again", async () => {
+    stubCoaching([]);
+    const user = userEvent.setup();
+    render(<CoachingPage />);
+
+    const open = await screen.findByRole("button", { name: "New agreement" });
+    expect(screen.queryByRole("form")).toBeNull();
+    expect(open).toHaveAttribute("aria-expanded", "false");
+    await user.click(open);
+    expect(await screen.findByLabelText("Agreement name")).toHaveFocus();
+    await user.type(screen.getByLabelText("Agreement name"), "Kept");
+    await user.click(screen.getByRole("button", { name: "Close form" }));
+    expect(screen.queryByRole("form")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "New agreement" }));
+    expect(screen.getByLabelText("Agreement name")).toHaveValue("Kept");
+  });
+
   it.each([
     ["Create agreement", "Agreement name", "/agreements"],
     ["Record intervention", "Action", "/interventions"],
@@ -133,6 +172,7 @@ describe("coaching page", () => {
       const posts = holdRequests("POST", path);
       const user = userEvent.setup();
       render(<CoachingPage />);
+      await openForms();
 
       await screen.findByLabelText("Metric");
       await user.type(screen.getByLabelText(field), "Review daily");
@@ -148,6 +188,7 @@ describe("coaching page", () => {
     const checks = holdRequests("GET", "/effect");
     const user = userEvent.setup();
     render(<CoachingPage />);
+    await openForms();
 
     const button = await screen.findByRole("button", {
       name: "Check 21-day effect",
@@ -162,6 +203,7 @@ describe("coaching page", () => {
     const catalog = holdRequests("GET", "/agreements/metrics");
     const user = userEvent.setup();
     render(<CoachingPage />);
+    await openForms();
 
     await user.type(
       await screen.findByLabelText("Agreement name"),
@@ -178,7 +220,7 @@ describe("coaching page", () => {
 
   it("does not bring the loading message back when the list is retried", async () => {
     let attempts = 0;
-    stubApi({
+    stubPage({
       "GET /api/v1/me": () => ({ body: ME_READY }),
       "GET /api/v1/tenants/acme/agreements/metrics": () =>
         ++attempts === 1
@@ -190,6 +232,7 @@ describe("coaching page", () => {
     const catalog = holdRequests("GET", "/agreements/metrics");
     const user = userEvent.setup();
     render(<CoachingPage />);
+    await openForms();
 
     await user.type(
       await screen.findByLabelText("Agreement name"),
@@ -212,7 +255,7 @@ describe("coaching page", () => {
     ["intervention", "Action", "Record intervention", "interventions"],
   ])("confirms a saved %s and keeps focus", async (_, field, submit, path) => {
     let posts = 0;
-    stubApi({
+    stubPage({
       "GET /api/v1/me": () => ({ body: ME_READY }),
       "GET /api/v1/tenants/acme/agreements/metrics": () => ({
         body: METRICS_CATALOG,
@@ -224,6 +267,7 @@ describe("coaching page", () => {
     });
     const user = userEvent.setup();
     render(<CoachingPage />);
+    await openForms();
 
     await screen.findByLabelText("Metric");
     await user.type(screen.getByLabelText(field), "Review daily");
@@ -243,7 +287,7 @@ describe("coaching page", () => {
 
   it("offers Retry when a list fails and keeps focus", async () => {
     let attempts = 0;
-    stubApi({
+    stubPage({
       "GET /api/v1/me": () => ({ body: ME_READY }),
       "GET /api/v1/tenants/acme/agreements/metrics": () => ({
         body: METRICS_CATALOG,
@@ -257,6 +301,7 @@ describe("coaching page", () => {
     });
     const user = userEvent.setup();
     render(<CoachingPage />);
+    await openForms();
 
     await screen.findByText("Could not load interventions.");
     const retry = () =>
@@ -278,7 +323,7 @@ describe("coaching page", () => {
 
   it("keeps a typed custom metric when the metric list is retried", async () => {
     let attempts = 0;
-    stubApi({
+    stubPage({
       "GET /api/v1/me": () => ({ body: ME_READY }),
       "GET /api/v1/tenants/acme/agreements/metrics": () =>
         ++attempts === 1
@@ -289,6 +334,7 @@ describe("coaching page", () => {
     });
     const user = userEvent.setup();
     render(<CoachingPage />);
+    await openForms();
 
     await screen.findByText("Could not load the metric list.");
     expect(
@@ -306,7 +352,7 @@ describe("coaching page", () => {
   });
 
   it("shows no metric field while the metric list loads", async () => {
-    stubApi({
+    stubPage({
       "GET /api/v1/me": () => ({ body: ME_READY }),
       "GET /api/v1/tenants/acme/agreements": () => ({ body: [] }),
       "GET /api/v1/tenants/acme/interventions": () => ({ body: [] }),
@@ -318,6 +364,7 @@ describe("coaching page", () => {
         : fetch(input, init),
     );
     render(<CoachingPage />);
+    await openForms();
 
     expect(await screen.findByText("Loading metrics…")).toBeVisible();
     expect(screen.queryByLabelText("Metric")).toBeNull();
@@ -333,6 +380,7 @@ describe("coaching page", () => {
       { ...rule, id: "d", name: "Ended yesterday", active_to: "2026-12-23" },
     ]);
     render(<CoachingPage />);
+    await openForms();
 
     const active = await screen.findByTestId("active-agreements");
     expect(within(active).getByText("In force")).toBeVisible();
@@ -340,7 +388,7 @@ describe("coaching page", () => {
     expect(within(active).queryByText(/historical/)).toBeNull();
     const upcoming = screen.getByTestId("upcoming-agreements");
     expect(within(upcoming).getByText("Next version")).toBeVisible();
-    expect(within(upcoming).getByText("Starts 2027-02-01")).toBeVisible();
+    expect(within(upcoming).getByText("Starts Feb 1, 2027")).toBeVisible();
     const historical = screen.getByTestId("historical-agreements");
     expect(within(historical).getByText("Ended yesterday")).toBeVisible();
     expect(within(historical).getAllByRole("listitem")).toHaveLength(1);
@@ -352,7 +400,7 @@ describe("coaching page", () => {
   ])("labels a measured effect at %s as provisional: %s", async (now, open) => {
     vi.setSystemTime(new Date(now));
     const planned_at = "2026-12-14T03:00:00+00:00";
-    stubApi({
+    stubPage({
       "GET /api/v1/me": () => ({ body: ME_READY }),
       "GET /api/v1/tenants/acme/agreements/metrics": () => ({ body: [] }),
       "GET /api/v1/tenants/acme/agreements": () => ({ body: [] }),
@@ -374,13 +422,14 @@ describe("coaching page", () => {
     });
     const user = userEvent.setup();
     render(<CoachingPage />);
+    await openForms();
 
     await user.click(
       await screen.findByRole("button", { name: "Check 21-day effect" }),
     );
     expect(await screen.findByText(/-29\.2 h/)).toBeVisible();
     expect(
-      screen.queryByText("Provisional: the 21-day window ends 2027-01-04.") !==
+      screen.queryByText("Provisional: the 21-day window ends Jan 4, 2027.") !==
         null,
     ).toBe(open);
     if (!open) return;
@@ -399,6 +448,7 @@ describe("coaching page", () => {
     vi.setSystemTime(new Date("2026-12-24T19:00:00Z"));
     stubCoaching([{ ...INITIAL_AGREEMENTS[0], active_from: "2026-12-25" }]);
     render(<CoachingPage />);
+    await openForms();
 
     const active = await screen.findByTestId("active-agreements");
     expect(within(active).getByText("Fast review SLA")).toBeVisible();
@@ -407,7 +457,7 @@ describe("coaching page", () => {
   });
 
   it("renders active and historical agreements with enforced_by badges", async () => {
-    stubApi({
+    stubPage({
       "GET /api/v1/me": () => ({ body: ME_READY }),
       "GET /api/v1/tenants/acme/agreements/metrics": () => ({
         body: METRICS_CATALOG,
@@ -420,12 +470,13 @@ describe("coaching page", () => {
       }),
     });
     render(<CoachingPage />);
+    await openForms();
 
     const active = await screen.findByTestId("active-agreements");
     expect(within(active).getByText("Fast review SLA")).toBeVisible();
     expect(within(active).getByText("Checked automatically")).toBeVisible();
     expect(
-      await within(active).findByText("Median review latency <= 48 hours"),
+      await within(active).findByText("Median review latency at most 48 hours"),
     ).toBeVisible();
 
     const historical = screen.getByTestId("historical-agreements");
@@ -437,7 +488,7 @@ describe("coaching page", () => {
 
   it("binds metric dropdown defaults and creates an agreement for owners", async () => {
     let createdPayload: unknown = null;
-    stubApi({
+    stubPage({
       "GET /api/v1/me": () => ({ body: ME_READY }),
       "GET /api/v1/tenants/acme/agreements/metrics": () => ({
         body: METRICS_CATALOG,
@@ -463,6 +514,7 @@ describe("coaching page", () => {
     });
     const user = userEvent.setup();
     render(<CoachingPage />);
+    await openForms();
 
     const form = await screen.findByRole("form", {
       name: "Create working agreement",
@@ -493,7 +545,7 @@ describe("coaching page", () => {
   });
 
   it("supports custom metric key marked recorded only", async () => {
-    stubApi({
+    stubPage({
       "GET /api/v1/me": () => ({ body: ME_READY }),
       "GET /api/v1/tenants/acme/agreements/metrics": () => ({
         body: METRICS_CATALOG,
@@ -503,6 +555,7 @@ describe("coaching page", () => {
     });
     const user = userEvent.setup();
     render(<CoachingPage />);
+    await openForms();
 
     const form = await screen.findByRole("form", {
       name: "Create working agreement",
@@ -518,7 +571,7 @@ describe("coaching page", () => {
 
   it("enforces RBAC: member sees read-only agreements hint but can create interventions", async () => {
     let createdIntervention: unknown = null;
-    stubApi({
+    stubPage({
       "GET /api/v1/me": () => ({ body: { ...ME_READY, role: "member" } }),
       "GET /api/v1/tenants/acme/agreements/metrics": () => ({
         body: METRICS_CATALOG,
@@ -548,6 +601,7 @@ describe("coaching page", () => {
     });
     const user = userEvent.setup();
     render(<CoachingPage />);
+    await openForms();
 
     expect(
       await screen.findByText(/only workspace owners can create/i),
@@ -572,7 +626,7 @@ describe("coaching page", () => {
   });
 
   it("checks 21-day effect for measured and insufficient_data interventions", async () => {
-    stubApi({
+    stubPage({
       "GET /api/v1/me": () => ({ body: ME_READY }),
       "GET /api/v1/tenants/acme/agreements/metrics": () => ({
         body: METRICS_CATALOG,
@@ -608,6 +662,7 @@ describe("coaching page", () => {
     });
     const user = userEvent.setup();
     render(<CoachingPage />);
+    await openForms();
 
     const list = await screen.findByTestId("interventions-list");
     expect(
@@ -647,6 +702,7 @@ describe("replacing an agreement", () => {
     stubCoaching(INITIAL_AGREEMENTS);
     const user = userEvent.setup();
     render(<CoachingPage />);
+    await openForms();
 
     const metric = await screen.findByLabelText("Metric");
     await screen.findByTestId("active-agreements");
@@ -655,13 +711,13 @@ describe("replacing an agreement", () => {
 
     await user.selectOptions(metric, "review_latency_hours");
     expect(notice()).toBe(
-      'Saving ends "Fast review SLA" (from 2026-11-01) on 2026-12-23.',
+      'Saving ends "Fast review SLA" (from Nov 1, 2026) on Dec 23, 2026.',
     );
     startOn("2027-01-01");
-    expect(notice()).toContain("on 2026-12-31.");
+    expect(notice()).toContain("on Dec 31, 2026.");
     startOn("2026-11-01");
     expect(notice()).toBe(
-      '"Fast review SLA" for this metric starts on 2026-11-01. Pick a later start date to replace it.',
+      '"Fast review SLA" for this metric starts on Nov 1, 2026. Pick a later start date to replace it.',
     );
 
     await user.selectOptions(metric, "__custom__");
@@ -677,6 +733,7 @@ describe("replacing an agreement", () => {
     stubCoaching(INITIAL_AGREEMENTS);
     const user = userEvent.setup();
     render(<CoachingPage />);
+    await openForms();
 
     const metric = await screen.findByLabelText("Metric");
     await screen.findByTestId("active-agreements");
@@ -689,7 +746,7 @@ describe("replacing an agreement", () => {
   });
 
   it("says so when the list cannot be checked", async () => {
-    stubApi({
+    stubPage({
       "GET /api/v1/me": () => ({ body: ME_READY }),
       "GET /api/v1/tenants/acme/agreements/metrics": () => ({
         body: METRICS_CATALOG,
@@ -699,6 +756,7 @@ describe("replacing an agreement", () => {
     });
     const list = holdRequests("GET", "/agreements");
     render(<CoachingPage />);
+    await openForms();
 
     await screen.findByLabelText("Metric");
     screen.getByText("Checking for an agreement this would replace…");
@@ -710,7 +768,7 @@ describe("replacing an agreement", () => {
 
   it("explains a refused start date and reloads the list", async () => {
     let lists = 0;
-    stubApi({
+    stubPage({
       "GET /api/v1/me": () => ({ body: ME_READY }),
       "GET /api/v1/tenants/acme/agreements/metrics": () => ({
         body: METRICS_CATALOG,
@@ -727,6 +785,7 @@ describe("replacing an agreement", () => {
     });
     const user = userEvent.setup();
     render(<CoachingPage />);
+    await openForms();
 
     await screen.findByLabelText("Metric");
     await user.type(screen.getByLabelText("Agreement name"), "Review daily");
@@ -739,7 +798,7 @@ describe("replacing an agreement", () => {
 
   it("does not warn about the agreement that was just saved", async () => {
     const saved: unknown[] = [];
-    stubApi({
+    stubPage({
       "GET /api/v1/me": () => ({ body: ME_READY }),
       "GET /api/v1/tenants/acme/agreements/metrics": () => ({
         body: METRICS_CATALOG,
@@ -757,6 +816,7 @@ describe("replacing an agreement", () => {
     });
     const user = userEvent.setup();
     render(<CoachingPage />);
+    await openForms();
 
     await screen.findByLabelText("Metric");
     startOn("2026-12-24");
@@ -769,42 +829,169 @@ describe("replacing an agreement", () => {
   });
 });
 
-describe("linked finding ID", () => {
-  const label = "Linked finding ID (optional)";
+describe("linked finding", () => {
   const id = "123e4567-e89b-12d3-a456-426614174000";
+  const label = "Linked finding (optional)";
+  const finding = (over: object = {}) => ({
+    id,
+    title: "Stale open pull requests",
+    status: "open",
+    evidence: { pr_number: 7 },
+    ...over,
+  });
 
-  it("marks a value that is not a UUID and sends nothing", async () => {
-    stubCoaching([]);
-    const posts = holdRequests("POST", "/interventions");
+  function stubLink(one: () => { status?: number; body: unknown }) {
+    const sent: unknown[] = [];
+    stubPage({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/agreements/metrics": () => ({ body: [] }),
+      "GET /api/v1/tenants/acme/agreements": () => ({ body: [] }),
+      "GET /api/v1/tenants/acme/interventions": () => ({ body: [] }),
+      [`GET /api/v1/tenants/acme/findings/${id}`]: one,
+      "POST /api/v1/tenants/acme/interventions": (init) => {
+        sent.push(jsonBody(init));
+        return { status: 201, body: {} };
+      },
+    });
+    return sent;
+  }
+  const visit = (query: string) =>
+    window.history.replaceState(null, "", `/coaching${query}`);
+  afterEach(() => visit(""));
+
+  it("offers open and acknowledged findings and sends the chosen one", async () => {
+    const sent = stubLink(() => ({ body: finding() }));
+    const answer = globalThis.fetch;
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (!url.pathname.endsWith("/findings")) return answer(input, init);
+      asked.push(url.search);
+      const status = url.searchParams.get("status") ?? "";
+      return Promise.resolve(
+        Response.json([finding({ id: status, title: `A ${status} one` })]),
+      );
+    });
+    const user = userEvent.setup();
+    render(<CoachingPage />);
+    await openForms();
+
+    await screen.findByRole("option", { name: "A open one · PR #7" });
+    expect(asked.sort()).toEqual(["?status=acknowledged", "?status=open"]);
+    await user.selectOptions(screen.getByLabelText(label), "acknowledged");
+    await user.type(screen.getByLabelText("Action"), "Review daily");
+    await user.click(
+      screen.getByRole("button", { name: "Record intervention" }),
+    );
+    await screen.findByText(/"Review daily" saved\.$/);
+    expect(sent).toMatchObject([{ finding_id: "acknowledged" }]);
+    expect(screen.getByLabelText(label)).toHaveValue("");
+  });
+
+  it("opens the form with the finding of the link, and forgets it once saved", async () => {
+    visit(`?finding=${id}`);
+    const sent = stubLink(() => ({ body: finding() }));
+    const user = userEvent.setup();
+    render(<CoachingPage />);
+
+    const action = await screen.findByLabelText("Action");
+    expect(action).toHaveFocus();
+    expect(screen.getByLabelText(label)).toHaveValue(id);
+    expect(screen.queryByText(/none is preselected/)).toBeNull();
+    // Said in full under the list, which can cut it off.
+    expect(
+      screen.getByText("Stale open pull requests · PR #7", { selector: "p" }),
+    ).toBeVisible();
+    await user.type(action, "Review daily");
+    await user.click(
+      screen.getByRole("button", { name: "Record intervention" }),
+    );
+    await screen.findByText(/"Review daily" saved\.$/);
+    expect(sent).toMatchObject([{ finding_id: id }]);
+    expect(window.location.search).toBe("");
+  });
+
+  it.each([
+    [`?finding=${id}`, { status: 404, body: {} }, "is not available"],
+    ["?finding=../x", { body: finding() }, "is not available"],
+    [
+      `?finding=${id}`,
+      { body: finding({ status: "resolved" }) },
+      "is already resolved",
+    ],
+  ])("says why %s preselects nothing", async (query, answer, why) => {
+    visit(query);
+    stubLink(() => answer);
+    render(<CoachingPage />);
+
+    expect(
+      await screen.findByText(
+        `The finding from that link ${why}, so none is preselected.`,
+      ),
+    ).toHaveAttribute("role", "status");
+    expect(screen.queryByLabelText("Action")).toBeNull();
+    await openForms();
+    expect(screen.getByLabelText(label)).toHaveValue("");
+  });
+
+  it("retries a link that could not be loaded", async () => {
+    visit(`?finding=${id}`);
+    let attempts = 0;
+    stubLink(() =>
+      ++attempts === 1 ? { status: 500, body: {} } : { body: finding() },
+    );
+    const user = userEvent.setup();
+    render(<CoachingPage />);
+
+    await screen.findByText(/Could not load the finding from that link/);
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByLabelText("Action");
+    expect(screen.getByLabelText(label)).toHaveValue(id);
+  });
+
+  it("keeps focus on Retry when a retry fails again", async () => {
+    visit(`?finding=${id}`);
+    stubLink(() => ({ status: 500, body: {} }));
+    const user = userEvent.setup();
+    render(<CoachingPage />);
+
+    const retry = () => screen.findByRole("button", { name: "Retry" });
+    (await retry()).focus();
+    await user.keyboard("{Enter}");
+    await waitFor(async () => expect(await retry()).toHaveFocus());
+  });
+
+  it("explains a finding that is gone when saving", async () => {
+    visit(`?finding=${id}`);
+    stubLink(() => ({ body: finding() }));
+    const answer = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === "POST"
+        ? Promise.resolve(
+            Response.json(
+              { detail: "finding not found in tenant" },
+              { status: 400 },
+            ),
+          )
+        : answer(input, init),
+    );
     const user = userEvent.setup();
     render(<CoachingPage />);
 
     await user.type(await screen.findByLabelText("Action"), "Review daily");
-    const field = screen.getByLabelText(label);
-    await user.type(field, "finding-123");
     await user.click(
       screen.getByRole("button", { name: "Record intervention" }),
     );
-    expect(posts.held).toHaveLength(0);
-    expect(field).toHaveFocus();
-    expect(field).toHaveValue("finding-123");
-    expect(field).toHaveAttribute("aria-invalid", "true");
-    expect(field).toHaveAccessibleDescription(
-      `Enter the finding ID as a UUID, like ${id}, or leave it empty.`,
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "That finding is no longer available. Choose another.",
     );
     expect(screen.getByLabelText("Action")).toHaveValue("Review daily");
-
-    await user.clear(field);
-    await user.type(field, ` ${id.toUpperCase()} `);
-    expect(field).not.toHaveAttribute("aria-invalid");
-    await user.click(
-      screen.getByRole("button", { name: "Record intervention" }),
-    );
-    expect(posts.held).toHaveLength(1);
   });
+});
 
+describe("intervention errors", () => {
   it("gives a readable message for another 422 answer", async () => {
-    stubApi({
+    stubPage({
       "GET /api/v1/me": () => ({ body: ME_READY }),
       "GET /api/v1/tenants/acme/agreements/metrics": () => ({
         body: METRICS_CATALOG,
@@ -818,6 +1005,7 @@ describe("linked finding ID", () => {
     });
     const user = userEvent.setup();
     render(<CoachingPage />);
+    await openForms();
 
     await user.type(await screen.findByLabelText("Action"), "Review daily");
     await user.click(
@@ -827,5 +1015,47 @@ describe("linked finding ID", () => {
       "Some details were not accepted. Check the fields and try again.",
     );
     expect(screen.getByLabelText("Action")).toHaveValue("Review daily");
+  });
+});
+
+describe("comparators in words", () => {
+  it("shows words in the list and the form, and still sends the symbol", async () => {
+    const sent: unknown[] = [];
+    stubPage({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/agreements/metrics": () => ({
+        body: METRICS_CATALOG,
+      }),
+      "GET /api/v1/tenants/acme/agreements": () => ({
+        body: [{ ...INITIAL_AGREEMENTS[1], comparator: ">=", active_to: null }],
+      }),
+      "GET /api/v1/tenants/acme/interventions": () => ({ body: [] }),
+      "POST /api/v1/tenants/acme/agreements": (init) => {
+        sent.push(jsonBody(init));
+        return { status: 201, body: {} };
+      },
+    });
+    const user = userEvent.setup();
+    render(<CoachingPage />);
+    await openForms();
+
+    expect(
+      await screen.findByText(/docs freshness days” at least 14/),
+    ).toBeVisible();
+    const comparator = screen.getByLabelText<HTMLSelectElement>("Comparator");
+    expect(
+      [...comparator.options].map((option) => [option.value, option.text]),
+    ).toEqual([
+      ["<=", "at most"],
+      [">=", "at least"],
+      ["<", "less than"],
+      [">", "more than"],
+      ["==", "exactly"],
+    ]);
+    await user.selectOptions(comparator, "more than");
+    await user.type(screen.getByLabelText("Agreement name"), "Kept");
+    await user.click(screen.getByRole("button", { name: "Create agreement" }));
+    await screen.findByText(/"Kept" saved\.$/);
+    expect(sent).toMatchObject([{ comparator: ">" }]);
   });
 });
