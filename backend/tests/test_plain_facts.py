@@ -175,3 +175,11 @@ def test_the_mock_summary_is_reported_as_a_template() -> None:
 
     assert (result.status, result.provider) == ("template", "mock")
     assert result.validation_errors == ()
+
+
+@pytest.mark.parametrize("key", ["cycle_time_hours", "review_latency_hours"])
+@pytest.mark.parametrize("value", [1.0, 1.04])
+def test_a_value_shown_as_one_has_a_singular_unit(key: str, value: float) -> None:
+    [fact] = build_facts([_metric(key, value, 9)], [])
+
+    assert " is 1 hour, " in fact.text

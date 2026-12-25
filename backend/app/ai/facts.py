@@ -55,18 +55,20 @@ _PRS_ON_RECORD = ("pull request on record", "pull requests on record")
 _ISSUES_ON_RECORD = ("issue on record", "issues on record")
 _METRICS = {
     "cycle_time_hours": _Metric(
-        "The median pull request cycle time is {v} hours",
+        "The median pull request cycle time is {v} {noun}",
         "median pull request cycle time",
         "merged pull request",
         "merged pull requests",
         decimals=1,
+        noun=("hour", "hours"),
     ),
     "review_latency_hours": _Metric(
-        "The median time to first review is {v} hours",
+        "The median time to first review is {v} {noun}",
         "median time to first review",
         "reviewed pull request",
         "reviewed pull requests",
         decimals=1,
+        noun=("hour", "hours"),
     ),
     "wip_count": _Metric(
         "There {are} {v} open {noun}, without drafts",
