@@ -61,10 +61,25 @@ table {
   border-color: var(--border);
 }
 .nav-link {
-  display: block;
-  padding: 0.75rem 0.75rem 0.75rem calc(0.75rem - 3px);
-  border-left: 3px solid transparent;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-height: 2.5rem;
+  padding: 0.25rem 0.75rem;
   border-radius: 0.5rem;
+  color: var(--muted);
+  /* A focused link must not sit under the sticky collapse button. */
+  scroll-margin-bottom: 3.5rem;
+}
+@media (min-width: 1024px) {
+  .nav-link {
+    min-height: 2rem;
+  }
+}
+.nav-link-collapsed {
+  justify-content: center;
+  padding-inline: 0;
 }
 .nav-link:hover,
 .nav-link[aria-current="page"] {
@@ -73,7 +88,33 @@ table {
 }
 .nav-link[aria-current="page"] {
   font-weight: 600;
-  border-left-color: var(--primary);
+}
+.nav-link[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.25rem;
+  bottom: 0.25rem;
+  width: 3px;
+  border-radius: 9999px;
+  background: var(--primary);
+}
+/* The page is wide; running text keeps a reading width. Utilities override. */
+:where(main p) {
+  max-width: 75ch;
+}
+/* A stored collapsed sidebar, before the page knows it: right width, no
+   half-drawn labels. The attribute goes away once React has taken over. */
+@media (min-width: 1024px) {
+  html[data-sidebar="collapsed"] .app-sidebar {
+    width: 58px;
+  }
+  html[data-sidebar="collapsed"] .app-sidebar > * {
+    visibility: hidden;
+  }
+  html[data-sidebar="collapsed"] .app-content {
+    padding-left: 58px;
+  }
 }
 dialog::backdrop {
   background: rgb(15 23 42 / 45%);

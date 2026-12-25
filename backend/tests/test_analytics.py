@@ -4,16 +4,23 @@ from __future__ import annotations
 
 import random
 import statistics
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
 
-from app.metrics.analytics import flow_analytics, weekly_analytics
+from app.metrics.analytics import (
+    flow_analytics,
+    milestone_burnup,
+    time_elapsed_percent,
+    weekly_analytics,
+)
 from app.metrics.service import (
     IssueFact,
     PrFact,
     ReviewFact,
+    all_milestones,
     cycle_time_hours,
+    milestone_completion,
     stale_issue_count,
     stale_pr_count,
 )
@@ -344,3 +351,160 @@ def test_flow_block_matches_a_second_calculation(seed: int) -> None:
     assert flow_analytics(prs, issues, reviews, AS_OF, weeks) == _expected_flow(
         prs, issues, reviews, weeks
     )
+
+
+@pytest.mark.parametrize(
+    ("as_of", "expected"),
+    [
+        (datetime(2026, 11, 30, 17, tzinfo=UTC), 0.0),  # before the first issue
+        (_at(12, 1), 0.0),
+        (datetime(2026, 12, 6, 8, 30, tzinfo=UTC), 50.0),
+        (datetime(2026, 12, 11, 17, tzinfo=UTC), 100.0),  # the due date has ended
+        (_at(12, 20), 100.0),
+    ],
+)
+def test_time_elapsed_runs_to_the_end_of_the_due_date_in_the_team_zone(
+    as_of: datetime, expected: float
+) -> None:
+    # First issue 1 Dec 00:00 UTC. The due date 11 Dec ends at 12 Dec 00:00 in
+    # UTC+7, which is 11 Dec 17:00 UTC: 10 days and 17 hours = 257 hours.
+    first = _at(12, 1)
+    middle = first + timedelta(hours=128.5)
+    moment = middle if expected == 50.0 else as_of
+
+    result = time_elapsed_percent(first, date(2026, 12, 11), moment, "Asia/Ho_Chi_Minh")
+
+    assert result == expected
+
+
+def test_time_elapsed_is_null_without_a_due_date_and_full_when_it_passed_first() -> None:
+    assert time_elapsed_percent(_at(12, 1), None, AS_OF, "UTC") is None
+    assert time_elapsed_percent(_at(12, 9), date(2026, 12, 1), AS_OF, "UTC") == 100.0
+
+
+def _issue(
+    number: int,
+    created: datetime,
+    *,
+    closed: datetime | None = None,
+    state: str | None = None,
+    joined: datetime | None = None,
+    due: date | None = None,
+    title: str = "v1",
+) -> IssueFact:
+    return IssueFact(
+        number=number,
+        state=state or ("closed" if closed else "open"),
+        created_at=created,
+        closed_at=closed,
+        milestone_title=title,
+        milestone_assigned_at=joined,
+        milestone_due_on=due,
+    )
+
+
+def test_burnup_counts_what_a_known_time_shows_and_ends_on_the_present_numbers() -> None:
+    # Eight weekly ends: 10-22, 10-29, 11-05, 11-12, 11-19, 11-26, 12-03, 12-10 (12:00).
+    issues = [
+        _issue(1, _at(11, 1), closed=_at(11, 18), due=date(2026, 12, 20)),
+        _issue(2, _at(11, 1), state="closed"),  # closed, no close time
+        _issue(3, _at(11, 1), closed=_at(11, 4), state="open"),  # not closed now
+        # Closed before it was assigned: counts from when it joined.
+        _issue(4, _at(11, 1), closed=_at(11, 4), joined=_at(11, 25), due=date(2026, 12, 31)),
+        _issue(5, _at(12, 5), joined=_at(12, 6)),
+        _issue(6, _at(11, 1), title="v2"),
+    ]
+
+    burnup = milestone_burnup(issues, ["v1"], AS_OF, 4, "UTC")
+
+    assert len(burnup) == 1
+    entry = burnup[0]
+    assert entry["milestone"] == "v1"
+    assert entry["due_on"] == "2026-12-31"  # the latest of the two
+    assert entry["undated_closed_n"] == 1
+    assert [(p["week_end"][5:10], p["scope"], p["completed"]) for p in entry["points"]] == [
+        ("11-05", 3, 0),  # the two weeks before the first issue are left out
+        ("11-12", 3, 0),
+        ("11-19", 3, 1),
+        ("11-26", 4, 2),
+        ("12-03", 4, 2),
+        ("12-10", 5, 3),  # the undated close appears only here
+    ]
+    assert entry["points"][-1]["week_end"] == "2026-12-10T12:00:00+00:00"
+
+
+def test_burnup_has_eight_weeks_at_least_and_the_window_above_that() -> None:
+    issues = [_issue(1, _at(1, 1))]
+
+    for weeks, expected in ((4, 8), (8, 8), (22, 22)):
+        entry = milestone_burnup(issues, ["v1"], AS_OF, weeks, "UTC")[0]
+        assert len(entry["points"]) == expected
+        assert entry["due_on"] is None and entry["time_elapsed_percent"] is None
+
+
+def test_burnup_keeps_the_last_point_for_a_past_time_as_the_milestone_counts_it() -> None:
+    # At 1 December both were not yet closed or assigned, but the milestone
+    # metric reads the present state.
+    issues = [
+        _issue(1, _at(11, 1), closed=_at(12, 5)),
+        _issue(2, _at(11, 1), joined=_at(12, 5)),
+    ]
+
+    entry = milestone_burnup(issues, ["v1"], _at(12, 1), 8, "UTC")[0]
+
+    assert entry["points"][-1] == {
+        "week_end": "2026-12-01T00:00:00+00:00",
+        "scope": 2,
+        "completed": 1,
+    }
+    assert entry["points"][-2]["scope"] == 1 and entry["points"][-2]["completed"] == 0
+    assert entry["undated_closed_n"] == 1
+
+
+@pytest.mark.parametrize("seed", range(80))
+def test_burnup_matches_the_milestone_metric_and_a_second_calculation(seed: int) -> None:
+    rng = random.Random(seed)
+
+    def moment() -> datetime:
+        return _at(9, 1) + timedelta(days=rng.randint(0, 110), hours=rng.choice((0, 12)))
+
+    issues = []
+    for number in range(rng.randint(1, 25)):
+        created = moment()
+        state = rng.choice(("open", "closed"))
+        closed = moment() if state == "closed" and rng.random() < 0.8 else None
+        issues.append(
+            _issue(
+                number,
+                created,
+                closed=closed,
+                state=state,
+                joined=moment() if rng.random() < 0.5 else None,
+                title=rng.choice(("v1", "v2")),
+            )
+        )
+    as_of = _at(12, 10, 12) - timedelta(days=rng.choice((0, 0, 30)))
+    weeks = rng.choice((4, 8, 22))
+    titles = [m.meta["milestone"] for m in all_milestones(issues, as_of)]
+
+    burnup = milestone_burnup(issues, titles, as_of, weeks, "UTC")
+
+    assert [entry["milestone"] for entry in burnup] == titles
+    for entry in burnup:
+        metric = milestone_completion(issues, entry["milestone"], as_of).meta
+        mine = [
+            i for i in issues if i.milestone_title == entry["milestone"] and i.created_at <= as_of
+        ]
+        expected = []
+        for back in range(max(weeks, 8) - 1, 0, -1):
+            end = as_of - timedelta(weeks=back)
+            inside = [
+                i for i in mine if max(i.created_at, i.milestone_assigned_at or i.created_at) <= end
+            ]
+            if inside:
+                done = [i for i in inside if i.closed_at is not None and i.closed_at <= end]
+                expected.append((end.isoformat(), len(inside), len(done)))
+        expected.append((as_of.isoformat(), metric["total"], metric["done"]))
+        points = [(p["week_end"], p["scope"], p["completed"]) for p in entry["points"]]
+        assert points == expected
+        assert all(completed <= scope for _, scope, completed in points)
