@@ -854,14 +854,14 @@ describe("Ask team facts", () => {
     await screen.findByRole("heading", { name: "Ask about your team" });
     chip("Stale PRs").focus();
     await user.keyboard("{Enter}");
-    const live = screen.getByText("Asking: Stale PRs").closest("[role=status]");
+    const live = screen.getByText("Asking: Stale PRs").closest("[role=log]");
     expect(live).not.toBeNull();
     expect(chip("Stale PRs")).toHaveFocus();
     expect(scrolled).toHaveBeenCalled();
 
     scrolled.mockClear();
     await asked[0]();
-    expect(screen.getByTestId("qa-answer").closest("[role=status]")).toBe(live);
+    expect(screen.getByTestId("qa-answer").closest("[role=log]")).toBe(live);
     expect(chip("Stale PRs")).toHaveFocus();
     expect(scrolled).toHaveBeenCalled();
     delete (Element.prototype as Partial<Element>).scrollIntoView;
@@ -890,7 +890,7 @@ describe("Ask team facts", () => {
       scrolled.length = 0;
       await asked[0]();
 
-      const result = screen.getByTestId("qa-answer").closest("[role=status]")!;
+      const result = screen.getByTestId("qa-answer").closest("[role=log]")!;
       expect(scrolled).toEqual(
         inPanel ? [result.parentElement, focused] : [result.parentElement],
       );
@@ -936,7 +936,7 @@ describe("Ask team facts", () => {
     screen.getByText("Asking: Median cycle time");
 
     await asked[1](500);
-    expect(screen.getByRole("alert")).toHaveTextContent(
+    expect(screen.getByTestId("qa-error")).toHaveTextContent(
       "No answer for: Median cycle time. Ask outage",
     );
     expect(screen.queryByText("Asking: Median cycle time")).toBeNull();
@@ -1077,7 +1077,7 @@ describe("Ask team facts", () => {
 
     await screen.findByRole("heading", { name: "Ask about your team" });
     await user.click(chip("Stale PRs"));
-    const alert = await screen.findByRole("alert");
+    const alert = await screen.findByTestId("qa-error");
     expect(alert).toHaveTextContent(
       "Too many questions right now. Please wait a moment and try again.",
     );
@@ -1174,5 +1174,33 @@ describe("Ask team facts", () => {
     ).toHaveLength(1);
     expect(document.body).not.toHaveTextContent(/stay in this browser tab/);
     expect(document.body).not.toHaveTextContent(/never names a person/);
+  });
+
+  it("announces each new turn in a log, and an error only once", async () => {
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/weekly-summary": () => ({
+        body: {
+          status: "refusal",
+          text: "None.",
+          provider: "none",
+          citations: [],
+        },
+      }),
+      "POST /api/v1/tenants/acme/ask": () => ({
+        status: 500,
+        body: { detail: "boom" },
+      }),
+    });
+    const user = userEvent.setup();
+    render(<WeeklySummaryPage />);
+
+    const log = await screen.findByRole("log");
+    expect(log).not.toHaveAttribute("aria-atomic", "true");
+    await user.click(screen.getByRole("button", { name: "Stale PRs" }));
+    expect(await within(log).findByTestId("qa-error")).toHaveTextContent(
+      "No answer for: Stale PRs.",
+    );
+    expect(within(log).queryByRole("alert")).toBeNull();
   });
 });

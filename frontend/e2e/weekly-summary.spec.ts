@@ -80,7 +80,7 @@ test("a starter question answered late is named, in view and keeps focus", async
   await chip.focus();
   await page.keyboard.press("Enter");
   await expect(
-    page.getByRole("status").filter({ hasText: "Asking: Stale PRs" }),
+    page.getByRole("log").filter({ hasText: "Asking: Stale PRs" }),
   ).toBeVisible();
   const field = page.getByLabel("Ask a question about team facts");
   await field.fill("Active findings");
@@ -226,7 +226,7 @@ test("rate limit errors in Q&A show a friendly alert", async ({ page }) => {
 
   await page.goto("/weekly-summary");
   await page.getByRole("button", { name: "Stale PRs" }).click();
-  const alert = page.getByRole("main").getByRole("alert");
+  const alert = page.getByTestId("qa-error");
   await expect(alert).toContainText(
     "Too many questions right now. Please wait a moment and try again.",
   );

@@ -228,13 +228,7 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
         className="mt-4 scroll-my-4 space-y-3 xl:max-h-[34rem] xl:overflow-y-auto xl:pr-1"
       >
         {/* Always mounted, so screen readers announce new turns and clearing. */}
-        <div
-          role="status"
-          aria-live="polite"
-          aria-relevant="additions text"
-          className="space-y-3"
-          data-testid="qa-conversation"
-        >
+        <div role="log" className="space-y-3" data-testid="qa-conversation">
           {turns.length === 0 ? (
             <div className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--background)] px-4 py-6 text-center text-sm">
               <p className="muted">
@@ -282,7 +276,7 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
                       {turn.question}
                     </p>
                     <p
-                      role="alert"
+                      data-testid="qa-error"
                       className="mr-auto max-w-[95%] break-words rounded-2xl rounded-tl-sm border border-[var(--danger)] bg-[var(--danger-soft)] p-3.5 text-sm text-[var(--danger-text)] [overflow-wrap:anywhere]"
                     >
                       No answer for: {turn.question}. {turn.error}
