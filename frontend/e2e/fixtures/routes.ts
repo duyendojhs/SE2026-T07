@@ -69,7 +69,8 @@ export const ROUTES: readonly UiRouteSpec[] = [
     name: "Collaboration graph",
     path: "/collaboration-graph",
     heading: /^Collaboration graph$/,
-    ready: (p) => p.getByRole("heading", { name: "Module readiness" }),
+    ready: (p) =>
+      p.getByRole("heading", { name: "Module readiness", exact: true }),
   },
 ];
 
