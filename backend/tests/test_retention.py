@@ -527,3 +527,54 @@ def test_execute_member_purge_deferred_audits_with_commit_false_and_normal_retry
     ).all()
     assert len(audits) == 1
     assert audits[0].resource == f"member:{member.id}"
+
+
+def test_run_retention_anonymizes_issue_closed_by_and_assignees(session: Session) -> None:
+    tenant, repo, _member = _seed(session, "retention-issue-extra-logins")
+    old = NOW - timedelta(days=400)
+    fresh = NOW - timedelta(days=5)
+    session.add_all(
+        [
+            Issue(
+                tenant_id=tenant.id,
+                repo_id=repo.id,
+                github_id=8501,
+                number=1,
+                title="Old issue with null author but closer and assignees",
+                state="closed",
+                author_login=None,
+                closed_by_login="bob-member",
+                assignee_logins=["alice-member", "bob-member"],
+                created_at=old,
+                updated_at=old,
+                closed_at=old,
+            ),
+            Issue(
+                tenant_id=tenant.id,
+                repo_id=repo.id,
+                github_id=8502,
+                number=2,
+                title="Fresh issue kept intact",
+                state="closed",
+                author_login="alice-member",
+                closed_by_login="bob-member",
+                assignee_logins=["alice-member"],
+                created_at=fresh,
+                updated_at=fresh,
+                closed_at=fresh,
+            ),
+        ]
+    )
+    session.commit()
+
+    counts = run_retention(session, now=NOW)
+    assert counts["logins_anonymized"] == 2
+
+    issues = {i.github_id: i for i in session.exec(select(Issue)).all()}
+    assert issues[8501].closed_by_login is None
+    assert issues[8501].assignee_logins == []
+    assert issues[8502].closed_by_login == "bob-member"
+    assert issues[8502].assignee_logins == ["alice-member"]
+
+    second = run_retention(session, now=NOW)
+    assert second["logins_anonymized"] == 0

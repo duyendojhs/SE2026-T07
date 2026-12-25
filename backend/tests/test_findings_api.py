@@ -12,6 +12,7 @@ from app.models import (
     AuditLog,
     Finding,
     Installation,
+    Issue,
     PullRequest,
     Repository,
     Review,
@@ -508,3 +509,60 @@ def test_review_depth_legacy_identity_controls_list_and_detail_evidence_links(
         detail = client.get(f"/api/v1/tenants/{tenant.slug}/findings/{finding.id}")
         assert detail.status_code == 200
         assert detail.json()["evidence_links"] == expected[finding.dedupe_key]
+
+
+def test_stale_issue_and_pr_findings_emit_github_evidence_links(
+    client: TestClient, session: Session
+) -> None:
+    tenant, repo = _seed(session, "findings-stale-links", 9601)
+    as_of = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+    session.add_all(
+        [
+            Issue(
+                tenant_id=tenant.id,
+                repo_id=repo.id,
+                github_id=96101,
+                number=41,
+                title="Oldest stale issue",
+                state="open",
+                created_at=as_of - timedelta(days=30),
+                updated_at=as_of - timedelta(days=30),
+            ),
+            Issue(
+                tenant_id=tenant.id,
+                repo_id=repo.id,
+                github_id=96102,
+                number=42,
+                title="Newer stale issue",
+                state="open",
+                created_at=as_of - timedelta(days=20),
+                updated_at=as_of - timedelta(days=20),
+            ),
+            PullRequest(
+                tenant_id=tenant.id,
+                repo_id=repo.id,
+                github_id=96201,
+                number=77,
+                title="Stale PR",
+                state="open",
+                created_at=as_of - timedelta(days=25),
+                updated_at=as_of - timedelta(days=25),
+            ),
+        ]
+    )
+    session.commit()
+
+    run_rules_for_tenant(session, tenant.id, as_of=as_of)
+    session.commit()
+
+    _login(client, tenant.slug, 9601)
+    response = client.get(f"/api/v1/tenants/{tenant.slug}/findings")
+    assert response.status_code == 200
+    by_rule = {row["rule_id"]: row for row in response.json()}
+    assert by_rule["stale_issue"]["evidence_links"] == [
+        f"https://github.com/{repo.full_name}/issues/41",
+        f"https://github.com/{repo.full_name}/issues/42",
+    ]
+    assert by_rule["stale_pr"]["evidence_links"] == [
+        f"https://github.com/{repo.full_name}/pull/77",
+    ]

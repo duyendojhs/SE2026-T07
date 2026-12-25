@@ -1096,6 +1096,12 @@ def _discover_retention_work(
             cast(Any, Issue.created_at) < meta_cutoff,
         )
         .distinct(),
+        select(Issue.tenant_id)
+        .where(
+            cast(Any, Issue.closed_by_login).is_not(None),
+            cast(Any, Issue.created_at) < meta_cutoff,
+        )
+        .distinct(),
         select(PullRequest.tenant_id)
         .where(
             cast(Any, PullRequest.author_login).is_not(None),
@@ -1123,6 +1129,13 @@ def _discover_retention_work(
     )
     for stmt in queries:
         tenant_ids.update(session.exec(stmt).all())
+    for tid, assignees in session.exec(
+        select(Issue.tenant_id, Issue.assignee_logins).where(
+            cast(Any, Issue.created_at) < meta_cutoff
+        )
+    ).all():
+        if assignees:
+            tenant_ids.add(tid)
     return sorted(tenant_ids), purge_candidates
 
 
@@ -1212,6 +1225,32 @@ def _anonymize_logins(
     if rows:
         session.flush()
     return len(rows)
+
+
+def _clear_issue_assignees(
+    session: Session,
+    cutoff: datetime,
+    *,
+    tenant_ids: list[uuid.UUID] | None = None,
+) -> int:
+    stmt = (
+        select(Issue)
+        .where(cast(Any, Issue.created_at) < cutoff)
+        .order_by(cast(Any, Issue.id).asc())
+        .execution_options(populate_existing=True)
+    )
+    if tenant_ids is not None:
+        stmt = stmt.where(cast(Any, Issue.tenant_id).in_(tenant_ids))
+    rows = session.exec(stmt).all()
+    cleared = 0
+    for row in rows:
+        if row.assignee_logins:
+            row.assignee_logins = []
+            session.add(row)
+            cleared += 1
+    if cleared:
+        session.flush()
+    return cleared
 
 
 def run_retention(session: Session, *, now: datetime | None = None) -> dict[str, int]:
@@ -1370,6 +1409,19 @@ def run_retention(session: Session, *, now: datetime | None = None) -> dict[str,
             Issue,
             "author_login",
             "created_at",
+            meta_cutoff,
+            tenant_ids=locked_tenant_ids,
+        )
+        anonymized += _anonymize_logins(
+            session,
+            Issue,
+            "closed_by_login",
+            "created_at",
+            meta_cutoff,
+            tenant_ids=locked_tenant_ids,
+        )
+        anonymized += _clear_issue_assignees(
+            session,
             meta_cutoff,
             tenant_ids=locked_tenant_ids,
         )
