@@ -2,28 +2,33 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, apiGet, apiPost } from "@/shared/api/http";
 import type { Finding } from "@/shared/api/types";
 
-interface Answers {
-  /** The list these answers belong to; a new list makes them stale. */
+/** Text that belongs to the list on screen when it was written. */
+interface Said<T> {
   source: Finding[] | null;
-  findings: Record<string, Finding>;
-  errors: Record<string, string>;
+  value: T;
 }
 
 /** Acknowledging from the list. The server's answer decides what is shown. */
 export function useAcknowledge(slug: string, list: Finding[] | null) {
-  const [answers, setAnswers] = useState<Answers>({
+  // What the server answered. It holds for every list that shows the finding.
+  const [answered, setAnswered] = useState<Record<string, Finding>>({});
+  const [errors, setErrors] = useState<Said<Record<string, string>>>({
     source: null,
-    findings: {},
-    errors: {},
+    value: {},
   });
   const [busy, setBusy] = useState<Record<string, boolean>>({});
-  const [message, setMessage] = useState<{
-    source: Finding[] | null;
-    text: string;
-  }>({ source: null, text: "" });
+  const [message, setMessage] = useState<Said<string>>({
+    source: null,
+    value: "",
+  });
   const inFlight = useRef(new Set<string>());
   const active = useRef(true);
-  const current = answers.source === list;
+  // The list on screen now; an answer may arrive after it has changed.
+  const shown = useRef(list);
+
+  useEffect(() => {
+    shown.current = list;
+  }, [list]);
 
   useEffect(() => {
     active.current = true;
@@ -33,21 +38,22 @@ export function useAcknowledge(slug: string, list: Finding[] | null) {
   }, []);
 
   // Said only while its list is on screen, so it never hides a new count.
-  function say(text: string): void {
-    setMessage({ source: list, text });
+  function say(value: string): void {
+    setMessage({ source: shown.current, value });
   }
 
   function record(id: string, finding?: Finding, error = ""): void {
-    setAnswers((previous) => {
-      const same = previous.source === list;
-      const findings = same ? { ...previous.findings } : {};
-      if (finding) findings[id] = finding;
-      return {
-        source: list,
-        findings,
-        errors: { ...(same ? previous.errors : {}), [id]: error },
-      };
-    });
+    if (finding) {
+      setAnswered((previous) => ({ ...previous, [id]: finding }));
+    }
+    const source = shown.current;
+    setErrors((previous) => ({
+      source,
+      value: {
+        ...(previous.source === source ? previous.value : {}),
+        [id]: error,
+      },
+    }));
   }
 
   async function acknowledge(id: string): Promise<Finding | null> {
@@ -93,9 +99,10 @@ export function useAcknowledge(slug: string, list: Finding[] | null) {
   return {
     acknowledge,
     busy,
-    message: message.source === list ? message.text : "",
-    errors: current ? answers.errors : {},
+    message: message.source === list ? message.value : "",
+    errors: errors.source === list ? errors.value : {},
+    // A list that already says resolved or acknowledged is newer.
     latest: (finding: Finding): Finding =>
-      (current && answers.findings[finding.id]) || finding,
+      (finding.status === "open" && answered[finding.id]) || finding,
   };
 }

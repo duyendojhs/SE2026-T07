@@ -65,6 +65,12 @@ export function FindingCard({
   const subject = findingSubject(finding.evidence);
   const evidence = evidenceWords(finding);
   const errorId = `finding-error-${finding.id}`;
+  // Tells the same buttons of different cards apart for screen readers.
+  const about = (
+    <span className="sr-only">
+      : {[finding.title, subject].filter(Boolean).join(", ")}
+    </span>
+  );
   const detected = !Number.isNaN(Date.parse(finding.detected_at));
 
   return (
@@ -127,6 +133,7 @@ export function FindingCard({
               className="max-sm:!px-2"
             >
               {busy ? "Acknowledging…" : "Acknowledge finding"}
+              {about}
             </Button>
           ) : null}
           <ButtonLink
@@ -134,6 +141,7 @@ export function FindingCard({
             className="max-sm:!px-2"
           >
             Create intervention
+            {about}
           </ButtonLink>
         </div>
       ) : null}

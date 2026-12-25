@@ -119,7 +119,7 @@ describe("Findings list filters", () => {
     await screen.findByRole("link", { name: second.title });
     expect(
       screen
-        .getAllByRole("link", { name: /team finding/i })
+        .getAllByRole("link", { name: /^\w+ team finding/i })
         .map((link) => link.textContent),
     ).toEqual([second.title, first.title]);
     expect(screen.getByRole("link", { name: first.title })).toHaveAttribute(
@@ -516,7 +516,7 @@ describe("Findings by kind", () => {
     );
     expect(row).not.toHaveTextContent(/secret|pr_changed_lines/);
     expect(
-      within(row).getByRole("link", { name: "Create intervention" }),
+      within(row).getByRole("link", { name: /^Create intervention/ }),
     ).toHaveAttribute("href", "/coaching?finding=review_too_fast-0");
   });
 
@@ -567,7 +567,7 @@ describe("Acknowledging from the list", () => {
     return calls;
   }
   const button = () =>
-    screen.findByRole("button", { name: "Acknowledge finding" });
+    screen.findByRole("button", { name: /^Acknowledge finding/ });
 
   it("shows the server's status, announces it and keeps focus", async () => {
     const calls = mockActions(() =>
@@ -584,7 +584,7 @@ describe("Acknowledging from the list", () => {
       within(screen.getByRole("listitem")).getByText("Acknowledged"),
     ).toBeVisible();
     expect(
-      screen.queryByRole("button", { name: "Acknowledge finding" }),
+      screen.queryByRole("button", { name: /^Acknowledge finding/ }),
     ).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: row.title })).toHaveFocus();
     expect(calls.filter((call) => call.startsWith("POST"))).toEqual([
@@ -623,7 +623,7 @@ describe("Acknowledging from the list", () => {
       within(screen.getByRole("listitem")).getByText("Resolved"),
     ).toBeVisible();
     expect(
-      screen.queryByRole("button", { name: "Acknowledge finding" }),
+      screen.queryByRole("button", { name: /^Acknowledge finding/ }),
     ).not.toBeInTheDocument();
   });
 
@@ -646,10 +646,63 @@ describe("Acknowledging from the list", () => {
     render(<FindingsListView />);
     await screen.findByRole("link", { name: row.title });
     expect(
-      screen.queryByRole("button", { name: "Acknowledge finding" }),
+      screen.queryByRole("button", { name: /^Acknowledge finding/ }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("link", { name: "Create intervention" }),
+      screen.queryByRole("link", { name: /^Create intervention/ }),
     ).not.toBeInTheDocument();
   });
+});
+
+it("keeps the newer list's answers when an older one arrives late", async () => {
+  const a = { ...first, evidence: { pr_number: 1 }, metrics: {} };
+  const b = { ...second, evidence: { pr_number: 2 }, metrics: {} };
+  let answerA: (response: Response) => void = () => {};
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/api/v1/me") return Promise.resolve(Response.json(me));
+      if (path.endsWith(`${a.id}/acknowledge`))
+        return new Promise<Response>((resolve) => {
+          answerA = resolve;
+        });
+      if (path.endsWith(`${b.id}/acknowledge`))
+        return Promise.resolve(Response.json({ ...b, status: "acknowledged" }));
+      return Promise.resolve(Response.json([a, b]));
+    }),
+  );
+  const user = userEvent.setup();
+  render(<FindingsListView />);
+  const acknowledge = (pr: number) =>
+    screen.findByRole("button", {
+      name: new RegExp(`^Acknowledge finding.*PR #${pr}`),
+    });
+
+  await user.click(await acknowledge(1));
+  await user.selectOptions(screen.getByLabelText("Severity"), "warning");
+  await user.click(await acknowledge(2));
+  await screen.findByText("Finding acknowledged.");
+  await act(async () =>
+    answerA(Response.json({ ...a, status: "acknowledged" })),
+  );
+
+  for (const row of screen.getAllByRole("listitem"))
+    expect(within(row).getByText("Acknowledged")).toBeVisible();
+  expect(screen.getByText("Finding acknowledged.")).toBeVisible();
+});
+
+it("names each action after its finding, visible words first", async () => {
+  mockRequests(() => Response.json([{ ...first, evidence: { pr_number: 7 } }]));
+  render(<FindingsListView />);
+  expect(
+    await screen.findByRole("button", {
+      name: /^Acknowledge finding.*First team finding, PR #7$/,
+    }),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("link", {
+      name: /^Create intervention.*First team finding, PR #7$/,
+    }),
+  ).toBeVisible();
 });
