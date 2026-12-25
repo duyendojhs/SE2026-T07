@@ -220,7 +220,7 @@ def _coverage_payloads(
     except KeyError:
         return []
     pr_by_id = {pr.id: pr for pr in facts.prs}
-    file_rows: list[tuple[int, str, str | None]] = []
+    file_rows: list[tuple[int, str, str | None, str | None]] = []
     ai_reason_by_module: dict[str, str] = {}
     pr_files = session.exec(select(PrFile).where(PrFile.tenant_id == tenant_id)).all()
     from app.graph.service import module_of_path  # local import avoids cycle risk
@@ -229,12 +229,16 @@ def _coverage_payloads(
         pr = pr_by_id.get(row.pr_id)
         if pr is None:
             continue
-        file_rows.append((pr.number, row.path, pr.author_login))
+        file_rows.append((pr.number, row.path, pr.author_login, str(pr.repo_id)))
         if ai_flag and pr.ai_signal and pr.ai_signal_reason:
             ai_reason_by_module.setdefault(module_of_path(row.path), pr.ai_signal_reason)
     files: list[PrFileFact] = files_from_rows(file_rows)
     review_facts = [
-        PrReviewFact(pr_number=review.pr_number, reviewer_login=review.reviewer_login)
+        PrReviewFact(
+            pr_number=review.pr_number,
+            reviewer_login=review.reviewer_login,
+            repo_id=review.repo_id,
+        )
         for review in facts.review_facts
         if review.reviewer_login
     ]

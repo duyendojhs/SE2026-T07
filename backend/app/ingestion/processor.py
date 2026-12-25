@@ -13,6 +13,7 @@ from typing import Any
 
 from sqlmodel import Session, select
 
+from app.ingestion.ai_signal import ai_flag_enabled
 from app.ingestion.normalizer import (
     is_pull_request_payload,
     normalize_issue,
@@ -145,6 +146,9 @@ def process_raw_event(session: Session, event: RawEvent) -> str:
                 tenant_id=event.tenant_id,
                 repo_id=repo.id,
             )
+            if not ai_flag_enabled(session, event.tenant_id):
+                data["ai_signal"] = False
+                data["ai_signal_reason"] = None
             if "user" not in pr_payload:
                 data.pop("author_login", None)
             _upsert(

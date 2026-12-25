@@ -163,3 +163,44 @@ def test_validator_extract_and_label_numbers() -> None:
     assert extract_numbers("Delta -3.456 and count 12") == {-3.46, 12.0}
     assert label_numbers("Drop -5.5 units") == {-5.5, 5.5}
     assert label_numbers("No digits here") == set()
+
+
+def test_validator_binds_numbers_to_their_cited_fact_and_requires_per_claim_citations() -> None:
+    facts = [
+        CitedFact(
+            fact_id="F1", text="There are 2 stale issues.", source="metric:stale", numbers=(2.0,)
+        ),
+        CitedFact(
+            fact_id="F2",
+            text="9 pull requests were merged.",
+            source="metric:merged",
+            numbers=(9.0,),
+        ),
+    ]
+    # Swapping number 9 from F2 into a claim citing only F1 must be rejected.
+    swapped = validate_summary("There are 9 stale issues [F1].", facts)
+    assert swapped.ok is False
+    assert swapped.errors == ("unsourced number: 9",)
+
+    # Uncited factual sentence with a number must fail even if another sentence cites F1.
+    uncited_second = validate_summary(
+        "There are 2 stale issues [F1]. 9 pull requests were merged.", facts
+    )
+    assert uncited_second.ok is False
+    assert "missing citation" in uncited_second.errors
+
+    # Citing both facts in the same claim permits numbers from both cited facts.
+    combined = validate_summary("There are 2 stale issues and 9 merged PRs [F1] [F2].", facts)
+    assert combined.ok is True
+
+    # Mock-style trailing citations after periods pass cleanly.
+    mock_style = validate_summary(
+        "Weekly summary: There are 2 stale issues. [F1] 9 pull requests were merged. [F2]",
+        facts,
+    )
+    assert mock_style.ok is True
+
+    # Burnout inference language is rejected.
+    burnout = validate_summary("Team shows signs of burnout with 2 stale issues [F1].", facts)
+    assert burnout.ok is False
+    assert "negative person language: burnout" in burnout.errors
