@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { CardShape, Loading } from "@/shared/components/ui/Loading";
 import { apiUrl } from "@/shared/api/http";
 import { useKeptApi } from "@/shared/api/useKeptApi";
 import type { MetricKpi, ProgressPayload } from "@/shared/api/types";
@@ -118,7 +119,14 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
     }
   }
 
-  if (loading) return <p role="status">Loading progress…</p>;
+  if (loading)
+    return (
+      <Loading label="Loading progress…">
+        <CardShape body="h-56" />
+        <CardShape body="h-56" />
+        <CardShape body="h-56" />
+      </Loading>
+    );
   const failure = error ? (
     <Panel>
       <p role="alert">

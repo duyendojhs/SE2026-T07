@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { CardShape, Loading, Shape } from "@/shared/components/ui/Loading";
 import { useApi } from "@/shared/api/useApi";
 import type {
   CollaborationGraphPayload,
@@ -154,7 +155,15 @@ function CollaborationGraphContent({
   }, [selectedNodeId]);
 
   if (graphApi.loading) {
-    return <p role="status">Loading collaboration graph…</p>;
+    return (
+      <Loading label="Loading collaboration graph…">
+        <Shape className="h-10 max-w-xl" />
+        <div className="grid gap-6 xl:grid-cols-2">
+          <CardShape body="h-72" />
+          <CardShape body="h-72" />
+        </div>
+      </Loading>
+    );
   }
 
   if (graphApi.error) {

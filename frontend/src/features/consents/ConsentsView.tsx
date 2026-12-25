@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
+import { CardShape, Loading } from "@/shared/components/ui/Loading";
 import { apiGet, apiPost, ApiError } from "@/shared/api/http";
 import type { ConsentsPayload, ConsentScopeState } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
@@ -421,7 +422,15 @@ function ConsentsContent({
       </Panel>
     );
   }
-  if (scopes === null) return <p role="status">Loading consents…</p>;
+  if (scopes === null)
+    return (
+      <Loading label="Loading consents…" className="space-y-4">
+        <CardShape body="h-24" />
+        <CardShape body="h-24" />
+        <CardShape body="h-24" />
+        <CardShape body="h-24" />
+      </Loading>
+    );
 
   const stale =
     error === null ? null : (

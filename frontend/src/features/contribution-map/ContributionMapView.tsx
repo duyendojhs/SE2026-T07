@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { CardShape, Loading } from "@/shared/components/ui/Loading";
 import { useApi } from "@/shared/api/useApi";
 import type { ContributionMapPayload } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
@@ -55,7 +56,12 @@ function ContributionMapContent({ slug }: { slug: string }): React.JSX.Element {
     reload();
   };
 
-  if (loading) return <p role="status">Loading contribution map…</p>;
+  if (loading)
+    return (
+      <Loading label="Loading contribution map…">
+        <CardShape body="h-96" />
+      </Loading>
+    );
   if (error) {
     return (
       <Panel>
