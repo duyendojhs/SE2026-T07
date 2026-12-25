@@ -25,6 +25,28 @@ const mergedPrs = (count: number): string =>
 const reviewsText = (count: number): string =>
   `${count} ${count === 1 ? "review" : "reviews"}`;
 
+function Bar({
+  percent,
+  fill,
+}: {
+  percent: number | null;
+  fill: string;
+}): React.JSX.Element | null {
+  if (percent === null) return null;
+  return (
+    <div
+      data-bar
+      aria-hidden="true"
+      className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]"
+    >
+      <div
+        className={`h-full rounded-full ${fill}`}
+        style={{ width: `${percent}%` }}
+      />
+    </div>
+  );
+}
+
 function SupportComparisonCard({
   aggregate,
   gapData,
@@ -48,140 +70,62 @@ function SupportComparisonCard({
       ? scoreToHundred(gapData.collab_score)
       : null;
 
-  const gap =
-    supportPct !== null && spreadPct !== null ? supportPct - spreadPct : null;
-
-  let gapBadge: React.ReactNode = null;
-  if (gap !== null) {
-    const sign = gap > 0 ? "+" : "";
-    if (Math.abs(gap) >= 15) {
-      gapBadge = (
-        <Badge tone="warning">
-          {`Gap ${sign}${gap} pts · ${
-            gap > 0
-              ? "Team feels stronger than spread"
-              : "Spread is higher than feeling"
-          }`}
-        </Badge>
-      );
-    } else if (Math.abs(gap) >= 5) {
-      gapBadge = <Badge tone="info">{`Difference ${sign}${gap} pts`}</Badge>;
-    } else {
-      gapBadge = (
-        <Badge tone="success">{`Close match (${sign}${gap} pts)`}</Badge>
-      );
-    }
-  }
-
-  const low =
-    supportPct !== null && spreadPct !== null
-      ? Math.min(supportPct, spreadPct)
-      : null;
-  const high =
-    supportPct !== null && spreadPct !== null
-      ? Math.max(supportPct, spreadPct)
-      : null;
-
   return (
     <div className="surface shell-border space-y-3 rounded-xl border p-4">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <h3 className="text-sm font-semibold">
-          1. Does the team feel supported as evenly as reviews are shared?
-        </h3>
-        {gapBadge}
-      </div>
+      <h3 className="text-sm font-semibold">
+        1. Does the team feel supported as evenly as reviews are shared?
+      </h3>
 
-      <p className="text-sm leading-relaxed tabular-nums">
-        {supportMean !== null && supportPct !== null ? (
-          <>
-            Support rating <strong>{supportPct}/100</strong>{" "}
-            <span className="muted">({formatPulseMean(supportMean)} / 5)</span>
-          </>
-        ) : aggregate.status === "suppressed" ||
-          (aggregate.status === "ready" && supportAgg?.suppressed) ? (
-          <span className="muted">Support rating: hidden for privacy</span>
-        ) : (
-          <span className="muted">
-            Support rating: waiting for at least {PULSE_AGGREGATE_MIN_N}{" "}
-            responses
-          </span>
-        )}
-        {" · "}
-        {gapLoading ? (
-          <span className="muted">Loading activity signals…</span>
-        ) : gapError ? (
-          <span className="muted">Review spread unavailable</span>
-        ) : spreadPct !== null ? (
-          <>
-            Review spread <strong>{spreadPct}/100</strong>
-          </>
-        ) : (
-          <span className="muted">Review spread: not enough activity yet</span>
-        )}
-      </p>
-
-      {supportPct !== null || spreadPct !== null ? (
-        <div className="space-y-2">
-          <div
-            aria-hidden="true"
-            className="relative h-4 w-full flex items-center"
-          >
-            <span className="h-1.5 w-full rounded-full bg-[var(--surface-subtle)]" />
-            <div className="absolute inset-x-2 inset-y-0 flex items-center">
-              {low !== null && high !== null ? (
-                <span
-                  className={`absolute h-1.5 rounded-full ${
-                    gap !== null && Math.abs(gap) >= 15
-                      ? "bg-[var(--warning)]"
-                      : "bg-[var(--chart-1)]"
-                  }`}
-                  style={{ left: `${low}%`, width: `${high - low}%` }}
-                />
-              ) : null}
-              {supportPct !== null ? (
-                <span
-                  className="absolute h-4 w-4 -translate-x-1/2 rounded-full bg-[var(--chart-1)] ring-2 ring-[var(--surface)]"
-                  style={{ left: `${supportPct}%` }}
-                />
-              ) : null}
-              {spreadPct !== null ? (
-                <span
-                  className="absolute h-2 w-2 -translate-x-1/2 rounded-full bg-[var(--chart-2-strong)] ring-2 ring-[var(--surface)]"
-                  style={{ left: `${spreadPct}%` }}
-                />
-              ) : null}
-            </div>
-          </div>
-          <div className="muted flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
-            <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              {supportPct !== null ? (
-                <span className="inline-flex items-center gap-1.5">
-                  <span
-                    aria-hidden="true"
-                    className="inline-block h-2.5 w-2.5 rounded-full bg-[var(--chart-1)]"
-                  />
-                  Team support
-                </span>
-              ) : null}
-              {spreadPct !== null ? (
-                <span className="inline-flex items-center gap-1.5">
-                  <span
-                    aria-hidden="true"
-                    className="inline-block h-2.5 w-2.5 rounded-full bg-[var(--chart-2-strong)]"
-                  />
-                  Review spread
-                </span>
-              ) : null}
+      {/* Two rows with their own bars: the figures do not share a scale. */}
+      <div className="space-y-1.5">
+        <p className="text-sm leading-relaxed tabular-nums">
+          {supportMean !== null && supportPct !== null ? (
+            <>
+              Support rating <strong>{supportPct}/100</strong>{" "}
+              <span className="muted">
+                ({formatPulseMean(supportMean)} / 5; a rating of 1 counts as 0)
+              </span>
+            </>
+          ) : aggregate.status === "suppressed" ||
+            (aggregate.status === "ready" && supportAgg?.suppressed) ? (
+            <span className="muted">Support rating: hidden for privacy</span>
+          ) : (
+            <span className="muted">
+              Support rating: waiting for at least {PULSE_AGGREGATE_MIN_N}{" "}
+              responses
             </span>
-            <span>Both are out of 100; a rating of 1 counts as 0.</span>
-          </div>
-        </div>
-      ) : null}
+          )}
+        </p>
+        <Bar percent={supportPct} fill="bg-[var(--chart-1)]" />
+      </div>
+      <div className="space-y-1.5">
+        <p className="text-sm leading-relaxed tabular-nums">
+          {gapLoading ? (
+            <span className="muted">Loading activity signals…</span>
+          ) : gapError ? (
+            <span className="muted">Review spread unavailable</span>
+          ) : spreadPct !== null ? (
+            <>
+              Review spread <strong>{spreadPct}/100</strong>
+            </>
+          ) : (
+            <span className="muted">
+              Review spread: not enough activity yet
+            </span>
+          )}
+        </p>
+        <Bar percent={spreadPct} fill="bg-[var(--chart-2-strong)]" />
+      </div>
+      <p className="muted text-xs leading-relaxed">
+        These are not compared: even a perfectly even split cannot reach 100 on
+        review spread (two reviewers give 50, four give 75), while the support
+        rating can.
+      </p>
 
       {gapData?.status === "insufficient_data" ? (
         <p className="muted text-xs leading-relaxed">
           Need at least {gapData.min_n} merged PRs and {gapData.min_n} reviews
-          in the last 21 days to compare review spread. Currently counted:{" "}
+          in the last 21 days to show review spread. Currently counted:{" "}
           {mergedPrs(gapData.merged_prs)} ·{" "}
           {reviewsText(gapData.reviews_counted)}.
         </p>
@@ -432,8 +376,8 @@ export function PulseComparisonPanel({
             Does how the team feels match what the data shows?
           </h2>
           <p className="muted max-w-none text-sm">
-            Each card answers one question for the team. Only directly
-            comparable signals are subtracted.
+            Each card answers one question for the team, with survey answers and
+            repository activity side by side.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">

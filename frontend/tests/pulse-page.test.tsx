@@ -1193,7 +1193,13 @@ describe("pulse survey page", () => {
     ).toBeVisible();
     expect(within(card).getByText("81/100")).toBeVisible();
     expect(within(card).getByText("64/100")).toBeVisible();
-    expect(within(card).getByText(/Gap \+17 pts/i)).toBeVisible();
+    // The two figures are shown, never subtracted or set on one scale.
+    expect(card).not.toHaveTextContent(/Gap|Difference|Close match|\bpts\b/);
+    expect(card).not.toHaveTextContent(/subtract|comparable/i);
+    expect(card).toHaveTextContent(
+      "These are not compared: even a perfectly even split cannot reach 100 on review spread (two reviewers give 50, four give 75), while the support rating can.",
+    );
+    expect(card.querySelectorAll("[data-bar]")).toHaveLength(2);
     expect(card).toHaveTextContent("a rating of 1 counts as 0");
     expect(within(card).getByText("14.2 h")).toBeVisible();
     expect(within(card).getByText("18.0 h")).toBeVisible();
