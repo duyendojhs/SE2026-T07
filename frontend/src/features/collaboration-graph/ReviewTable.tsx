@@ -81,7 +81,7 @@ export function ReviewTable({
                 {members.map((author) => (
                   <tr key={author.id}>
                     <th scope="row" className={ROW_HEAD}>
-                      <span className="block w-max max-w-[5.5rem] break-all sm:max-w-[11rem]">
+                      <span className="block w-max max-w-[5rem] break-all sm:max-w-[11rem]">
                         {author.label}
                       </span>
                     </th>
@@ -90,7 +90,7 @@ export function ReviewTable({
                         return (
                           <td
                             key={reviewer.id}
-                            className="muted h-9 min-w-8 rounded bg-[var(--surface-subtle)] text-center"
+                            className="muted h-9 min-w-7 rounded bg-[var(--surface-subtle)] text-center"
                           >
                             <span aria-hidden="true">—</span>
                             <span className="sr-only">
@@ -108,7 +108,7 @@ export function ReviewTable({
                       return (
                         <td
                           key={reviewer.id}
-                          className={`h-9 min-w-8 rounded text-center ${tone}`}
+                          className={`h-9 min-w-7 rounded text-center ${tone}`}
                         >
                           <span aria-hidden="true">{count}</span>
                           <span className="sr-only">
