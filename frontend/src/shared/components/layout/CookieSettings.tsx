@@ -65,7 +65,7 @@ function Settings({ onClose }: { onClose: () => void }): React.JSX.Element {
         <Row
           title={sidebar.title}
           side={
-            <label className="inline-flex min-h-6 cursor-pointer items-center gap-1.5 font-medium">
+            <label className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 font-medium sm:min-h-6">
               <input
                 type="checkbox"
                 className="size-4 accent-[var(--primary)]"
@@ -99,7 +99,7 @@ function Settings({ onClose }: { onClose: () => void }): React.JSX.Element {
         <Link
           href="/settings/consents"
           onClick={onClose}
-          className="inline-flex min-h-6 items-center text-[var(--primary)] underline"
+          className="inline-flex min-h-10 items-center text-[var(--primary)] underline sm:min-h-6"
         >
           Manage permissions →
         </Link>

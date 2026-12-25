@@ -148,6 +148,12 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
 
   function handleSubmit(event: FormEvent): void {
     event.preventDefault();
+    if (inFlightRef.current) return; // keep what is typed in the field
+    if (!question.trim()) {
+      fieldRef.current?.focus();
+      return;
+    }
+    setQuestion("");
     void submitQuestion(question);
   }
 
@@ -155,8 +161,6 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
     chip: string,
     options?: { isRankingExample?: boolean },
   ): void {
-    if (inFlightRef.current) return; // keep what is typed in the field
-    setQuestion(chip);
     void submitQuestion(chip, options);
   }
 
@@ -201,7 +205,7 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
               type="button"
               aria-disabled={loading}
               onClick={() => handleChipClick(chip)}
-              className="inline-flex min-h-8 scroll-my-4 items-center rounded-full border border-[var(--control-border)] bg-[var(--surface)] px-3 py-1 text-xs font-medium text-[var(--foreground)] transition-colors duration-150 hover:bg-[var(--surface-subtle)] aria-disabled:cursor-not-allowed aria-disabled:opacity-60 sm:min-h-7"
+              className="inline-flex min-h-10 scroll-my-4 items-center rounded-full border border-[var(--control-border)] bg-[var(--surface)] px-3 py-1 text-xs font-medium text-[var(--foreground)] transition-colors duration-150 hover:bg-[var(--surface-subtle)] aria-disabled:cursor-not-allowed aria-disabled:opacity-60 sm:min-h-7"
             >
               {chip}
             </button>
@@ -223,7 +227,7 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
                 isRankingExample: true,
               })
             }
-            className="inline-flex min-h-8 max-w-full scroll-my-4 flex-wrap items-center gap-1.5 rounded-full border border-dashed border-[var(--warning)] bg-[var(--warning-soft)] px-3 py-1 text-left text-xs font-medium text-[var(--warning-text)] transition-opacity duration-150 hover:opacity-90 aria-disabled:cursor-not-allowed aria-disabled:opacity-60 sm:min-h-7"
+            className="inline-flex min-h-10 max-w-full scroll-my-4 flex-wrap items-center gap-1.5 rounded-full border border-dashed border-[var(--warning)] bg-[var(--warning-soft)] px-3 py-1 text-left text-xs font-medium text-[var(--warning-text)] transition-opacity duration-150 hover:opacity-90 aria-disabled:cursor-not-allowed aria-disabled:opacity-60 sm:min-h-7"
           >
             <Ban aria-hidden="true" size={14} className="shrink-0" />
             <span>{RANKING_EXAMPLE_QUESTION}</span>
@@ -306,8 +310,20 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
                       data-testid="qa-error"
                       className="mr-auto max-w-[95%] break-words rounded-2xl rounded-tl-sm border border-[var(--danger)] bg-[var(--danger-soft)] p-3.5 text-sm text-[var(--danger-text)] [overflow-wrap:anywhere]"
                     >
-                      No answer for: {turn.question}. {turn.error}
+                      No answer for “{turn.question}”
+                      {/[.?!]$/.test(turn.question) ? "" : "."} {turn.error}
                     </p>
+                    <Button
+                      type="button"
+                      aria-disabled={loading}
+                      onClick={() =>
+                        void submitQuestion(turn.question, {
+                          isRankingExample: turn.isRankingExample,
+                        })
+                      }
+                    >
+                      Ask again
+                    </Button>
                   </div>
                 );
               }
@@ -407,13 +423,13 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
           maxLength={500}
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
-          placeholder="Ask about findings, cycle time, or WIP…"
+          placeholder="Ask about your team…"
           aria-label="Ask a question about team facts"
           className="min-h-10 min-w-0 flex-1 scroll-my-4 rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--foreground)] placeholder:text-[var(--muted)] sm:min-h-9"
         />
         <Button
           type="submit"
-          aria-disabled={loading || !question.trim()}
+          aria-disabled={loading}
           variant="primary"
           className="scroll-my-4"
         >

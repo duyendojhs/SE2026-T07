@@ -22,7 +22,7 @@ export function SegmentedControl<Value extends string>({
           type="button"
           aria-pressed={option.value === value}
           onClick={() => onChange(option.value)}
-          className="min-h-8 rounded-md px-3 text-sm font-medium transition-colors duration-150 hover:bg-[var(--surface-subtle)] aria-pressed:bg-[var(--primary)] aria-pressed:text-white"
+          className="min-h-10 rounded-md px-3 text-sm font-medium transition-colors duration-150 hover:bg-[var(--surface-subtle)] aria-pressed:bg-[var(--primary)] aria-pressed:text-white sm:min-h-8"
         >
           {option.label}
         </button>
