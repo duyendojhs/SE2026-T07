@@ -162,7 +162,7 @@ describe("first choice of consents", () => {
     const { user, posted, onSaved } = open({
       post: (scope) =>
         broken && scope === "pulse"
-          ? Response.json({ detail: "boom" }, { status: 500 })
+          ? Response.json({ detail: "boom" }, { status: 403 })
           : Response.json({}),
     });
     await findPanel();
@@ -219,4 +219,76 @@ describe("first choice of consents", () => {
     expect(panel()).not.toBeInTheDocument();
     store.mockRestore();
   });
+
+  const lostConnection = (): Response => {
+    throw new TypeError("Failed to fetch");
+  };
+  const failures = [
+    ["a 403", () => Response.json({ detail: "no" }, { status: 403 }), false],
+    ["a 500", () => Response.json({ detail: "no" }, { status: 500 }), true],
+    ["a lost connection", lostConnection, true],
+  ] as const;
+
+  async function failOnce(answer: () => Response) {
+    let broken = true;
+    const opened = open({
+      post: () => (broken ? answer() : Response.json({})),
+    });
+    await findPanel();
+    await opened.user.click(box("Weekly pulse"));
+    await opened.user.click(button("Save choices"));
+    const report = await screen.findByRole("alert");
+    return {
+      ...opened,
+      report,
+      mend: () => {
+        broken = false;
+      },
+    };
+  }
+
+  it.each(failures)(
+    "says after %s only what is certain, and saves on a second press",
+    async (_name, answer, unknown) => {
+      const { report, mend, user, posted, onSaved } = await failOnce(answer);
+      if (unknown) {
+        expect(report).toHaveTextContent("Could not confirm: Weekly pulse.");
+        expect(report).toHaveTextContent("Saving again is safe.");
+        expect(report).not.toHaveTextContent("Not saved");
+        expect(
+          within(report).getByRole("link", { name: /Consents/ }),
+        ).toHaveAttribute("href", "/settings/consents");
+      } else {
+        expect(report).toHaveTextContent("Not saved: Weekly pulse.");
+        expect(report).not.toHaveTextContent("Could not confirm");
+      }
+      mend();
+      await user.click(button("Save choices"));
+      const done = await screen.findByText(/Your choices are saved/);
+      expect(done).not.toHaveTextContent("Could not confirm");
+      expect(posted).toEqual(["pulse", "pulse"]);
+      expect(onSaved).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(failures)(
+    "after %s, Continue does not hide what may have been saved",
+    async (_name, answer, unknown) => {
+      const { user, onSaved } = await failOnce(answer);
+      await user.click(button("Continue without granting"));
+      expect(panel()).not.toBeInTheDocument();
+      if (!unknown) {
+        expect(screen.queryByRole("link")).not.toBeInTheDocument();
+        expect(onSaved).not.toHaveBeenCalled();
+        return;
+      }
+      const link = screen.getByRole("link", { name: /Consents/ });
+      expect(link).toHaveAttribute("href", "/settings/consents");
+      const notice = link.closest("div")!;
+      expect(notice).toHaveTextContent("Could not confirm: Weekly pulse.");
+      expect(notice).not.toHaveTextContent("Your choices are saved");
+      expect(notice).toHaveFocus();
+      expect(onSaved).toHaveBeenCalledTimes(1);
+    },
+  );
 });

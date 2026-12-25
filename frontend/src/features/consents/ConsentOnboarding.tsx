@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { apiPost } from "@/shared/api/http";
+import { apiPost, ApiError } from "@/shared/api/http";
 import { useMe } from "@/shared/api/session";
 import type { ConsentsPayload } from "@/shared/api/types";
 import { useApi } from "@/shared/api/useApi";
@@ -34,6 +34,23 @@ function neverChose(payload: ConsentsPayload | null): boolean {
 }
 
 const names = (scopes: string[]): string => scopes.map(consentName).join(", ");
+
+/** Only a 4xx answer is certain to have recorded nothing. */
+const refused = (reason: unknown): boolean =>
+  reason instanceof ApiError && reason.status >= 400 && reason.status < 500;
+
+/** What may have been recorded, and where to look. */
+function Unconfirmed({ scopes }: { scopes: string[] }): React.JSX.Element {
+  return (
+    <>
+      Could not confirm: {names(scopes)}. Check on{" "}
+      <Link href="/settings/consents" className="underline">
+        the Consents page
+      </Link>
+      . Saving again is safe.
+    </>
+  );
+}
 
 /**
  * The first choice of consents, above the Overview. It is not a dialog: it
@@ -77,6 +94,8 @@ function FirstChoice({
   const [ticked, setTicked] = useState<string[]>([]);
   const [saved, setSaved] = useState<string[]>([]);
   const [failed, setFailed] = useState<string[]>([]);
+  // Kept until a save succeeds: a later refusal does not undo a lost answer.
+  const [unknown, setUnknown] = useState<string[]>([]);
   const [hint, setHint] = useState(false);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
@@ -105,27 +124,31 @@ function FirstChoice({
     setBusy(true);
     setHint(false);
     setFailed([]);
+    const no: string[] = [];
     const lost: string[] = [];
     // One at a time: each grant is its own entry in the audit log.
     for (const scope of wanted) {
       try {
         await apiPost(path, { scope });
         setSaved((all) => [...all, scope]);
-      } catch {
-        lost.push(scope);
+        setUnknown((all) => all.filter((other) => other !== scope));
+      } catch (reason) {
+        if (refused(reason)) no.push(scope);
+        else lost.push(scope);
       }
     }
     running.current = false;
     setBusy(false);
-    if (lost.length === 0) finish();
-    else setFailed(lost);
+    setUnknown((all) => [...new Set([...all, ...lost])]);
+    if (no.length + lost.length === 0) finish();
+    else setFailed(no);
   }
 
   function carryOn(): void {
     if (running.current) return;
     dismissed.add(person);
-    // What was already saved is still confirmed.
-    if (saved.length > 0) {
+    // What was saved, or may have been, is still said.
+    if (saved.length + unknown.length > 0) {
       finish();
       return;
     }
@@ -142,17 +165,25 @@ function FirstChoice({
         tabIndex={-1}
         className="mb-6 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-sm"
       >
-        <p>
-          Your choices are saved: {names(saved)}. Change them at any time on{" "}
-          <Link href="/settings/consents" className="underline">
-            the Consents page
-          </Link>
-          .
-        </p>
+        {saved.length > 0 ? (
+          <p>
+            Your choices are saved: {names(saved)}. Change them at any time on{" "}
+            <Link href="/settings/consents" className="underline">
+              the Consents page
+            </Link>
+            .
+          </p>
+        ) : null}
+        {unknown.length > 0 ? (
+          <p>
+            <Unconfirmed scopes={unknown} />
+          </p>
+        ) : null}
       </div>
     );
   }
   if (hidden || !neverChose(data)) return null;
+  const notSaved = failed.filter((scope) => !unknown.includes(scope));
 
   return (
     <section aria-labelledby="first-choice" className="mb-6">
@@ -213,10 +244,12 @@ function FirstChoice({
             );
           })}
         </ul>
-        {failed.length > 0 ? (
+        {failed.length + unknown.length > 0 && !busy ? (
           <p role="alert" className="mt-3 text-sm text-[var(--danger-text)]">
             {saved.length > 0 ? `Saved: ${names(saved)}. ` : ""}
-            Not saved: {names(failed)}. Save again to retry.
+            {notSaved.length > 0 ? `Not saved: ${names(notSaved)}. ` : ""}
+            {unknown.length > 0 ? <Unconfirmed scopes={unknown} /> : null}
+            {unknown.length === 0 ? "Save again to retry." : null}
           </p>
         ) : null}
         <p role="status" className="text-sm">
