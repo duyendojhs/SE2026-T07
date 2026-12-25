@@ -19,7 +19,7 @@ export function Header({
         aria-expanded={open}
         aria-controls="mobile-navigation"
         onClick={onOpen}
-        className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border)]"
+        className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-[var(--control-border)] hover:bg-[var(--surface-subtle)]"
       >
         <Menu aria-hidden="true" size={20} />
       </button>

@@ -235,7 +235,7 @@ export function Account({
         className={`surface shell-border absolute z-30 max-w-[calc(100vw-2rem)] rounded-xl border p-3 text-left shadow-lg ${sidebar ? "bottom-full left-0 mb-1 w-56" : "right-0 top-full mt-1 w-60"}`}
       >
         <p className="font-semibold [overflow-wrap:anywhere]">{login}</p>
-        <p className="muted">{role}</p>
+        <p className="muted capitalize">{role}</p>
         <Button
           type="button"
           aria-disabled={signingOut || undefined}

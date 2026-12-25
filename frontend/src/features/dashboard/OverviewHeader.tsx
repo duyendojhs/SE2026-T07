@@ -59,7 +59,7 @@ export function OverviewHeader({
               aria-label="Contents list"
               aria-pressed={window.contents}
               onClick={window.onContents}
-              className="shell-border hidden size-9 items-center justify-center rounded-lg border bg-[var(--surface)] aria-pressed:text-[var(--primary)] xl:flex"
+              className="hidden size-9 items-center justify-center rounded-lg border border-[var(--control-border)] bg-[var(--surface)] hover:bg-[var(--surface-subtle)] aria-pressed:text-[var(--primary)] xl:flex"
             >
               <PanelRight aria-hidden="true" size={18} />
             </button>

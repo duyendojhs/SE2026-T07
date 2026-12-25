@@ -17,15 +17,24 @@ export function Contents({
 
   useEffect(() => {
     const inView = new Set<string>();
+    // A short last section never reaches the upper part of the window.
+    const atEnd = (): boolean =>
+      window.scrollY > 0 &&
+      window.innerHeight + window.scrollY >=
+        document.documentElement.scrollHeight - 2;
+    const mark = (): void => {
+      // Between two marks the last one stays.
+      const first = items.find((item) => inView.has(item.id));
+      const next = atEnd() ? items.at(-1) : first;
+      if (next) setCurrent(next.id);
+    };
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
           if (entry.isIntersecting) inView.add(entry.target.id);
           else inView.delete(entry.target.id);
         }
-        // Between two marks the last one stays.
-        const first = items.find((item) => inView.has(item.id));
-        if (first) setCurrent(first.id);
+        mark();
       },
       // The upper part of the window is where the reader is.
       { rootMargin: "0px 0px -60% 0px" },
@@ -34,7 +43,11 @@ export function Contents({
       const section = document.getElementById(id);
       if (section) observer.observe(section);
     }
-    return () => observer.disconnect();
+    window.addEventListener("scroll", mark, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", mark);
+      observer.disconnect();
+    };
   }, [items]);
 
   return (
