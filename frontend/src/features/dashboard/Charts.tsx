@@ -5,6 +5,7 @@ import { RankedBars } from "@/shared/components/charts/RankedBars";
 import { SizeHistogram } from "@/shared/components/charts/SizeHistogram";
 import { TrendLine } from "@/shared/components/charts/TrendLine";
 import { WeeklyBars } from "@/shared/components/charts/WeeklyBars";
+import { formatDay } from "@/shared/lib/format";
 import { SMALL_SAMPLE } from "@/shared/components/charts/Figure";
 import { Badge, type BadgeTone } from "@/shared/components/ui/Badge";
 import { Card } from "@/shared/components/ui/Card";
@@ -17,15 +18,6 @@ const TONES: Record<string, BadgeTone> = {
   warning: "warning",
   info: "info",
 };
-
-/** The day a week starts, in UTC like every time on the page. */
-function weekLabel(start: string): string {
-  return new Date(start).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  });
-}
 
 function ChartCard({
   title,
@@ -72,7 +64,7 @@ export function FlowSection({
   analytics: DashboardAnalytics;
 }): React.JSX.Element {
   const { weekly, weeks, cycle_time: cycle } = analytics;
-  const labels = weekly.map((week) => weekLabel(week.week_start));
+  const labels = weekly.map((week) => formatDay(week.week_start));
   const target = analytics.first_review_target_hours ?? null;
   const shipped = "How many pull requests and issues did we finish each week?";
   const review =
