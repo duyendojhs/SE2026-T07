@@ -399,6 +399,9 @@ describe("avatar", () => {
     );
     expect(img()).toHaveAttribute("referrerpolicy", "no-referrer");
     expect(img()).toHaveAttribute("alt", "");
+    expect(img()).toHaveAttribute("width", "24");
+    fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+    expect(img()).toHaveAttribute("width", "24");
     // The letter holds the place until the picture has arrived.
     expect(within(account).getByText(letter)).toBeInTheDocument();
     expect(img()).toHaveClass("opacity-0");

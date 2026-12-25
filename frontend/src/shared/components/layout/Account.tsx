@@ -74,23 +74,19 @@ export function useSignOutState(): SignOut {
 function Avatar({
   githubId,
   login,
-  small,
 }: {
   /** Undefined: ask for nothing. */
   githubId: number | undefined;
   login: string;
-  small: boolean;
 }): React.JSX.Element {
   const [shown, setShown] = useState<"loading" | "loaded" | "failed">(
     "loading",
   );
   const known = Number.isSafeInteger(githubId) && githubId! > 0;
-  const size = small ? 18 : 20;
   return (
     <span
       aria-hidden="true"
-      style={{ width: size, height: size }}
-      className="relative flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--primary-soft)] text-xs font-bold text-[var(--primary)]"
+      className="relative flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--primary-soft)] text-xs font-bold text-[var(--primary)]"
     >
       {shown === "loaded" ? null : login.charAt(0).toUpperCase()}
       {known && shown !== "failed" ? (
@@ -99,8 +95,8 @@ function Avatar({
         <img
           src={`https://avatars.githubusercontent.com/u/${githubId}?s=64&v=4`}
           alt=""
-          width={size}
-          height={size}
+          width={24}
+          height={24}
           referrerPolicy="no-referrer"
           onLoad={() => setShown("loaded")}
           onError={() => setShown("failed")}
@@ -219,18 +215,13 @@ export function Account({
         }}
         className={
           collapsed
-            ? "muted block rounded-lg p-2 hover:bg-[var(--surface-subtle)]"
+            ? "muted block rounded-lg p-1.5 hover:bg-[var(--surface-subtle)]"
             : `flex w-full items-center gap-1.5 rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 font-semibold hover:bg-[var(--surface-subtle)] ${sidebar ? "min-h-8" : "min-h-10 max-w-40"}`
         }
       >
         {/* The top bar has no room for it beside the login. */}
         {sidebar ? (
-          <Avatar
-            key={githubId}
-            githubId={githubId}
-            login={login}
-            small={collapsed}
-          />
+          <Avatar key={githubId} githubId={githubId} login={login} />
         ) : null}
         <span className="sr-only">Signed in as </span>
         <span className={collapsed ? "sr-only" : "truncate"}>{login}</span>
