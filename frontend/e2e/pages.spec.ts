@@ -23,7 +23,7 @@ const CONTENT: Record<
   "/coaching": ["Coaching", (p) => p.getByTestId("active-agreements")],
   "/collaboration-graph": [
     "Collaboration graph",
-    (p) => p.getByRole("heading", { name: "Network view" }),
+    (p) => p.getByRole("heading", { name: "Network view", exact: true }),
   ],
   "/contribution-map": [
     "Contribution map",
@@ -35,7 +35,7 @@ const CONTENT: Record<
   ],
   "/findings/placeholder": [
     "Finding detail",
-    (p) => p.getByRole("heading", { name: FINDING.title }),
+    (p) => p.getByRole("heading", { name: FINDING.title, exact: true }),
   ],
   "/install": [
     "Install the GitHub App",

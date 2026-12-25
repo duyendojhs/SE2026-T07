@@ -1,11 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { useKeptApi } from "@/shared/api/useKeptApi";
 import { RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { apiUrl } from "@/shared/api/http";
-import { useApi } from "@/shared/api/useApi";
 import type { DashboardPayload, SyncRepoResult } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Contents } from "@/shared/components/layout/Contents";
@@ -14,9 +14,10 @@ import { Panel } from "@/shared/components/ui/Panel";
 import { formatTimestamp } from "@/shared/lib/format";
 import { Button } from "@/shared/components/ui/Button";
 import { RecommendedActions } from "./Actions";
+import { FlowSection, QualitySection } from "./Charts";
 import { OverviewHeader, type HeaderSlots } from "./OverviewHeader";
 import { ActivitySummary } from "./Summary";
-import { DEFAULT_WEEKS, useWeeks } from "./useWeeks";
+import { DEFAULT_WEEKS, useWeeks } from "@/shared/lib/useWeeks";
 import { syncStatusName } from "@/shared/lib/labels";
 
 interface RepositorySync {
@@ -133,24 +134,6 @@ function describeSync(result: SyncRepoResult): RepoSyncFeedback {
   }
   if (rulesFailed) parts.push("Findings were not updated.");
   return { kind: failed ? "error" : "warning", message: parts.join(" ") };
-}
-
-// useApi drops its data while it reloads. This page keeps the last answer, so a
-// reload does not replace what the reader is looking at.
-function useKeptApi<T>(path: string) {
-  const { data, error, loading, reload } = useApi<T>(path);
-  const [lastData, setLastData] = useState<T | null>(null);
-  const [lastError, setLastError] = useState<string | null>(null);
-  if (data !== null && data !== lastData) setLastData(data);
-  if (!loading && error !== lastError) setLastError(error);
-  const shown = data ?? lastData;
-  return {
-    data: shown,
-    error: loading ? lastError : error,
-    loading: loading && shown === null,
-    reloading: loading,
-    reload,
-  };
 }
 
 function SyncFeedback({
@@ -614,6 +597,12 @@ function DashboardContent({
       <div ref={contentRef} tabIndex={-1} className="space-y-8 rounded">
         {failure}
         <ActivitySummary data={data} />
+        {data.analytics ? (
+          <>
+            <FlowSection analytics={data.analytics} />
+            <QualitySection analytics={data.analytics} />
+          </>
+        ) : null}
         <RecommendedActions data={data} />
         <RepositorySyncStatus
           key={slug}
@@ -633,7 +622,13 @@ function DashboardContent({
   return (
     <Columns
       contents={contents}
-      list={data ? <Contents items={SECTIONS} /> : null}
+      list={
+        data ? (
+          <Contents
+            items={data.analytics ? SECTIONS : SECTIONS_WITHOUT_CHARTS}
+          />
+        ) : null
+      }
     >
       {header}
       {body()}
@@ -643,9 +638,14 @@ function DashboardContent({
 
 const SECTIONS = [
   { id: "activity-summary", label: "Activity summary" },
+  { id: "flow", label: "Flow & cycle time" },
+  { id: "quality", label: "Quality & aging" },
   { id: "recommended-actions", label: "Recommended actions" },
   { id: "repositories", label: "Repositories" },
 ] as const;
+const SECTIONS_WITHOUT_CHARTS = SECTIONS.filter(
+  ({ id }) => id !== "flow" && id !== "quality",
+);
 
 export function DashboardView(): React.JSX.Element {
   return (

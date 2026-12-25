@@ -108,6 +108,19 @@ export interface ProgressWeek {
   issues_opened: number;
   issues_closed: number;
   prs_merged: number;
+  /** Median hours to the first review by a person; null without one. */
+  first_review_median_hours?: number | null;
+  first_review_n?: number;
+}
+
+export interface MilestoneBurnup {
+  milestone: string;
+  due_on: string | null;
+  /** Share of the time to the due date that has passed; null without one. */
+  time_elapsed_percent: number | null;
+  /** Closed issues without a usable close time: only the last point has them. */
+  undated_closed_n: number;
+  points: Array<{ week_end: string; scope: number; completed: number }>;
 }
 
 export interface MilestoneForecast {
@@ -127,6 +140,7 @@ export interface ProgressPayload {
   series: ProgressWeek[];
   milestones: MetricKpi[];
   milestone_forecasts?: MilestoneForecast[];
+  burnup?: MilestoneBurnup[];
   has_milestones: boolean;
   scope_change: MetricKpi;
   throughput_fallback: FallbackMetric | null;

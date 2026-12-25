@@ -3,7 +3,7 @@
 import { PanelRight } from "lucide-react";
 import { AccountSlot } from "@/shared/components/layout/AccountSlot";
 import { SegmentedControl } from "@/shared/components/ui/SegmentedControl";
-import { WINDOWS, type Weeks } from "./useWeeks";
+import { WINDOWS, type Weeks } from "@/shared/lib/useWeeks";
 
 /** Where the repository card puts what it knows into the header. */
 export interface HeaderSlots {
