@@ -1,5 +1,6 @@
 import type { CollaborationEdge, CollaborationNode } from "@/shared/api/types";
 import { Panel } from "@/shared/components/ui/Panel";
+import { distinctLabels } from "./model";
 
 // Darker for more reviews, relative to the largest number in the table.
 const TONES = [
@@ -29,6 +30,11 @@ export function ReviewTable({
     }
   }
   const largest = Math.max(1, ...counts.values());
+  // Column headings are shortened; the rows below show every name in full.
+  const short = distinctLabels(
+    members.map((member) => member.label),
+    13,
+  );
 
   return (
     <Panel>
@@ -51,7 +57,7 @@ export function ReviewTable({
             tabIndex={0}
             className="relative mt-3 overflow-x-auto rounded focus-visible:outline-offset-2"
           >
-            <table className="w-full border-separate border-spacing-0.5 text-sm tabular-nums">
+            <table className="w-full border-separate sm:w-auto border-spacing-0.5 text-sm tabular-nums">
               <caption className="sr-only">
                 Reviews by author and reviewer
               </caption>
@@ -63,25 +69,39 @@ export function ReviewTable({
                   >
                     Author ↓ / Reviewer →
                   </th>
-                  {members.map((reviewer) => (
-                    <th
-                      key={reviewer.id}
-                      scope="col"
-                      className="px-0.5 pb-1 text-center align-bottom font-mono text-xs font-semibold"
-                    >
-                      {/* Turned on a phone, so that whole names fit. */}
-                      <span className="inline-block max-h-36 rotate-180 break-all text-left [writing-mode:vertical-rl] sm:max-h-none sm:rotate-0 sm:text-center sm:[writing-mode:horizontal-tb]">
-                        {reviewer.label}
-                      </span>
-                    </th>
-                  ))}
+                  {members.map((reviewer, index) => {
+                    const cut = short[index] !== reviewer.label;
+                    return (
+                      <th
+                        key={reviewer.id}
+                        scope="col"
+                        title={reviewer.label}
+                        className="px-0.5 pb-1 text-center align-bottom font-mono text-xs font-semibold sm:w-[6.5rem] sm:min-w-[6.5rem]"
+                      >
+                        {/* Turned on a phone, so that the columns stay narrow. */}
+                        <span
+                          data-name
+                          aria-hidden={cut || undefined}
+                          className="inline-block rotate-180 whitespace-nowrap [writing-mode:vertical-rl] sm:rotate-0 sm:[writing-mode:horizontal-tb]"
+                        >
+                          {short[index]}
+                        </span>
+                        {cut && (
+                          <span className="sr-only">{reviewer.label}</span>
+                        )}
+                      </th>
+                    );
+                  })}
                 </tr>
               </thead>
               <tbody>
                 {members.map((author) => (
                   <tr key={author.id}>
                     <th scope="row" className={ROW_HEAD}>
-                      <span className="block w-max max-w-[5rem] break-all sm:max-w-[11rem]">
+                      <span
+                        data-name
+                        className="block w-max max-w-[5rem] break-words sm:max-w-[18rem]"
+                      >
                         {author.label}
                       </span>
                     </th>

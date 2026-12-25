@@ -112,19 +112,22 @@ export function truncateLabel(
  * Short labels for one column of the drawing. Names that would be cut to the
  * same text keep their ends, and are numbered if that does not separate them.
  */
-export function distinctLabels(labels: readonly string[]): string[] {
+export function distinctLabels(
+  labels: readonly string[],
+  max: number = NODE_LABEL_MAX_CHARS,
+): string[] {
   const count = (list: string[], item: string): number =>
     list.filter((other) => other === item).length;
-  const short = labels.map((label) => truncateLabel(label));
+  const short = labels.map((label) => truncateLabel(label, max));
   const ends = labels.map((label, index) => {
     if (count(short, short[index]) === 1) return short[index];
-    const half = (NODE_LABEL_MAX_CHARS - 1) / 2;
+    const half = (max - 1) / 2;
     return `${label.slice(0, Math.ceil(half))}…${label.slice(-Math.floor(half))}`;
   });
   return ends.map((label, index) => {
     if (count(ends, label) === 1) return label;
     const number = ` (${ends.slice(0, index + 1).filter((other) => other === label).length})`;
-    return `${label.slice(0, NODE_LABEL_MAX_CHARS - number.length)}${number}`;
+    return `${label.slice(0, max - number.length)}${number}`;
   });
 }
 

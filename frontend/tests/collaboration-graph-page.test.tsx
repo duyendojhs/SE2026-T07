@@ -962,6 +962,45 @@ describe("collaboration graph page", () => {
     );
   });
 
+  it("shortens long reviewer names, keeps them apart and keeps the whole name", async () => {
+    const logins = [
+      "student-number-1-of-the-second-team",
+      "student-number-2-of-the-second-team",
+    ];
+    stubApi({
+      "GET /api/v1/me": () => ({ body: ME_READY }),
+      "GET /api/v1/tenants/acme/collaboration-graph": () => ({
+        body: {
+          nodes: logins.map((label) => ({
+            id: `member:${label}`,
+            kind: "member",
+            label,
+          })),
+          edges: [],
+        },
+      }),
+      "GET /api/v1/tenants/acme/readiness-map": () => ({
+        body: fullReadiness(),
+      }),
+    });
+    render(<CollaborationGraphPage />);
+    const table = await screen.findByRole("table", {
+      name: "Reviews by author and reviewer",
+    });
+    const columns = within(table).getAllByRole("columnheader").slice(1);
+    const shown = columns.map(
+      (column) => column.querySelector('[aria-hidden="true"]')?.textContent,
+    );
+    expect(new Set(shown).size).toBe(2);
+    for (const [index, column] of columns.entries()) {
+      expect(shown[index]?.length).toBeLessThanOrEqual(13);
+      expect(within(column).getByText(logins[index])).toHaveClass("sr-only");
+      expect(
+        within(table).getByRole("rowheader", { name: logins[index] }),
+      ).toBeInTheDocument();
+    }
+  });
+
   it("updates the scroll padding when the panel changes size", async () => {
     stubApi({
       "GET /api/v1/me": () => ({ body: ME_READY }),
