@@ -79,7 +79,13 @@ export function labelledIndexes(
     1,
     Math.ceil((count * labelWidth) / Math.max(width, 1)),
   );
+  const last = count - 1;
+  // The outer labels lean inwards, so they need half a label more room.
+  const room = (gap: number): boolean =>
+    (gap * width) / count >= labelWidth * 1.5;
   return Array.from({ length: count }, (_, index) => index).filter(
-    (index) => (count - 1 - index) % step === 0,
+    (index) =>
+      (last - index) % step === 0 &&
+      (index === last || (room(last - index) && (index !== 0 || room(step)))),
   );
 }

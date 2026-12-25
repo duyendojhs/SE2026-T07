@@ -59,7 +59,16 @@ export function Figure({
 }
 
 export type SwatchKind =
-  "solid" | "hatched" | "dashed" | "dotted" | "area" | "warning" | "success";
+  | "solid"
+  | "hatched"
+  | "dashed"
+  | "dotted"
+  | "warningDashed"
+  | "warning"
+  | "success";
+
+/** Kinds shown in a legend as a line rather than a block. */
+const LINE_KINDS: SwatchKind[] = ["dashed", "dotted", "warningDashed"];
 
 /** How each kind of mark is filled. Series differ in pattern, not only colour. */
 export const FILLS: Record<SwatchKind, React.CSSProperties> = {
@@ -76,7 +85,10 @@ export const FILLS: Record<SwatchKind, React.CSSProperties> = {
     background:
       "repeating-linear-gradient(90deg, var(--warning) 0 2px, transparent 2px 5px)",
   },
-  area: { background: "var(--warning-soft)" },
+  warningDashed: {
+    background:
+      "repeating-linear-gradient(90deg, var(--warning) 0 5px, transparent 5px 8px)",
+  },
   warning: {
     background:
       "repeating-linear-gradient(135deg, var(--warning) 0 4px, var(--warning-text) 4px 6px)",
@@ -95,7 +107,7 @@ export function Legend({
         <li key={label} className="flex items-center gap-1.5">
           <span
             aria-hidden="true"
-            className={`inline-block w-3 rounded-sm ${kind === "dashed" || kind === "dotted" ? "h-0.5" : "h-3"}`}
+            className={`inline-block w-3 rounded-sm ${LINE_KINDS.includes(kind) ? "h-0.5" : "h-3"}`}
             style={FILLS[kind]}
           />
           {label}

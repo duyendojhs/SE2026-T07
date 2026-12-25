@@ -88,6 +88,27 @@ describe("labelledIndexes", () => {
     expect((Math.min(...gaps) * 240) / 22).toBeGreaterThanOrEqual(34);
   });
 
+  it.each([
+    [22, 240],
+    [25, 240],
+    [36, 240],
+    [8, 240],
+    [22, 500],
+  ])("keeps %s slots' labels apart at %s px", (count, width) => {
+    const size = 44;
+    const shown = labelledIndexes(count, width, size);
+    // Where each label starts and ends, leaning as the plot draws it.
+    const boxes = shown.map((index) => {
+      const x = ((index + 0.5) / count) * width;
+      const lean = index === 0 || index === count - 1 ? x / width : 0.5;
+      return [x - lean * size, x - lean * size + size];
+    });
+    boxes.slice(1).forEach(([left], i) => {
+      expect(left).toBeGreaterThanOrEqual(boxes[i][1]);
+    });
+    expect(shown.at(-1)).toBe(count - 1);
+  });
+
   it("has nothing to label without data", () => {
     expect(labelledIndexes(0, 320)).toEqual([]);
   });

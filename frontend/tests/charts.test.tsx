@@ -243,9 +243,7 @@ describe("size histogram", () => {
         buckets={[{ label: "Under 100", count: 0 }]}
       />,
     );
-    expect(
-      screen.getByText("No pull requests with a recorded size yet"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("No recorded sizes yet")).toBeInTheDocument();
   });
 });
 

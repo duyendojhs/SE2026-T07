@@ -75,7 +75,10 @@ export function BurnUp({
           { kind: "solid", label: "Completed" },
           { kind: "dashed", label: "Scope" },
           ...(forecast
-            ? [{ kind: "area" as const, label: "Forecast, P50 to P80" }]
+            ? [
+                { kind: "warningDashed" as const, label: "P50 forecast" },
+                { kind: "dotted" as const, label: "P80 forecast" },
+              ]
             : []),
         ]}
       />

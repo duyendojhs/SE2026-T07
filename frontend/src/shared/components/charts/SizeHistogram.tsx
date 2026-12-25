@@ -28,7 +28,7 @@ export function SizeHistogram({
 }): React.JSX.Element {
   const sample = buckets.reduce((sum, bucket) => sum + bucket.count, 0);
   if (sample === 0) {
-    return <EmptyState title={`No ${countName} with a recorded size yet`} />;
+    return <EmptyState title="No recorded sizes yet" />;
   }
   const max = Math.max(...buckets.map((bucket) => bucket.count));
   const slot = 100 / buckets.length;
