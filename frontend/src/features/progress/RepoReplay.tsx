@@ -6,6 +6,7 @@ import { useApi } from "@/shared/api/useApi";
 import type { ProgressPayload } from "@/shared/api/types";
 import { Panel } from "@/shared/components/ui/Panel";
 import { buildRepoReplay, REPLAY_WEEKS, replayBoundary } from "./replay";
+import { Button } from "@/shared/components/ui/Button";
 
 const dateFormatter = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC",
@@ -67,7 +68,7 @@ export function RepoReplay({
     <Panel>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h2 className="text-xl font-semibold">
+          <h2 className="text-base font-semibold">
             <button
               type="button"
               aria-expanded={expanded}
@@ -108,7 +109,7 @@ export function RepoReplay({
                 unavailable.
               </p>
             ) : !replay ? (
-              <div className="rounded-lg border border-amber-400 p-4">
+              <div className="rounded-lg border border-[var(--warning)] p-4">
                 {historical.error ? (
                   <p role="alert">
                     Could not load earlier weeks. The eight-week replay is
@@ -120,17 +121,17 @@ export function RepoReplay({
                     replay is unavailable.
                   </p>
                 )}
-                <button
+                <Button
                   ref={retryButtonRef}
                   type="button"
                   onClick={() => {
                     pendingRetryFocusRef.current = true;
                     historical.reload();
                   }}
-                  className="mt-3 rounded-lg border border-[var(--border)] px-3 py-2 font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)]"
+                  className="mt-3"
                 >
                   Retry history
-                </button>
+                </Button>
               </div>
             ) : replay && selected ? (
               <>
@@ -184,7 +185,7 @@ export function RepoReplay({
                 </div>
 
                 <section aria-labelledby={headingId} className="mt-5">
-                  <h3 id={headingId} className="text-lg font-semibold">
+                  <h3 id={headingId} className="text-base font-semibold">
                     Selected week: {dateLabel(selected.weekStart)} –{" "}
                     {dateLabel(selected.weekEnd)}
                   </h3>
@@ -222,20 +223,19 @@ export function RepoReplay({
                     view. Closing it again counts only the latest closure.
                   </p>
                   <div className="mt-4 flex flex-wrap items-center gap-3">
-                    <button
+                    <Button
                       type="button"
                       aria-disabled={selectedIndex === 0}
                       onClick={() =>
                         setSelectedIndex((index) => Math.max(0, index - 1))
                       }
-                      className="rounded-lg border border-[var(--border)] px-3 py-2 font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)] aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
                     >
                       Previous week
-                    </button>
+                    </Button>
                     <p className="muted text-sm" role="status">
                       Week {selectedIndex + 1} of {REPLAY_WEEKS}
                     </p>
-                    <button
+                    <Button
                       type="button"
                       aria-disabled={selectedIndex === LAST_WEEK}
                       onClick={() =>
@@ -243,10 +243,9 @@ export function RepoReplay({
                           Math.min(LAST_WEEK, index + 1),
                         )
                       }
-                      className="rounded-lg border border-[var(--border)] px-3 py-2 font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)] aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
                     >
                       Next week
-                    </button>
+                    </Button>
                   </div>
                 </section>
               </>
