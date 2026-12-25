@@ -221,3 +221,107 @@ for (const [shape, modules] of [
     ).toBeLessThanOrEqual(0);
   });
 }
+
+const card = (page: Page) =>
+  page.getByRole("heading", { name: "Who reviews whom?" }).locator("..");
+const upright = (page: Page) =>
+  reviewTable(page)
+    .locator("thead [data-name]")
+    .evaluateAll((names) =>
+      names.map(
+        (name) => getComputedStyle(name).writingMode !== "horizontal-tb",
+      ),
+    );
+
+/** The table takes the whole box, and its reviewer columns are equal. */
+async function expectFilled(page: Page) {
+  // Polled: the sidebar widens over a short transition.
+  await expect
+    .poll(async () => {
+      const box = await reviewBox(page).evaluate((node) => node.clientWidth);
+      return Math.abs((await reviewTable(page).boundingBox())!.width - box);
+    })
+    .toBeLessThanOrEqual(2);
+  const widths = await reviewTable(page)
+    .locator("thead th")
+    .evaluateAll((cells) =>
+      cells.slice(1).map((cell) => cell.getBoundingClientRect().width),
+    );
+  expect(Math.max(...widths) - Math.min(...widths)).toBeLessThanOrEqual(1);
+}
+
+test("names stand level while every one fits, and the table fills its card", async ({
+  page,
+}) => {
+  await openGraph(page, ["an-dev", "binh-dev", "chi-dev", "dung-dev"], 1440);
+  await expect(reviewTable(page)).toBeVisible();
+  await expect.poll(() => upright(page)).toEqual(Array(4).fill(false));
+  await expectFilled(page);
+  const cell = (await reviewTable(page)
+    .locator("tbody td")
+    .first()
+    .boundingBox())!;
+  expect(cell.height).toBeGreaterThanOrEqual(44);
+  expect(cell.height).toBeLessThanOrEqual(48);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});
+
+test("names stand upright, all of them, when one does not fit", async ({
+  page,
+}) => {
+  await openGraph(page, team(8), 1440);
+  await expect(reviewTable(page)).toBeVisible();
+  expect(await upright(page)).toEqual(Array(8).fill(true));
+  expect(await hidden(page)).toBeLessThanOrEqual(0);
+  await expectFilled(page);
+});
+
+test("the names turn when the sidebar makes room, and back", async ({
+  page,
+}) => {
+  // Between the two: level only without the sidebar.
+  const logins = team(5).map((login) => login.replace("-fixture", ""));
+  await openGraph(page, logins, 1280);
+  await expect(reviewTable(page)).toBeVisible();
+  await expect.poll(() => upright(page)).toEqual(Array(5).fill(true));
+  await page.getByRole("button", { name: "Collapse sidebar" }).click();
+  await expect.poll(() => upright(page)).toEqual(Array(5).fill(false));
+  await expectFilled(page);
+  await page.getByRole("button", { name: "Expand sidebar" }).click();
+  await expect.poll(() => upright(page)).toEqual(Array(5).fill(true));
+  await expectFilled(page);
+});
+
+test("four members fit a phone without scrolling", async ({ page }) => {
+  await openGraph(page, team(4), 390);
+  await expect(reviewTable(page)).toBeVisible();
+  expect(await hidden(page)).toBeLessThanOrEqual(0);
+  await expectFilled(page);
+  expect(await overflow(page)).toBe(0);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});
+
+test("the review card stays in view beside a long module list, if it fits", async ({
+  page,
+}) => {
+  await openGraph(page, team(4), 1440);
+  const modules = Array.from({ length: 24 }, (_, index) => ({
+    module: `src/part${index}`,
+    author_count: 2,
+    review_count: 3,
+    pr_count: 4,
+    members: {},
+  }));
+  await page.route(`${TENANT}/readiness-map`, (route) =>
+    route.fulfill({ headers: CORS, json: { enabled: true, modules } }),
+  );
+  await page.reload();
+  await expect(reviewTable(page)).toBeVisible();
+  const top = async () => (await card(page).boundingBox())!.y;
+  await page.evaluate(() => window.scrollTo(0, 700));
+  await expect.poll(top).toBe(24);
+
+  // Too low a window: the card scrolls away like everything else.
+  await page.setViewportSize({ width: 1440, height: 300 });
+  await expect.poll(top).toBeLessThan(0);
+});
