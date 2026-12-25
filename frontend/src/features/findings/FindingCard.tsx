@@ -124,14 +124,14 @@ export function FindingCard({
               aria-busy={busy}
               aria-describedby={error ? errorId : undefined}
               onClick={onAcknowledge}
-              className="max-sm:!px-3"
+              className="max-sm:!px-2"
             >
               {busy ? "Acknowledging…" : "Acknowledge finding"}
             </Button>
           ) : null}
           <ButtonLink
             href={`/coaching?finding=${encodeURIComponent(finding.id)}`}
-            className="max-sm:!px-3"
+            className="max-sm:!px-2"
           >
             Create intervention
           </ButtonLink>
