@@ -375,3 +375,59 @@ describe("account in the desktop sidebar", () => {
     vi.mocked(usePathname).mockReturnValue("/");
   });
 });
+
+describe("avatar", () => {
+  async function open(me: object, desktop = true) {
+    setDesktop(desktop);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ ...ME_READY, ...me })),
+    );
+    render(<AppShell>Content</AppShell>);
+    const account = await screen.findByRole("button", {
+      name: `Signed in as ${ME_READY.login}`,
+    });
+    return { account, img: () => account.querySelector("img") };
+  }
+  const letter = ME_READY.login[0].toUpperCase();
+
+  it("asks GitHub for the signed-in person's picture, without a referrer", async () => {
+    const { account, img } = await open({});
+    expect(img()).toHaveAttribute(
+      "src",
+      "https://avatars.githubusercontent.com/u/42?s=64&v=4",
+    );
+    expect(img()).toHaveAttribute("referrerpolicy", "no-referrer");
+    expect(img()).toHaveAttribute("alt", "");
+    // The letter holds the place until the picture has arrived.
+    expect(within(account).getByText(letter)).toBeInTheDocument();
+    expect(img()).toHaveClass("opacity-0");
+    fireEvent.load(img()!);
+    expect(img()).not.toHaveClass("opacity-0");
+  });
+
+  it("keeps the letter when the picture fails", async () => {
+    const { account, img } = await open({});
+    fireEvent.error(img()!);
+    expect(img()).toBeNull();
+    expect(within(account).getByText(letter)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["in demo mode", { demo_mode: true }],
+    ["without an id", { github_id: undefined }],
+    ["with id 0", { github_id: 0 }],
+    ["with a negative id", { github_id: -3 }],
+    ["with a fraction", { github_id: 4.5 }],
+    ["with a text id", { github_id: "42" }],
+  ])("asks for no picture %s", async (_name, me) => {
+    const { account, img } = await open(me);
+    expect(img()).toBeNull();
+    expect(within(account).getByText(letter)).toBeInTheDocument();
+  });
+
+  it("asks for no picture in the phone bar", async () => {
+    await open({}, false);
+    expect(document.querySelector("img")).toBeNull();
+  });
+});

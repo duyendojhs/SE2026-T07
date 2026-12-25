@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import {
   API_ORIGIN,
   APP_ORIGIN,
+  AVATAR_URL,
   installApiFixture,
   ME_READY,
 } from "./fixtures/api";
@@ -155,4 +156,60 @@ test.describe("desktop sidebar", () => {
       expect(fixture.unexpectedRequests).toEqual([]);
     });
   }
+});
+
+test.describe("avatar", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  /** Opens a page and counts the requests to the avatar host. */
+  async function open(page: Page, me: object = {}) {
+    const { fixture } = await mockSession(page, true);
+    await page.route("**/api/v1/me", (route) =>
+      route.fulfill({
+        headers: {
+          "access-control-allow-credentials": "true",
+          "access-control-allow-origin": APP_ORIGIN,
+        },
+        json: { ...ME_READY, ...me },
+      }),
+    );
+    const asked: string[] = [];
+    page.on("request", (request) => {
+      if (new URL(request.url()).hostname.endsWith("githubusercontent.com"))
+        asked.push(request.url());
+    });
+    const account = page
+      .locator("aside")
+      .getByRole("button", { name: /^Signed in as/ });
+    return { fixture, asked, account };
+  }
+
+  test("shows the picture in the sidebar, open and collapsed", async ({
+    page,
+  }) => {
+    const { fixture, asked, account } = await open(page);
+    await page.goto("/privacy");
+    const picture = account.locator("img");
+    await expect(picture).toHaveCSS("opacity", "1");
+    await page.getByRole("button", { name: "Collapse sidebar" }).click();
+    await expect(picture).toBeVisible();
+    expect(asked).toEqual([AVATAR_URL]);
+    expect(fixture.unexpectedRequests).toEqual([]);
+  });
+
+  test("shows the first letter when GitHub is blocked", async ({ page }) => {
+    const { account } = await open(page);
+    await page.route(AVATAR_URL, (route) => route.abort());
+    await page.goto("/privacy");
+    await expect(account.getByText("B", { exact: true })).toBeVisible();
+    await expect(account.locator("img")).toHaveCount(0);
+  });
+
+  test("asks for no picture in demo mode", async ({ page }) => {
+    const { asked, account } = await open(page, { demo_mode: true });
+    await page.goto("/privacy");
+    await expect(account.getByText("B", { exact: true })).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    expect(asked).toEqual([]);
+  });
 });
