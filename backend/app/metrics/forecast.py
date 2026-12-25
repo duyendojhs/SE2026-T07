@@ -117,13 +117,13 @@ def forecast_milestone(
     within_deadline = 0
     for _ in range(runs):
         cumulative = 0
-        weeks = MAX_SIMULATION_WEEKS
+        weeks: int | None = None
         for week in range(1, MAX_SIMULATION_WEEKS + 1):
             cumulative += rng.choice(history)
             if cumulative >= remaining:
                 weeks = week
                 break
-        if weeks < MAX_SIMULATION_WEEKS:
+        if weeks is not None:
             finished += 1
             weeks_needed.append(float(weeks))
             if deadline_weeks is not None and weeks <= deadline_weeks:
