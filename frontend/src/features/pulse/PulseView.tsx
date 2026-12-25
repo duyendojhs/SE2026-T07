@@ -98,6 +98,7 @@ function PulseContent({
 
   const handleRefreshAll = (): void => {
     aggregateApi.reload();
+    perceptionGapApi.reload();
     setHistoryNonce((value) => value + 1);
   };
 

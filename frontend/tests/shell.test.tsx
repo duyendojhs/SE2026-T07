@@ -156,7 +156,10 @@ describe("foundation shell", () => {
   it("makes desktop and mobile navigation scrollable and insets main focus ring", () => {
     render(<AppShell>Content</AppShell>);
     const aside = document.querySelector("aside");
-    expect(aside).toHaveClass("overflow-y-auto");
+    // The menu scrolls, not the sidebar: the account panel must not be cut.
+    expect(within(aside!).getByRole("navigation")).toHaveClass(
+      "overflow-y-auto",
+    );
     const dialog = navigationDialog();
     expect(dialog).toHaveClass("p-0", "border-0");
     expect(dialog.firstElementChild).toHaveClass("overflow-y-auto");

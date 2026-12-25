@@ -1,12 +1,21 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { usePathname } from "next/navigation";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Account } from "@/shared/components/layout/Account";
+import { AppShell } from "@/shared/components/layout/AppShell";
+import { PageHeader } from "@/shared/components/layout/PageHeader";
 import { Header } from "@/shared/components/layout/Header";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { SessionProvider } from "@/shared/components/layout/SessionProvider";
 import { ME_READY } from "./mockApi";
+import { setDesktop } from "./setup";
 
 vi.mock("next/navigation", () => ({ usePathname: vi.fn(() => "/") }));
 
@@ -237,7 +246,7 @@ describe("one session for the frame", () => {
   });
 });
 
-// On desktop the button belongs to the page header, so a new page mounts it again.
+// A new mount, as after a change between the phone and desktop places.
 describe("sign out across a page change", () => {
   function renderPage() {
     vi.stubGlobal("location", { replace: vi.fn() });
@@ -277,5 +286,194 @@ describe("sign out across a page change", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Could not sign out.",
     );
+  });
+});
+
+describe("account in the desktop sidebar", () => {
+  async function openShell(logoutWorks = true) {
+    setDesktop(true);
+    vi.stubGlobal("location", { replace: vi.fn() });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input?: RequestInfo | URL) =>
+        String(input).endsWith("/auth/logout") && !logoutWorks
+          ? Response.json({ detail: "x" }, { status: 500 })
+          : Response.json(ME_READY),
+      ),
+    );
+    const tree = (): React.JSX.Element => (
+      <AppShell>
+        <PageHeader title="Page" description="About the page." />
+      </AppShell>
+    );
+    const view = render(tree());
+    const account = await screen.findByRole("button", {
+      name: `Signed in as ${ME_READY.login}`,
+    });
+    return {
+      account,
+      user: userEvent.setup(),
+      aside: within(document.querySelector("aside")!),
+      again: () => view.rerender(tree()),
+    };
+  }
+  const signOutButton = () =>
+    screen.queryByRole("button", { name: "Sign out" });
+
+  it("sits once, before the collapse button, and not in the page", async () => {
+    const { account, aside, user } = await openShell();
+    expect(
+      screen.getAllByRole("button", { name: /^Signed in as/ }),
+    ).toHaveLength(1);
+    expect(document.querySelector("aside")).toContainElement(account);
+    account.focus();
+    await user.tab();
+    expect(
+      aside.getByRole("button", { name: "Collapse sidebar" }),
+    ).toHaveFocus();
+  });
+
+  it("is named by a tooltip when collapsed, until its panel opens", async () => {
+    const { account, aside, user } = await openShell();
+    await user.click(aside.getByRole("button", { name: "Collapse sidebar" }));
+    expect(account).toHaveAccessibleName(`Signed in as ${ME_READY.login}`);
+    await user.hover(account);
+    expect(screen.getByRole("tooltip")).toHaveTextContent(
+      `Signed in as ${ME_READY.login}`,
+    );
+    await user.click(account);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    expect(signOutButton()).toBeInTheDocument();
+  });
+
+  it("keeps the open panel and the focus on Ctrl+B", async () => {
+    const { account, user } = await openShell();
+    await user.click(account);
+    await user.tab();
+    expect(signOutButton()).toHaveFocus();
+    fireEvent.keyDown(signOutButton()!, { key: "b", ctrlKey: true });
+    expect(signOutButton()).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(account).toHaveFocus();
+  });
+
+  it("shows a failed sign-out again after collapsing and on the next page", async () => {
+    const { account, aside, user, again } = await openShell(false);
+    await user.click(account);
+    await user.click(signOutButton()!);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not sign out.",
+    );
+    await user.click(aside.getByRole("button", { name: "Collapse sidebar" }));
+    expect(screen.getByRole("alert")).toBeVisible();
+
+    await user.click(document.body);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    vi.mocked(usePathname).mockReturnValue("/progress");
+    again();
+    expect(await screen.findByRole("alert")).toBeVisible();
+    vi.mocked(usePathname).mockReturnValue("/");
+  });
+});
+
+describe("avatar", () => {
+  async function open(me: object, desktop = true) {
+    setDesktop(desktop);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ ...ME_READY, ...me })),
+    );
+    render(<AppShell>Content</AppShell>);
+    const account = await screen.findByRole("button", {
+      name: `Signed in as ${ME_READY.login}`,
+    });
+    return { account, img: () => account.querySelector("img") };
+  }
+  const letter = ME_READY.login[0].toUpperCase();
+
+  it("asks GitHub for the signed-in person's picture, without a referrer", async () => {
+    const { account, img } = await open({});
+    expect(img()).toHaveAttribute(
+      "src",
+      "https://avatars.githubusercontent.com/u/42?s=64&v=4",
+    );
+    expect(img()).toHaveAttribute("referrerpolicy", "no-referrer");
+    expect(img()).toHaveAttribute("alt", "");
+    expect(img()).toHaveAttribute("width", "24");
+    fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+    expect(img()).toHaveAttribute("width", "24");
+    // The letter holds the place until the picture has arrived.
+    expect(within(account).getByText(letter)).toBeInTheDocument();
+    expect(img()).toHaveClass("opacity-0");
+    fireEvent.load(img()!);
+    expect(img()).not.toHaveClass("opacity-0");
+  });
+
+  it("keeps the letter when the picture fails", async () => {
+    const { account, img } = await open({});
+    fireEvent.error(img()!);
+    expect(img()).toBeNull();
+    expect(within(account).getByText(letter)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["in demo mode", { demo_mode: true }],
+    ["without an id", { github_id: undefined }],
+    ["with id 0", { github_id: 0 }],
+    ["with a negative id", { github_id: -3 }],
+    ["with a fraction", { github_id: 4.5 }],
+    ["with a text id", { github_id: "42" }],
+  ])("asks for no picture %s", async (_name, me) => {
+    const { account, img } = await open(me);
+    expect(img()).toBeNull();
+    expect(within(account).getByText(letter)).toBeInTheDocument();
+  });
+
+  it("asks for no picture in the phone bar", async () => {
+    await open({}, false);
+    expect(document.querySelector("img")).toBeNull();
+  });
+});
+
+describe("account in the phone bar across pages", () => {
+  async function open(logoutWorks: boolean) {
+    vi.stubGlobal("location", { replace: vi.fn() });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input?: RequestInfo | URL) =>
+        String(input).endsWith("/auth/logout") && !logoutWorks
+          ? Response.json({ detail: "x" }, { status: 500 })
+          : Response.json(ME_READY),
+      ),
+    );
+    const tree = (): React.JSX.Element => <AppShell>Content</AppShell>;
+    const view = render(tree());
+    const account = await screen.findByRole("button", {
+      name: `Signed in as ${ME_READY.login}`,
+    });
+    const user = userEvent.setup();
+    await user.click(account);
+    // As after Back or Forward: the page changes without a press.
+    const goBack = (): void => {
+      vi.mocked(usePathname).mockReturnValue("/progress");
+      view.rerender(tree());
+    };
+    return { account, user, goBack };
+  }
+  afterEach(() => vi.mocked(usePathname).mockReturnValue("/"));
+
+  it("closes the panel on a new page", async () => {
+    const { account, goBack } = await open(true);
+    goBack();
+    expect(account).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("keeps a failed sign-out in view on a new page", async () => {
+    const { account, user, goBack } = await open(false);
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    await screen.findByRole("alert");
+    goBack();
+    expect(account).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("alert")).toBeVisible();
   });
 });

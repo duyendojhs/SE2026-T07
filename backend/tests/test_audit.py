@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlmodel import Session, select
 
+from app.audit.backfill_anchors import run_backfill_anchors
 from app.audit.service import (
     CHECKPOINT_EVERY,
     GENESIS,
@@ -548,3 +549,120 @@ def test_purge_regrant_and_pulse_flow_keeps_chain_valid(
         "pulse.submitted",
     ]
     assert [row.seq for row in rows] == [1, 2, 3, 4]
+
+
+def test_backfill_missing_anchor_repairs_existing_workspace_when_anchor_path_enabled_later(
+    session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 1. Existing workspace created before AUDIT_CHECKPOINT_PATH was turned on.
+    monkeypatch.setattr(settings, "audit_checkpoint_path", None)
+    service, tenant = _append_one(session, "upgrade-anchor")
+    service.append(
+        session,
+        tenant_id=tenant.id,
+        actor_id="system:test",
+        action="github.backfill",
+        resource="repo",
+    )
+    session.commit()
+    assert service.verify(session, tenant_id=tenant.id)["valid"] is True
+
+    # 2. Turning on AUDIT_CHECKPOINT_PATH with an empty directory fails verify.
+    monkeypatch.setattr(settings, "audit_checkpoint_path", str(tmp_path))
+    before = service.verify(session, tenant_id=tenant.id)
+    assert before["valid"] is False
+    assert before["reason"] == "checkpoint anchor missing"
+
+    # 3. Operator repair verifies chain, writes missing anchor, and audits repair.
+    repair = service.backfill_missing_anchor(session, tenant_id=tenant.id)
+    session.commit()
+    assert repair["status"] == "backfilled"
+    anchor_file = tmp_path / f"{tenant.id}.json"
+    assert anchor_file.exists()
+
+    after = service.verify(session, tenant_id=tenant.id)
+    assert after["valid"] is True
+    assert after["anchor"] == "verified"
+    assert after["checked_entries"] == 3
+
+    rows = session.exec(
+        select(AuditLog).where(AuditLog.tenant_id == tenant.id).order_by(AuditLog.seq)
+    ).all()
+    assert rows[-1].action == "audit.anchor_backfilled"
+
+    # 4. Re-running repair is a no-op and never overwrites an existing anchor.
+    second = service.backfill_missing_anchor(session, tenant_id=tenant.id)
+    session.commit()
+    assert second["status"] == "skipped_anchor_exists"
+    assert len(session.exec(select(AuditLog).where(AuditLog.tenant_id == tenant.id)).all()) == 3
+
+    # 5. Deleting the anchor still fails verification (verify never self-heals).
+    anchor_file.unlink()
+    deleted = service.verify(session, tenant_id=tenant.id)
+    assert deleted["valid"] is False
+    assert deleted["reason"] == "checkpoint anchor missing"
+
+
+def test_backfill_missing_anchor_never_overwrites_existing_or_writes_for_tampered_chain(
+    session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Case A: existing tampered anchor must not be overwritten.
+    monkeypatch.setattr(settings, "audit_checkpoint_path", str(tmp_path))
+    service, tenant_a = _append_one(session, "existing-anchor")
+    anchor_a = tmp_path / f"{tenant_a.id}.json"
+    bad_payload = json.dumps({"hash": "f" * 64})
+    anchor_a.write_text(bad_payload, encoding="utf-8")
+
+    res_a = service.backfill_missing_anchor(session, tenant_id=tenant_a.id)
+    session.commit()
+    assert res_a["status"] == "skipped_anchor_exists"
+    assert anchor_a.read_text(encoding="utf-8") == bad_payload
+    assert service.verify(session, tenant_id=tenant_a.id)["reason"] == "checkpoint anchor mismatch"
+
+    # Case B: tampered DB chain without anchor must fail repair without writing file.
+    monkeypatch.setattr(settings, "audit_checkpoint_path", None)
+    service_b, tenant_b = _append_one(session, "tampered-chain")
+    entry_b = session.exec(select(AuditLog).where(AuditLog.tenant_id == tenant_b.id)).one()
+    session.connection().execute(
+        text("UPDATE audit_logs SET action = 'tampered' WHERE id = :id"),
+        {"id": entry_b.id.hex},
+    )
+    session.commit()
+
+    monkeypatch.setattr(settings, "audit_checkpoint_path", str(tmp_path))
+    res_b = service_b.backfill_missing_anchor(session, tenant_id=tenant_b.id)
+    assert res_b["status"] == "failed_verification"
+    assert res_b["reason"] == "entry hash mismatch"
+    assert not (tmp_path / f"{tenant_b.id}.json").exists()
+
+
+def test_backfill_missing_anchor_handles_checkpoint_boundary_and_cli_runner(
+    session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.audit.service.CHECKPOINT_EVERY", 3)
+    monkeypatch.setattr(settings, "audit_checkpoint_path", None)
+    service, tenant = _append_one(session, "boundary-cli")
+    service.append(
+        session,
+        tenant_id=tenant.id,
+        actor_id="system:test",
+        action="github.backfill",
+        resource="repo",
+    )
+    session.commit()
+
+    monkeypatch.setattr(settings, "audit_checkpoint_path", str(tmp_path))
+    # Dry-run reports would_backfill without creating anchor or audit entry.
+    code_dry, dry_items = run_backfill_anchors(session, tenant_slug="boundary-cli", dry_run=True)
+    assert code_dry == 0
+    assert dry_items[0]["status"] == "would_backfill"
+    assert not (tmp_path / f"{tenant.id}.json").exists()
+
+    # Live run appends entry #3 (which hits CHECKPOINT_EVERY=3) and publishes
+    # the newest checkpoint anchor so verify() passes cleanly.
+    code, items = run_backfill_anchors(session, tenant_slug="boundary-cli", dry_run=False)
+    assert code == 0
+    assert items[0]["status"] == "backfilled"
+    assert items[0]["verified"] is True
+    assert service.verify(session, tenant_id=tenant.id)["valid"] is True
+    assert service.verify(session, tenant_id=tenant.id)["anchor"] == "verified"

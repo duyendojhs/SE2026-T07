@@ -1,5 +1,3 @@
-import { AccountSlot } from "./AccountSlot";
-
 export function PageHeader({
   title,
   description,
@@ -15,10 +13,11 @@ export function PageHeader({
         <h1 className="min-w-0 flex-1 text-2xl font-bold tracking-tight">
           {title}
         </h1>
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {actions}
-          <AccountSlot place="page" />
-        </div>
+        {actions ? (
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {actions}
+          </div>
+        ) : null}
       </div>
       <p className="muted mt-2 max-w-2xl leading-6">{description}</p>
     </div>

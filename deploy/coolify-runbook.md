@@ -71,3 +71,17 @@ gunzip -c /var/backups/se2026-t07/db_<timestamp>.sql.gz | \
 1. **Instant rollback (~30s, no rebuild):** Set `IMAGE_TAG=sha-<good-7>` in Coolify Environment Variables and click **Redeploy** (pulls the previously scanned immutable GHCR image directly).
 2. **Git rollback:** `git revert <bad-sha> && git push origin main` (flows through `Continuous Integration` → `Release & Multi-Arch Images` → `Deploy Production`).
 3. **Verify:** `python3 scripts/ci/docker_smoke.py --api-url https://ghcoach-api.duyendo.id.vn --web-url https://ghcoach.duyendo.id.vn --expect-sha <good-sha> --check-security-headers`
+
+## 8. Audit Checkpoint Anchor Backfill (Upgrades & Lost Volume)
+When enabling `AUDIT_CHECKPOINT_PATH` on an existing deployment (or recovering after a lost `audit_anchors` volume), existing checkpoints have no anchor file on disk and `/transparency` reports `Chain invalid` (`checkpoint anchor missing`) until repaired or the next 1,000-entry checkpoint is reached.
+
+Run the one-time operator repair inside the running `backend` container:
+```bash
+# Preview affected workspaces without writing files:
+docker compose -f compose.coolify.yml exec backend python -m app.audit.backfill_anchors --dry-run
+
+# Verify DB chains, write missing anchor files, and record audit.anchor_backfilled:
+docker compose -f compose.coolify.yml exec backend python -m app.audit.backfill_anchors
+```
+- The command verifies each workspace's hash chain and latest checkpoint before writing a missing anchor, **never overwrites** an existing anchor file, and **aborts** without writing if a chain fails verification.
+- A backfilled anchor protects future verification from the time it is written; it does not prove that the database was unmodified before the anchor existed.

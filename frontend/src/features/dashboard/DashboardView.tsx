@@ -281,9 +281,10 @@ function RepositorySyncStatus({
       } catch {
         detail = "";
       }
-      // A server error without a detail comes from a proxy or a crash, so the
-      // sync itself may have run.
-      if (response.status >= 500 && !detail) {
+      // A gateway timeout can arrive after the sync request reached the app,
+      // even when the response includes a detail, so its outcome is unknown.
+      // Other detail-less 5xx responses may also come from a proxy or crash.
+      if (response.status === 504 || (response.status >= 500 && !detail)) {
         onFeedback(repoId, UNKNOWN_RESULT);
         reload();
         return;
@@ -291,6 +292,7 @@ function RepositorySyncStatus({
       let message: string;
       if (response.status === 409) {
         message = "Sync is already in progress for this repository.";
+        reload();
       } else if (response.status === 429) {
         const retryAfter = response.headers?.get?.("Retry-After");
         message = retryAfter

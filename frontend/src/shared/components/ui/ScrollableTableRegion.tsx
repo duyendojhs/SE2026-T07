@@ -6,10 +6,15 @@ import { useEffect, useId, useRef, useState } from "react";
 export function ScrollableTableRegion({
   label,
   hint,
+  framed = true,
+  testId,
   children,
 }: {
   label: string;
   hint: string;
+  /** A border around the table, for one without cell padding of its own. */
+  framed?: boolean;
+  testId?: string;
   children: React.ReactNode;
 }): React.JSX.Element {
   const regionRef = useRef<HTMLDivElement>(null);
@@ -45,7 +50,8 @@ export function ScrollableTableRegion({
       ) : null}
       <div
         ref={regionRef}
-        className="overflow-x-auto rounded-lg border border-[var(--border)]"
+        className={`overflow-x-auto ${framed ? "rounded-lg border border-[var(--border)]" : ""}`}
+        data-testid={testId}
         tabIndex={0}
         role="region"
         aria-label={label}
