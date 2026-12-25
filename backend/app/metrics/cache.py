@@ -38,7 +38,7 @@ def get_client() -> Any:
 
 def dashboard_key(tenant_id: uuid.UUID | str, weeks: int = WeekWindow.EIGHT) -> str:
     # The version changes with the payload, so an older cached value is never served.
-    return f"gpc:dashboard:v3:{tenant_id}:{int(weeks)}"
+    return f"gpc:dashboard:v4:{tenant_id}:{int(weeks)}"
 
 
 def progress_key(tenant_id: uuid.UUID | str, weeks: int = WeekWindow.FOUR) -> str:
