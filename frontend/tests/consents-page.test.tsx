@@ -295,8 +295,14 @@ describe("consents page", () => {
 
   it.each([
     [{ body: { rules_error: "boom" } }, /Findings could not be checked again/],
-    [{ status: 403, body: { detail: "nope" } }, /Nothing changed: nope/],
-    [{ status: 500, body: { detail: "boom" } }, /could not tell.*boom/],
+    [
+      { status: 403, body: { detail: "nope" } },
+      /Nothing changed: You do not have access/,
+    ],
+    [
+      { status: 500, body: { detail: "boom" } },
+      /could not tell.*server had a problem/,
+    ],
   ])("does not overstate the outcome of %o", async (reply, text) => {
     await withdrawWith("ai_signal", reply);
     expect(result("ai_signal")).toHaveTextContent(text);
@@ -489,12 +495,16 @@ describe("consents page", () => {
     });
     const user = userEvent.setup();
     render(<ConsentsPage />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("boom");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /The server had a problem/,
+    );
 
     const retry = screen.getByRole("button", { name: "Retry" });
     await user.click(retry);
     await waitFor(() =>
-      expect(screen.getByRole("alert")).toHaveTextContent("boom"),
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        /The server had a problem/,
+      ),
     );
     expect(retry).toHaveFocus();
     await user.click(retry);
@@ -611,7 +621,7 @@ describe("consents page", () => {
     await answer(failure);
 
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "may be out of date. down",
+      "may be out of date. The server had a problem.",
     );
     expect(result("ai_signal")).toHaveTextContent(
       "Findings could not be checked again",
@@ -625,7 +635,9 @@ describe("consents page", () => {
     await user.click(retry);
     expect(loads).toBe(3);
     await answer(failure);
-    expect(screen.getByRole("alert")).toHaveTextContent("down");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /The server had a problem/,
+    );
     expect(retry).toHaveFocus();
 
     await user.click(retry);

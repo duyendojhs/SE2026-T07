@@ -849,14 +849,18 @@ describe("progress load errors and keyboard focus", () => {
     const user = userEvent.setup();
     render(<ProgressPage />);
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Down");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /The server had a problem/,
+    );
     expect(document.body).toHaveFocus();
 
     await user.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Retry" })).toHaveFocus(),
     );
-    expect(screen.getByRole("alert")).toHaveTextContent("Down");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /The server had a problem/,
+    );
 
     await user.keyboard("{Enter}");
     await waitFor(() =>

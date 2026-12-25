@@ -459,7 +459,9 @@ describe("collaboration graph page", () => {
     });
     const user = userEvent.setup();
     const { unmount } = render(<CollaborationGraphPage />);
-    expect(await screen.findByText(/graph unavailable/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/The server had a problem/),
+    ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Retry" }));
     await openNetwork();
     const aliceBtn = await screen.findByRole("button", { name: "alice-a" });

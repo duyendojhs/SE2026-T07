@@ -231,7 +231,11 @@ describe("overview dashboard", () => {
           : { body: repositories },
     });
     render(<HomePage />);
-    expect(await screen.findByText("Sync unavailable")).toBeVisible();
+    expect(
+      await screen.findByText(
+        "The server had a problem. Try again in a moment.",
+      ),
+    ).toBeVisible();
     expect(screen.getByTestId("kpi-prs_awaiting_review")).toHaveTextContent(
       "3",
     );
@@ -283,7 +287,11 @@ describe("overview dashboard", () => {
       "GET /api/v1/tenants/acme/repos": () => ({ body: [] }),
     });
     render(<HomePage />);
-    expect(await screen.findByText("Dashboard unavailable")).toBeVisible();
+    expect(
+      await screen.findByText(
+        "The server had a problem. Try again in a moment.",
+      ),
+    ).toBeVisible();
     await userEvent
       .setup()
       .click(screen.getByRole("button", { name: "Retry" }));
@@ -430,7 +438,7 @@ describe("overview dashboard", () => {
     render(<HomePage />);
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Dashboard down",
+      "The server had a problem. Try again in a moment.",
     );
     const dashRetry = screen.getByRole("button", { name: "Retry" });
     expect(dashRetry).toHaveClass("border-[var(--control-border)]");
@@ -442,7 +450,9 @@ describe("overview dashboard", () => {
     const kpiValue = await screen.findByTestId("kpi-prs_awaiting_review");
     expect(kpiValue.closest("div[tabindex='-1']")).toHaveFocus();
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Repos down");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /The server had a problem/,
+    );
     const syncRetry = screen.getByRole("button", {
       name: "Retry repository sync",
     });
@@ -572,7 +582,7 @@ describe("overview dashboard", () => {
     status = 503;
     await user.click(syncBtn);
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "app not configured",
+      "Sync did not start. The server had a problem.",
     );
   });
 });
@@ -778,7 +788,7 @@ describe("overview reload after a sync", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(
-      "The numbers below could not be refreshed. Dashboard down",
+      "The numbers below could not be refreshed. The server had a problem.",
     );
     expect(screen.getByTestId("kpi-prs_awaiting_review")).toHaveTextContent(
       "3",
@@ -943,11 +953,15 @@ describe("overview sync button", () => {
 
 describe("overview retry with kept data", () => {
   it.each([
-    ["dashboard", "Retry", /The numbers below could not be refreshed\. Down/],
+    [
+      "dashboard",
+      "Retry",
+      /The numbers below could not be refreshed\. The server had a problem/,
+    ],
     [
       "repos",
       "Retry repository sync",
-      /Repository status could not be refreshed\. Down/,
+      /Repository status could not be refreshed\. The server had a problem/,
     ],
   ])(
     "shows that a %s retry is running and announces the same failure again",

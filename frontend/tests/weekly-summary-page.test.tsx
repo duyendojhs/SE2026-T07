@@ -503,7 +503,9 @@ describe("weekly summary page", () => {
     render(<WeeklySummaryPage />);
 
     await waitFor(() =>
-      expect(screen.getByText("provider exploded")).toBeVisible(),
+      expect(
+        screen.getByText("The server had a problem. Try again in a moment."),
+      ).toBeVisible(),
     );
     await user.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() =>
@@ -540,7 +542,7 @@ describe("weekly summary page", () => {
     render(<WeeklySummaryPage />);
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Summary outage",
+      "The server had a problem. Try again in a moment.",
     );
     const retry = screen.getByRole("button", { name: "Retry" });
     expect(retry).toHaveClass("border-[var(--control-border)]");
@@ -940,7 +942,7 @@ describe("Ask team facts", () => {
 
     await asked[1](500);
     expect(screen.getByTestId("qa-error")).toHaveTextContent(
-      "No answer for: Median cycle time. Ask outage",
+      "No answer for: Median cycle time. The server had a problem.",
     );
     expect(screen.queryByText("Asking: Median cycle time")).toBeNull();
     expect(screen.getByText("Facts for Active findings.")).toBeVisible();

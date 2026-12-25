@@ -6,6 +6,7 @@ import { useApi } from "@/shared/api/useApi";
 import type { AuditEntry, AuditVerifyPayload } from "@/shared/api/types";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { Panel } from "@/shared/components/ui/Panel";
+import { Notice } from "@/shared/components/ui/Notice";
 import { Button } from "@/shared/components/ui/Button";
 import { Badge, type BadgeTone } from "@/shared/components/ui/Badge";
 import { auditActionName, auditResourceName } from "@/shared/lib/labels";
@@ -184,8 +185,10 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
             Checking the audit log…
           </p>
         ) : verify.error ? (
-          <div role="alert" className="mt-3 space-y-3">
-            <p>{verify.error}</p>
+          <div className="mt-3 space-y-3">
+            <Notice tone="danger">
+              <p role="alert">{verify.error}</p>
+            </Notice>
             <Button ref={verifyButtonRef} type="button" onClick={retryVerify}>
               Retry
             </Button>
@@ -248,8 +251,10 @@ function TransparencyContent({ slug }: { slug: string }): React.JSX.Element {
             Loading audit entries…
           </p>
         ) : log.error ? (
-          <div role="alert" className="mt-3 space-y-3">
-            <p>{log.error}</p>
+          <div className="mt-3 space-y-3">
+            <Notice tone="danger">
+              <p role="alert">{log.error}</p>
+            </Notice>
             <Button ref={logButtonRef} type="button" onClick={retryLog}>
               Retry
             </Button>
