@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { ButtonLink } from "@/shared/components/ui/Button";
 import { StatePanel } from "@/shared/components/ui/StatePanel";
+import { LostDrawing } from "@/shared/components/ui/Drawings";
+import { ProductMark } from "@/shared/components/ui/ProductMark";
 
 export const metadata: Metadata = { title: "Page not found" };
 export default function NotFound(): React.JSX.Element {
@@ -9,14 +11,13 @@ export default function NotFound(): React.JSX.Element {
       id="main-content"
       className="mx-auto flex min-h-dvh w-full max-w-xl flex-col justify-center p-4 sm:p-6"
     >
+      {/* Outside the frame, so this says whose page it is. */}
+      <p className="mb-4 flex items-center justify-center gap-2 text-sm font-bold">
+        <ProductMark className="size-6" />
+        Project Coach
+      </p>
       <StatePanel>
-        {/* Outside the frame, so the mark says whose page this is. */}
-        <span
-          aria-hidden="true"
-          className="mb-4 flex size-11 items-center justify-center rounded-xl bg-[var(--primary)] text-sm font-bold text-white"
-        >
-          PC
-        </span>
+        <LostDrawing className="mb-4 w-60 max-w-full" />
         <h1 className="text-2xl font-bold">Page not found</h1>
         <p className="muted mt-3">
           The address may be wrong, or the page has moved.

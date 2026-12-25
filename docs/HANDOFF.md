@@ -28,7 +28,7 @@ Required checks on `main`: **`CI Gate`** (`.github/workflows/ci.yml`) and **`Sec
 
 ## Known Deferred Items & Next Steps
 - Offsite backup destination live: Cloudflare R2 3-2-1 offsite Postgres backup configured via `se2026-backup.timer`.
-- Nightly quality gates (`.github/workflows/nightly.yml`): enforced `mutmut` kill-rate floor (`84.2%` measured on `app/ai/validator.py`, floor `70%`) and 65-team synthetic regression & boundary suite F1 floor (`min_F1=0.941`, floor `0.90`; real-world accuracy tracked separately via `scripts/eval/export_blind_snapshots.py`, `scripts/eval/cohens_kappa.py`, and `docs/04-quality/human-eval-results.md`).
+- Nightly quality gates (`.github/workflows/nightly.yml`): enforced `mutmut` kill-rate floor (`84.2%` measured on `app/ai/validator.py`, floor `70%`) and 65-team synthetic regression & boundary suite F1 floor (`min_F1=0.941`, floor `0.90`).
 - Merged Wave P4b/privacy/field-study updates: offline dual-mode `DEMO_MODE` sandbox with fail-closed production guard (#292), opt-in active `ingestion` consent grant (ADR-013 Option A, #271/#289), and 150-day live aggregate field-study snapshot in `docs/field-study.md` (prospective 21-day intervention window started `2026-12-25`).
 - Dependabot (`.github/dependabot.yml`): weekly grouped `minor-and-patch` PRs with `7d` cooldown (`14d` major / `7d` minor / `3d` patch), `rebase-strategy: disabled`, `pip` security-CVE-alerts-only (`open-pull-requests-limit: 0`), and locked major pins per `ADR-014`/`ADR-015`.
 - Active teammate scopes (do not overlap): check open GitHub issues and PRs before modifying DES simulator (`#72`).

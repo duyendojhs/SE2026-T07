@@ -141,29 +141,42 @@ def validate_summary(
         round(float(number), 2) for fact in facts for number in fact.numbers
     } | extra_allowed
 
-    uncited_number_error = False
+    uncited_claim_error = False
+    multi_citation_numeric_error = False
     unsourced_number: str | None = None
     for claim in _split_claims(text):
         claim_cited = [f"F{match}" for match in CITATION_RE.findall(claim)]
+        distinct_cited = set(claim_cited)
         without_citations = CITATION_RE.sub("", claim)
+        stripped = without_citations.strip()
+        if not any(ch.isalnum() for ch in stripped):
+            continue
         tokens = NUMBER_RE.findall(without_citations)
+        token_values: set[float] = set()
+        for token in tokens:
+            try:
+                token_values.add(round(float(token), 2))
+            except ValueError:
+                continue
+        if facts and not refusal and not claim_cited:
+            # Allow a standalone trusted heading ending with ":" (e.g. "2026-W50:")
+            # whose numbers all come from allowed_numbers; every prose claim must cite a fact.
+            is_heading = (
+                stripped.endswith(":")
+                and not any(punct in stripped for punct in ".!?")
+                and token_values.issubset(extra_allowed)
+            )
+            if not is_heading:
+                uncited_claim_error = True
+                continue
         if not tokens:
             continue
-        if facts and not refusal and not claim_cited:
-            # Allow a pure trusted label heading (e.g. "2026-W50:") whose numbers
-            # all come from allowed_numbers; require citations for factual numbers.
-            token_values = set()
-            for token in tokens:
-                try:
-                    token_values.add(round(float(token), 2))
-                except ValueError:
-                    continue
-            if not token_values.issubset(extra_allowed):
-                uncited_number_error = True
-                continue
+        if facts and not refusal and len(distinct_cited) > 1:
+            multi_citation_numeric_error = True
+            continue
         if claim_cited:
             claim_allowed = set(extra_allowed)
-            for fact_id in claim_cited:
+            for fact_id in distinct_cited:
                 fact = facts_by_id.get(fact_id)
                 if fact is not None:
                     claim_allowed.update(round(float(number), 2) for number in fact.numbers)
@@ -180,8 +193,10 @@ def validate_summary(
         if unsourced_number is not None:
             break
 
-    if uncited_number_error and "missing citation" not in errors:
+    if uncited_claim_error and "missing citation" not in errors:
         errors.append("missing citation")
+    if multi_citation_numeric_error:
+        errors.append("multiple citations in numeric claim")
     if unsourced_number is not None:
         errors.append(f"unsourced number: {unsourced_number}")
     return ValidationResult(ok=not errors, errors=tuple(errors), cited_fact_ids=cited)

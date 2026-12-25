@@ -347,6 +347,26 @@ describe("progress burn-up", () => {
     expect(screen.queryByText(/When might|is complete/)).toBeNull();
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
   });
+
+  it("still shows deadline probability when P50/P80 range is unavailable", async () => {
+    serve({
+      milestones: [milestone("Sprint Slow", 1, 76)],
+      milestone_forecasts: [
+        forecast("Sprint Slow", {
+          remaining: 75,
+          weeks_of_data: 8,
+          p50_weeks: null,
+          p80_weeks: null,
+          prob_finish_by_deadline: 0.256,
+        }),
+      ],
+      burnup: [burnup("Sprint Slow")],
+    });
+    render(<ProgressPage />);
+
+    await screen.findByText(/Finish-by-deadline probability:/);
+    expect(screen.getByText("26%")).toBeVisible();
+  });
 });
 
 describe("progress replay with a longer window", () => {

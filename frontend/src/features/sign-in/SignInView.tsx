@@ -8,8 +8,9 @@ import {
 } from "@/shared/components/layout/CookieSettings";
 import { DemoLoginButton } from "@/shared/components/layout/DemoLoginButton";
 import { readPreference } from "@/shared/components/layout/sidebarPreference";
-import { Badge } from "@/shared/components/ui/Badge";
 import { ButtonLink } from "@/shared/components/ui/Button";
+import { BranchDrawing } from "@/shared/components/ui/Drawings";
+import { ProductMark } from "@/shared/components/ui/ProductMark";
 
 const never = (): (() => void) => () => {};
 const storedCollapsed = (): boolean => readPreference().value === "collapsed";
@@ -47,13 +48,6 @@ function GitHubMark(): React.JSX.Element {
     </svg>
   );
 }
-
-// Made-up figures: they show the kind of thing a workspace reports.
-const EXAMPLE = [
-  ["Median time to merge", "26 h"],
-  ["Median first review", "5 h"],
-  ["Open pull requests", "3"],
-] as const;
 
 export function SignInView({
   loginUrl,
@@ -112,12 +106,7 @@ export function SignInView({
           </div>
           <div className="flex flex-col border-t border-[var(--border)] bg-[var(--primary-soft)] p-6 sm:p-8 lg:border-r lg:border-t-0">
             <div className="flex items-center gap-3">
-              <span
-                aria-hidden="true"
-                className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--primary)] text-xs font-bold text-white"
-              >
-                PC
-              </span>
+              <ProductMark className="size-8" />
               <p className="leading-tight">
                 <span className="block text-sm font-bold">Project Coach</span>
                 <span className="muted block text-xs">
@@ -133,27 +122,9 @@ export function SignInView({
               turns it into explainable team findings, progress views and cited
               weekly summaries.
             </p>
-            <div
-              role="group"
-              aria-label="Example figures, not real data"
-              className="surface mt-5 rounded-xl border border-[var(--border)] p-3 text-sm"
-            >
-              <Badge tone="neutral">Example only</Badge>
-              <dl className="mt-3 grid grid-cols-1 gap-2 min-[360px]:grid-cols-3">
-                {EXAMPLE.map(([label, value]) => (
-                  <div
-                    key={label}
-                    className="flex flex-col rounded-lg border border-[var(--border)] p-2 text-center"
-                  >
-                    <dt className="muted text-xs">{label}</dt>
-                    <dd className="mt-auto text-base font-bold tabular-nums">
-                      {value}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
-            <ul className="mt-6 space-y-2 text-sm lg:mt-auto lg:pt-6">
+            {/* In the middle of the free space above the promises. */}
+            <BranchDrawing className="mx-auto mt-3 w-full max-w-[300px] lg:my-auto lg:max-w-[440px] lg:py-6" />
+            <ul className="mt-6 space-y-2 text-sm lg:mt-0 lg:pt-0">
               {PROMISES.map(([title, text, dot]) => (
                 <li key={title} className="flex gap-2">
                   <span

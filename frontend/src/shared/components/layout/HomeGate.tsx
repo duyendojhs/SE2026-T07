@@ -3,6 +3,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useMe } from "@/shared/api/session";
+import { ProductMark } from "@/shared/components/ui/ProductMark";
 
 /**
  * The home address shows the sign-in page to a signed-out person, never the
@@ -33,12 +34,7 @@ export function HomeGate({
   if (!home || next) return children;
   return (
     <main className="flex min-h-dvh items-center justify-center">
-      <span
-        aria-hidden="true"
-        className="flex size-10 items-center justify-center rounded-lg bg-[var(--primary)] text-sm font-bold text-white"
-      >
-        PC
-      </span>
+      <ProductMark className="size-10" />
       <p role="status" className="sr-only">
         Loading
       </p>

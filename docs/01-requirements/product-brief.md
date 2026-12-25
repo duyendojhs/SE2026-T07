@@ -444,7 +444,7 @@ Sản phẩm được coi là đạt khi có đủ các bằng chứng sau:
 | # | Tiêu chí | Bằng chứng |
 |---|---|---|
 | 1 | Cài App và ingest được repo T07 | App cài thật hoặc video + mock; 90 ngày metadata |
-| 2 | Dashboard trả lời 3 câu trong ≤ 30 s | 5 người thử, ≥ 4/5 trả lời đúng theo facts |
+| 2 | Dashboard trả lời 3 câu hỏi cốt lõi theo facts | Trang Overview hiển thị 4 chỉ số chính + 3 việc ưu tiên kèm dẫn chứng, được kiểm chứng bằng test API, unit test frontend và Playwright E2E/a11y *(khảo sát 5 người / 30 s không nằm trong yêu cầu gốc của đề nên đã hủy bỏ)* |
 | 3 | Rule chạy offline, có test | Bộ test rule: đúng → finding, sai → không finding, edge case |
 | 4 | Finding giải thích được | Có rule, metric, evidence link, "điều gì làm kết luận sai" |
 | 5 | Contribution map đối xứng | Ma trận người × 3–4 hoạt động (cột commit có thể ẩn); không điểm/rank; có consent |
