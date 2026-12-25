@@ -1280,3 +1280,21 @@ describe("Ask team facts", () => {
     ).toHaveFocus();
   });
 });
+
+it("leaves the shape of the status badge to the shared Badge", async () => {
+  stubApi({
+    "GET /api/v1/me": () => ({ body: ME_READY }),
+    "GET /api/v1/tenants/acme/weekly-summary": () => ({
+      body: {
+        status: "template",
+        text: "Weekly summary (template): Cycle time is 1.5 hours. [F1]",
+        provider: "mock",
+        citations: [{ fact_id: "F1", text: "Cycle time is 1.5 hours (n=8)." }],
+      },
+    }),
+  });
+  render(<WeeklySummaryPage />);
+  const badge = await screen.findByTestId("summary-status");
+  expect(badge).toHaveClass("rounded-md");
+  expect(badge).not.toHaveClass("rounded-full");
+});
