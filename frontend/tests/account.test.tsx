@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { usePathname } from "next/navigation";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Account } from "@/shared/components/layout/Account";
 import { Header } from "@/shared/components/layout/Header";
 import { RequireTenant } from "@/shared/components/layout/RequireTenant";
 import { SessionProvider } from "@/shared/components/layout/SessionProvider";
@@ -233,5 +234,48 @@ describe("one session for the frame", () => {
     // The sign-in panel also asks whether the demo is on.
     expect(fetch.mock.calls.length).toBeGreaterThanOrEqual(2);
     vi.mocked(usePathname).mockReturnValue("/");
+  });
+});
+
+// On desktop the button belongs to the page header, so a new page mounts it again.
+describe("sign out across a page change", () => {
+  function renderPage() {
+    vi.stubGlobal("location", { replace: vi.fn() });
+    let finish = (): void => {};
+    const fetch = vi.fn(async (input?: RequestInfo | URL) => {
+      if (!String(input).endsWith("/auth/logout"))
+        return Response.json(ME_READY);
+      await new Promise<void>((resolve) => (finish = resolve));
+      return new Response(null);
+    });
+    vi.stubGlobal("fetch", fetch);
+    const page = (name: string): React.JSX.Element => (
+      <SessionProvider>
+        <Account key={name} />
+      </SessionProvider>
+    );
+    const view = render(page("first"));
+    return {
+      finish: () => finish(),
+      change: () => view.rerender(page("second")),
+    };
+  }
+
+  it("keeps the progress and then shows the failure", async () => {
+    const { finish, change } = renderPage();
+    const user = userEvent.setup();
+    const trigger = () =>
+      screen.findByRole("button", { name: /^Signed in as/ });
+    await user.click(await trigger());
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    change();
+    await user.click(await trigger());
+    expect(
+      screen.getByRole("button", { name: "Signing out…" }),
+    ).toHaveAttribute("aria-disabled", "true");
+    finish();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not sign out.",
+    );
   });
 });

@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { ChevronDown } from "lucide-react";
 import { apiGet, ApiError, apiUrl } from "@/shared/api/http";
 import { useMe } from "@/shared/api/session";
@@ -27,16 +34,54 @@ async function endSession(): Promise<boolean> {
   }
 }
 
+export interface SignOut {
+  signingOut: boolean;
+  failed: boolean;
+  signOut: () => Promise<void>;
+}
+
+/** Held by the frame, so that a new page does not lose a running sign-out. */
+export const SignOutContext = createContext<SignOut | null>(null);
+
+export function useSignOutState(): SignOut {
+  const [signingOut, setSigningOut] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const inFlightRef = useRef(false);
+
+  async function signOut(): Promise<void> {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    setSigningOut(true);
+    setFailed(false);
+    if (await endSession()) {
+      // A new document, so that nothing of the old session stays in memory.
+      window.location.replace("/login");
+      return;
+    }
+    inFlightRef.current = false;
+    setSigningOut(false);
+    setFailed(true);
+  }
+
+  return { signingOut, failed, signOut };
+}
+
 /**
  * The signed-in account: a button that opens the role and "Sign out".
  * Nothing while the account is unknown or signed out.
  */
 export function Account(): React.JSX.Element | null {
   const { state } = useMe();
-  const [open, setOpen] = useState(false);
-  const [signingOut, setSigningOut] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const inFlightRef = useRef(false);
+  const shared = useContext(SignOutContext);
+  const own = useSignOutState();
+  const { signingOut, failed, signOut } = shared ?? own;
+  // A failure must be seen, also after the panel or the page was left.
+  const [open, setOpen] = useState(failed);
+  const [seenFailed, setSeenFailed] = useState(failed);
+  if (failed !== seenFailed) {
+    setSeenFailed(failed);
+    if (failed) setOpen(true);
+  }
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelId = useId();
@@ -77,23 +122,6 @@ export function Account(): React.JSX.Element | null {
   if (state.status !== "ready" && state.status !== "not-authorized")
     return null;
   const { login, role } = state.me;
-
-  async function signOut(): Promise<void> {
-    if (inFlightRef.current) return;
-    inFlightRef.current = true;
-    setSigningOut(true);
-    setFailed(false);
-    if (await endSession()) {
-      // A new document, so that nothing of the old session stays in memory.
-      window.location.replace("/login");
-      return;
-    }
-    inFlightRef.current = false;
-    setSigningOut(false);
-    setFailed(true);
-    // The message must be seen, also if the panel was closed meanwhile.
-    setOpen(true);
-  }
 
   return (
     <div
