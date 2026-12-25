@@ -148,6 +148,12 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
 
   function handleSubmit(event: FormEvent): void {
     event.preventDefault();
+    if (inFlightRef.current) return; // keep what is typed in the field
+    if (!question.trim()) {
+      fieldRef.current?.focus();
+      return;
+    }
+    setQuestion("");
     void submitQuestion(question);
   }
 
@@ -155,8 +161,6 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
     chip: string,
     options?: { isRankingExample?: boolean },
   ): void {
-    if (inFlightRef.current) return; // keep what is typed in the field
-    setQuestion(chip);
     void submitQuestion(chip, options);
   }
 
@@ -308,6 +312,17 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
                     >
                       No answer for: {turn.question}. {turn.error}
                     </p>
+                    <Button
+                      type="button"
+                      aria-disabled={loading}
+                      onClick={() =>
+                        void submitQuestion(turn.question, {
+                          isRankingExample: turn.isRankingExample,
+                        })
+                      }
+                    >
+                      Ask again
+                    </Button>
                   </div>
                 );
               }
@@ -407,13 +422,13 @@ export function FactsQaPanel({ slug }: { slug: string }): React.JSX.Element {
           maxLength={500}
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
-          placeholder="Ask about findings, cycle time, or WIP…"
+          placeholder="Ask about your team…"
           aria-label="Ask a question about team facts"
           className="min-h-10 min-w-0 flex-1 scroll-my-4 rounded-lg border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--foreground)] placeholder:text-[var(--muted)] sm:min-h-9"
         />
         <Button
           type="submit"
-          aria-disabled={loading || !question.trim()}
+          aria-disabled={loading}
           variant="primary"
           className="scroll-my-4"
         >

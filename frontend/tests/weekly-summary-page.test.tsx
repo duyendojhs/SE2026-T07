@@ -914,9 +914,10 @@ describe("Ask team facts", () => {
     await user.click(ask);
     await user.click(ask);
     await user.click(chip("Stale PRs"));
-    await user.type(field(), "{Enter}");
+    expect(field()).toHaveValue("");
+    await user.type(field(), "Next one{Enter}");
     expect(asked).toHaveLength(1);
-    expect(field()).toHaveValue("My question");
+    expect(field()).toHaveValue("Next one");
 
     await user.clear(field());
     ask.focus();
@@ -944,7 +945,48 @@ describe("Ask team facts", () => {
     );
     expect(screen.queryByText("Asking: Median cycle time")).toBeNull();
     expect(screen.getByText("Facts for Active findings.")).toBeVisible();
-    expect(field()).toHaveValue("Median cycle time");
+    expect(field()).toHaveValue("");
+  });
+
+  it("leaves what is typed alone when a suggested question is asked", async () => {
+    holdAsks();
+    const user = userEvent.setup();
+    render(<WeeklySummaryPage />);
+
+    await screen.findByRole("heading", { name: "Ask about your team" });
+    await user.type(field(), "half a question");
+    await user.click(chip("Stale PRs"));
+    expect(field()).toHaveValue("half a question");
+  });
+
+  it("keeps Ask readable when the field is empty and goes to the field", async () => {
+    const asked = holdAsks();
+    const user = userEvent.setup();
+    render(<WeeklySummaryPage />);
+
+    await screen.findByRole("heading", { name: "Ask about your team" });
+    const ask = screen.getByRole("button", { name: "Ask" });
+    expect(ask).toHaveAttribute("aria-disabled", "false");
+    await user.click(ask);
+    expect(field()).toHaveFocus();
+    expect(asked).toHaveLength(0);
+    expect(field()).toHaveAttribute("placeholder", "Ask about your team…");
+  });
+
+  it("sends a failed question again without typing it", async () => {
+    const asked = holdAsks();
+    const user = userEvent.setup();
+    render(<WeeklySummaryPage />);
+
+    await screen.findByRole("heading", { name: "Ask about your team" });
+    await user.type(field(), "My question{Enter}");
+    await asked[0](500);
+    await user.type(field(), "another");
+    await user.click(screen.getByRole("button", { name: "Ask again" }));
+    expect(screen.getByText("Asking: My question")).toBeVisible();
+    await asked[1]();
+    expect(screen.getByText("Facts for My question.")).toBeVisible();
+    expect(field()).toHaveValue("another");
   });
 
   it("shows only backend-supported starter questions and marks Rank top contributor as a refusal example", async () => {
