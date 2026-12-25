@@ -19,6 +19,8 @@ import {
   metaNumber,
   metaString,
 } from "@/shared/lib/format";
+import { Button } from "@/shared/components/ui/Button";
+import { Badge, type BadgeTone } from "@/shared/components/ui/Badge";
 
 // Stays put while the table scrolls sideways; the inset shadow is its right edge.
 const WEEK_CELL =
@@ -42,7 +44,10 @@ function MilestoneCard({
   return (
     <li className="surface shell-border rounded-lg border p-4">
       <p className="font-semibold">{milestoneName}</p>
-      <p className="mt-1 text-2xl font-bold" data-testid="milestone-percent">
+      <p
+        className="mt-1 text-2xl font-bold tabular-nums"
+        data-testid="milestone-percent"
+      >
         {percent !== null ? `${percent.toFixed(1)}%` : formatKpiValue(metric)}
       </p>
       <p className="muted mt-1 text-sm" data-testid="milestone-label">
@@ -50,9 +55,7 @@ function MilestoneCard({
       </p>
       <p className="mt-2 text-xs">
         {isWeakSignal(metric) ? (
-          <span className="rounded bg-amber-100 px-2 py-1 font-semibold text-amber-900">
-            Weak signal
-          </span>
+          <Badge tone="warning">Weak signal</Badge>
         ) : null}{" "}
         <span className="muted">n = {metric.n}</span>
       </p>
@@ -73,24 +76,22 @@ function ForecastCard({
   const statusLabel = noEstimate
     ? "no estimate"
     : forecast.status.replace(/_/g, " ");
-  const badgeClass =
+  const tone: BadgeTone =
     forecast.status === "ok" && hasRange
-      ? "bg-emerald-100 text-emerald-900"
+      ? "success"
       : forecast.status === "complete"
-        ? "bg-sky-100 text-sky-900"
+        ? "info"
         : forecast.status === "weak_signal"
-          ? "bg-amber-100 text-amber-900"
-          : "bg-slate-200 text-slate-900";
+          ? "warning"
+          : "neutral";
 
   return (
     <li className="surface shell-border rounded-lg border p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="font-semibold">{forecast.milestone ?? "Milestone"}</p>
-        <span
-          className={`rounded px-2 py-0.5 text-xs font-semibold capitalize ${badgeClass}`}
-        >
+        <Badge tone={tone} className="capitalize">
           {statusLabel}
-        </span>
+        </Badge>
       </div>
       {forecast.status === "complete" ? (
         <p className="muted mt-2 text-sm">
@@ -129,7 +130,7 @@ function ForecastCard({
             {forecast.weeks_of_data === 1 ? "week" : "weeks"}
           </p>
           {isWeak ? (
-            <p className="mt-2 text-xs text-amber-900">
+            <p className="mt-2 text-xs text-[var(--warning-text)]">
               Weak signal: fewer than 6 weeks of historical data (
               {forecast.weeks_of_data}/6 weeks). Treat this forecast as
               directional only.
@@ -225,14 +226,14 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
     return (
       <Panel>
         <p role="alert">{error}</p>
-        <button
+        <Button
           ref={retryButtonRef}
           type="button"
           onClick={handleRetry}
-          className="mt-4 rounded border border-[var(--border)] px-4 py-2"
+          className="mt-4"
         >
           Retry
-        </button>
+        </Button>
       </Panel>
     );
   }
@@ -271,22 +272,21 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
     <div className="space-y-8">
       <div className="flex flex-wrap items-center justify-end gap-3">
         {exportError ? (
-          <p role="alert" className="text-sm text-red-700">
+          <p role="alert" className="text-sm text-[var(--danger-text)]">
             {exportError}
           </p>
         ) : null}
-        <button
+        <Button
           type="button"
           aria-disabled={exporting}
           onClick={() => void handleExportMarkdown()}
-          className="rounded border border-[#7c8aa0] px-4 py-2 text-sm font-medium aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
         >
           {exporting ? "Exporting…" : "Export Markdown"}
-        </button>
+        </Button>
       </div>
       <RepoReplay key={`${slug}:${data.as_of}`} slug={slug} current={data} />
       <Panel>
-        <h2 ref={headingRef} tabIndex={-1} className="text-xl font-semibold">
+        <h2 ref={headingRef} tabIndex={-1} className="text-base font-semibold">
           Last {data.weeks} weeks (issues and merged PRs)
         </h2>
         <p id="weekly-table-note" className="muted mt-2 text-sm">
@@ -341,13 +341,13 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
                       </time>
                     </td>
                     <td className="py-2 pr-4">
-                      {weeklyBar(week.issues_opened, "bg-sky-700")}
+                      {weeklyBar(week.issues_opened, "bg-[var(--chart-2)]")}
                     </td>
                     <td className="py-2 pr-4">
-                      {weeklyBar(week.issues_closed, "bg-emerald-700")}
+                      {weeklyBar(week.issues_closed, "bg-[var(--success)]")}
                     </td>
                     <td className="py-2 pr-4">
-                      {weeklyBar(week.prs_merged, "bg-violet-700")}
+                      {weeklyBar(week.prs_merged, "bg-[var(--chart-1)]")}
                     </td>
                   </tr>
                 );
@@ -359,7 +359,7 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
 
       {visibleMilestones.length > 0 ? (
         <Panel>
-          <h2 className="text-xl font-semibold">Milestones</h2>
+          <h2 className="text-base font-semibold">Milestones</h2>
           <ul className="mt-4 grid gap-4 sm:grid-cols-2">
             {visibleMilestones.map((metric) => (
               <MilestoneCard
@@ -373,7 +373,7 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
 
       {data.milestone_forecasts && data.milestone_forecasts.length > 0 ? (
         <Panel>
-          <h2 className="text-xl font-semibold">Milestone forecasts</h2>
+          <h2 className="text-base font-semibold">Milestone forecasts</h2>
           <ul className="mt-4 grid gap-4 sm:grid-cols-2">
             {data.milestone_forecasts.map((forecast, index) => (
               <ForecastCard
@@ -387,7 +387,7 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
 
       {data.throughput_fallback ? (
         <Panel>
-          <h2 className="text-xl font-semibold">Weekly throughput</h2>
+          <h2 className="text-base font-semibold">Weekly throughput</h2>
           <p className="muted mt-3">{data.throughput_fallback.reason}</p>
           <p className="mt-2 text-sm">
             Throughput:{" "}
@@ -403,7 +403,7 @@ function ProgressContent({ slug }: { slug: string }): React.JSX.Element {
       ) : null}
 
       <Panel>
-        <h2 className="text-xl font-semibold">Scope change</h2>
+        <h2 className="text-base font-semibold">Scope change</h2>
         {scopeUnknown ? (
           <p className="muted mt-3" data-testid="scope-change-unknown">
             Unknown — no milestone assignment timestamps are recorded yet, so
