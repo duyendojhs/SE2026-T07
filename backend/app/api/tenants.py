@@ -18,6 +18,11 @@ from app.core.config import settings
 from app.github.app_auth import GitHubAPIError, GitHubAppAuth, GitHubAppNotConfigured
 from app.github.client import GitHubClient
 from app.ingestion.backfill import BackfillService
+from app.ingestion.sync_lock import (
+    SyncOwnershipLostError,
+    recover_stale_sync_if_needed,
+    try_acquire_sync_ownership,
+)
 from app.models import AuditLog, Installation, Issue, Repository
 
 router = APIRouter(prefix="/api/v1/tenants/{slug}", tags=["tenants"])
@@ -71,23 +76,29 @@ def sync_repo(
     ).first()
     if repo is None:
         raise HTTPException(status_code=404, detail="repository not found")
+    now = datetime.now(UTC)
     if repo.sync_status == "syncing":
-        started = repo.sync_started_at
-        if started is not None:
-            started = started.replace(tzinfo=UTC) if started.tzinfo is None else started
-            elapsed = (datetime.now(UTC) - started).total_seconds()
+        liveness = repo.sync_heartbeat_at or repo.sync_started_at
+        if liveness is not None:
+            liveness = liveness.replace(tzinfo=UTC) if liveness.tzinfo is None else liveness
+            elapsed = (now - liveness).total_seconds()
             if elapsed < settings.sync_stale_timeout_seconds:
                 raise HTTPException(status_code=409, detail="sync already in progress")
-        # Stale or unrecorded syncing state: reset so a crashed run cannot wedge the repo.
-        repo.sync_status = "error"
-        repo.sync_started_at = None
-        repo.sync_error = "stale sync recovered"
-        session.add(repo)
-        session.commit()
+        # Stale or unrecorded syncing state: atomically reset before downstream
+        # validation (e.g., missing installation) so an abandoned run cannot wedge the repo.
+        if repo.installation_id is None:
+            recover_stale_sync_if_needed(
+                session,
+                tenant_id=repo.tenant_id,
+                repo_id=repo.id,
+                stale_timeout_seconds=settings.sync_stale_timeout_seconds,
+                now=now,
+            )
+            session.refresh(repo)
     if settings.sync_cooldown_seconds > 0 and repo.last_synced_at is not None:
         last = repo.last_synced_at
         last = last.replace(tzinfo=UTC) if last.tzinfo is None else last
-        remaining = settings.sync_cooldown_seconds - (datetime.now(UTC) - last).total_seconds()
+        remaining = settings.sync_cooldown_seconds - (now - last).total_seconds()
         if remaining > 0:
             raise HTTPException(
                 status_code=429,
@@ -105,6 +116,17 @@ def sync_repo(
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except GitHubAPIError as exc:
         raise HTTPException(status_code=502, detail="GitHub client authentication failed") from exc
+    owner_token = try_acquire_sync_ownership(
+        session,
+        tenant_id=repo.tenant_id,
+        repo_id=repo.id,
+        stale_timeout_seconds=settings.sync_stale_timeout_seconds,
+        now=now,
+    )
+    if owner_token is None:
+        client.close()
+        raise HTTPException(status_code=409, detail="sync already in progress")
+    session.refresh(repo)
     try:
         result = BackfillService(
             session,
@@ -112,7 +134,10 @@ def sync_repo(
             tenant_id=repo.tenant_id,
             repo=repo,
             audit=AuditService(),
+            owner_token=owner_token,
         ).run()
+    except SyncOwnershipLostError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     finally:
         client.close()
     return {
