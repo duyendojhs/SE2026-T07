@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import { RESTORE_SIDEBAR_SCRIPT } from "@/shared/components/layout/sidebarPreference";
 
 export const dynamic = "force-dynamic";
 
@@ -22,9 +23,11 @@ export default function RootLayout({
     ""
   ).trim();
   return (
-    <html lang="en">
+    // The head script marks <html> before React takes over.
+    <html lang="en" suppressHydrationWarning>
       <head>
         <meta name="gpc-api-origin" content={runtimeApiOrigin} />
+        <script dangerouslySetInnerHTML={{ __html: RESTORE_SIDEBAR_SCRIPT }} />
       </head>
       <body>{children}</body>
     </html>
